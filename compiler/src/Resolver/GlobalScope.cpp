@@ -282,10 +282,16 @@ void GlobalScope::finishIndex()
       if (d->kind == NodeKind::ClassDecl && !d->templateParams.empty() && !(d->flags & DF_Specialization) && l.overloads &&
           qualifier.last().hasTemplateArgs)
       {
-        if (Scope* partial = impl->partialSpecializationScope(qualifier, l, context, d))
+        bool tied = false;
+        if (Scope* partial = impl->partialSpecializationScope(qualifier, l, context, d, &tied))
         {
           l.scope = partial;
           ofPartial = true;
+        }
+        else if (tied)
+        {
+          impl->reportTiedSpecializations(d, name);
+          continue;
         }
         else if (l.scope->owner && l.scope->owner->kind == NodeKind::ClassDecl && (l.scope->owner->flags & DF_Specialization) &&
                  !l.scope->owner->templateParams.empty())
@@ -451,8 +457,13 @@ void GlobalScope::finishIndex()
     // `int Flag<true>::counter = 100;`, `template<class T> int Box<T*>::made = 20;`: the specialisation's member, or that of a
     // class nested in it, never the primary's (its initializer reads that one's members too: declContextFor, the walk)
     if (!l.scope || l.scope->kind == ScopeKind::Class)
-      if (Scope* special = impl->specializationScope(qualifier, l, context, &params, v, v->file, v->token))
+    {
+      bool tied = false;
+      if (Scope* special = impl->specializationScope(qualifier, l, context, &params, v, v->file, v->token, &tied))
         l.scope = impl->specializationMembers[v] = special;
+      if (tied)
+        impl->reportTiedSpecializations(v, v->name);
+    }
     // (a kpp enum's static data member too, `const std::Array<Dir, 2> Dir::vertical = {...};`: until 2026-11-11 the definition was
     // another variable, and the member read zeros, silently)
     if (l.scope && (l.scope->kind == ScopeKind::Class || l.scope->kind == ScopeKind::Enum))
@@ -670,9 +681,13 @@ void GlobalScope::finishIndex()
       for (Decl* m : cls->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(cls)->members : static_cast<EnumDecl*>(cls)->members)
         if (!declared && m->kind == NodeKind::FunctionDecl && m != f && (m->flags & special) == (f->flags & special) &&
             !static_cast<FunctionDecl*>(m)->body)
-          declared = (f->flags & DF_Destructor) ||
-                     impl->typeAs(f, static_cast<FunctionDecl*>(m)) == impl->matchedType(static_cast<FunctionDecl*>(m));
-    if (!declared)
+          declared = ((f->flags & DF_Destructor) ||
+                      impl->typeAs(f, static_cast<FunctionDecl*>(m)) == impl->matchedType(static_cast<FunctionDecl*>(m))) &&
+                     impl->definesDeclaration(f, static_cast<FunctionDecl*>(m), cls);
+    // (one whose constraint is none of its class's specializations', attached to the primary template: said already,
+    // reportTiedSpecializations)
+    auto ofThis = [&](const auto& error) { return error.first.file == f->file && error.first.token == f->token; };
+    if (!declared && std::none_of(impl->checkerErrorSet.begin(), impl->checkerErrorSet.end(), ofThis))
       impl->reportCheckerError(f->file, f->token,
                                "the out-of-line definition of " + qualifiedName(f) + " matches no declaration in " + qualifiedName(cls));
   }
@@ -2241,7 +2256,7 @@ Decl* GlobalScope::definitionOf(Decl* d)
           return false; // (`int Box::out() &` and `int Box::out() &&`: two functions, as with const and volatile)
         const Ty* ct = impl->typeAs(candidate, f);
         if (ct == ft)
-          return true;
+          return impl->definesDeclaration(candidate, f, cls);
         if (!ft || !ct || ft->kind != TyKind::Function || ct->kind != TyKind::Function || !impl->containsAuto(ft->inner) ||
             ct->args.size() != ft->args.size() || ct->variadic != ft->variadic)
           return false;
@@ -2274,15 +2289,27 @@ Decl* GlobalScope::definitionOf(Decl* d)
       // A free function declared and defined separately: find the entry with a body.
       uint32_t symbol = impl->functionSymbol(f->name);
       const Ty* ft = impl->matchedType(f);
-      Decl* definition = nullptr;
+      std::vector<FunctionDecl*> bodies;
       impl->forEachDeclarationOf(f, symbol, [&](Decl* d)
       {
-        if (!definition && d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body &&
+        if ((bodies.empty() || !f->templateParams.empty()) && d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body &&
             impl->typeAs(static_cast<FunctionDecl*>(d), f) == ft)
-          definition = d;
+          bodies.push_back(static_cast<FunctionDecl*>(d));
       });
-      if (definition)
-        return definition;
+      if (bodies.size() == 1 && impl->definesDeclaration(bodies[0], f, nullptr))
+        return bodies[0];
+      // (several of its type: the one that writes what f does, definesDeclaration)
+      if (bodies.size() > 1)
+        for (bool qualified : {true, false})
+        {
+          std::string written = impl->writtenDifference(f, nullptr, ft, qualified);
+          std::vector<FunctionDecl*> alike;
+          for (FunctionDecl* body : bodies)
+            if (impl->writtenDifference(body, nullptr, ft, qualified) == written)
+              alike.push_back(body);
+          if (alike.size() == 1 || (qualified && !alike.empty()))
+            return alike[0];
+        }
     }
     return f;
   }

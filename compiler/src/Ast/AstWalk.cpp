@@ -559,6 +559,94 @@ PackNames packNamesIn(LambdaExpr* lambda, const Decl* d)
   return names;
 }
 
+std::string writtenText(Node* root, const std::function<void(const QualifiedName&, std::string&, std::unordered_set<const Node*>&)>& named,
+                        const std::function<void(uint32_t)>& declared)
+{
+  std::string out;
+  std::unordered_set<const Node*> seenTo;
+  auto number = [&](uint64_t n) { out += std::to_string(n) + ' '; };
+  forEachNodeExcept(root, [&](Node* n)
+  {
+    if (n->kind == NodeKind::ParenExpr || seenTo.count(n))
+      return;
+    // (a name alone is a type to the parser in some places and an expression in others)
+    number(uint64_t(n->kind == NodeKind::NameExpr ? NodeKind::NamedType : n->kind));
+    switch (n->kind)
+    {
+      case NodeKind::NamedType: named(static_cast<NamedType*>(n)->name, out, seenTo); break;
+      case NodeKind::NameExpr: named(static_cast<NameExpr*>(n)->name, out, seenTo); break;
+      case NodeKind::MemberExpr:
+        number(uint64_t(static_cast<MemberExpr*>(n)->op));
+        if (!static_cast<MemberExpr*>(n)->member.empty())
+          number(static_cast<MemberExpr*>(n)->member.last().symbol);
+        break;
+      case NodeKind::BuiltinType:
+      {
+        auto* t = static_cast<BuiltinType*>(n);
+        number(uint64_t(t->keyword));
+        number(t->longCount * 4u + (t->isUnsigned ? 2u : 0u) + (t->isSigned ? 1u : 0u));
+        break;
+      }
+      case NodeKind::ConstType: number((static_cast<ConstType*>(n)->isConst ? 2u : 0u) + (static_cast<ConstType*>(n)->isVolatile ? 1u : 0u)); break;
+      case NodeKind::ArrayType: number(static_cast<ArrayType*>(n)->size ? 1 : 0); break;
+      case NodeKind::FunctionType:
+      {
+        auto* t = static_cast<FunctionType*>(n);
+        number(t->params.size());
+        number((t->isConst ? 1u : 0u) + (t->isVolatile ? 2u : 0u) + (t->isNoexcept ? 4u : 0u) + (t->isVariadic ? 8u : 0u) + t->refQualifier * 16u);
+        break;
+      }
+      case NodeKind::DecltypeType: number(static_cast<DecltypeType*>(n)->isAuto ? 1 : 0); break;
+      case NodeKind::AutoType: number(static_cast<AutoType*>(n)->isDecltypeAuto ? 1 : 0); break;
+      case NodeKind::ParamDecl: declared(static_cast<ParamDecl*>(n)->name); break;
+      case NodeKind::TemplateParamDecl: declared(static_cast<TemplateParamDecl*>(n)->name); break;
+      case NodeKind::LiteralExpr:
+      {
+        auto* l = static_cast<LiteralExpr*>(n);
+        if (l->file && l->file->tokens && l->token < l->file->tokens->size())
+        {
+          const Token& t = (*l->file->tokens)[l->token];
+          out += l->file->text.substr(t.offset, t.length);
+          out += ' ';
+        }
+        else
+          number(uint64_t(l->keyword));
+        break;
+      }
+      case NodeKind::UnaryExpr:
+      {
+        auto* u = static_cast<UnaryExpr*>(n);
+        number(u->op);
+        number((u->isKeyword ? 1u : 0u) + (u->postfix ? 2u : 0u));
+        break;
+      }
+      case NodeKind::BinaryExpr: number(static_cast<BinaryExpr*>(n)->op); number(static_cast<BinaryExpr*>(n)->isKeyword ? 1 : 0); break;
+      case NodeKind::FoldExpr: number(static_cast<FoldExpr*>(n)->op); number(static_cast<FoldExpr*>(n)->lhs ? 1 : 0); break;
+      case NodeKind::NamedCastExpr: number(uint64_t(static_cast<NamedCastExpr*>(n)->castKind)); break;
+      case NodeKind::SizeofExpr: number(uint64_t(static_cast<SizeofExpr*>(n)->sizeofKind)); number(static_cast<SizeofExpr*>(n)->isPack ? 1 : 0); break;
+      case NodeKind::CallExpr: number(static_cast<CallExpr*>(n)->args.size()); break;
+      case NodeKind::IndexExpr: number(static_cast<IndexExpr*>(n)->args.size()); break;
+      case NodeKind::BraceInitExpr: number(static_cast<BraceInitExpr*>(n)->args.size()); break;
+      case NodeKind::FunctionalCastExpr: number(static_cast<FunctionalCastExpr*>(n)->args.size()); break;
+      case NodeKind::RequiresExpr:
+      {
+        auto* r = static_cast<RequiresExpr*>(n);
+        number(r->params.size());
+        number(r->requirements.size());
+        number(r->typeRequirements.size());
+        number(r->nested.size());
+        for (Type* t : r->resultConstraints)
+          number(t ? 1 : 0);
+        for (uint8_t b : r->noexceptRequired)
+          number(b);
+        break;
+      }
+      default: break;
+    }
+  }, [&](Node* n) { return seenTo.count(n) != 0; });
+  return out;
+}
+
 void markRequiredThis(Span<Decl*> decls)
 {
   std::vector<Node*> declaredTypes;

@@ -9,6 +9,8 @@
 // declarations only a file's top level has (namespaces, imports, deduction guides).
 #include "Ast.hpp"
 #include <functional>
+#include <string>
+#include <unordered_set>
 
 void forEachNode(Span<Decl*> decls, const std::function<void(Node*)>& each);
 void forEachNode(Node* root, const std::function<void(Node*)>& each);
@@ -28,6 +30,12 @@ struct PackNames
   size_t all = 0;
 };
 PackNames packNamesIn(LambdaExpr* lambda, const Decl* d);
+
+// What root is written as, as a text that two spellings of one thing share and two things do not: its nodes in their order,
+// but for parentheses, and its names, which named adds (with the arguments it sees to itself, whose walk it takes out by
+// returning them). A parameter that root declares is given to declared first.
+std::string writtenText(Node* root, const std::function<void(const QualifiedName&, std::string&, std::unordered_set<const Node*>&)>& named,
+                        const std::function<void(uint32_t)>& declared);
 
 // Sets QualifiedName::requiresThis on the bare names of a file under --this-reference (its parser's last step).
 void markRequiredThis(Span<Decl*> decls);

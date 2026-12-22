@@ -559,6 +559,21 @@
   // and the global one it declares again, hideGlobalsRedeclared).
   bool sameFunction(FunctionDecl* a, FunctionDecl* b, bool anyScope = false);
 
+  // Whether the definition def is declaration's, whose type is def's (typeAs, matchedType) in class cls, or in a namespace
+  // (null): not where another declaration has that type too and it is that one def writes. kpp's types leave out a constant
+  // that depends on a template parameter (`typename OnlyIf<N == 1, i32>::Type`), and a constraint is no part of them, so
+  // declarations that differ in those are told apart by what they write, a template's parameters by their position (C++'s
+  // equivalent declarations, [temp.over.link] 5 to 7). Until 2026-12-22 the first of the type was taken, silently: `i32 pick()
+  // requires Small<T>;` and `i32 pick() requires (!Small<T>);`, defined outside their class, both ran the first definition.
+  bool definesDeclaration(FunctionDecl* def, FunctionDecl* declaration, Decl* cls);
+  // What f writes where its type (type, of a member of class cls or a free function) does not say it: its own template
+  // parameters' constraints and types, its requires clause, and the result and parameters that depend on a constant kpp does
+  // not know. qualified: with the namespaces and classes its names are qualified by.
+  std::string writtenDifference(const FunctionDecl* f, Decl* cls, const Ty* type, bool qualified);
+  // The constraint of a template's header alone: those of its parameters from first on (params has the ones around them before
+  // them) and its requires clause.
+  std::string writtenConstraint(Span<Decl*> params, size_t first, const Expr* clause, bool qualified);
+
   // A closure type's call operator as a member function ([expr.prim.lambda.closure] 4), so that a
   // member lookup finds it and overload resolution ranks it beside any other candidate (`using
   // Ts::operator()...;` in a class derived from closures, the overload-set idiom): a declaration

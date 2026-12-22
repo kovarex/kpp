@@ -3426,6 +3426,7 @@ namespace
       Span<Decl*> params;
       bool present = false;
       Expr* requiresClause = nullptr;
+      bool nested = false; // after another header: a member template's own (`template<class T> template<class U> void Box<T>::f(U)`)
     };
 
     // `members(T)[i].type` (or ownMembers(T)'s, alternatives(U)'s) where a type is written: the type of T's i-th member
@@ -5236,6 +5237,16 @@ namespace
       d.isFunction = false;
     }
 
+    Expr* bothClauses(Expr* first, Expr* second)
+    {
+      BinaryExpr* both = node<BinaryExpr>(first->token);
+      both->lhs = first;
+      both->rhs = second;
+      both->op = uint32_t(P::AndAnd);
+      both->isKeyword = false;
+      return both;
+    }
+
     void finishFunction(uint32_t start, Type* returnType, Declarator& d, uint32_t flags, TemplateHeader templ, Scope scope)
     {
       FunctionDecl* f = decl<FunctionDecl>(start);
@@ -5274,13 +5285,12 @@ namespace
         // constraint, their conjunction ([temp.constr.decl] 3). Until 2026-12-15 the second alone was kept: a call whose
         // arguments the first refused took the function, silently (`template<class T> requires (sizeof(T) > 4) i32 g(T)
         // requires true` was g(1)'s, where C++ takes another overload of g).
-        BinaryExpr* both = node<BinaryExpr>(templ.requiresClause->token);
-        both->lhs = templ.requiresClause;
-        both->rhs = d.requiresClause;
-        both->op = uint32_t(P::AndAnd);
-        both->isKeyword = false;
-        f->requiresClause = both;
+        f->requiresClause = bothClauses(templ.requiresClause, d.requiresClause);
       }
+      // (the header of a member of a plain class or of a namespace, `template<i32 N> requires (N == 1) i32 Plain::f()`, is its own)
+      if (templ.requiresClause && !templ.nested && f->name.parts.size() > 1 &&
+          std::any_of(f->name.parts.begin(), f->name.parts.end() - 1, [](const NamePart& part) { return part.hasTemplateArgs; }))
+        f->classRequires = d.requiresClause ? 2 : 1;
       adoptRequiresParams(f->requiresClause, f);
       f->condition = pendingCondition;
       pendingCondition = nullptr;
@@ -5916,6 +5926,7 @@ namespace
       advance();
       TemplateHeader header;
       header.present = true;
+      header.nested = std::exchange(nestedTemplateHeader, false);
       if (specializationMacro)
       {
         // (the macro's `template<>`, a header of no parameters)
@@ -5989,6 +6000,7 @@ namespace
       {
         // Nested template header (member template of a class template).
         size_t mark = scratch.size();
+        nestedTemplateHeader = true;
         parseTemplate(scope, flags);
         // Attach the outer parameters to the produced declaration.
         if (Decl* d = lastPushedDecl(mark))
@@ -6013,6 +6025,13 @@ namespace
             std::vector<Decl*> all(header.params.begin(), header.params.end());
             all.insert(all.end(), d->templateParams.begin(), d->templateParams.end());
             setTemplateParams(d, makeSpanOf(all));
+          }
+          // (Its clause is the class's, before the member's own. Until 2026-12-22 it was dropped.)
+          if (auto* f = d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr; f && header.requiresClause && !f->classRequires)
+          {
+            f->classRequires = f->requiresClause ? 2 : 1;
+            f->requiresClause = f->requiresClause ? bothClauses(header.requiresClause, f->requiresClause) : header.requiresClause;
+            adoptRequiresParams(f->requiresClause, f);
           }
         }
         return;
@@ -11795,6 +11814,7 @@ namespace
     size_t classMembersMark = 0; // where the members of the class being parsed start in scratch
     bool conditionMode = false; // Declarations inside `if (...)` end at ')' instead of ';'.
     bool inRequires = false;    // Inside a requires-clause names are always template-ids.
+    bool nestedTemplateHeader = false; // the template header about to be parsed follows another: TemplateHeader::nested
     std::vector<std::pair<uint32_t, Token>> splits; // '>>' tokens split in place, for undo on backtrack.
     std::vector<NamePart> partScratch; // Reused by parseQualifiedName (which may recurse).
     std::vector<uint32_t> templateTypeNames; // type parameters of the templates being parsed: known type names

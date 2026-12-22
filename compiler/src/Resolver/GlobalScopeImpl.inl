@@ -1020,7 +1020,8 @@
         if (decl->body)
           continue;
         // (`f() &` and `f() &&`: two)
-        if (decl->refQualifier == def->refQualifier && (typeAs(def, decl) == matchedType(decl) || defaultedThreeWayOf(def, decl)))
+        if (decl->refQualifier == def->refQualifier &&
+            ((typeAs(def, decl) == matchedType(decl) && definesDeclaration(def, decl, cls)) || defaultedThreeWayOf(def, decl)))
         {
           uint32_t taken = decl->flags & (DF_Static | DF_Virtual);
           if ((def->flags & taken) != taken)

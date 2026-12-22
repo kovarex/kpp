@@ -5589,7 +5589,7 @@ auto GlobalScope::Impl::fullSpecializationScope(const QualifiedName& qualifier, 
   return t->decl->ownScope;
 }
 
-auto GlobalScope::Impl::partialSpecializationScope(const QualifiedName& qualifier, const Lookup& l, Scope* context, const Decl* definition) -> Scope*
+auto GlobalScope::Impl::partialSpecializationScope(const QualifiedName& qualifier, const Lookup& l, Scope* context, const Decl* definition, bool* tied) -> Scope*
 {
   Span<Decl*> defParams = definition ? definition->templateParams : Span<Decl*>{};
   if (qualifier.empty() || !qualifier.last().hasTemplateArgs || !l.overloads || defParams.empty())
@@ -5623,6 +5623,7 @@ auto GlobalScope::Impl::partialSpecializationScope(const QualifiedName& qualifie
       written.push_back(templateArgument(part.templateArgs[i], parameterFor(primary, i), dctx, 0, earlier.get()));
     }
   }
+  std::vector<ClassDecl*> found;
   for (const Entry& e : *l.overloads)
   {
     if (!e.decl || e.decl->kind != NodeKind::ClassDecl || !(e.decl->flags & DF_Specialization) || !e.decl->ownScope)
@@ -5649,17 +5650,46 @@ auto GlobalScope::Impl::partialSpecializationScope(const QualifiedName& qualifie
       same = sameArgument(substitute(patterns.back(), s), written[i]);
     }
     if (same)
-      return c->ownScope;
+      found.push_back(c);
   }
+  if (found.size() < 2)
+    return found.empty() ? nullptr : found[0]->ownScope;
+  // Specializations of one pattern, which their constraints tell apart. Until 2026-12-22 each definition was the first one's,
+  // so the others' members had none ("is used, but no definition of it was found").
+  const Expr* clause = nullptr; // (what the header of the class writes: FunctionDecl::classRequires)
+  if (definition->kind == NodeKind::FunctionDecl)
+  {
+    auto* f = static_cast<const FunctionDecl*>(definition);
+    clause = f->classRequires == 2 ? static_cast<BinaryExpr*>(f->requiresClause)->lhs : f->classRequires ? f->requiresClause : nullptr;
+  }
+  else if (definition->kind == NodeKind::VariableDecl)
+    clause = static_cast<const VariableDecl*>(definition)->requiresClause;
+  else if (definition->kind == NodeKind::ClassDecl)
+    clause = static_cast<const ClassDecl*>(definition)->requiresClause;
+  for (bool qualified : {true, false})
+  {
+    std::vector<ClassDecl*> alike;
+    for (ClassDecl* c : found)
+    {
+      size_t at = ownParamsAt(c);
+      Span<Decl*> own{defParams.data, uint32_t(at + c->templateParams.size())};
+      if (writtenConstraint(own, at, clause, qualified) == writtenConstraint(effectiveParams(c), at, c->requiresClause, qualified))
+        alike.push_back(c);
+    }
+    if (alike.size() == 1)
+      return alike[0]->ownScope;
+  }
+  if (tied)
+    *tied = true;
   return nullptr;
 }
 
 auto GlobalScope::Impl::specializationScope(const QualifiedName& qualifier, const Lookup& l, Scope* context, const LocalStack* locals,
-                                            const Decl* definition, const ParsedFile* file, uint32_t token) -> Scope*
+                                            const Decl* definition, const ParsedFile* file, uint32_t token, bool* tied) -> Scope*
 {
   if (Scope* special = fullSpecializationScope(qualifier, context, locals, file, token))
     return special;
-  if (Scope* partial = partialSpecializationScope(qualifier, l, context, definition))
+  if (Scope* partial = partialSpecializationScope(qualifier, l, context, definition, tied))
     return partial;
   // A class nested in the specialisation that the names before its own name. Until 2026-12-22 the class of that name in the
   // primary template, which such a static data member's definition gave its value to, silently, and whose member functions'
@@ -5672,19 +5702,25 @@ auto GlobalScope::Impl::specializationScope(const QualifiedName& qualifier, cons
   around.parts.count -= 1;
   if (std::none_of(around.parts.begin(), around.parts.end(), [](const NamePart& p) { return p.hasTemplateArgs; }))
     return nullptr;
-  Scope* outer = specializationScope(around, lookupQualified(around, context, locals, 0), context, locals, definition, file, token);
+  Scope* outer = specializationScope(around, lookupQualified(around, context, locals, 0), context, locals, definition, file, token, tied);
   const std::vector<Entry>* entries = outer ? outer->find(qualifier.last().symbol) : nullptr;
   if (!entries)
     return nullptr;
   Lookup nested;
   nested.overloads = entries;
-  if (Scope* partial = partialSpecializationScope(qualifier, nested, context, definition))
+  if (Scope* partial = partialSpecializationScope(qualifier, nested, context, definition, tied))
     return partial; // (`Box<T*>::Inner<U*>`, a partial specialisation nested in one)
   Decl* cls = primaryOf(*entries);
   for (const Entry& e : *entries)
     if (!cls && e.decl && e.decl->kind == NodeKind::ClassDecl)
       cls = e.decl;
   return cls && cls->kind == NodeKind::ClassDecl ? cls->ownScope : nullptr;
+}
+
+auto GlobalScope::Impl::reportTiedSpecializations(const Decl* d, const QualifiedName& name) -> void
+{
+  reportCheckerError(d->file, d->token, "the out-of-line definition of " + std::string(symbols.name(name.parts[name.parts.size() - 2].symbol)) + "::" + namePartText(name.last()) +
+                                            " is written with the constraint of none of the partial specializations its class may be: write the one of its class in its template header");
 }
 
 auto GlobalScope::Impl::copiedSpecializationScope(FunctionDecl* f, const QualifiedName& qualifier, const Lookup& l, const LocalStack& params) -> Scope*

@@ -39,11 +39,12 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached) ->
     for (Decl* p : f->templateParams)
       params.push(static_cast<TemplateParamDecl*>(p)->name, p);
     Lookup l = lookupQualified(qualifier, context, &params, 0);
+    bool tied = false;
     if (!l.scope || l.scope->kind == ScopeKind::Class)
     {
       // `int Flag<true>::value() {...}`, `template<typename T> int Holder<T, true>::load(int)`: a member of the
       // specialisation, or of a class nested in it
-      if (Scope* special = specializationScope(qualifier, l, context, &params, f, f->file, f->token))
+      if (Scope* special = specializationScope(qualifier, l, context, &params, f, f->file, f->token, &tied))
         l.scope = specializationMembers[f] = special;
       else if (l.scope && (f->flags & DF_Specialization) && f->isTemplate && f->templateParams.empty() && !isMemberSpecialization(f) &&
                l.scope->owner && !effectiveParams(l.scope->owner).empty())
@@ -55,6 +56,8 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached) ->
         if (const Ty* written = specializedClassOf(f); written && !written->args.empty())
           f->attributes |= ATTR_MemberSpecialization;
       }
+      if (tied)
+        reportTiedSpecializations(f, f->name);
     }
     bool member = l.scope && (l.scope->kind == ScopeKind::Class || l.scope->kind == ScopeKind::Enum);
     if (l.scope && (member || l.scope->kind == ScopeKind::Namespace))

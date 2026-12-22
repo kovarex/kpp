@@ -4040,7 +4040,8 @@ auto GlobalScope::Impl::constDefinition(FunctionDecl* f) -> FunctionDecl*
   uint32_t symbol = functionSymbol(f->name);
   const Ty* ft = matchedType(f);
   for (FunctionDecl* candidate : cls->ownScope->outOfLineMembers)
-    if (candidate->body && functionSymbol(candidate->name) == symbol && !isMemberSpecialization(candidate) && typeAs(candidate, f) == ft)
+    if (candidate->body && functionSymbol(candidate->name) == symbol && !isMemberSpecialization(candidate) && typeAs(candidate, f) == ft &&
+        definesDeclaration(candidate, f, cls))
       return candidate;
   return nullptr;
 }

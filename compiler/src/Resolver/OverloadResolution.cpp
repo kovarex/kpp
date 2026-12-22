@@ -4201,7 +4201,198 @@ auto GlobalScope::Impl::sameFunction(FunctionDecl* a, FunctionDecl* b, bool anyS
   // configuration, stays one function.
   if (a->body && b->body && !a->templateParams.empty() && !b->templateParams.empty() && !a->when && !b->when)
     return false;
-  return typeAs(b, a) == matchedType(a);
+  if (typeAs(b, a) != matchedType(a))
+    return false;
+  // (nor are two whose constraints say something else, one of them a declaration: definesDeclaration)
+  return !(constrained(a) || constrained(b)) || owningClassOf(a) != owningClassOf(b) || a->parent != b->parent ||
+         writtenConstraint(a->templateParams, 0, a->requiresClause, false) == writtenConstraint(b->templateParams, 0, b->requiresClause, false);
+}
+
+namespace
+{
+  // The names of a template's declaration as two declarations of it have them alike (writtenText): a template's or a
+  // function's parameter by its position, a member of the class around it without the class (`Box<T>::size` outside it,
+  // `This::size` or `size` in it), any other by its symbols, qualified or not.
+  struct WrittenNames
+  {
+    void place(uint32_t symbol)
+    {
+      if (symbol != UINT32_MAX)
+        places[symbol] = next;
+      ++next;
+    }
+
+    void placeParams(Span<Decl*> params)
+    {
+      for (Decl* p : params)
+        place(static_cast<TemplateParamDecl*>(p)->name);
+    }
+
+    std::string of(Node* n)
+    {
+      if (!n)
+        return "-;";
+      return writtenText(n, [this](const QualifiedName& q, std::string& out, std::unordered_set<const Node*>& seenTo) { add(q, out, seenTo); },
+                         [this](uint32_t symbol) { place(symbol); }) + ";";
+    }
+
+    std::string ofParams(Span<Decl*> params, size_t first)
+    {
+      std::string out;
+      for (size_t i = first; i < params.size(); ++i)
+      {
+        auto* p = static_cast<TemplateParamDecl*>(params[i]);
+        out += std::string(p->isType ? "type" : "value") + (p->isPack ? "..." : "") + std::to_string(p->innerParams.size()) + of(p->valueType);
+      }
+      return out;
+    }
+
+    bool isClass(const NamePart& part)
+    {
+      if (part.symbol == thisType)
+        return true;
+      if (part.special || part.symbol != className)
+        return false;
+      if (part.templateArgs.empty())
+        return true; // (the class's injected name)
+      if (part.templateArgs.size() != classArguments.size())
+        return false;
+      for (size_t i = 0; i < part.templateArgs.size(); ++i)
+        if (of(part.templateArgs[i]) != classArguments[i])
+          return false;
+      return true;
+    }
+
+    void add(const QualifiedName& q, std::string& out, std::unordered_set<const Node*>& seenTo)
+    {
+      size_t from = 0;
+      for (size_t i = 0; i + 1 < q.parts.size(); ++i)
+        if (isClass(q.parts[i]))
+          from = i + 1;
+      for (size_t i = 0; i < from; ++i)
+        for (Node* a : q.parts[i].templateArgs)
+          seenTo.insert(a);
+      for (size_t i = from; i < q.parts.size(); ++i)
+      {
+        const NamePart& part = q.parts[i];
+        auto placed = i == 0 && !part.special && !q.global ? places.find(part.symbol) : places.end();
+        if (placed != places.end())
+          out += "$" + std::to_string(placed->second);
+        else if (qualified || i + 1 == q.parts.size() || !part.templateArgs.empty())
+          out += "#" + std::to_string(part.symbol) + "," + std::to_string(part.special) + "," + std::to_string(part.opToken);
+        else
+          continue;
+        out += part.hasTemplateArgs ? "<" + std::to_string(part.templateArgs.size()) + " " : " ";
+      }
+    }
+
+    uint32_t thisType = UINT32_MAX;
+    uint32_t className = UINT32_MAX - 1;
+    bool qualified = true;
+    std::vector<std::string> classArguments;
+    std::unordered_map<uint32_t, uint32_t> places;
+    uint32_t next = 0;
+  };
+}
+
+auto GlobalScope::Impl::writtenConstraint(Span<Decl*> params, size_t first, const Expr* clause, bool qualified) -> std::string
+{
+  WrittenNames names;
+  names.qualified = qualified;
+  names.placeParams(params);
+  std::string constraints = names.ofParams(params, first); // (their constraints before the clause, as they are written)
+  return constraints + names.of(const_cast<Expr*>(clause));
+}
+
+auto GlobalScope::Impl::writtenDifference(const FunctionDecl* f, Decl* cls, const Ty* type, bool qualified) -> std::string
+{
+  // (a definition outside the class has the class's parameters before its own: typeAs)
+  Span<Decl*> shared = cls ? effectiveParams(cls) : Span<Decl*>{};
+  const bool outside = cls && f->parent != cls;
+  const size_t first = outside ? std::min(shared.size(), f->templateParams.size()) : 0;
+  WrittenNames names;
+  names.qualified = qualified;
+  names.thisType = symThisType;
+  if (!outside)
+    names.placeParams(shared);
+  names.placeParams(f->templateParams);
+  if (auto* c = cls && cls->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(cls) : nullptr; c && !c->name.empty())
+  {
+    // The class's own arguments: a definition's qualifier writes them, a specialization's name, and a template's are its parameters.
+    std::vector<std::string> arguments;
+    const NamePart* self = outside && f->name.parts.size() > 1 ? &f->name.parts[f->name.parts.size() - 2] : &c->name.last();
+    for (Node* a : self->templateArgs)
+      arguments.push_back(names.of(a));
+    if (!outside && self->templateArgs.empty())
+      for (size_t i = shared.size() - c->templateParams.size(); i < shared.size(); ++i)
+        arguments.push_back(std::to_string(uint32_t(NodeKind::NamedType)) + " $" + std::to_string(i) + " ;");
+    names.className = c->name.last().symbol;
+    names.classArguments = std::move(arguments);
+  }
+  for (Decl* p : f->params)
+    names.place(static_cast<ParamDecl*>(p)->name);
+  std::string out = names.ofParams(f->templateParams, first);
+  Expr* clause = f->requiresClause;
+  if (f->classRequires)
+    clause = f->classRequires == 2 ? static_cast<BinaryExpr*>(clause)->rhs : nullptr;
+  out += names.of(clause);
+  auto undecided = [](const Ty* t)
+  {
+    if (mentionsUnknown(t))
+      return true;
+    for (int i = 0; t && i < 16; t = t->inner, ++i)
+      if (t->isUnboundedArray()) // (`i32 (&)[N + 1]` too)
+        return true;
+    return false;
+  };
+  const bool known = type && type->kind == TyKind::Function;
+  if (!known || undecided(type->inner))
+    out += names.of(f->trailingReturn ? f->trailingReturn : f->returnType ? f->returnType : f->name.last().convType);
+  for (size_t i = 0; i < f->params.size(); ++i)
+    if (!known || type->args.size() != f->params.size() || undecided(type->args[i]))
+      out += names.of(static_cast<ParamDecl*>(f->params[i])->type);
+  return out;
+}
+
+auto GlobalScope::Impl::definesDeclaration(FunctionDecl* def, FunctionDecl* declaration, Decl* cls) -> bool
+{
+  if (def == declaration || def->templateParams.empty())
+    return true;
+  const uint32_t special = DF_Constructor | DF_Destructor | DF_Conversion;
+  std::vector<FunctionDecl*> others;
+  auto consider = [&](Decl* d)
+  {
+    auto* other = d && d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
+    const uint32_t compared = DF_Const | DF_Volatile | special;
+    if (other && other != declaration && other != def && !other->body && other->params.size() == declaration->params.size() &&
+        other->templateParams.size() == declaration->templateParams.size() && other->refQualifier == declaration->refQualifier &&
+        (other->flags & compared) == (declaration->flags & compared) && typeAs(def, other) == matchedType(other))
+      others.push_back(other);
+  };
+  uint32_t symbol = functionSymbol(declaration->name);
+  if (!cls)
+    forEachDeclarationOf(declaration, symbol, consider);
+  else if ((declaration->flags & special) || symbol == UINT32_MAX) // (no entries of the class's scope)
+  {
+    if (cls->kind == NodeKind::ClassDecl)
+      for (Decl* m : static_cast<ClassDecl*>(cls)->members)
+        consider(m);
+  }
+  else if (const std::vector<Entry>* entries = cls->ownScope ? cls->ownScope->find(symbol) : nullptr)
+    for (const Entry& e : *entries)
+      consider(e.decl);
+  if (others.empty())
+    return true;
+  const Ty* type = matchedType(declaration);
+  for (bool qualified : {true, false})
+  {
+    std::string written = writtenDifference(def, cls, type, qualified);
+    bool own = writtenDifference(declaration, cls, type, qualified) == written;
+    bool another = std::any_of(others.begin(), others.end(), [&](FunctionDecl* o) { return writtenDifference(o, cls, type, qualified) == written; });
+    if (own || another)
+      return own && (qualified || !another); // (two alike to the last name are one function declared twice)
+  }
+  return false;
 }
 
 // Whether t names a member of a class that is no longer dependent and has no such member (what

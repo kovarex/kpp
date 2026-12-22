@@ -608,15 +608,20 @@
   // `template<typename T> int Holder<T, true>::load(int x) {...}`: the scope of the partial
   // specialisation the qualifier names, its arguments written as the specialisation's pattern
   // with the definition's own parameters in place of the specialisation's; null when it names
-  // the primary template or no partial specialisation. l: the lookup of the qualifier.
-  Scope* partialSpecializationScope(const QualifiedName& qualifier, const Lookup& l, Scope* context, const Decl* definition);
+  // the primary template or no partial specialisation. l: the lookup of the qualifier. Of several with that pattern, the
+  // one whose constraint the definition's header writes (`template<typename T> requires Small<T> int Box<T>::size()`,
+  // writtenConstraint); none does: null, and tied says so.
+  Scope* partialSpecializationScope(const QualifiedName& qualifier, const Lookup& l, Scope* context, const Decl* definition, bool* tied = nullptr);
 
   // The scope of the class whose members a definition out of its class defines, where the qualifier names a specialisation,
   // full or partial (the two above), or a class nested in one (`template<typename Real> Query<Real, Box<Real>>::Result::
   // Result(Real e) {...}`: the Result of that specialisation, never the primary template's); null for another qualifier.
-  // definition: the declaration the qualifier is written in, null for none.
+  // definition: the declaration the qualifier is written in, null for none; tied: partialSpecializationScope's.
   Scope* specializationScope(const QualifiedName& qualifier, const Lookup& l, Scope* context, const LocalStack* locals, const Decl* definition,
-                             const ParsedFile* file, uint32_t token);
+                             const ParsedFile* file, uint32_t token, bool* tied = nullptr);
+
+  // The error for a definition d, whose name is name, that partialSpecializationScope found tied.
+  void reportTiedSpecializations(const Decl* d, const QualifiedName& name);
 
   // The same of an instance's copy f of a definition out of its class: specializationMembers holds the definition alone.
   // Null for another function. l: the lookup of f's qualifier; params: f's template parameters.

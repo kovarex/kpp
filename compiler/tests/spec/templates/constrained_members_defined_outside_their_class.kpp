@@ -1,0 +1,96 @@
+// spec: a definition outside a class is the one of the declaration that writes the same constraints and constants, a template's parameters by their position ([temp.over.link] 5 to 7), where the types alone say two declarations alike: a requires clause after the header or after the parameters, a constrained parameter, a constant parameter's type, a result or a parameter that depends on a computed constant; so are the members of partial specializations of one pattern that their constraints tell apart
+// found checking the converted Lyra's "matches no declaration" (2026-12-22): of several such declarations every call ran the first definition, silently (`31 31` for `31 32`), a member of the second partial specialization had none
+template<typename T> concept Small = sizeof(T) <= 4;
+template<bool B, typename T> struct OnlyIf {};
+template<typename T> struct OnlyIf<true, T> { using Type = T; };
+
+template<typename T>
+struct Box
+{
+  i32 plain() requires Small<T>;
+  i32 plain() requires (!Small<T>);
+  Box() requires Small<T>;
+  Box() requires (!Small<T>);
+  template<Small U> i32 typed(U);
+  template<typename U> i32 typed(U);
+  template<typename U> requires Small<U> i32 both(U, T);
+  template<typename U> requires (!Small<U>) i32 both(U, T);
+  template<i32 N> typename OnlyIf<N == 1, i32>::Type result();
+  template<i32 N> typename OnlyIf<N == 2, i32>::Type result();
+  template<i32 N> typename OnlyIf<(N > 2), i32>::Type result() const;
+  template<i32 N> i32 parameter(typename OnlyIf<N == 1, i32>::Type value);
+  template<i32 N> i32 parameter(typename OnlyIf<N == 2, i32>::Type value);
+  template<i32 N, typename OnlyIf<N == 1, i32>::Type = 0> static i32 constant();
+  template<i32 N, typename OnlyIf<N == 2, i32>::Type = 0> static i32 constant();
+  static constexpr i32 limit = 3;
+  template<i32 N> i32 own() const requires (N < This::limit);
+  template<i32 N> i32 own() const requires (N > This::limit);
+  i32 made = 0;
+};
+template<typename U> i32 Box<U>::plain() requires (!Small<U>) { return 12; }
+template<typename U> i32 Box<U>::plain() requires Small<U> { return 11; }
+template<typename T> Box<T>::Box() requires (!Small<T>) : made(22) {}
+template<typename T> Box<T>::Box() requires Small<T> : made(21) {}
+template<typename T> template<typename U> i32 Box<T>::typed(U) { return 32; }
+template<typename T> template<Small U> i32 Box<T>::typed(U) { return 31; }
+template<typename A> template<typename B> requires (!Small<B>) i32 Box<A>::both(B, A) { return 42; }
+template<typename A> template<typename B> requires Small<B> i32 Box<A>::both(B, A) { return 41; }
+template<typename T> template<i32 M> typename OnlyIf<(M > 2), i32>::Type Box<T>::result() const { return 53; }
+template<typename T> template<i32 M> typename OnlyIf<M == 2, i32>::Type Box<T>::result() { return 52; }
+template<typename T> template<i32 M> typename OnlyIf<M == 1, i32>::Type Box<T>::result() { return 51; }
+template<typename T> template<i32 N> i32 Box<T>::parameter(typename OnlyIf<N == 2, i32>::Type value) { return value + 62; }
+template<typename T> template<i32 N> i32 Box<T>::parameter(typename OnlyIf<N == 1, i32>::Type value) { return value + 61; }
+template<typename T> template<i32 N, typename OnlyIf<N == 2, i32>::Type> i32 Box<T>::constant() { return 72; }
+template<typename T> template<i32 N, typename OnlyIf<N == 1, i32>::Type> i32 Box<T>::constant() { return 71; }
+template<typename T> template<i32 N> i32 Box<T>::own() const requires (N > This::limit) { return 82; }
+template<typename T> template<i32 N> i32 Box<T>::own() const requires (N < Box<T>::limit) { return 81; }
+
+// free functions, declared and then defined
+template<i32 N> typename OnlyIf<N == 1, i32>::Type free();
+template<i32 N> typename OnlyIf<N == 2, i32>::Type free();
+template<typename T> requires Small<T> i32 chosen(T);
+template<typename T> requires (!Small<T>) i32 chosen(T);
+template<i32 K> typename OnlyIf<K == 2, i32>::Type free() { return 92; }
+template<i32 K> typename OnlyIf<K == 1, i32>::Type free() { return 91; }
+template<i32 K> typename OnlyIf<K == 3, i32>::Type free() { return 93; } // (a function of its own, which no declaration is)
+template<typename U> requires (!Small<U>) i32 chosen(U) { return 95; }
+template<typename U> requires Small<U> i32 chosen(U) { return 94; }
+
+// members of partial specializations, and of a class template with a constraint of its own
+template<typename T> struct Held { i32 size(); };
+template<typename T> requires Small<T> struct Held<T*> { i32 size(); static i32 count; template<typename U> i32 with(U); };
+template<typename T> requires (!Small<T>) struct Held<T*> { i32 size(); static i32 count; template<typename U> i32 with(U); };
+template<typename T> i32 Held<T>::size() { return 100; }
+template<typename T> requires (!Small<T>) i32 Held<T*>::size() { return 102; }
+template<typename T> requires Small<T> i32 Held<T*>::size() { return 101; }
+template<typename T> requires (!Small<T>) i32 Held<T*>::count = 104;
+template<typename T> requires Small<T> i32 Held<T*>::count = 103;
+template<typename T> requires (!Small<T>) template<typename U> i32 Held<T*>::with(U) { return 106; }
+template<typename T> requires Small<T> template<typename U> i32 Held<T*>::with(U) { return 105; }
+template<typename T> requires Small<T>
+struct Only
+{
+  i32 one() requires (sizeof(T) == 1);
+  i32 one() requires (sizeof(T) == 4);
+  template<typename U> requires Small<U> i32 two(U);
+  template<typename U> requires (!Small<U>) i32 two(U);
+};
+template<typename T> requires Small<T> i32 Only<T>::one() requires (sizeof(T) == 4) { return 112; }
+template<typename T> requires Small<T> i32 Only<T>::one() requires (sizeof(T) == 1) { return 111; }
+template<typename T> requires Small<T> template<typename U> requires (!Small<U>) i32 Only<T>::two(U) { return 114; }
+template<typename T> requires Small<T> template<typename U> requires Small<U> i32 Only<T>::two(U) { return 113; }
+
+i32 main()
+{
+  Box<i32> a;
+  Box<f64> b;
+  std::println(a.plain(), " ", b.plain(), " ", a.made, " ", b.made);
+  std::println(a.typed(1), " ", a.typed(1.0), " ", a.both(1, 1), " ", a.both(1.0, 1));
+  std::println(a.result<1>(), " ", a.result<2>(), " ", a.result<3>(), " ", a.parameter<1>(0), " ", a.parameter<2>(0));
+  std::println(Box<i32>::constant<1>(), " ", Box<i32>::constant<2>(), " ", a.own<1>(), " ", a.own<4>());
+  std::println(free<1>(), " ", free<2>(), " ", free<3>(), " ", chosen(1), " ", chosen(1.0));
+  std::println(Held<i32>().size(), " ", Held<i32*>().size(), " ", Held<f64*>().size(), " ", Held<i32*>::count, " ", Held<f64*>::count, " ",
+               Held<i32*>().with(1), " ", Held<f64*>().with(1));
+  std::println(Only<i8>().one(), " ", Only<i32>().one(), " ", Only<i32>().two(1), " ", Only<i32>().two(1.0));
+  return 0;
+}

@@ -1,0 +1,24 @@
+// spec: a member of a partial specialization that a constraint tells from another one of its pattern, defined outside it, writes that constraint in its template header ([temp.spec.partial.member] 1): a function, a static data member, a class and a member of a nested class whose header writes none, or another, are errors, the function's body no specialization's
+// error: definition_outside_a_specialization_without_its_constraint_is_error.kpp:14: error: the out-of-line definition of Held::size is written with the constraint of none of the partial specializations its class may be: write the one of its class in its template header
+// error: definition_outside_a_specialization_without_its_constraint_is_error.kpp:15: error: the out-of-line definition of Held::other is written with the constraint of none of the partial specializations its class may be: write the one of its class in its template header
+// error: definition_outside_a_specialization_without_its_constraint_is_error.kpp:16: error: the out-of-line definition of Held::count is written with the constraint of none of the partial specializations its class may be: write the one of its class in its template header
+// error: definition_outside_a_specialization_without_its_constraint_is_error.kpp:17: error: the out-of-line definition of Held::Inner is written with the constraint of none of the partial specializations its class may be: write the one of its class in its template header
+// error: definition_outside_a_specialization_without_its_constraint_is_error.kpp:18: error: the out-of-line definition of Nested::get is written with the constraint of none of the partial specializations its class may be: write the one of its class in its template header
+template<typename T> concept Small = sizeof(T) <= 4;
+template<typename T> struct Held { i32 size(); };
+template<typename T> requires Small<T> struct Held<T*> { i32 size(); i32 other(); static i32 count; struct Inner; struct Nested { i32 get(); }; };
+template<typename T> requires (!Small<T>) struct Held<T*> { i32 size(); i32 other(); static i32 count; struct Inner; struct Nested { i32 get(); }; };
+template<typename T> i32 Held<T>::size() { return 100; }
+template<typename T> requires Small<T> i32 Held<T*>::size() { return 101; }
+
+template<typename T> i32 Held<T*>::size() { return 102; }
+template<typename T> requires (sizeof(T) > 4) i32 Held<T*>::other() { return 103; }
+template<typename T> i32 Held<T*>::count = 104;
+template<typename T> struct Held<T*>::Inner { i32 x = 105; };
+template<typename T> i32 Held<T*>::Nested::get() { return 106; }
+
+i32 main()
+{
+  std::println(Held<i32>().size(), " ", Held<i32*>().size());
+  return 0;
+}
