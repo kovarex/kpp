@@ -6341,7 +6341,7 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
         {
           if (!x || !x->isKnown())
             return types.unknown();
-          if (types.isDependent(x))
+          if (types.isDependent(x) && !traitOfForm(uint32_t(t->value), x, t->inner, s))
             return types.dependentTrait(x, uint32_t(t->value));
           const Ty* r = applyTypeTrait(uint32_t(t->value), x, TypeContext{nullptr, nullptr, nullptr}, depth + 1);
           return r ? r : types.unknown();

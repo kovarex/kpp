@@ -819,6 +819,12 @@ namespace
 
 bool TypeTable::isDependent(const Ty* t) const { return dependent(t, nullptr); }
 
+bool TypeTable::isDependentBeside(const Ty* t, Span<Decl*> bound) const
+{
+  BoundParams own{bound, nullptr};
+  return dependent(t, &own);
+}
+
 std::string TypeTable::namespaceName(const Decl* ns, const SymbolTable& symbols)
 {
   auto* n = static_cast<const NamespaceDecl*>(ns);

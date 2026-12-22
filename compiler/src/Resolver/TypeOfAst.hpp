@@ -149,6 +149,12 @@
   // A one-argument type trait (RemoveReference, Decay, ...: symbol its name) applied to t, a known type no template
   // parameter decides; null when symbol names none.
   const Ty* applyTypeTrait(uint32_t symbol, const Ty* t, const TypeContext& ctx, int depth);
+  // Whether that trait of the dependent type x is what x's form says, whatever its arguments are: a class template's
+  // instance is no array, no reference and no pointer, and a pointer's pointee is what it is (`std::SharedPtr<State<R>>`'s
+  // get() gives a `std::RemoveExtent<State<R>>*`, a State<R>*, whose members a template's code names). x is what the
+  // substitution s makes of written: a parameter of written's that s does not bind is a function template's own, which is
+  // not deduced through a trait ([temp.deduct.type] 5.1), so the trait of it waits.
+  bool traitOfForm(uint32_t symbol, const Ty* x, const Ty* written, const Subst& s);
 
   static bool isArithmeticKind(const Ty* t);
 

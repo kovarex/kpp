@@ -489,7 +489,12 @@ auto GlobalScope::Impl::typeTrait(const NamePart& part, const TypeContext& ctx, 
     if (!x || !x->isKnown())
       return x;
     if (types.isDependent(x))
-      return types.dependentTrait(x, part.symbol);
+    {
+      TypeContext unbound = ctx;
+      unbound.subst = nullptr;
+      if (!ctx.subst || !traitOfForm(part.symbol, x, convertType(static_cast<Type*>(part.templateArgs[0]), unbound, depth + 1), *ctx.subst))
+        return types.dependentTrait(x, part.symbol);
+    }
     const Ty* r = applyTypeTrait(part.symbol, x, ctx, depth);
     return r ? r : types.unknown();
   };
@@ -538,6 +543,16 @@ auto GlobalScope::Impl::applyTypeTrait(uint32_t symbol, const Ty* t, const TypeC
   if (name == "UnderlyingType")
     return t->kind == TyKind::Enum ? enumUnderlyingType(t, ctx, depth) : t;
   return nullptr;
+}
+
+auto GlobalScope::Impl::traitOfForm(uint32_t symbol, const Ty* x, const Ty* written, const Subst& s) -> bool
+{
+  if ((x->kind != TyKind::Class && x->kind != TyKind::Pointer) || symbols.name(symbol) == "UnderlyingType")
+    return false;
+  std::vector<Decl*> bound;
+  for (const Subst::Pair& p : s.pairs)
+    bound.push_back(p.param);
+  return !types.isDependentBeside(written, Span<Decl*>{bound.data(), uint32_t(bound.size())});
 }
 
 auto GlobalScope::Impl::isArithmeticKind(const Ty* t) -> bool
