@@ -238,7 +238,9 @@ auto GlobalScope::Impl::isBaseClass(const Ty* base, const Ty* derived) -> bool
   }
   derived = types.unqualified(types.stripRef(derived));
   base = types.unqualified(types.stripRef(base));
-  if (derived->decl == base->decl)
+  // (the class itself, or its template where the arguments are not known; another instance of its template may be a base:
+  // derivesFrom)
+  if (derived == base || (derived->decl == base->decl && (derived->args.empty() || base->args.empty() || types.isDependent(derived) || types.isDependent(base))))
     return false;
   // An instantiation, or a class whose chain of bases, as the scopes link them (without
   // arguments), loses one (`class UtilitySprite : public UtilitySpriteInstance<Sprite>` with

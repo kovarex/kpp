@@ -1,0 +1,98 @@
+// spec: a class template that derives from another instance of itself (`template<i32 N> struct Rank : Rank<N - 1>`, `struct Icon<TBase> : TBase` given an Icon) derives from that instance as from any class: overload resolution takes the nearer of two such bases, by value, by reference and by pointer, in SFINAE and in a constant expression; std::isBaseOf and std::isConvertible say so; a conditional expression of the two pointers has the base's; references, casts, dynamic_cast, a catch clause and a std::UniquePtr convert to it; clang and g++ print the same
+// found by the visibility threads (2026-12-21), beside `this.TBase::height()` in an instance of an instance: `pick(Rank<2>())` called `pick(Rank<0>)` beside `pick(Rank<1>)`, silently, as every such ranked overload set did
+// factorio: none
+template<i32 N> struct Rank : Rank<N - 1> { i32 at = N; };
+template<> struct Rank<0> { i32 at = 0; };
+
+i32 pick(Rank<0>) { return 0; }
+i32 pick(Rank<1>) { return 1; }
+i32 pick(Rank<3>) { return 3; }
+i32 pickBy(const Rank<0>& rank) { return rank.at; }
+i32 pickBy(const Rank<2>& rank) { return 100 + rank.at; }
+i32 pickPointer(const void*) { return -1; }
+i32 pickPointer(const Rank<1>* rank) { return rank->at; }
+i32 pickPointer(const Rank<2>* rank) { return 100 + rank->at; }
+
+// The overload of the highest rank that takes the value.
+template<typename T> auto sizeOf(const T& value, Rank<1>) -> decltype(value.size()) { return value.size(); }
+template<typename T> usize sizeOf(const T&, Rank<0>) { return 7; }
+
+struct Pad { i64 pad = 9; };
+struct Core { i32 number = 1; };
+
+template<typename TBase>
+struct Icon : Pad, TBase
+{
+  i32 own = sizeof(TBase);
+};
+
+template<typename T> i32 outer(const Icon<T>& icon) { return icon.own; }
+template<typename T>
+i32 inner(const Icon<Icon<T>>& icon)
+{
+  const Icon<T>& in = icon;
+  return in.own;
+}
+i32 coreIcon(const Icon<Core>& icon) { return icon.own; }
+
+class Shape
+{
+public:
+  virtual i32 area() const { return 1; }
+};
+
+template<typename TBase>
+class Framed : public TBase
+{
+public:
+  i32 area() const override { return 10 * super::area(); }
+};
+
+template<i32 N> class Failure : public Failure<N - 1> {};
+template<> class Failure<0> {};
+
+i32 caught(i32 which)
+{
+  try
+  {
+    if (which == 3)
+      throw Failure<3>();
+    throw Failure<1>();
+  }
+  catch (const Failure<2>&)
+  {
+    return 2;
+  }
+  catch (const Failure<0>&)
+  {
+    return 0;
+  }
+}
+
+constexpr i32 PICKED = pick(Rank<2>());
+
+i32 main()
+{
+  std::println(pick(Rank<0>()), " ", pick(Rank<1>()), " ", pick(Rank<2>()), " ", pick(Rank<3>()), " ", pick(Rank<5>()), " ", PICKED);
+  Rank<4> four;
+  std::println(pickBy(four), " ", pickBy(Rank<1>()), " ", pickPointer(&four), " ", static_cast<Rank<1>&>(four).at, " ", four.at);
+  std::Vector<i32> values{1, 2, 3};
+  std::println(sizeOf(values, Rank<1>()), " ", sizeOf(four, Rank<1>()), " ", sizeOf(values, Rank<4>()), " ", sizeOf(four, Rank<4>()));
+  std::println(std::isBaseOf<Rank<1>, Rank<3>>, " ", std::isBaseOf<Rank<3>, Rank<1>>, " ", std::isConvertible<Rank<3>, Rank<1>>, " ",
+               std::isConvertible<Rank<1>, Rank<3>>, " ", std::isConvertible<Rank<3>*, const Rank<1>*>, " ", std::isBaseOf<Icon<Core>, Icon<Icon<Core>>>);
+  Rank<2> two;
+  Rank<2>* nearer = two.at == 2 ? &four : &two;
+  std::println(nearer->at, " ", nearer == &four);
+  Icon<Icon<Core>> icon;
+  Icon<Icon<Icon<Core>>> third;
+  std::println(outer(icon), " ", inner(icon), " ", coreIcon(icon), " ", outer(third), " ", inner(third), " ", coreIcon(third));
+  Framed<Framed<Shape>> framed;
+  Framed<Shape>& base = framed;
+  const Shape* shape = &framed;
+  std::println(framed.area(), " ", base.area(), " ", shape->area(), " ", dynamic_cast<const Framed<Shape>*>(shape) != nullptr, " ",
+               dynamic_cast<const Framed<Framed<Shape>>*>(&base) == &framed);
+  std::println(caught(3), " ", caught(1));
+  std::UniquePtr<Framed<Shape>> owned = std::makeUnique<Framed<Framed<Shape>>>();
+  std::println(owned->area());
+  return 0;
+}

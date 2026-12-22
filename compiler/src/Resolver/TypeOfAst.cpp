@@ -552,7 +552,7 @@ auto GlobalScope::Impl::compositePointer(const Ty* a, const Ty* b) -> const Ty*
     pointee = pb;
   else if (pa->kind == TyKind::Void || losesNoexcept(pb, pa))
     pointee = pa;
-  else if (pa->kind == TyKind::Class && pb->kind == TyKind::Class && pa->decl != pb->decl)
+  else if (pa->kind == TyKind::Class && pb->kind == TyKind::Class && !(pa->decl == pb->decl && (types.isDependent(pa) || types.isDependent(pb))))
     pointee = derivesFrom(pa, pb) ? pb : derivesFrom(pb, pa) ? pa : nullptr;
   if (!pointee)
     return nullptr;
@@ -569,11 +569,12 @@ auto GlobalScope::Impl::derivesFrom(const Ty* derived, const Ty* base, int depth
     return types.unqualified(derived) == types.unqualified(base);
   if (derived->kind != TyKind::Class || (base->kind != TyKind::Class && base->kind != TyKind::Lambda))
     return false;
-  // The class itself: one instance of a template, not another (Flag<A> is no base of Flag<B>);
-  // either's arguments unknown or dependent, the template.
-  if (derived->decl == base->decl)
-    return derived->args.empty() || base->args.empty() || types.isDependent(derived) || types.isDependent(base) ||
-           types.unqualified(derived) == types.unqualified(base);
+  // The class itself; either's arguments unknown or dependent, the template. Another instance of the template is one of its
+  // bases or none: `struct Rank<N> : Rank<N - 1>`, `class Icon<TBase> : public TBase` of an Icon. Until 2026-12-21 never one,
+  // so that pick(Rank<2>()) called pick(Rank<0>) beside pick(Rank<1>), silently.
+  if (derived->decl == base->decl && (derived->args.empty() || base->args.empty() || types.isDependent(derived) || types.isDependent(base) ||
+                                      types.unqualified(derived) == types.unqualified(base)))
+    return true;
   Decl* def = derived->decl;
   if (def && def->kind == NodeKind::ClassDecl && !def->ownScope)
   {
