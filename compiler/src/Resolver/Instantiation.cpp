@@ -1961,7 +1961,7 @@ auto GlobalScope::Impl::objectArgumentOf(Node* arg, const Ty* reference, const T
 GlobalScope::Impl::ArgumentsTold::ArgumentsTold(const TypeContext& ctx)
   : scope(ctx.scope), locals(ctx.locals), names(ctx.locals ? ctx.locals->items.size() : 0), code(ctx.locals ? ctx.locals->code : nullptr),
     befriending(ctx.locals ? ctx.locals->befriending : nullptr), enumeratorValuesOf(ctx.locals ? ctx.locals->enumeratorValuesOf : nullptr),
-    subst(ctx.subst), bound(ctx.subst ? ctx.subst->pairs.size() : 0), env(ctx.env), bindings(ctx.env ? ctx.env->size() : 0),
+    typeOf(ctx.locals ? ctx.locals->typeOf : nullptr), subst(ctx.subst), bound(ctx.subst ? ctx.subst->pairs.size() : 0), env(ctx.env), bindings(ctx.env ? ctx.env->size() : 0),
     elementPacks(ctx.elementPacks), elementIndex(ctx.elementIndex), levels(cachedLevels), reporting(reportingUnit),
     described(TypeTable::described()), unit(recordingInto), unitNumbered(unitNumber), collector(usesCollector),
     collectionNumbered(collectionNumber), closures(elementClosures), fallback(fallbackTokens), hooks(constHooks()),
@@ -1977,7 +1977,7 @@ auto GlobalScope::Impl::ArgumentsTold::fits(const TypeContext& ctx) const -> boo
   return subst == ctx.subst && locals == ctx.locals && scope == ctx.scope && elementPacks == ctx.elementPacks &&
          elementIndex == ctx.elementIndex &&
          (!locals || (names == locals->items.size() && code == locals->code && befriending == locals->befriending &&
-                      enumeratorValuesOf == locals->enumeratorValuesOf)) &&
+                      enumeratorValuesOf == locals->enumeratorValuesOf && typeOf == locals->typeOf)) &&
          (!subst || bound == subst->pairs.size()) && env == ctx.env && (!env || bindings == env->size()) && levels == cachedLevels &&
          reporting == reportingUnit && described == TypeTable::described() && unit == recordingInto && unitNumbered == unitNumber &&
          collector == usesCollector && collectionNumbered == collectionNumber && closures == elementClosures &&
@@ -4336,14 +4336,11 @@ auto GlobalScope::Impl::convertTypeNow(Type* t, const TypeContext& ctx, int dept
       }
       if (l.found == Found::Local && l.decl && l.decl->when && l.decl->whenKnown == 0)
         return types.unknown(); // a local a false `when` declares: no type (the walk said so where it is used)
-      // An alias's own name in its type is what is around the alias, as C++ declares it after its type ([basic.scope.pdecl]
-      // 3): `using Option = Option<DataType>;`, and a typedef's, `typedef struct Pool<Titem, Tindex> Pool;` in a class nested
-      // in Pool (OpenTTD's PoolItem, whose members name the pool as Pool; until 2026-12-01 the typedef was its own type, no
-      // type, and each call through it was codegen's "a call that did not resolve"). And an elaborated name with template
-      // arguments names a class template's instance, never an alias found first (C++ finds none such, [dcl.type.elab] 4):
-      // `template <struct Pool<Titem, Tindex> *Tpool>` of that class.
-      if (aliasFound() && ((n->elaborated && n->name.parts.size() == 1 && n->name.parts[0].hasTemplateArgs) || isOwnAlias(l.decl, t)))
-        l = lookupPastAlias(l.decl, n->name, ctx.locals, depth + 1);
+      // An elaborated name with template arguments names a class template's instance, never an alias found first (C++ finds
+      // none such, [dcl.type.elab] 4): `template <struct Pool<Titem, Tindex> *Tpool>` in a class nested in Pool whose member
+      // `typedef struct Pool<Titem, Tindex> Pool;` is (OpenTTD's PoolItem).
+      if (n->elaborated && n->name.parts.size() == 1 && n->name.parts[0].hasTemplateArgs && aliasFound())
+        l = lookupPastAlias(l.decl, n->name.parts[0].symbol, depth + 1);
       // What a name without a qualifier names: a member of a base under the base's arguments, `const_iterator it(*this);` in a
       // member of ParticleSurface : InfiniteRectangle<ParticleChunk*>.
       auto typeOfUnqualified = [&](const Lookup& found, const NamePart& part)
@@ -6730,7 +6727,9 @@ auto GlobalScope::Impl::whereDeclared(const Decl* d, TypeContext& ctx, std::opti
                : d->kind == NodeKind::VariableDecl ? static_cast<const VariableDecl*>(d)->type
                                                    : nullptr;
   Node* value = d->kind == NodeKind::VariableDecl ? static_cast<const VariableDecl*>(d)->init : nullptr;
-  if (!inClass && !namesOne(type, locals, later) && !namesOne(value, locals, later))
+  // (an alias is declared after its type, [basic.scope.pdecl] 3)
+  auto laterOrItself = [&](const LocalStack::Item& item) { return later(item) || item.decl == d; };
+  if (!inClass && !(LocalStack::aliasOf(d) ? namesOne(type, locals, laterOrItself) : namesOne(type, locals, later)) && !namesOne(value, locals, later))
     return;
   LocalStack own = locals.withoutLocals();
   own.listsOf = locals.listsOf;
