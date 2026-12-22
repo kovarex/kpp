@@ -1,0 +1,38 @@
+// cppinput: std::basic_string and std::StringView of char or wchar_t, alone or with the traits and the allocator
+// that std::String has, are the library's String, WString and their views, the character type written by a macro too.
+// (pugixml's `typedef std::basic_string<PUGIXML_CHAR, std::CharTraits<PUGIXML_CHAR>, std::Allocator<PUGIXML_CHAR> >
+// string_t;` and its as_utf8 and as_wide: until 2026-12-22 "'std::basic_string' is not declared", 11 errors there.)
+
+// macro written out at its uses: XML_CHAR
+typedef std::String string_t;
+
+std::String narrow(const std::WString& str)
+{
+  std::String result;
+  for (wchar_t c : str)
+    result.push_back(char(c));
+  return result;
+}
+
+std::WString wide(std::StringView str)
+{
+  std::WString result;
+  for (char c : str)
+    result.push_back(wchar_t(c));
+  return result;
+}
+
+i32 length(std::StringView text) { return i32(text.size()); }
+
+i32 main()
+{
+  string_t name = "node";
+  std::Vector<std::String> names;
+  std::Vector<std::String> others;
+  std::Map<i32, std::Vector<std::String>> byId;
+  names.push_back(name);
+  others.push_back(name + "s");
+  byId[3].push_back("three");
+  bool same = narrow(wide(name)) == name && wide("ab").size() == 2;
+  return same && names[0] == "node" && others[0] == "nodes" && byId[3][0] == "three" && length(name) == 4 ? 0 : 1;
+}

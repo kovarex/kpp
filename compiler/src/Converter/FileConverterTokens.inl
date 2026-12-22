@@ -6515,6 +6515,50 @@
             i = n + 2;
             continue;
           }
+          if ((name == "basic_string" || name == "basic_string_view") && n + 3 < toks.size() && toks[n + 1].is(P::Less))
+          {
+            // The string class template of char's or wchar_t's, `std::basic_string<char>` (and with `std::char_traits<char>`,
+            // `std::allocator<char>`, as std::string is it): the library's String, WString and their views. A macro that is
+            // the character type is it (pugixml's `typedef std::basic_string<PUGIXML_CHAR, std::char_traits<PUGIXML_CHAR>,
+            // std::allocator<PUGIXML_CHAR> > string_t;`). Another character type's, traits or an allocator that is a
+            // template's parameter keeps its `std::`, an error that names it.
+            auto character = [&](uint32_t k) -> std::string_view
+            {
+              if (k >= toks.size())
+                return {};
+              if (toks[k].getKind() == TokenKind::Identifier)
+                if (const std::string* body = objectMacroUseAt(std::string(spelling(k)), toks[k].offset))
+                  return *body == "char" ? "char" : *body == "wchar_t" ? "wchar_t" : std::string_view();
+              return toks[k].is(Kw::char_) ? "char" : toks[k].is(Kw::wchar_t_) ? "wchar_t" : std::string_view();
+            };
+            std::string_view of = character(n + 2);
+            // (past `, std::NAME<C>` at k: the token after it, with half, the first `>` of a `>>` alone, set where that
+            // `>>` closes the outer template too; 0 where something else stands there)
+            bool half = false;
+            auto argumentEnd = [&](uint32_t k, std::string_view argument) -> uint32_t
+            {
+              if (k + 6 >= toks.size() || !toks[k].is(P::Comma) || spelling(k + 1) != "std" || !toks[k + 2].is(P::ColonColon) ||
+                  spelling(k + 3) != argument || !toks[k + 4].is(P::Less) || character(k + 5) != of)
+                return 0;
+              half = toks[k + 6].is(P::Shr);
+              return toks[k + 6].is(P::Greater) ? k + 7 : half ? k + 6 : 0;
+            };
+            uint32_t close = of.empty() ? 0 : n + 3;
+            if (close && toks[close].is(P::Comma))
+              close = argumentEnd(close, "char_traits");
+            if (close && !half && toks[close].is(P::Comma) && name == "basic_string")
+              close = argumentEnd(close, "allocator");
+            if (close && close < toks.size() && (toks[close].is(P::Greater) || toks[close].is(P::Shr)))
+            {
+              // (a `>>` whose second `>` closes the template around it keeps that one)
+              bool both = toks[close].is(P::Greater) || half;
+              std::string written = std::string("std::") + (of == "char" ? "" : "W") + (name == "basic_string" ? "String" : "StringView");
+              replace(t.offset, (both ? endOffset(close) : toks[close].offset + 1) - t.offset, written);
+              counts.add("std string class templates of char and wchar_t written as the library's strings");
+              i = close;
+              continue;
+            }
+          }
           if (name.compare(0, 6, "basic_") == 0 && n + 3 < toks.size() && toks[n + 1].is(P::Less) && toks[n + 2].is(Kw::char_))
           {
             // A stream class template of char's, `std::basic_ostream<char>` (and `<char, std::char_traits<char>>`): the
