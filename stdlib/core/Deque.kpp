@@ -121,22 +121,10 @@ public:
 
   void assign(InitializerList<T> items) { this = items; }
 
-  // Elements per block: about 512 bytes' worth, a power of two, at least 16.
-  static i32 blockSize()
-  {
-    i32 size = 16;
-    while ((usize)size * 2 * sizeof(T) <= 512)
-      size *= 2;
-    return size;
-  }
-
-  static i32 blockShift()
-  {
-    i32 shift = 0;
-    while ((1 << shift) < Deque::blockSize())
-      ++shift;
-    return shift;
-  }
+  // Elements per block: about 512 bytes' worth, a power of two, at least 16: 1 << blockShift(). (No loops: every access
+  // asks both, in a debug build and at compile time too.)
+  static i32 blockShift() { return sizeof(T) > 16 ? 4 : sizeof(T) > 8 ? 5 : sizeof(T) > 4 ? 6 : sizeof(T) > 2 ? 7 : sizeof(T) > 1 ? 8 : 9; }
+  static i32 blockSize() { return 1 << Deque::blockShift(); }
 
   // The slot at a position in the map's space.
   static T* slotIn(T** map, ContainerSize position) { return map[position >> Deque::blockShift()] + (position & (Deque::blockSize() - 1)); }

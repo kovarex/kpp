@@ -3459,7 +3459,7 @@ std::string makeNatvis(const std::vector<ParsedFile*>& files, GlobalScope& globa
     {{"ForwardList"}, {"beforeHead"}, "", {{"ForwardLinks", {"next"}}, {"ForwardNode", {"value"}}}},
     {{"RbTree"}, {"header", "count"}, "", {{"RbNodeBase", {"parent", "left", "right"}}, {"RbNode", {"entry"}}}},
     // Element i is at position start + i of the map's space: block (start + i) / blockSize() at
-    // that offset. `block` is Deque::blockSize() (checked below), sizeof(T) taken as sizeof(**map).
+    // that offset. `block` is Deque::blockSize(), 1 << blockShift() (checked below), sizeof(T) taken as sizeof(**map).
     {{"Deque"}, {"map", "start", "length"},
      "  <Type Name=\"Deque&lt;*&gt;\">\n"
      "    <DisplayString>{{ length={length} }}</DisplayString>\n"
@@ -3471,19 +3471,20 @@ std::string makeNatvis(const std::vector<ParsedFile*>& files, GlobalScope& globa
      "    </Expand>\n"
      "  </Type>\n"},
   };
-  // The Deque rule's `block` is this blockSize: elements per block, about 512 bytes' worth, a power
+  // The Deque rule's `block` is the size this blockShift gives: elements per block, about 512 bytes' worth, a power
   // of two, at least 16.
   if (auto d = library.find("Deque"); d != library.end())
   {
     const ParsedFile* file = d->second.second;
     std::string found;
     for (const Decl* m : d->second.first->members)
-      if (m->kind == NodeKind::FunctionDecl && nameOf(static_cast<const FunctionDecl*>(m)->name, symbols) == "blockSize" && file->tokens)
+      if (m->kind == NodeKind::FunctionDecl && nameOf(static_cast<const FunctionDecl*>(m)->name, symbols) == "blockShift" && file->tokens)
         found = tokenText(m, *file->tokens, file->text);
-    const std::string expected = "static i32 blockSize ( ) { i32 size = 16 ; while ( ( usize ) size * 2 * sizeof ( T ) <= 512 ) size *= 2 ; return size ; }";
+    const std::string expected = "static i32 blockShift ( ) { return sizeof ( T ) > 16 ? 4 : sizeof ( T ) > 8 ? 5 : sizeof ( T ) > 4 ? 6 : "
+                                 "sizeof ( T ) > 2 ? 7 : sizeof ( T ) > 1 ? 8 : 9 ; }";
     if (found != expected)
     {
-      problems.push_back("Deque's blockSize is not the one its rule computes (" + found + "): the Deque rule is left out");
+      problems.push_back("Deque's blockShift is not the one its rule computes (" + found + "): the Deque rule is left out");
       broken.insert("Deque");
     }
   }

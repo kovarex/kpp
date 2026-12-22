@@ -208,7 +208,7 @@ library's values as values (compiler\src\natvis.cpp):
 - `SharedPtr<*>` and `WeakPtr<*>` with their use count (`[2 strong]`; a SharedPtr's `[weak count]` too, the control
   block's weak count less the one the owners hold), a WeakPtr as `expired` once its object is gone;
 - `Deque<*>` as its elements, element i in block (start + i) / blockSize() of its map. The rule computes blockSize()
-  from `sizeof(**map)`, so it is checked against Deque::blockSize's text: a changed blockSize leaves the rule out with
+  from `sizeof(**map)`, so it is checked against Deque::blockShift's text: a changed blockShift leaves the rule out with
   a warning;
 - `HashMap<*>` and `HashSet<*>` as their entries: one rule per HashTable instance the program has, which casts the
   slots to its entry type by name;

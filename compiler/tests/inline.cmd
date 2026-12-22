@@ -148,16 +148,24 @@ for %%f in (cells cells_fail) do for %%j in (3 8) do (
   )
 )
 rem The budget is describe()'s on one thread at every -j: cells_budget.kpp's cells pass it in each part made at once,
-rem and not together.
+rem and not together. The error is at the same line for each -j: the loop's head or its body, by the steps that the
+rem standard library takes before it.
 for %%j in (1 3 8) do (
   %KPP% -j %%j --quiet --run-build matrix ..\projectlib tests\runbuild\cells_budget.kpp tests\runbuild\settings.kpp > build\tests\runbuild.cells_budget.%%j.txt 2>&1
   if not errorlevel 1 (
     echo FAIL runbuild cells: kpp -j %%j --run-build of tests\runbuild\cells_budget.kpp, over the budget, did not fail
     exit /b 1
   )
-  findstr /c:"cells_budget.kpp:17: an evaluation of more than 32 million steps" build\tests\runbuild.cells_budget.%%j.txt > nul
+  findstr /r /c:"cells_budget.kpp:1[78]: an evaluation of more than 32 million steps" build\tests\runbuild.cells_budget.%%j.txt > nul
   if errorlevel 1 (
-    echo FAIL runbuild cells: build\tests\runbuild.cells_budget.%%j.txt does not say the budget's error at cells_budget.kpp:17
+    echo FAIL runbuild cells: build\tests\runbuild.cells_budget.%%j.txt does not say the budget's error at cells_budget.kpp:17 or 18
+    type build\tests\runbuild.cells_budget.%%j.txt
+    exit /b 1
+  )
+  fc /b build\tests\runbuild.cells_budget.1.txt build\tests\runbuild.cells_budget.%%j.txt > nul
+  if errorlevel 1 (
+    echo FAIL runbuild cells: build\tests\runbuild.cells_budget.%%j.txt differs from -j 1's build\tests\runbuild.cells_budget.1.txt
+    type build\tests\runbuild.cells_budget.1.txt
     type build\tests\runbuild.cells_budget.%%j.txt
     exit /b 1
   )
