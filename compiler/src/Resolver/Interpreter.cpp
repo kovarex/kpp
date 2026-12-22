@@ -4033,7 +4033,16 @@ auto GlobalScope::Impl::constDefinition(FunctionDecl* f) -> FunctionDecl*
   if (!f || f->body)
     return f;
   Decl* cls = f->parent && f->parent->kind == NodeKind::ClassDecl ? f->parent : nullptr;
-  if (!cls || !cls->ownScope || f->name.empty())
+  if (f->name.empty() || (f->flags & DF_Delete) || (f->file && f->file->isImported))
+    return nullptr;
+  if (!cls)
+  {
+    // A free function declared before the declaration with its body (abseil's `constexpr Duration FromInt64(int64_t v,
+    // std::ratio<60>);`; until 2026-12-22 a call of one was no constant, "whose body the program does not have").
+    Decl* def = outer->definitionOf(f);
+    return def && def->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(def)->body ? static_cast<FunctionDecl*>(def) : nullptr;
+  }
+  if (!cls->ownScope)
     return nullptr;
   uint32_t symbol = functionSymbol(f->name);
   const Ty* ft = matchedType(f);
@@ -4042,6 +4051,28 @@ auto GlobalScope::Impl::constDefinition(FunctionDecl* f) -> FunctionDecl*
         definesDeclaration(candidate, f, cls))
       return candidate;
   return nullptr;
+}
+
+auto GlobalScope::Impl::constNameDefinitionParameters(FunctionDecl* f, FunctionDecl* def, TypeContext& fctx, std::optional<LocalStack>& locals, Subst& arguments) -> void
+{
+  if (def == f || def->templateParams.empty() || !fctx.subst)
+    return;
+  Span<Decl*> ofClass = f->parent && f->parent->kind == NodeKind::ClassDecl ? effectiveParams(f->parent) : Span<Decl*>{};
+  const size_t classCount = def->templateParams.size() > f->templateParams.size() ? def->templateParams.size() - f->templateParams.size() : 0;
+  if (classCount > ofClass.size() || classCount + f->templateParams.size() != def->templateParams.size())
+    return;
+  arguments = *fctx.subst;
+  if (!locals)
+    locals = localsOf(fctx);
+  for (size_t i = 0; i < def->templateParams.size(); ++i)
+  {
+    Decl* p = def->templateParams[i];
+    if (const Ty* t = arguments.find(i < classCount ? ofClass[i] : f->templateParams[i - classCount]); t && !arguments.find(p))
+      arguments.pairs.push_back({p, t});
+    locals->push(static_cast<TemplateParamDecl*>(p)->name, p);
+  }
+  fctx.locals = &*locals;
+  fctx.subst = &arguments;
 }
 
 auto GlobalScope::Impl::constCallOn(FunctionDecl* f, const Subst& subst, const std::vector<ConstValue>& args, std::optional<ConstValue>* self, int depth, const ConstPlace* selfPlace, const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories, std::optional<ConstPlace>* returnPlace) -> std::optional<ConstValue>
@@ -8825,12 +8856,18 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
   TypeContext fctx = contextOf(declared ? declared : ctor, params, subst.empty() ? nullptr : &subst, ctor);
   LocalStack declaredParams = params;
   TypeContext declaredCtx = contextOf(declared ? declared : ctor, declaredParams, fctx.subst); // (the default arguments written in the class)
-  // A class template's constructor: its instance's (constInstanceBody).
-  if (FunctionDecl* instance = constInstanceBody(ctor, fctx.subst); instance != ctor)
+  // A class template's constructor: its instance's (constInstanceBody; as constRunCall asks for it).
+  FunctionDecl* const definition = ctor;
+  FunctionDecl* const asked = declared && !declared->templateParams.empty() ? declared : ctor;
+  if (FunctionDecl* instance = constInstanceBody(asked, fctx.subst); instance != asked)
   {
-    ranBody(ctor);
+    ranBody(definition);
     ctor = instance;
   }
+  std::optional<LocalStack> ofDefinition;
+  Subst definitionArguments;
+  if (declared)
+    constNameDefinitionParameters(declared, definition, fctx, ofDefinition, definitionArguments);
   std::vector<ConstBinding> env;
   ConstFrame frame(&env);
   ConstRunning running(ctor->file);
@@ -12316,8 +12353,8 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
   // bound, and a type written in it converts as deep as it is written, not as deep as the chain
   // (`sizeof(T)` in Limits<T>::max(), six calls into BoundingBox::emptyValue()).
   int depth = 0;
-  // A member function declared in the class and defined after it: the definition's body and
-  // parameters, the declaration's default arguments.
+  // A member function declared in the class and defined after it, and a free one declared before it is defined: the
+  // definition's body and parameters, the declaration's default arguments.
   FunctionDecl* def = constDefinition(f);
   if (!def || def->params.size() != f->params.size())
     return std::nullopt;
@@ -12325,8 +12362,12 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
   // A template's function: its instance's, which runs too (ranBody: code generation's folding counts it as emitted, its
   // errors with it, as a constructor's instance's are in constRunBody; until 2026-12-01 a namespace-scope
   // `i32 g = narrowed<i32>(7);` folded built silently, `i8 s{y};` in its body unreported).
-  FunctionDecl* const written = def;
-  if (FunctionDecl* instance = constInstanceBody(def, fctx.subst); instance != def)
+  // (a template so declared is asked for by the declaration, whose parameters the call's arguments are of: Walker's
+  // instantiateFunction gives the definition's instance)
+  FunctionDecl* const definition = def;
+  FunctionDecl* const written = f->templateParams.empty() ? def : f;
+  const Subst* const given = fctx.subst;
+  if (FunctionDecl* instance = constInstanceBody(written, given); instance != written)
   {
     ranBody(instance);
     def = instance;
@@ -12336,7 +12377,7 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
   auto knownBody = [&]
   {
     return def != written && def->params.size() <= std::size(signature.params) && !fctx.elementPacks && !fctx.wholePacks && !fctx.variableTemplate
-             ? knownInstanceBody(written, fctx.subst)
+             ? knownInstanceBody(written, given)
              : nullptr;
   };
   KnownInstanceBody* last = knownBody();
@@ -12371,6 +12412,8 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
     fctx.tokens = def->file->tokens;
     fctx.text = def->file->text;
   }
+  Subst definitionArguments;
+  constNameDefinitionParameters(f, definition, fctx, ofDefinition, definitionArguments);
   for (size_t i = 0; i < def->params.size(); ++i)
   {
     auto* p = static_cast<ParamDecl*>(def->params[i]);

@@ -1,0 +1,61 @@
+// spec: a call at compile time runs the definition of the function it names where another declaration without a body was found (design.md "Compile-time evaluation"): a free function's, overloads and a friend among them, a function template's, and a class template's member's, constructor's and member template's defined after its class, whose definitions name their template parameters otherwise and leave the default arguments to the declaration
+// found by Blender's conversion (2026-12-22, abseil's `constexpr Duration FromInt64(int64_t v, std::ratio<60>);` above Minutes(), which calls it: "a call to FromInt64, whose body the program does not have"; of a definition's own name of a template parameter: "the compiler cannot evaluate `W(sizeof(W))`")
+constexpr i64 scaled(i64 v, i64 by = 60);
+constexpr i64 minutes(i64 n) { return scaled(n) + scaled(n, 2); }
+constexpr i64 scaled(i64 value, i64 factor) { return value * factor; }
+static_assert(minutes(2) == 124);
+
+template<typename T, i32 N = 3> constexpr T raised(T v, T by = T(60));
+template<typename T> constexpr T raisedTwice(T n) { return raised(n) + raised<T, 1>(n, T(2)); }
+template<typename U, i32 M> constexpr U raised(U value, U factor) { return value * factor + U(M); }
+static_assert(raisedTwice(2) == 128);
+
+template<typename... T> constexpr i32 total(T... values);
+template<typename... Part> constexpr i32 total(Part... parts) { return (i32(sizeof(Part)) + ... + 0) * 10 + (i32(parts) + ... + 0); }
+static_assert(total(i32(1), i64(2), i8(3)) == 136);
+
+namespace lib {
+constexpr i32 kind(i32);
+constexpr i32 kind(std::Ratio<60>);
+template<typename T> constexpr i32 kind(T*);
+struct Label
+{
+  i32 size;
+  friend constexpr i32 length(const Label& label);
+};
+constexpr i32 all() { return kind(1) + kind(std::Ratio<60>()) * 10 + kind((i32*)nullptr) * 100; }
+constexpr i32 kind(i32) { return 1; }
+constexpr i32 kind(std::Ratio<60>) { return 2; }
+template<typename T> constexpr i32 kind(T*) { return i32(sizeof(T)); }
+constexpr i32 length(const Label& label) { return label.size; }
+}
+static_assert(lib::all() == 421);
+constexpr lib::Label label{7};
+i32 table[length(label)];
+
+template<typename V, i32 N> struct Box
+{
+  V value;
+  constexpr Box(V v);
+  template<typename T> constexpr Box(T a, T b);
+  constexpr V get(V more = V(1)) const;
+  constexpr i32 count() const;
+  template<typename T> constexpr T as(T more) const;
+};
+template<typename W, i32 M> constexpr Box<W, M>::Box(W v) : value(v + W(M)) {}
+template<typename W, i32 M> template<typename U> constexpr Box<W, M>::Box(U a, U b) : value(W(a) * W(b) + W(sizeof(U))) {}
+template<typename W, i32 M> constexpr W Box<W, M>::get(W extra) const { return this.value + extra + W(sizeof(W)); }
+template<typename W, i32 M> constexpr i32 Box<W, M>::count() const { return M; }
+template<typename W, i32 M> template<typename U> constexpr U Box<W, M>::as(U extra) const { return U(this.value) + extra + U(sizeof(W)) + U(M); }
+constexpr Box<i32, 3> box{4};
+constexpr Box<i32, 5> product{i8(4), i8(5)};
+static_assert(box.get() == 12 && box.count() == 3 && box.as(0.5) == 14.5 && product.value == 21);
+
+i32 main()
+{
+  constexpr i64 two = minutes(2);
+  constexpr i64 three = raised<i64>(3);
+  constexpr i64 four = box.as(i64(2));
+  std::println(two, " ", three, " ", raised(1.5), " ", lib::all(), " ", sizeof(table) / sizeof(i32), " ", four, " ", box.get(3), " ", product.count());
+  return 0;
+}

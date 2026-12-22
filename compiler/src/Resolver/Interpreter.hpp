@@ -447,9 +447,6 @@
   // `config(StringView, bool)`).
   FunctionDecl* constPlaceMember(const Ty* t, uint32_t symbol, size_t args, bool writable, Subst& subst, int depth, Decl* preferred = nullptr, const std::vector<const Ty*>* argTypes = nullptr);
 
-  // The declaration whose body a call of f runs: f, or its definition outside the class
-  // (`Rectangle::Rectangle(int x, ...)` after the class: the game's .cpp half); null when none
-  // has a body the evaluator sees (a C function, a declaration defined in no kpp source).
   // A call the evaluator cannot run, the reason kept (why): the function has no body it sees (a C
   // function: `printf`, `puts`; one declared and defined nowhere in the program).
   std::optional<ConstValue> constNoBody(FunctionDecl* f);
@@ -458,7 +455,14 @@
   // Whether a function's body is one the evaluator runs: a block, or a function-try-block's try.
   static bool constRunnableBody(const Stmt* body) { return body && (body->kind == NodeKind::BlockStmt || body->kind == NodeKind::TryStmt); }
 
+  // The declaration whose body a call of f runs: f, or its definition, a member's outside the class (`Rectangle::Rectangle(int
+  // x, ...)` after the class) and a free function's after a declaration of it; null when none has a body the evaluator sees
+  // (a C function, a declaration defined in no kpp source).
   FunctionDecl* constDefinition(FunctionDecl* f);
+  // The names of the template parameters that f's definition def writes after its declaration, which may be others than the
+  // declaration's (`template<typename W> constexpr W Box<W>::get() const { return W(sizeof(W)); }` of a Box<V>): added to
+  // the context def's body runs in, bound to the arguments of the declaration's (locals and arguments hold them).
+  void constNameDefinitionParameters(FunctionDecl* f, FunctionDecl* def, TypeContext& fctx, std::optional<LocalStack>& locals, Subst& arguments);
 
   // A function chosen for an object (or for none): run with these arguments, `this` the object.
   std::optional<ConstValue> constCallOn(FunctionDecl* f, const Subst& subst, const std::vector<ConstValue>& args, std::optional<ConstValue>* self, int depth, const ConstPlace* selfPlace = nullptr, const std::vector<std::optional<ConstPlace>>* places = nullptr, const std::vector<uint8_t>* categories = nullptr, std::optional<ConstPlace>* returnPlace = nullptr);

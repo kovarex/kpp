@@ -2454,7 +2454,7 @@
   // not known, or this thread is walking the copy (a call in its own body).
   FunctionDecl* constInstanceBody(FunctionDecl* def, const Subst* subst)
   {
-    if (!def->body || !def->file || !def->file->tokens)
+    if (!constDefinition(def) || !def->file || !def->file->tokens)
       return def;
     if (KnownInstanceBody* last = knownInstanceBody(def, subst); last && cachedNestingFits(last->needed))
     {
