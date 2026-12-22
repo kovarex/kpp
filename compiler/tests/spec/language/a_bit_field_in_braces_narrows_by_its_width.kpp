@@ -1,0 +1,43 @@
+// spec: a bit-field given to an integer in a brace initialization narrows only where the integer cannot hold the values of the field's width, as C++ ([dcl.init.list] 7.4, CWG 2627): a `u32 : 1` for a u8, a bool or another bit-field, a signed field for a signed integer, an enumeration's field, a class template's field by its instance's width, a structured binding of one
+// found: Unreal's Lyra, FMovieSceneSkeletalAnimationParams::MakeTransform, whose `uint32 bReverse : 1` initializes a `uint8 : 1`: "a brace initialization narrows uint32, which is no constant, to uint8: C++ refuses it"
+enum Kind : u32
+{
+  Plain,
+  Other = 5
+};
+struct Flags
+{
+  u32 reversed : 1;
+  i32 offset : 5;
+  u64 wide : 40;
+  Kind kind : 3;
+};
+struct Timing
+{
+  float scale;
+  u8 looping : 1;
+  u8 reversed : 1;
+};
+template<int N>
+struct Sized
+{
+  u32 value : N;
+  Timing timing() const { return {0.5f, this.value, 1}; }
+};
+Timing timingOf(const Flags& flags) { return {2.0f, flags.reversed, (flags.reversed)}; }
+int main()
+{
+  Flags flags{1, -7, 1099511627775, Other};
+  Timing timing = timingOf(flags);
+  bool on{flags.reversed};
+  i8 offset{flags.offset};
+  i64 wide{flags.wide};
+  u8 kind{flags.kind};
+  u8 values[2] = {flags.reversed, flags.reversed = 0};
+  auto [reversed, moved, large, which] = flags;
+  u8 bound{reversed};
+  Sized<1> sized{1};
+  std::println(int(timing.looping), " ", int(timing.reversed), " ", on, " ", int(offset), " ", wide, " ", int(kind));
+  std::println(int(values[0]), " ", int(values[1]), " ", int(bound), " ", int(sized.timing().looping), " ", moved, " ", large, " ", int(which));
+  return 0;
+}
