@@ -489,6 +489,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         return {stringConstant(l), t};
       if (l->literalKind == TokenKind::Keyword)
         return {l->keyword == Kw::nullptr_ ? "null" : l->keyword == Kw::true_ ? "true" : "false", t};
+      if (t->kind == TyKind::Nullptr) // (a literal 0 that the checker took as the nullptr it is to be: --zero-null-warnings)
+        return {"null", t};
       if (t->kind == TyKind::Float)
       {
         std::string digits;

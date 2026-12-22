@@ -5398,8 +5398,8 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
         // It reaches a class by a converting constructor taking a pointer (`f(FromText)` with
         // `FromText(const char*)`, a user-defined conversion), as nullptr does.
         const Ty* target = types.unqualified(types.stripRef(pt));
-        if (target->kind == TyKind::Pointer || target->kind == TyKind::MemberPointer)
-          r = 3;
+        if (target->kind == TyKind::Pointer || target->kind == TyKind::MemberPointer || target->kind == TyKind::Nullptr)
+          r = 3; // (a std::nullptr_t too, [conv.ptr] 1: until 2026-12-22 none, so that a constructor's `(0)` was "ambiguous")
         else if (target->kind == TyKind::Class)
           r = std::max(conversionRank(types.nullptrType(), pt), 4);
         c.zeroAsPointer = c.zeroAsPointer || r < NotViable;

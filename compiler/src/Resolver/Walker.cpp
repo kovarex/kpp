@@ -9950,15 +9950,18 @@ auto GlobalScope::Impl::Walker::checkExplicitCopy(const Ty* from, const Ty* to, 
   Subst s = impl.substFor(t);
   // The literal 0 for a constructor that converts a pointer, beside one explicit by default that takes the number: C++ has
   // only the converting ones here ([over.match.copy] 1.1), and calls it with a null pointer. Unreal's `FHashedName Name =
-  // 0;` with `FHashedName(const TCHAR*)` beside `explicit FHashedName(uint64)`: nullptr is what it means.
-  if (isNumberZero(source) && (ctor || ambiguous))
+  // 0;` with `FHashedName(const TCHAR*)` beside `explicit FHashedName(uint64)`: nullptr is what it means. So it is of one
+  // taking a std::nullptr_t (`TObjectPtr<UObject> p = 0;`).
+  bool nullTaken = false; // (by a constructor that converts a null pointer, or by several)
+  if (isNumberZero(source))
   {
     std::vector<bool> nulls{true};
     bool either = false;
     FunctionDecl* converting = impl.chooseConstructor(t, {from}, &nulls, nullptr, true, &either);
+    nullTaken = converting || either;
     if (converting && converting != ctor && !either && converting->templateParams.empty() && !converting->params.empty())
-      if (const Ty* pt = impl.declaredTypeOf(converting->params[0], s.empty() ? nullptr : &s, 0);
-          pt && types.unqualified(types.stripRef(pt))->kind == TyKind::Pointer)
+      if (const Ty* pt = types.unqualified(types.stripRef(impl.declaredTypeOf(converting->params[0], s.empty() ? nullptr : &s, 0)));
+          pt && (pt->kind == TyKind::Nullptr || (pt->kind == TyKind::Pointer && (ctor || ambiguous))))
       {
         noteZeroNull(const_cast<Expr*>(source), pt);
         if (zeroNullWarningsOn())
@@ -9998,11 +10001,12 @@ auto GlobalScope::Impl::Walker::checkExplicitCopy(const Ty* from, const Ty* to, 
     // explicit by default is the error above). Until 2026-11-10 codegen's error about something else, or for an aggregate
     // its first member's initialization: `Foo f = 7;` was Foo{7}, and `take(3)` for a Foo parameter took it so, where
     // C++ takes an aggregate's values in braces only. Not a Text's pieces, a lambda (its own checks), the name of
-    // functions without a target, or the literal 0, a null pointer for a constructor taking one. Nor where the value as
-    // an lvalue or as an rvalue converts: a caller's type may not say which it is (a return's, of `this.items` an lvalue
-    // for `implicit Span(Array<U, N>&)`, of a local both, [class.copy.elision] 3).
+    // functions without a target, or the literal 0, a null pointer for a constructor converting one (until 2026-12-22 a 0
+    // for any class, which was then made of zeros without a constructor, silently). Nor where the value as an lvalue or
+    // as an rvalue converts: a caller's type may not say which it is (a return's, of `this.items` an lvalue for `implicit
+    // Span(Array<U, N>&)`, of a local both, [class.copy.elision] 3).
     if (impl.isText(t) || Impl::lambdaOf(f) || (f->decl && (f->decl->attributes & ATTR_Draft)) || f->kind == TyKind::Function ||
-        (f->kind == TyKind::Int && (!source || isNumberZero(source))) || (source && namesFunctionsWithoutTarget(const_cast<Expr*>(source))))
+        (f->kind == TyKind::Int && (!source || nullTaken)) || (source && namesFunctionsWithoutTarget(const_cast<Expr*>(source))))
       return;
     for (const Ty* category : {types.lref(types.stripRef(from)), types.rref(types.stripRef(from))})
     {
