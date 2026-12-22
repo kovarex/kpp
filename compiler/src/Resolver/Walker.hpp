@@ -966,6 +966,8 @@
     // Lvalues present themselves as lvalue references (argumentType).
     // The parameter pack an expansion pattern expands (the first pack parameter named in it), or null.
     Decl* packParamIn(Node* n, int depth = 0);
+    // Calls walk for each of the count elements of the packs given, which activeSubst binds whole and to that element then.
+    void forEachElement(const std::vector<Decl*>& packs, size_t count, const std::function<void()>& walk);
     // The parameter pack a lambda's capture names without `...` (`[&args]`, `[args]`): one element of it, the lambda a part
     // of an expansion's pattern; null for any other capture (`[&args...]` every element, an init-capture, `this`).
     Decl* capturedElementPack(const LambdaCapture& cap);

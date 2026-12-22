@@ -15881,27 +15881,37 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
       impl.packsNamedIn(static_cast<ParamDecl*>(pd)->type, *outer, expanded, 0, &locals);
   }
   std::vector<const Ty*> elements;
-  for (size_t i = 0; i < n; ++i)
+  forEachElement(expanded, n, [&]
+  {
+    const Ty* e = walkExpr(u->operand);
+    elements.push_back(e ? e : types.unknown());
+  });
+  return types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
+}
+
+auto GlobalScope::Impl::Walker::forEachElement(const std::vector<Decl*>& packs, size_t count, const std::function<void()>& walk) -> void
+{
+  const Subst* whole = activeSubst;
+  const Subst* enclosing = expansionWhole;
+  for (size_t i = 0; i < count; ++i)
   {
     Subst one;
-    for (const Subst::Pair& p : outer->pairs)
+    for (const Subst::Pair& p : whole->pairs)
     {
-      bool pack = std::find(expanded.begin(), expanded.end(), p.param) != expanded.end();
-      one.pairs.push_back({p.param, pack && p.type && p.type->kind == TyKind::Pack && p.type->args.size() == n ? p.type->args[i] : p.type});
+      bool pack = std::find(packs.begin(), packs.end(), p.param) != packs.end();
+      one.pairs.push_back({p.param, pack && p.type && p.type->kind == TyKind::Pack && p.type->args.size() == count ? p.type->args[i] : p.type});
     }
     activeSubst = &one;
-    const Subst* enclosing = expansionWhole;
-    expansionWhole = outer; // (an expansion inside the pattern: its packs whole)
-    const Ty* e = nullptr;
+    expansionWhole = whole; // (an expansion inside the pattern: its packs whole)
+    elementWalks += i != 0; // (an `if constexpr` in a lambda in the pattern: every element's branch adds to those seen)
     {
       TrailScope trail(*this, true, uint32_t(i)); // (a lambda in the pattern: element i's closure)
-      e = walkExpr(u->operand);
+      walk();
     }
+    elementWalks -= i != 0;
     expansionWhole = enclosing;
-    activeSubst = outer;
-    elements.push_back(e ? e : types.unknown());
+    activeSubst = whole;
   }
-  return types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
 }
 
 auto GlobalScope::Impl::Walker::typedForElement(const Node* pattern) const -> bool
@@ -17804,7 +17814,16 @@ auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p, bool instanceDefault) ->
   checkNotThis(p->name, p->token);
   checkNotNumberName(p->name, p->token, nullptr);
   ++declaredTypes;
-  walkType(p->type);
+  // (a pack's pattern in an instance once per element, as C++ instantiates it: `View<Ts>... views` of two types names a
+  // View<A> and a View<B>, never a View<A, B>, whose static assertions were checked until 2026-12-22)
+  const Ty* elements = p->isPack && activeSubst ? impl.expandedPattern(p, ctx(), 0) : nullptr;
+  std::vector<Decl*> packs;
+  if (elements && !elements->args.empty())
+    impl.packsNamedIn(p->type, *activeSubst, packs, 0, &locals);
+  if (!packs.empty())
+    forEachElement(packs, elements->args.size(), [&] { walkType(p->type); });
+  else
+    walkType(p->type);
   --declaredTypes;
   checkNameInParentheses(p);
   if (!p->inheritedDefault)
@@ -21057,7 +21076,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         // context does not see, nor the template parameters of a lambda around this one
         // (`[&](ChooseButton<IDType>*)` in `[&]<class IDType>(...)`, which it read as a draft
         // class). The parameter's uses take it from the local.
-        if (const Ty* walked = pd->type ? typeOf(pd->type) : nullptr;
+        // (not a pack's elements, which t has: its pattern with the pack whole is none of them)
+        if (const Ty* walked = pd->type && !(pd->isPack && t && t->kind == TyKind::Pack) ? typeOf(pd->type) : nullptr;
             walked && walked->isKnown() && !impl.containsAuto(walked) && !Impl::mentionsUnknown(walked) &&
             (((!t || !t->isKnown() || types.isDependent(t)) && !types.isDependent(walked)) || (t && Impl::mentionsUnknown(t))))
         {

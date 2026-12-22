@@ -3201,21 +3201,30 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
     {
       auto* f = static_cast<FunctionType*>(t);
       std::vector<const Ty*> params;
-      for (Decl* p : f->params)
+      // As a function's own (FunctionDecl): an array parameter is a pointer to its element (`unsigned (*)(unsigned rep[3])` is
+      // `unsigned (*)(unsigned*)`), a function parameter a pointer to the function, a top-level const is no part of the type.
+      auto addParameter = [&](const Ty* pt)
       {
-        const Ty* pt = convertType(static_cast<ParamDecl*>(p)->type, ctx, depth);
-        // As a function's own (FunctionDecl): an array parameter is a pointer to its element
-        // (`unsigned (*)(unsigned rep[3])` is `unsigned (*)(unsigned*)`), a function parameter a pointer to the
-        // function, a top-level const is no part of the type.
         if (pt && (pt->kind == TyKind::Array || pt->kind == TyKind::Function))
           pt = types.decay(pt);
-        if (pt && !pt->isReference() && pt->kind != TyKind::Pack)
-          pt = types.unqualified(pt);
-        if (pt && pt->kind == TyKind::Pack)
-          for (const Ty* e : pt->args)
-            params.push_back(e); // `R (*)(Args...)` under an instantiation: one parameter per element
+        params.push_back(pt && !pt->isReference() ? types.unqualified(pt) : pt);
+      };
+      for (Decl* p : f->params)
+      {
+        auto* pd = static_cast<ParamDecl*>(p);
+        // `R (*)(Args...)`, `R(const Box<Args>&..., i32)` under an instantiation: one parameter per element, the pattern once
+        // for each ([temp.variadic] 5), as a function's own parameters. Until 2026-12-22 a pattern that is not the pack itself
+        // was one parameter, Box<A, B>, a class C++ does not have: `Count<void(Box<Args>...)>` of three arguments counted one
+        // parameter, silently.
+        const Ty* elements = pd->isPack && ctx.subst ? expandedPattern(pd, ctx, depth) : nullptr;
+        if (!elements)
+          elements = convertType(pd->type, ctx, depth);
+        std::vector<const Ty*> expanded;
+        if (pd->isPack && spliceIfPack(elements, expanded))
+          for (const Ty* e : expanded)
+            addParameter(e);
         else
-          params.push_back(pt);
+          addParameter(elements);
       }
       // `noexcept(cond)`: as cond says; a template's own `noexcept(N)`, N not bound yet, is a pattern.
       bool isNoexcept = f->isNoexcept;
@@ -4063,15 +4072,12 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
     case NodeKind::ParamDecl:
     {
       auto* pd = static_cast<ParamDecl*>(d);
-      const Ty* t = convertType(pd->type, ctx, depth + 1);
       // `const Box<Ts>&... boxes` with Ts bound: the pack of its elements' types, as the function's type has them
       // (the code generator takes a pack parameter's elements from here)
-      // (a pack, or a reference or pointer to one, `Args&&`, is the pack as it was: spliceIfPack's forms)
-      bool packForm = t && (t->kind == TyKind::Pack || ((t->kind == TyKind::LRef || t->kind == TyKind::RRef || t->kind == TyKind::Pointer) && t->inner &&
-                                                         t->inner->kind == TyKind::Pack));
-      if (pd->isPack && subst && t && !packForm && !packParamOf(t))
+      if (pd->isPack && subst)
         if (const Ty* elements = expandedPattern(pd, ctx, depth))
           return elements;
+      const Ty* t = convertType(pd->type, ctx, depth + 1);
       // `double m[3][3]` is a pointer parameter, and so is `PreChangeCheck check` of a function type, a pointer to it ([dcl.fct] 5;
       // until 2026-12-01 the function type: a call through it called the parameter's own slot)
       return t && (t->kind == TyKind::Array || t->kind == TyKind::Function) ? types.decay(t) : t;
@@ -4121,6 +4127,16 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       for (Decl* p : f->params)
       {
         auto* pd = static_cast<ParamDecl*>(p);
+        if (const Ty* elements = pd->isPack && subst ? expandedPattern(pd, ctx, depth) : nullptr)
+        {
+          // `const Box<Ts>&... boxes` with Ts bound: the pattern once per element, one parameter each ([temp.variadic] 5);
+          // until 2026-11-10 one parameter, the pack spliced into the class's arguments (Box<int, char>), so no call took it.
+          // Before the pattern is converted with its pack whole: that made the class Box<int, char>, an instance C++ does not
+          // have, whose static_asserts were then checked (until 2026-12-22; Unreal's `const TArrayView<T>& ...Views`).
+          for (const Ty* e : elements->args)
+            params.push_back(e->kind == TyKind::Array || e->kind == TyKind::Function ? types.decay(e) : !e->isReference() ? types.unqualified(e) : e);
+          continue;
+        }
         const Ty* pt = convertType(pd->type, pctx, depth + 1);
         if (pt && (pt->kind == TyKind::Array || pt->kind == TyKind::Function))
           pt = types.decay(pt); // `f(double m[3][3])` takes a pointer, as in C, and `f(void callback(i32))` a pointer to the function
@@ -4129,13 +4145,6 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
         if (pd->isPack && spliceIfPack(pt, params))
         {
           // deduced pack (`Args...`, `Args&&...`): one parameter per element
-        }
-        else if (const Ty* elements = pd->isPack && subst ? expandedPattern(pd, ctx, depth) : nullptr)
-        {
-          // `const Box<Ts>&... boxes` with Ts bound: the pattern once per element, one parameter each ([temp.variadic] 5);
-          // until 2026-11-10 one parameter, the pack spliced into the class's arguments (Box<int, char>), so no call took it
-          for (const Ty* e : elements->args)
-            params.push_back(e->kind == TyKind::Array || e->kind == TyKind::Function ? types.decay(e) : !e->isReference() ? types.unqualified(e) : e);
         }
         else
         {
