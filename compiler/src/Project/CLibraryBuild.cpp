@@ -3,6 +3,8 @@
 // (Moved out of project.cpp on 2026-11-05 without a change.)
 #include "Project/Internal.hpp"
 
+#include <cstdlib>
+
 namespace projects
 {
   // A C library's source by its extension: Objective-C (.m) and Objective-C++ (.mm), a Mac build's, beside
@@ -561,6 +563,38 @@ namespace projects
     return true;
   }
 
+  // What clang is started with to be loaded once and copied for each file (host::LoadedProgram): a library compiled by clang
+  // itself into the import cache, as driver::madeOnce's files are. Its path; "" where there is none.
+  static std::string loadedProgramLibrary(const std::string& clang)
+  {
+    const std::string source = host::LoadedProgram::librarySource();
+    if (source.empty())
+      return "";
+    uint64_t hash = 1469598103934665603ull;
+    for (unsigned char c : source + clang)
+      hash = (hash ^ c) * 1099511628211ull;
+    char hex[32];
+    snprintf(hex, sizeof hex, "%016llx", (unsigned long long)hash);
+    std::error_code ec;
+    const fs::path cache = fs::temp_directory_path(ec) / "kpp-imports", library = cache / ("loaded-program-" + std::string(hex) + ".so");
+    if (fs::exists(library, ec))
+      return library.string();
+    const fs::path own = cache / ("loaded-program-" + std::to_string(host::processId())), text = own / "loaded-program.c", made = own / "loaded-program.so";
+    fs::create_directories(own, ec);
+    if (FILE* f = host::openFile(text, "wb"))
+      fwrite(source.data(), 1, source.size(), f), fclose(f);
+    host::Run how;
+    how.appendTo = own / "loaded-program.log";
+    how.emptied = true;
+    std::string why;
+    const std::vector<std::string> arguments{"-shared", "-fPIC", "-O1", "-fuse-ld=lld", "-nostdlib", text.string(), "-o", made.string(), "-ldl", "-lc"};
+    const bool compiled = host::run(clang, arguments, how, why) == 0;
+    if (compiled)
+      fs::rename(made, library, ec);
+    fs::remove_all(own, ec);
+    return compiled && fs::exists(library, ec) ? library.string() : "";
+  }
+
   // Every library's commands in one pool on all cores (none waits for another library), in lowered's
   // group when given (below kpp's threads until kpp is done: Build.cpp), then each one's errors and
   // archive; false when one did not build.
@@ -580,6 +614,33 @@ namespace projects
         for (size_t k = 0; k < jobs[j].commands.size(); ++k)
           if ((usesPch(j, k) >= 0) == (pass == 1))
             work.push_back({j, k});
+    // More files than are started at once are compiled by copies of one clang, from when it is loaded; the first ones, and all
+    // where it cannot be loaded so, by a process of their own. (To compare, KPP_LOADED_CLANG=0: all of them; =1: none, they
+    // wait until clang is loaded.)
+    const unsigned count = std::max(1u, std::thread::hardware_concurrency());
+    size_t files = 0;
+    for (const LibraryJob& job : jobs)
+      files += job.compiles;
+    std::unique_ptr<host::LoadedProgram> loaded;
+    std::atomic<host::LoadedProgram*> clang{nullptr};
+    std::atomic<size_t> copies{0};
+    std::thread loading;
+    const char* wanted = getenv("KPP_LOADED_CLANG");
+    if (files > 2 * count && !(wanted && std::string(wanted) == "0"))
+      loading = std::thread([&]
+      {
+        const std::string library = loadedProgramLibrary(platformClangPath());
+        if (library.empty())
+          return;
+        loaded = std::make_unique<host::LoadedProgram>(platformClangPath(), library);
+        clang = loaded.get();
+      });
+    if (loading.joinable() && wanted && std::string(wanted) == "1")
+    {
+      loading.join();
+      if (loaded)
+        loaded->waitUntilLoaded();
+    }
     // A compile, its messages in log: clang started by this process and not by a shell, whose own start costs 1 to 2 ms of CPU
     // for each file. Whether it succeeded.
     auto compiles = [&](const std::string& command, const fs::path& log)
@@ -589,7 +650,12 @@ namespace projects
       how.emptied = true;
       how.group = lowered;
       std::string why;
-      int code = host::runCommandLine(command, how, why);
+      host::LoadedProgram* program = clang;
+      int code = program ? program->run(command, how) : -1;
+      if (code != -1)
+        ++copies;
+      else
+        code = host::runCommandLine(command, how, why);
       if (code == -1)
       {
         FILE* file = host::openFile(log, "wb");
@@ -601,7 +667,6 @@ namespace projects
     };
     std::atomic<size_t> next = 0;
     std::vector<std::thread> threads;
-    unsigned count = std::max(1u, std::thread::hardware_concurrency());
     for (unsigned t = 0; t < count && t < work.size(); ++t)
       threads.emplace_back([&]
       {
@@ -632,6 +697,11 @@ namespace projects
       });
     for (std::thread& t : threads)
       t.join();
+    if (loading.joinable())
+      loading.join();
+    loaded.reset();
+    if (getenv("KPP_STEP_TIMES") && files)
+      printf("kpp C libraries: %zu files compiled, %zu of them by copies of one clang\n", files, copies.load());
     bool ok = true;
     std::error_code ec;
     for (LibraryJob& job : jobs)

@@ -1319,6 +1319,13 @@ A program's build is its C libraries and kpp's work at once, then the link:
   library). Each library is archived once its files are. On Windows the compiles run below kpp's threads until kpp is
   done, then at the normal priority (a job object's priority class, raised for the ones still running);
   KPP_CLIB_PRIORITY=normal keeps them at the normal priority throughout.
+- On Linux, a build that compiles more C and C++ files than it starts at once loads clang one time and copies the loaded
+  process for each file (`host::LoadedProgram`), as loading clang takes as long as compiling a small file. A small library,
+  which clang compiles into the import cache, is preloaded into it (`LD_PRELOAD`) and stops it before its `main`; each copy
+  runs `main` with one file's arguments, and the objects are the same. The first files, and all of them with a clang that
+  cannot be loaded so (one linked statically, a script), are compiled by a process of their own; `KPP_LOADED_CLANG=0`
+  does that for every file, and with `KPP_LOADED_CLANG=1` the first files wait until clang is loaded. `KPP_STEP_TIMES=1`
+  prints how many files the copies compiled.
 - kpp leaves the link to the project build (`--defer-link`): it writes the link command to `EXE.link.command`, and
   `EXE.link.pending` when its objects are new. The project build links once both are done, also when only a C
   library changed (a compile server replays an unchanged program's build, which does not link).

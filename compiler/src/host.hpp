@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -182,6 +183,29 @@ namespace host
     std::string program_;
     intptr_t process_ = -1;
     [[maybe_unused]] int arguments_ = -1; // (the pipe's end to write to)
+  };
+  // A program loaded once and copied for each of its runs (docs/build.md, "How a project builds"): clang spends as long on
+  // loading itself and its libraries as on a small file. The program is started with library (librarySource(), compiled) in
+  // LD_PRELOAD, which takes the place of its main and calls it in a copy of the process (fork) for each run. On Linux alone:
+  // elsewhere, and with a program that does not come to it (one linked statically, a script), run takes nothing.
+  class LoadedProgram
+  {
+  public:
+    LoadedProgram(const std::string& program, const std::filesystem::path& library);
+    LoadedProgram(const LoadedProgram&) = delete;
+    LoadedProgram& operator=(const LoadedProgram&) = delete;
+    ~LoadedProgram(); // (no run is under way)
+    // Waits until the program is loaded or known not to be: whether it is.
+    bool waitUntilLoaded();
+    // commandLine as runCommandLine runs it, its messages in how.appendTo, emptied first: its exit code; -1 when no copy ran it
+    // to its end (none does before the program is loaded).
+    int run(const std::string& commandLine, const Run& how);
+    // The library's C source; "" on a host that has none.
+    static const char* librarySource();
+
+  private:
+    struct State;
+    std::unique_ptr<State> state_;
   };
   // The child's side: takeDoneChannel at its start (the pipe kept from the processes it starts), sayDone(code) once
   // everything it writes is closed, right before it ends (its stdout and stderr let go too). Nothing without a channel.

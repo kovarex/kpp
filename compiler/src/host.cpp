@@ -34,6 +34,12 @@
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
 #endif
+#if defined(__linux__)
+#include <condition_variable>
+#include <mutex>
+#include <sys/socket.h>
+#include <unordered_map>
+#endif
 extern char** environ;
 #endif
 
@@ -1366,6 +1372,292 @@ namespace host
     }
     return {};
   }
+
+#if defined(__linux__)
+  // (KPP_LOADED_FD is a socket that keeps messages apart. A request: its number, then the file its messages go to and main's
+  // arguments, each ended by a zero. An answer: the number, and the copy's status as waitpid gives it; number 0 says first
+  // that the program is loaded.)
+  const char* LoadedProgram::librarySource()
+  {
+    return R"(/* host::LoadedProgram's library (kpp, host.cpp): takes the place of a program's main. */
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/signalfd.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+typedef int Main(int, char**, char**);
+typedef struct Answer { uint32_t number; int32_t status; } Answer;
+enum { most = 1024 };
+static Main* program;
+static struct { pid_t process; uint32_t number; } copies[most];
+static int count;
+static char request[1 << 18];
+extern char** environ;
+
+static int copy(char* at, char* end)
+{
+  int log = open(at, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0644), words = 0;
+  if (log < 0 || dup2(log, 1) < 0 || dup2(log, 2) < 0)
+    _exit(127);
+  close(log);
+  char** arguments = malloc(sizeof(char*) * (size_t)(end - at));
+  while ((at += strlen(at) + 1) < end)
+    arguments[words++] = at;
+  arguments[words] = 0;
+  return program(words, arguments, environ);
+}
+
+static int serve(int argc, char** argv, char** variables)
+{
+  const char* channel = getenv("KPP_LOADED_FD");
+  if (!channel)
+    return program(argc, argv, variables);
+  int from = atoi(channel);
+  const char* others = getenv("KPP_LOADED_PRELOAD");
+  if (others)
+    setenv("LD_PRELOAD", others, 1);
+  else
+    unsetenv("LD_PRELOAD");
+  unsetenv("KPP_LOADED_PRELOAD");
+  unsetenv("KPP_LOADED_FD");
+  sigset_t ends, before;
+  sigemptyset(&ends);
+  sigaddset(&ends, SIGCHLD);
+  sigprocmask(SIG_BLOCK, &ends, &before);
+  int ended = signalfd(-1, &ends, SFD_NONBLOCK | SFD_CLOEXEC);
+  Answer answer = {0, 0};
+  if (ended < 0 || fcntl(from, F_SETFD, FD_CLOEXEC) < 0 || send(from, &answer, sizeof answer, MSG_NOSIGNAL) < 0)
+    return 1;
+  for (;;)
+  {
+    struct pollfd ready[2] = {{ended, POLLIN, 0}, {count < most ? from : -1, POLLIN, 0}};
+    if (poll(ready, 2, -1) < 0)
+      continue;
+    if (ready[0].revents)
+    {
+      struct signalfd_siginfo one;
+      while (read(ended, &one, sizeof one) > 0)
+      {
+      }
+      pid_t process;
+      while ((process = waitpid(-1, &answer.status, WNOHANG)) > 0)
+        for (int i = 0; i < count; ++i)
+          if (copies[i].process == process)
+          {
+            answer.number = copies[i].number;
+            copies[i] = copies[--count];
+            send(from, &answer, sizeof answer, MSG_NOSIGNAL);
+            break;
+          }
+    }
+    if (!ready[1].revents)
+      continue;
+    ssize_t size = recv(from, request, sizeof request, 0);
+    if (size <= 4)
+      return 0;
+    pid_t process = fork();
+    if (process == 0)
+    {
+      close(from);
+      close(ended);
+      sigprocmask(SIG_SETMASK, &before, 0);
+      exit(copy(request + 4, request + size));
+    }
+    memcpy(&answer.number, request, 4);
+    answer.status = -1;
+    if (process < 0)
+      send(from, &answer, sizeof answer, MSG_NOSIGNAL);
+    else
+    {
+      copies[count].process = process;
+      copies[count++].number = answer.number;
+    }
+  }
+}
+
+int __libc_start_main(Main* main, int argc, char** argv, void (*init)(void), void (*fini)(void), void (*loader)(void), void* stack)
+{
+  int (*system)(Main*, int, char**, void (*)(void), void (*)(void), void (*)(void), void*) = dlsym(RTLD_NEXT, "__libc_start_main");
+  program = main;
+  return system(serve, argc, argv, init, fini, loader, stack);
+}
+)";
+  }
+
+  struct LoadedProgram::State
+  {
+    struct Answer
+    {
+      uint32_t number;
+      int32_t status;
+    };
+    struct Waiting
+    {
+      std::condition_variable answered;
+      bool done = false;
+      int status = -1;
+    };
+    std::string program;
+    int requests = -1;
+    pid_t process = -1;
+    std::thread answers;
+    std::mutex mutex; // (of what follows)
+    std::condition_variable said;
+    bool known = false, serves = false; // (whether it is loaded: known once it said so or ended)
+    uint32_t last = 0;
+    std::unordered_map<uint32_t, Waiting*> waiting;
+
+    void readAnswers()
+    {
+      Answer answer;
+      for (ssize_t n; (n = recv(requests, &answer, sizeof answer, 0)) == ssize_t(sizeof answer) || (n < 0 && errno == EINTR);)
+      {
+        std::lock_guard lock(mutex);
+        std::error_code ec;
+        if (n < 0)
+          continue;
+        if (answer.number == 0) // (loaded: the program, and not what runs a script of its name)
+        {
+          serves = fs::equivalent("/proc/" + std::to_string(process) + "/exe", program, ec);
+          known = true;
+          said.notify_all();
+        }
+        else if (auto it = waiting.find(answer.number); it != waiting.end())
+        {
+          it->second->status = answer.status;
+          it->second->done = true;
+          it->second->answered.notify_one();
+          waiting.erase(it);
+        }
+      }
+      std::lock_guard lock(mutex);
+      serves = false;
+      known = true;
+      said.notify_all();
+      for (auto& [number, one] : waiting)
+      {
+        one->done = true;
+        one->answered.notify_one();
+      }
+      waiting.clear();
+    }
+  };
+
+  LoadedProgram::LoadedProgram(const std::string& program, const fs::path& library)
+  {
+    int ends[2];
+    if (program.find('/') == std::string::npos || socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, ends) != 0)
+      return;
+    constexpr int childEnd = 199;
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_adddup2(&actions, 1, 2);
+    posix_spawn_file_actions_adddup2(&actions, ends[1], childEnd);
+    std::vector<std::string> variables;
+    std::string preload = "LD_PRELOAD=" + library.string();
+    for (char** e = environ; *e; ++e)
+      if (strncmp(*e, "LD_PRELOAD=", 11) == 0)
+      {
+        preload += std::string(":") + (*e + 11);
+        variables.push_back(std::string("KPP_LOADED_PRELOAD=") + (*e + 11));
+      }
+      else
+        variables.push_back(*e);
+    variables.push_back(preload);
+    variables.push_back("KPP_LOADED_FD=" + std::to_string(childEnd));
+    std::vector<char*> env, args{const_cast<char*>(program.c_str()), nullptr};
+    for (std::string& v : variables)
+      env.push_back(v.data());
+    env.push_back(nullptr);
+    pid_t pid = 0;
+    int error = posix_spawn(&pid, program.c_str(), &actions, nullptr, args.data(), env.data());
+    posix_spawn_file_actions_destroy(&actions);
+    close(ends[1]);
+    if (error != 0)
+    {
+      close(ends[0]);
+      return;
+    }
+    state_ = std::make_unique<State>();
+    state_->program = program;
+    state_->requests = ends[0];
+    state_->process = pid;
+    state_->answers = std::thread([state = state_.get()] { state->readAnswers(); });
+  }
+
+  LoadedProgram::~LoadedProgram()
+  {
+    if (!state_)
+      return;
+    kill(state_->process, SIGKILL);
+    state_->answers.join();
+    close(state_->requests);
+    int status = 0;
+    while (waitpid(state_->process, &status, 0) < 0 && errno == EINTR)
+    {
+    }
+  }
+
+  bool LoadedProgram::waitUntilLoaded()
+  {
+    if (!state_)
+      return false;
+    std::unique_lock lock(state_->mutex);
+    state_->said.wait(lock, [&] { return state_->known; });
+    return state_->serves;
+  }
+
+  int LoadedProgram::run(const std::string& commandLine, const Run& how)
+  {
+    std::vector<std::string> words;
+    if (!state_ || !how.emptied || !how.directory.empty() || !how.inputFrom.empty() || !plainWords(commandLine, words) || words[0] != state_->program)
+      return -1;
+    State::Waiting one;
+    uint32_t number = 0;
+    {
+      std::lock_guard lock(state_->mutex);
+      if (!state_->serves)
+        return -1;
+      number = ++state_->last;
+      state_->waiting.emplace(number, &one);
+    }
+    std::string request(reinterpret_cast<const char*>(&number), sizeof number);
+    request += how.appendTo.string() + '\0';
+    for (const std::string& word : words)
+      request += word + '\0';
+    ssize_t sent;
+    while ((sent = send(state_->requests, request.data(), request.size(), MSG_NOSIGNAL)) < 0 && errno == EINTR)
+    {
+    }
+    std::unique_lock lock(state_->mutex);
+    if (sent < 0) // (it ended, or the command is longer than a message)
+    {
+      state_->waiting.erase(number);
+      return -1;
+    }
+    one.answered.wait(lock, [&] { return one.done; });
+    return one.status == -1 ? -1 : exitCodeOf(one.status);
+  }
+#else
+  struct LoadedProgram::State
+  {
+  };
+  LoadedProgram::LoadedProgram(const std::string&, const fs::path&) {}
+  LoadedProgram::~LoadedProgram() {}
+  bool LoadedProgram::waitUntilLoaded() { return false; }
+  int LoadedProgram::run(const std::string&, const Run&) { return -1; }
+  const char* LoadedProgram::librarySource() { return ""; }
+#endif
 
   FileLock::FileLock(FileLock&& other) noexcept : path_(std::move(other.path_)), handle_(other.handle_) { other.handle_ = -1; }
 
