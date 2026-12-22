@@ -833,6 +833,22 @@ public:
     uint32_t name;
     const Ty* type;
   };
+  // What a closure is laid out from: the names its lambda's body uses (lambdaNames) and, for a lambda in the body of a
+  // `for constexpr` or in the pattern of a pack expansion or a fold, the type that each variable it captures has for the
+  // element its closure is of (held: by the variable, or the init-capture).
+  struct LambdaNames
+  {
+    std::vector<Decl*> used;
+    bool usesThis = false;
+    std::unordered_map<Decl*, const Ty*> useTypes;
+    std::vector<BindingUse> bindingUses;
+    std::unordered_map<Decl*, const Ty*> held;
+  };
+  // Those of lambda l's closure of type closure, l the lambda its class names: for a closure of one element as the walk of the
+  // function met the lambda for that element, the nodes holding the last one's names and types; else as its nodes have them.
+  LambdaNames closureNames(LambdaExpr* l, const Ty* closure);
+  // Those that l's nodes have, held left out: of a private copy typed for the element whose code is emitted.
+  LambdaNames namesOfLambda(LambdaExpr* l);
   // What a lambda's body names, from its AST alone: the locals of the functions around it (each once,
   // in the order first written: used) and whether it uses `this`. inner gathers what is declared
   // inside it (its parameters, its locals, nested lambdas' own), which is no capture; C++ declares a

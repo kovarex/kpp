@@ -45,8 +45,9 @@
       // body's names of the pack name it, as the pattern's do where the closure is built (forEachPackElement).
       int packElement = -1;
     };
-    // closureTy: the lambda's type, whose element a capture of a pack without `...` holds (null: none known).
-    std::vector<CaptureSlot> captureList(LambdaExpr* l, std::unordered_map<Decl*, const Ty*>* useTypes = nullptr, const Ty* closureTy = nullptr);
+    // names: what the closure is laid out from (GlobalScope::closureNames), or what the copy emitted names (namesOfLambda).
+    // closureTy: the lambda's type, whose element a capture of a pack without `...` holds.
+    std::vector<CaptureSlot> captureList(LambdaExpr* l, const GlobalScope::LambdaNames& names, const Ty* closureTy);
     // The parameter pack of the function being emitted that a capture of l names without `...` (`[&args]`), which
     // the expansion whose pattern holds l expands (packsIn); null for any other capture.
     Decl* capturedElementPack(LambdaExpr* l, const LambdaCapture& cap);
@@ -72,13 +73,14 @@
     // expansion statements let a lambda capture it; kpp's is a template parameter of the body).
     bool forConstexprVariable(LambdaExpr* l, uint32_t symbol);
 
-    // The type a captured variable has in the closure (references stripped): the variable's declared
-    // type where the declaration alone gives it, an init-capture's as its initializer deduces it,
-    // else as the lambda's body first names it (useTypes: an instantiation's local of a dependent
-    // type, typed in place).
+    // The type a captured variable has in the closure (references stripped): in a closure of one
+    // element the one recorded for it (names.held), else the variable's declared type where the
+    // declaration alone gives it, an init-capture's as its initializer deduces it, else as the
+    // lambda's body first names it (names.useTypes: an instantiation's local of a dependent type,
+    // typed in place).
     static bool mentionsAuto(const Ty* t, int depth = 0);
 
-    const Ty* captureType(Decl* d, Expr* init, const std::unordered_map<Decl*, const Ty*>& useTypes, LambdaExpr* l);
+    const Ty* captureType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names, LambdaExpr* l);
 
     // The closure of a lambda type, created from its capture list in the current function.
     // The IR name of a lambda's closure struct: known as soon as the type is mentioned (a slot

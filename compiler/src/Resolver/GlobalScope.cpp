@@ -3369,6 +3369,16 @@ std::optional<bool> GlobalScope::destructorMayThrow(const Ty* t)
   return impl->destructorMayThrow(t);
 }
 
+GlobalScope::LambdaNames GlobalScope::closureNames(LambdaExpr* l, const Ty* closure)
+{
+  return impl->closureNames(l, closure);
+}
+
+GlobalScope::LambdaNames GlobalScope::namesOfLambda(LambdaExpr* l)
+{
+  return impl->namesOfLambda(l);
+}
+
 void GlobalScope::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, std::vector<Decl*>& used, bool& usesThis,
                               std::unordered_map<Decl*, const Ty*>* useTypes, int depth, bool keptBranches, std::vector<BindingUse>* bindingUses)
 {

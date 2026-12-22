@@ -5384,6 +5384,29 @@ auto GlobalScope::Impl::Walker::noteThisCondition(Node* cond) -> Node*
   return cond;
 }
 
+auto GlobalScope::Impl::Walker::namesForElement(LambdaExpr* l) -> GlobalScope::LambdaNames
+{
+  GlobalScope::LambdaNames names = impl.namesOfLambda(l);
+  auto hold = [&](Decl* d, Expr* init)
+  {
+    if (!d || (d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack))
+      return; // (a function's parameter pack: its elements' types are the instance's, whichever element is walked)
+    if (const Ty* t = impl.capturedType(d, init, names))
+      names.held[d] = t;
+  };
+  for (Decl* d : names.used)
+    hold(d, nullptr);
+  for (const LambdaCapture& cap : l->captures)
+    if (cap.isPack)
+    {
+      if (const Ty* pack = cap.init && cap.init->ty ? types.unqualified(cap.init->ty) : nullptr; pack && pack->kind == TyKind::Pack && cap.decl)
+        names.held[cap.decl] = pack;
+    }
+    else if (!cap.isThis)
+      hold(cap.decl ? cap.decl : impl.lambdaCaptured(l, cap.symbol, names.used), cap.init);
+  return names;
+}
+
 auto GlobalScope::Impl::Walker::noteDefaultCaptureOfThis(LambdaExpr* l) -> void
 {
   // `[=]` that uses the object, a member named bare or `this`: it will not capture it (design.md 23d)
@@ -22127,6 +22150,15 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         result = deduced ? impl.deducedShape(result, deduced) : types.voidType(); // `-> decltype(auto)`, `-> auto&`
       if (generic && (!result->isKnown() || types.isDependent(result)))
         result = nullptr; // deduced per call
+      // One of a `for constexpr`'s body or of a pack expansion's or a fold's pattern, walked for one element: what the closure
+      // is made from there, before the next element's walk of the same nodes puts its names (an `if constexpr`'s other branch)
+      // and its types in their place. Until 2026-12-22 every element's closure was laid out as the last one's: `auto v =
+      // std::get<i>(t); auto f = [v] { return v; };` held v as the last element's type, so the calls for the others read
+      // garbage, silently.
+      std::optional<GlobalScope::LambdaNames> ofElement;
+      if ((!expansionTrail.empty() || elementWalks) && (l->defaultCapture || !l->captures.empty()) && !probing && !retypingElements && l->closure &&
+          static_cast<ClassDecl*>(l->closure)->lambda == l)
+        ofElement = namesForElement(l);
       locals.pop(mark);
       constCopyCaptures.resize(copiesMark);
       // In a template, the lambda is a different type in each instantiation (its body differs).
@@ -22186,6 +22218,11 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         std::lock_guard lock(impl.lambdaInstanceSubstMutex);
         if (!impl.lambdaInstanceSubsts.count(lambdaTy))
           impl.lambdaInstanceSubsts.emplace(lambdaTy, *instanceArgs);
+      }
+      if (ofElement)
+      {
+        std::lock_guard lock(impl.closuresOfElementsMutex);
+        impl.closuresOfElements[lambdaTy] = std::move(*ofElement);
       }
       if (generic && !closuresKept)
       {

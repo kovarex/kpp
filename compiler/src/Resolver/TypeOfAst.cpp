@@ -4873,6 +4873,46 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
   }
 }
 
+auto GlobalScope::Impl::namesOfLambda(LambdaExpr* l) -> GlobalScope::LambdaNames
+{
+  GlobalScope::LambdaNames names;
+  std::unordered_set<Decl*> inner;
+  for (Decl* p : l->params)
+    inner.insert(p);
+  for (const LambdaCapture& cap : l->captures)
+    if (cap.decl)
+      inner.insert(cap.decl);
+  lambdaNames(l->body, inner, names.used, names.usesThis, &names.useTypes, 0, l->templateParams.empty(), &names.bindingUses);
+  return names;
+}
+
+auto GlobalScope::Impl::closureNames(LambdaExpr* l, const Ty* closure) -> GlobalScope::LambdaNames
+{
+  {
+    std::lock_guard lock(closuresOfElementsMutex);
+    if (auto it = closuresOfElements.find(types.unqualified(closure)); it != closuresOfElements.end())
+      return it->second;
+  }
+  return namesOfLambda(l);
+}
+
+auto GlobalScope::Impl::capturedType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names) -> const Ty*
+{
+  if (auto it = names.held.find(d); it != names.held.end())
+    return it->second;
+  auto plain = [&](const Ty* t) { return t && t->isKnown() && !types.isDependent(t); };
+  auto exact = [&](const Ty* t) { return plain(t) && !containsAuto(t); };
+  if (const Ty* cached = d->cachedType.load(std::memory_order_acquire); exact(cached))
+    return types.stripRef(cached);
+  if (const Ty* declared = declaredTypeOf(d, nullptr, 0); exact(declared))
+    return types.stripRef(declared);
+  if (init && plain(init->ty))
+    return types.decay(types.stripRef(init->ty));
+  if (auto it = names.useTypes.find(d); it != names.useTypes.end() && plain(it->second))
+    return types.stripRef(it->second);
+  return nullptr;
+}
+
 auto GlobalScope::Impl::lambdaCaptured(LambdaExpr* l, uint32_t symbol, const std::vector<Decl*>& used) -> Decl*
 {
   auto localNamed = [](Decl* d, uint32_t s) {
@@ -4936,17 +4976,7 @@ auto GlobalScope::Impl::closureSlots(const Ty* lambdaTy) -> std::optional<std::v
     return out;
   // The slots and their types as the code generator's capture list makes them (Codegen/Lambdas.cpp,
   // captureList and captureType), which its layout of the closure checks against this.
-  std::unordered_set<Decl*> inner;
-  for (Decl* p : l->params)
-    inner.insert(p);
-  for (const LambdaCapture& cap : l->captures)
-    if (cap.decl)
-      inner.insert(cap.decl);
-  std::vector<Decl*> used;
-  bool usesThis = false;
-  std::unordered_map<Decl*, const Ty*> useTypes;
-  std::vector<GlobalScope::BindingUse> bindingUses;
-  lambdaNames(l->body, inner, used, usesThis, &useTypes, 0, l->templateParams.empty(), &bindingUses);
+  const GlobalScope::LambdaNames names = closureNames(l, lambdaTy);
   auto plain = [&](const Ty* x) { return x && x->isKnown() && !types.isDependent(x); };
   auto exact = [&](const Ty* x) { return plain(x) && !containsAuto(x); };
   bool known = true;
@@ -4964,7 +4994,7 @@ auto GlobalScope::Impl::closureSlots(const Ty* lambdaTy) -> std::optional<std::v
       return;
     }
     const Ty* bt = nullptr;
-    for (const GlobalScope::BindingUse& b : bindingUses)
+    for (const GlobalScope::BindingUse& b : names.bindingUses)
       if (!bt && b.object == d && b.name == name && b.type && b.type->isKnown())
         bt = b.type;
     if (!bt)
@@ -5012,16 +5042,8 @@ auto GlobalScope::Impl::closureSlots(const Ty* lambdaTy) -> std::optional<std::v
       out.push_back({nullptr, init, true});
       return;
     }
-    const Ty* held = nullptr;
-    if (const Ty* cached = d->cachedType.load(std::memory_order_acquire); exact(cached))
-      held = types.stripRef(cached);
-    else if (const Ty* declared = declaredTypeOf(d, nullptr, 0); exact(declared))
-      held = types.stripRef(declared);
-    else if (init && plain(init->ty))
-      held = types.decay(types.stripRef(init->ty));
-    else if (auto it = useTypes.find(d); it != useTypes.end() && plain(it->second))
-      held = types.stripRef(it->second);
-    else if (std::optional<Subst> s = lambdaInstanceSubst(lambdaTy))
+    const Ty* held = capturedType(d, init, names);
+    if (std::optional<Subst> s = held ? std::nullopt : lambdaInstanceSubst(lambdaTy))
     {
       // A variable of a template's instance that the body does not use there (`[owner]` named only in an
       // `if constexpr` branch the instance discards): held still, as its type in that instance.
@@ -5045,7 +5067,8 @@ auto GlobalScope::Impl::closureSlots(const Ty* lambdaTy) -> std::optional<std::v
       if (cap.isPack)
       {
         // `[...w = v * 2]`: a slot per element of the pack the pattern expands to.
-        const Ty* pack = cap.init->ty ? types.unqualified(cap.init->ty) : nullptr;
+        auto recorded = names.held.find(cap.decl);
+        const Ty* pack = recorded != names.held.end() ? recorded->second : cap.init->ty ? types.unqualified(cap.init->ty) : nullptr;
         if (!pack || pack->kind != TyKind::Pack)
           pack = declaredTypeOf(cap.decl, nullptr, 0);
         if (!pack || pack->kind != TyKind::Pack || types.isDependent(pack))
@@ -5066,7 +5089,7 @@ auto GlobalScope::Impl::closureSlots(const Ty* lambdaTy) -> std::optional<std::v
       thisCaptured = true; // a pointer, the last slot
       continue;
     }
-    Decl* d = lambdaCaptured(l, cap.symbol, used);
+    Decl* d = lambdaCaptured(l, cap.symbol, names.used);
     if (bindingObject(d))
     {
       binding(d, cap.symbol, cap.byRef);
@@ -5079,11 +5102,11 @@ auto GlobalScope::Impl::closureSlots(const Ty* lambdaTy) -> std::optional<std::v
   }
   if (l->defaultCapture != 0)
   {
-    for (Decl* d : used)
+    for (Decl* d : names.used)
     {
       if (bindingObject(d))
       {
-        for (const GlobalScope::BindingUse& b : bindingUses)
+        for (const GlobalScope::BindingUse& b : names.bindingUses)
           if (b.object == d)
             binding(d, b.name, l->defaultCapture == 2);
         continue;
@@ -5101,7 +5124,7 @@ auto GlobalScope::Impl::closureSlots(const Ty* lambdaTy) -> std::optional<std::v
         }
       variable(d, nullptr, l->defaultCapture == 2);
     }
-    thisCaptured = thisCaptured || usesThis;
+    thisCaptured = thisCaptured || names.usesThis;
   }
   if (thisCaptured)
     out.push_back({nullptr, nullptr, true});

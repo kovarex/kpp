@@ -24,18 +24,8 @@ auto codegen::Emitter::captureNames(Node* n, std::unordered_set<Decl*>& inner, s
   global.lambdaNames(n, inner, used, usesThis, useTypes, depth, keptBranches, bindingUses);
 }
 
-auto codegen::Emitter::captureList(LambdaExpr* l, std::unordered_map<Decl*, const Ty*>* useTypes, const Ty* closureTy) -> std::vector<CaptureSlot>
+auto codegen::Emitter::captureList(LambdaExpr* l, const GlobalScope::LambdaNames& names, const Ty* closureTy) -> std::vector<CaptureSlot>
 {
-  std::unordered_set<Decl*> inner;
-  for (Decl* p : l->params)
-    inner.insert(p);
-  for (const LambdaCapture& cap : l->captures)
-    if (cap.decl)
-      inner.insert(cap.decl);
-  std::vector<Decl*> used;
-  bool usesThis = false;
-  std::vector<BindingUse> bindingUses;
-  captureNames(l->body, inner, used, usesThis, useTypes, 0, l->templateParams.empty(), &bindingUses);
   std::vector<CaptureSlot> out;
   bool thisCaptured = false;
   // A structured binding is captured on its own, as C++20 captures it: `[x, &y]` of `auto [x, y] =
@@ -45,7 +35,7 @@ auto codegen::Emitter::captureList(LambdaExpr* l, std::unordered_map<Decl*, cons
   auto bindingObject = [](Decl* d) { return d && d->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(d)->structuredBindings.empty(); };
   auto bindingTypeOf = [&](Decl* d, uint32_t name) -> const Ty*
   {
-    for (const BindingUse& b : bindingUses)
+    for (const BindingUse& b : names.bindingUses)
       if (b.object == d && b.name == name && b.type && b.type->isKnown())
         return b.type;
     for (Expr* b : static_cast<VariableDecl*>(d)->structuredBindings)
@@ -89,7 +79,8 @@ auto codegen::Emitter::captureList(LambdaExpr* l, std::unordered_map<Decl*, cons
         // initialised from the pattern for that element (an `auto` of its value: decayed; by
         // reference the object it names); the body's expansions of w read them (packLocals).
         Expr* pattern = static_cast<UnaryExpr*>(cap.init)->operand;
-        const Ty* pack = cap.init->ty ? types.unqualified(withCurrentArgs(cap.init->ty)) : nullptr;
+        auto recorded = names.held.find(cap.decl);
+        const Ty* pack = recorded != names.held.end() ? recorded->second : cap.init->ty ? types.unqualified(withCurrentArgs(cap.init->ty)) : nullptr;
         if (!pack || pack->kind != TyKind::Pack)
           pack = global.typeOfDecl(cap.decl);
         if (!pack || pack->kind != TyKind::Pack)
@@ -112,7 +103,7 @@ auto codegen::Emitter::captureList(LambdaExpr* l, std::unordered_map<Decl*, cons
       continue;
     }
     Decl* d = nullptr;
-    for (Decl* u : used)
+    for (Decl* u : names.used)
       if (localNamed(u, cap.symbol) || bindsName(u, cap.symbol))
         d = d ? d : u;
     if (!d && forConstexprVariable(l, cap.symbol))
@@ -147,13 +138,13 @@ auto codegen::Emitter::captureList(LambdaExpr* l, std::unordered_map<Decl*, cons
     // use(args); }(), ...)`) is the element the closure is made for, captured as `[&args]` captures it. Until 2026-12-22
     // "a fold expression that expands no parameter pack".
     uint32_t element = closureTy && closureTy->kind == TyKind::Lambda ? closureTy->count : 0;
-    for (Decl* d : used)
+    for (Decl* d : names.used)
     {
       if (auto* pd = d && element && d->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(d) : nullptr;
           pd && pd->isPack && std::none_of(out.begin(), out.end(), [&](const CaptureSlot& s) { return s.decl == d; }))
       {
-        PackNames names = packNamesIn(l, d);
-        if (names.alone > 0)
+        PackNames written = packNamesIn(l, d);
+        if (written.alone > 0)
         {
           const Ty* pack = packOf(pd);
           if (!pack || element > pack->args.size())
@@ -161,14 +152,14 @@ auto codegen::Emitter::captureList(LambdaExpr* l, std::unordered_map<Decl*, cons
           CaptureSlot slot{d, l->defaultCapture == 2, nullptr, -1, types.stripRef(pack->args[element - 1])};
           slot.packElement = int(element - 1);
           out.push_back(slot);
-          if (names.all > names.alone) // (and in an expansion there, `use(args, args...)`: every element too)
+          if (written.all > written.alone) // (and in an expansion there, `use(args, args...)`: every element too)
             out.push_back({d, l->defaultCapture == 2, nullptr});
           continue;
         }
       }
       if (bindingObject(d))
       {
-        for (const BindingUse& b : bindingUses)
+        for (const BindingUse& b : names.bindingUses)
           if (b.object == d)
             captureBinding(d, b.name, l->defaultCapture == 2);
         continue;
@@ -176,7 +167,7 @@ auto codegen::Emitter::captureList(LambdaExpr* l, std::unordered_map<Decl*, cons
       if (std::none_of(out.begin(), out.end(), [&](const CaptureSlot& s) { return s.decl == d; }))
         out.push_back({d, l->defaultCapture == 2, nullptr});
     }
-    thisCaptured = thisCaptured || usesThis;
+    thisCaptured = thisCaptured || names.usesThis;
   }
   if (thisCaptured)
     out.push_back({nullptr, true, nullptr});
@@ -348,8 +339,10 @@ auto codegen::Emitter::mentionsAuto(const Ty* t, int depth) -> bool
   return false;
 }
 
-auto codegen::Emitter::captureType(Decl* d, Expr* init, const std::unordered_map<Decl*, const Ty*>& useTypes, LambdaExpr* l) -> const Ty*
+auto codegen::Emitter::captureType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names, LambdaExpr* l) -> const Ty*
 {
+  if (auto it = names.held.find(d); it != names.held.end())
+    return it->second; // (as the element the closure is of has it)
   auto exact = [&](const Ty* t) { return t && t->isKnown() && !types.isDependent(t) && !mentionsAuto(t); };
   if (const Ty* cached = d->cachedType.load(std::memory_order_acquire); exact(cached))
     return types.stripRef(cached); // as the instantiation's walk typed its own copy of the local
@@ -358,7 +351,7 @@ auto codegen::Emitter::captureType(Decl* d, Expr* init, const std::unordered_map
     return types.stripRef(t);
   if (init && init->ty && init->ty->isKnown() && !types.isDependent(init->ty))
     return types.decay(types.stripRef(init->ty)); // `[x = expr]`: as auto deduces it
-  if (auto it = useTypes.find(d); it != useTypes.end() && it->second && it->second->isKnown() && !types.isDependent(it->second))
+  if (auto it = names.useTypes.find(d); it != names.useTypes.end() && it->second && it->second->isKnown() && !types.isDependent(it->second))
     return types.stripRef(it->second);
   // A parameter of a template's instance that the body names only in an `if constexpr` branch the
   // instance discards (`[&second]` with `if constexpr (!std::isSame<G, Skip>) return x + second;`):
@@ -445,8 +438,8 @@ auto codegen::Emitter::closureFor(const Ty* t, Node* at, bool) -> ClosureInfo&
 
 auto codegen::Emitter::closureFields(LambdaExpr* l, const Ty* t, ClosureInfo& info) -> void
 {
-  std::unordered_map<Decl*, const Ty*> useTypes;
-  for (const CaptureSlot& s : captureList(l, &useTypes, t))
+  const GlobalScope::LambdaNames names = global.closureNames(l, t);
+  for (const CaptureSlot& s : captureList(l, names, t))
   {
     info.captured.push_back(s.decl);
     info.byRef.push_back(s.byRef);
@@ -462,7 +455,7 @@ auto codegen::Emitter::closureFields(LambdaExpr* l, const Ty* t, ClosureInfo& in
     }
     // `this`: a pointer field; the class it points to is the writer's (enclosingClass).
     // An element of a parameter pack: its own type (`Ts&... ts`: the object an element refers to).
-    info.fieldTypes.push_back(s.element >= 0 || s.packElement >= 0 ? s.elementType : s.decl ? captureType(s.decl, s.init, useTypes, l) : types.pointer(types.voidType()));
+    info.fieldTypes.push_back(s.element >= 0 || s.packElement >= 0 ? s.elementType : s.decl ? captureType(s.decl, s.init, names, l) : types.pointer(types.voidType()));
   }
 }
 
@@ -785,7 +778,7 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
   }
   // This lambda's own captures, field by field (in a private copy of an instantiation they name
   // the copy's locals; the layout was read from the instantiation's).
-  std::vector<CaptureSlot> slots = captureList(l, nullptr, t);
+  std::vector<CaptureSlot> slots = captureList(l, global.namesOfLambda(l), t);
   if (slots.size() != info.captured.size())
     unsupported(l, "a lambda whose captures differ from its closure's");
   std::string slot = into.empty() ? newObjectSlot(t, l) : into;
@@ -1190,7 +1183,7 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
     pushScope();
     // Captures become locals: by-value captures live in the closure, references point out.
     // The body's own names for them, field by field (captureList of the lambda emitted).
-    std::vector<CaptureSlot> slots = captureList(l, nullptr, t);
+    std::vector<CaptureSlot> slots = captureList(l, global.namesOfLambda(l), t);
     if (slots.size() != info.captured.size())
       unsupported(l, "a lambda whose captures differ from its closure's");
     for (const LambdaCapture& cap : l->captures)

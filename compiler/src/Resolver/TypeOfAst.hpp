@@ -446,6 +446,16 @@
   void lambdaNames(Node* n, std::unordered_set<Decl*>& inner, std::vector<Decl*>& used, bool& usesThis,
                    std::unordered_map<Decl*, const Ty*>* useTypes = nullptr, int depth = 0, bool keptBranches = false,
                    std::vector<GlobalScope::BindingUse>* bindingUses = nullptr);
+  // GlobalScope::closureNames, GlobalScope::namesOfLambda.
+  GlobalScope::LambdaNames closureNames(LambdaExpr* l, const Ty* closure);
+  GlobalScope::LambdaNames namesOfLambda(LambdaExpr* l);
+  // The closures of lambdas that a function's walk types once for each of several elements (a `for constexpr`'s, a pack's), by
+  // their types: what each was made from (the Walker's LambdaExpr).
+  std::mutex closuresOfElementsMutex;
+  std::unordered_map<const Ty*, GlobalScope::LambdaNames> closuresOfElements;
+  // The type that a closure holds of variable d captured by copy (init: an init-capture's initializer), as the walk of the
+  // function around the lambda left it: its declared type, or what its initializer or the lambda's body gives it. Null: untold.
+  const Ty* capturedType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names);
   // The variable `[symbol]` of lambda l captures: of those its body names (used, lambdaNames), else the
   // one local of the name declared before the lambda in the function around it; null if none or several.
   Decl* lambdaCaptured(LambdaExpr* l, uint32_t symbol, const std::vector<Decl*>& used);

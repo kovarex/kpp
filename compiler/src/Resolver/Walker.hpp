@@ -816,6 +816,9 @@
     std::optional<int64_t> charSignLiteral(Expr* e);
     void flushCharCompares();
     void noteDefaultCaptureOfThis(LambdaExpr* l);
+    // What the closure of lambda l, just walked for one element of a `for constexpr` or a pack, is made from: the names its body
+    // uses and the types they have for that element (Impl::closuresOfElements).
+    GlobalScope::LambdaNames namesForElement(LambdaExpr* l);
     // --this-reference (design.md 23d): what e writes that `this` the object makes an error (`this->x` of a
     // class with no operator->, `*this` with no operator*, a null test), reported once in the code's own
     // walk; e is then made what the fix writes (`this.x`, `this`, the pointer's null test), so that its walk
