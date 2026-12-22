@@ -1,0 +1,66 @@
+// spec: an alias of a class template, a typedef or an alias template that has the name of the template in its type, `using Format = Format<SIZE, sizeof...(Ts) != 0>;`, names the template around the class in all that is checked for an instance too: it is declared after its type ([basic.scope.pdecl])
+// found 2026-12-29 beside a large converted program: an alias template of that form was refused, "a template argument for Format's Ts, a type parameter, is a value"
+template<usize SIZE, bool VALUES>
+struct Format
+{
+  static constexpr i32 value = i32(SIZE) * 10 + (VALUES ? 1 : 0);
+};
+template<usize SIZE>
+struct Format<SIZE, false>
+{
+  static constexpr i32 value = -i32(SIZE);
+};
+template<typename T, i32 N>
+requires(N > 1)
+struct Many
+{
+  static constexpr i32 value = N * 100;
+};
+
+template<usize SIZE, typename... Ts>
+struct Alias
+{
+  using Format = Format<SIZE, sizeof...(Ts) != 0>;
+  using Many = const Many<Format, sizeof...(Ts) + 2>*;
+  i32 total() const { return Format::value; }
+  Many many() const { return nullptr; }
+};
+template<usize SIZE, typename... Ts>
+struct Typedef
+{
+  typedef Format<SIZE, (sizeof...(Ts) > 1)> Format;
+  i32 total() const { return Format::value; }
+};
+template<usize SIZE, typename... Ts>
+struct Derived : Format<SIZE, sizeof...(Ts) != 0>
+{
+  using Format = Format<SIZE, sizeof...(Ts) != 0>; // (the base is not looked into: it depends on the parameters)
+  i32 total() const { return Format::value + 1; }
+};
+namespace Below
+{
+  template<usize SIZE, typename... Ts>
+  using Format = Format<SIZE, sizeof...(Ts) != 0>;
+  template<typename T, i32 N>
+  using Many = Many<T, N + 1>;
+  template<typename T>
+  struct Owner
+  {
+    template<usize SIZE, typename... Ts>
+    using Format = Format<SIZE + sizeof(T), T, Ts...>;
+    template<i32 N>
+    using Many = Many<T, N * i32(sizeof(T))>;
+    static constexpr i32 value = Format<1>::value + Many<1>::value;
+  };
+}
+template<typename T, i32 N>
+concept CanBeMany = requires { typename Below::Many<T, N>; };
+
+i32 main()
+{
+  std::println(Alias<2, i32>().total(), " ", Alias<3>().total(), " ", Alias<4>().many() == nullptr);
+  std::println(Typedef<4, i32, i8>().total(), " ", Typedef<5, i32>().total(), " ", Derived<6, i32>().total(), " ", Derived<7>().total());
+  std::println(Below::Format<2, i32>::value, " ", Below::Format<3>::value, " ", Below::Many<i32, 1>::value, " ", Below::Owner<i16>::value);
+  std::println(CanBeMany<i32, 0>, " ", CanBeMany<i32, 3>);
+  return 0;
+}
