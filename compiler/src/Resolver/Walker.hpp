@@ -230,6 +230,10 @@
     // noexcept and the operators kept their own type, so a template stayed a candidate and a requirement
     // held where C++ has a substitution failure. A body's walk keeps an operand's error to the operand.
     const Ty* formedOnly(const Ty* t, const Expr* a, const Expr* b = nullptr, const Expr* c = nullptr);
+    // Whether sizeof (alignof, with alignment) of a t, or of an expression of that type, is ill-formed ([expr.sizeof] 1,
+    // [expr.alignof] 1): of a class that the program only declares, of void, of a function, of arrays of those, and sizeof
+    // of an array without a length. Not of a t that the parameters of an enclosing template decide.
+    bool hasNoSize(const Ty* t, bool alignment);
 
     int forConstexprDepth = 0; // for constexpr bodies this walk is inside (typed with the variable unbound)
     int plainElementWalks = 0; // bound to one element of a for constexpr in a function that is no template: no instance to wait for

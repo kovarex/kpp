@@ -28,6 +28,16 @@ auto GlobalScope::Impl::Walker::formedOnly(const Ty* t, const Expr* a, const Exp
   return t;
 }
 
+auto GlobalScope::Impl::Walker::hasNoSize(const Ty* t, bool alignment) -> bool
+{
+  t = types.unqualified(types.stripRef(t));
+  for (; t && t->kind == TyKind::Array; t = types.unqualified(t->inner))
+    if (t->isUnboundedArray() && !alignment)
+      return true;
+  return t && !types.isDependent(t) &&
+         (t->kind == TyKind::Void || t->kind == TyKind::Function || (t->kind == TyKind::Class && !t->isBraceList() && !impl.classDefinition(t)));
+}
+
 // Whether a function's body returns a value: a return statement with an operand of its own, not one of a lambda's or of a
 // member function of a class the body declares.
 static bool returnsAValue(Stmt* body)
@@ -21154,15 +21164,19 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       }
       walkType(z->type);
       walkExpr(z->operand);
+      // (while probing or substituting, as formedOnly: `sizeof(T::value)`, read as a type, of an int, and a type without a size.
+      // Until 2026-12-22 `requires { sizeof(T); }` and `decltype(void(sizeof(T)))` held for a class that is only declared, so
+      // that nlohmann::json's is_complete_type was true for every class.)
+      if ((probing || substituting) && !z->isPack)
+        if (const Ty* t = z->type ? typeOf(z->type) : z->operand ? z->operand->ty : nullptr;
+            (z->type && (!t || !t->isKnown())) || hasNoSize(t, z->sizeofKind == Kw::alignof_))
+          return record(e, types.unknown());
       // `sizeof(s->items)` of a flexible array member (or of `extern int table[];`): an array
       // without a length has no size ([expr.sizeof] 1), never 0.
       if (!z->isPack && z->sizeofKind != Kw::alignof_)
         if (VariableDecl* v = unboundedArray(z->operand ? static_cast<Node*>(z->operand) : z->type))
           impl.reportCheckerError(file, e->token, "sizeof of " + std::string(symbols.name(v->name.last().symbol)) +
                                                       ", an array without a length (a flexible array member), which has no size");
-      if ((probing || substituting) && z->type && !z->isPack)
-        if (const Ty* named = typeOf(z->type); !named || !named->isKnown())
-          return record(e, types.unknown()); // (`sizeof(T::value)`, read as a type, of an int: as formedOnly)
       // `sizeof(row[0])` of a variable, which the parser read as an array type of its name: an element whose type
       // convertType cannot give (an operator[] that is a template, deduces its result or is not const for a const
       // object; a type without a subscript) is an error here, where codegen said "this sizeof"; the expression,
