@@ -2321,6 +2321,8 @@
     {"EXCEPTION_ACCESS_VIOLATION", "((DWORD)0xC0000005L)"}, {"EXCEPTION_STACK_OVERFLOW", "((DWORD)0xC00000FDL)"},
     {"EXCEPTION_ILLEGAL_INSTRUCTION", "((DWORD)0xC000001DL)"}, {"E_NOT_VALID_STATE", "((HRESULT)0x8007139FL)"},
     {"INIT_ONCE_STATIC_INIT", "{}"}, {"CURLOPT_XFERINFODATA", "CURLOPT_PROGRESSDATA"},
+    // <atomic>'s value of a clear std::atomic_flag, which every AtomicFlag is made with.
+    {"ATOMIC_FLAG_INIT", "{}"},
     // luaconf.h's number format, a string the import does not make a constant (StringUtil formats
     // numbers as Lua writes them).
     {"LUA_NUMBER_FMT", "\"%.14g\""},
@@ -2695,6 +2697,7 @@
     {"shared_ptr", "std::SharedPtr"}, {"weak_ptr", "std::WeakPtr"}, {"function", "std::Function"}, {"identity", "std::Identity"}, {"tuple", "std::Tuple"}, {"variant", "std::Variant"},
     {"initializer_list", "std::InitializerList"}, {"numeric_limits", "std::Limits"}, {"endian", "std::Endian"}, {"runtime_error", "std::RuntimeError"},
     {"strong_ordering", "std::strong_ordering"}, {"weak_ordering", "std::weak_ordering"}, {"partial_ordering", "std::partial_ordering"},
+    {"is_eq", "std::isEq"}, {"is_neq", "std::isNeq"}, {"is_lt", "std::isLt"}, {"is_lteq", "std::isLteq"}, {"is_gt", "std::isGt"}, {"is_gteq", "std::isGteq"},
     {"logic_error", "std::LogicError"}, {"exception", "std::Exception"}, {"out_of_range", "std::OutOfRange"}, {"invalid_argument", "std::InvalidArgument"},
     {"move", "std::move"}, {"forward", "std::forward"}, {"swap", "std::swap"}, {"min", "std::min"}, {"max", "std::max"}, {"clamp", "std::clamp"},
     {"sort", "std::sort"}, {"stable_sort", "std::stableSort"}, {"find", "std::find"}, {"find_if", "std::findIf"}, {"remove_if", "std::removeIf"}, {"erase_if", "std::eraseIf"},
@@ -2720,6 +2723,7 @@
     {"remove_extent_t", "std::RemoveExtent"}, {"remove_all_extents_t", "std::RemoveAllExtents"}, {"remove_pointer_t", "std::RemovePointer"}, {"decay_t", "std::Decay"}, {"underlying_type_t", "std::UnderlyingType"},
     {"conditional_t", "std::Conditional"}, {"enable_if_t", "std::EnableIf"}, {"chrono", "std::Chrono"}, {"atomic", "std::Atomic"}, {"mutex", "std::Mutex"},
     {"lock_guard", "std::LockGuard"}, {"unique_lock", "std::UniqueLock"}, {"thread", "std::Thread"}, {"condition_variable", "std::ConditionVariable"},
+    {"condition_variable_any", "std::ConditionVariableAny"}, {"atomic_flag", "std::AtomicFlag"},
     {"exchange", "std::exchange"}, {"hash", "std::Hash"}, {"less", "std::Less"}, {"equal_to", "std::EqualTo"}, {"bind", "std::bind"}, {"ref", "std::ref"},
     {"cref", "std::cref"}, {"reference_wrapper", "std::ReferenceWrapper"}, {"is_const_v", "std::isConst"}, {"is_reference_v", "std::isReference"},
     {"numeric_limits", "std::Limits"}, {"strtoll", "::strtoll"}, {"strtoull", "::strtoull"}, {"strtod", "::strtod"}, {"strtof", "::strtof"},
@@ -2760,7 +2764,7 @@
     {"regex_iterator", "std::RegexIterator"}, {"sregex_iterator", "std::SRegexIterator"}, {"cregex_iterator", "std::CRegexIterator"},
     {"regex_token_iterator", "std::RegexTokenIterator"}, {"sregex_token_iterator", "std::SRegexTokenIterator"},
     {"cregex_token_iterator", "std::CRegexTokenIterator"},
-    {"iterator_traits", "std::IteratorTraits"}, {"make_move_iterator", "std::makeMoveIterator"},
+    {"iterator_traits", "std::IteratorTraits"}, {"make_move_iterator", "std::makeMoveIterator"}, {"iterator", "std::Iterator"},
     {"to_wstring", "std::toWString"}, {"getline", "std::getline"},
     // algorithms → global (camelCase)
     {"adjacent_find", "std::adjacentFind"}, {"copy_backward", "std::copyBackward"},
@@ -2910,7 +2914,7 @@
     {"set_terminate", "std::setTerminate"},
     {"make_unique_for_overwrite", "std::makeUniqueForOverwrite"},
     {"basic_string_view", "std::StringView"},
-    {"istreambuf_iterator", "std::IstreambufIterator"},
+    {"istreambuf_iterator", "std::IstreambufIterator"}, {"istream_iterator", "std::IstreamIterator"}, {"ostream_iterator", "std::OstreamIterator"},
     {"streamsize", "std::StreamSize"},
     // I/O
     {"cerr", "std::cerr"}, {"endl", "std::endl"}, {"ifstream", "std::InFileStream"},
