@@ -1,0 +1,29 @@
+// spec: an explicit instantiation names its instance with the arguments, at a file's top level or in a namespace: `template struct Registry;`, `template i32 count;`, and one in a class or a function are errors, as in C++; one of a variable template is not built yet
+// factorio: none; until 2026-12-22 each did nothing, silently
+// error: explicit_instantiation_without_its_arguments_is_error.kpp:14: error: an explicit instantiation of a class names an instance of a class template, with its arguments: `template struct Registry<i32>;`
+// error: explicit_instantiation_without_its_arguments_is_error.kpp:15: error: an explicit instantiation of a class names an instance of a class template, with its arguments: `template struct Registry<i32>;`
+// error: explicit_instantiation_without_its_arguments_is_error.kpp:16: error: an explicit instantiation of a variable names a static data member of a class template's instance: `template i32 Registry<i32>::count;`
+// error: explicit_instantiation_without_its_arguments_is_error.kpp:17: error: the explicit instantiation of a variable template is not built yet (an instance that is used is made without it)
+// error: explicit_instantiation_without_its_arguments_is_error.kpp:21: error: an explicit instantiation is written at a file's top level or in a namespace, not in a class or a function
+// error: explicit_instantiation_without_its_arguments_is_error.kpp:22: error: an explicit instantiation is written at a file's top level or in a namespace, not in a class or a function
+// error: explicit_instantiation_without_its_arguments_is_error.kpp:27: error: an explicit instantiation is written at a file's top level or in a namespace, not in a class or a function
+template <typename T> struct Registry { static i32 size() { return 1; } };
+template <typename T> const i32 LIMIT = 1;
+struct Plain { i32 x = 0; };
+
+template struct Registry;
+template struct Plain;
+template i32 count;
+template const i32 LIMIT<i32>;
+
+struct Holder
+{
+  template struct Registry<i32>;
+  template i32 size();
+};
+
+i32 main()
+{
+  template struct Registry<i64>;
+  return Registry<i32>::size();
+}

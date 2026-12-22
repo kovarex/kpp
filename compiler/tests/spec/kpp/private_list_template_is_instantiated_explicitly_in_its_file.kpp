@@ -1,0 +1,42 @@
+// spec: an explicit instantiation of a template private to a list of functions and classes (design.md 15), in the file that declares the template, is the template's own code, written without the word as its specializations are, also around the namespace the template is in: it finds the template and what is private to the template's code, and its static data members are built where it is written
+// factorio: none
+i32 note(const char* name)
+{
+  std::print(name, " ");
+  return 1;
+}
+
+private(Registry) struct Key { static const char* name() { return "key"; } };
+private(total) struct Other { static const char* name() { return "other"; } };
+private(total) template <typename T> struct Registry
+{
+  struct Inner { static i32 inside; };
+
+  static i32 loaded;
+};
+template <typename T> i32 Registry<T>::loaded = note(T::name());
+template <typename T> i32 Registry<T>::Inner::inside = note("inside");
+
+namespace geometry
+{
+  struct Point { static const char* name() { return "point"; } };
+  private(geometry::sum) template <typename T> struct Shapes { static i32 loaded; };
+  template <typename T> i32 Shapes<T>::loaded = note(T::name());
+
+  i32 sum() { return Shapes<Point>::loaded; }
+}
+
+i32 first = note("first");
+template struct Registry<Key>;
+template struct Registry<geometry::Point>::Inner;
+i32 second = note("second");
+template struct geometry::Shapes<geometry::Point>;
+i32 last = note("last");
+
+i32 total() { return Registry<Other>::loaded + Registry<geometry::Point>::Inner::inside; }
+
+i32 main()
+{
+  std::println("main ", total() + geometry::sum());
+  return 0;
+}

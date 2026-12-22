@@ -1,0 +1,262 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): an explicit instantiation (`template struct Registry<i32>;`) added, the static data members it builds edited and added to in the template's file, lines added above it in an edit of another global's initializer, one of another instance or of one member in its place, one that names what is no longer declared, and none again
+//--- step: none
+i32 first = note("first", 1);
+i32 last = note("last", 4);
+
+i32 main()
+{
+  std::println("main");
+  return 0;
+}
+// expect: first1 last4 main
+//--- file: registry.kpp
+i32 note(const char* name, u64 number)
+{
+  std::print(name, number, " ");
+  return 1;
+}
+
+template <typename T> struct Registry
+{
+  static i32 loaded;
+};
+template <typename T> i32 Registry<T>::loaded = note("registry", sizeof(T));
+//--- step: one added
+i32 first = note("first", 1);
+template struct Registry<i32>;
+i32 last = note("last", 4);
+
+i32 main()
+{
+  std::println("main");
+  return 0;
+}
+// expect: first1 registry4 last4 main
+//--- file: registry.kpp
+i32 note(const char* name, u64 number)
+{
+  std::print(name, number, " ");
+  return 1;
+}
+
+template <typename T> struct Registry
+{
+  static i32 loaded;
+};
+template <typename T> i32 Registry<T>::loaded = note("registry", sizeof(T));
+//--- step: its member's initializer edited in the template's file
+i32 first = note("first", 1);
+template struct Registry<i32>;
+i32 last = note("last", 4);
+
+i32 main()
+{
+  std::println("main");
+  return 0;
+}
+// expect: first1 loaded4 last4 main
+//--- file: registry.kpp
+i32 note(const char* name, u64 number)
+{
+  std::print(name, number, " ");
+  return 1;
+}
+
+template <typename T> struct Registry
+{
+  static i32 loaded;
+};
+template <typename T> i32 Registry<T>::loaded = note("loaded", sizeof(T));
+//--- step: a nested class with a static data member added there
+i32 first = note("first", 1);
+template struct Registry<i32>;
+i32 last = note("last", 4);
+
+i32 main()
+{
+  std::println("main");
+  return 0;
+}
+// expect: first1 loaded4 inside4 last4 main
+//--- file: registry.kpp
+i32 note(const char* name, u64 number)
+{
+  std::print(name, number, " ");
+  return 1;
+}
+
+template <typename T> struct Registry
+{
+  struct Inner { static i32 inside; };
+
+  static i32 loaded;
+};
+template <typename T> i32 Registry<T>::loaded = note("loaded", sizeof(T));
+template <typename T> i32 Registry<T>::Inner::inside = note("inside", sizeof(T));
+//--- step: lines above it, and the other globals' initializers edited
+// (lines above it,
+// two of them)
+i32 first = note("before", 2 + 5);
+template struct Registry<i32>;
+i32 last = note("after", 4);
+
+i32 main()
+{
+  std::println("main");
+  return 0;
+}
+// expect: before7 loaded4 inside4 after4 main
+//--- file: registry.kpp
+i32 note(const char* name, u64 number)
+{
+  std::print(name, number, " ");
+  return 1;
+}
+
+template <typename T> struct Registry
+{
+  struct Inner { static i32 inside; };
+
+  static i32 loaded;
+};
+template <typename T> i32 Registry<T>::loaded = note("loaded", sizeof(T));
+template <typename T> i32 Registry<T>::Inner::inside = note("inside", sizeof(T));
+//--- step: of another instance
+// (lines above it,
+// two of them)
+i32 first = note("before", 2 + 5);
+template struct Registry<i64>;
+i32 last = note("after", 4);
+
+i32 main()
+{
+  std::println("main");
+  return 0;
+}
+// expect: before7 loaded8 inside8 after4 main
+//--- file: registry.kpp
+i32 note(const char* name, u64 number)
+{
+  std::print(name, number, " ");
+  return 1;
+}
+
+template <typename T> struct Registry
+{
+  struct Inner { static i32 inside; };
+
+  static i32 loaded;
+};
+template <typename T> i32 Registry<T>::loaded = note("loaded", sizeof(T));
+template <typename T> i32 Registry<T>::Inner::inside = note("inside", sizeof(T));
+//--- step: of one member
+// (lines above it,
+// two of them)
+i32 first = note("before", 2 + 5);
+template i32 Registry<i16>::Inner::inside;
+i32 last = note("after", 4);
+
+i32 main()
+{
+  std::println("main");
+  return 0;
+}
+// expect: before7 inside2 after4 main
+//--- file: registry.kpp
+i32 note(const char* name, u64 number)
+{
+  std::print(name, number, " ");
+  return 1;
+}
+
+template <typename T> struct Registry
+{
+  struct Inner { static i32 inside; };
+
+  static i32 loaded;
+};
+template <typename T> i32 Registry<T>::loaded = note("loaded", sizeof(T));
+template <typename T> i32 Registry<T>::Inner::inside = note("inside", sizeof(T));
+//--- step: its template renamed
+// (lines above it,
+// two of them)
+i32 first = note("before", 2 + 5);
+template i32 Registry<i16>::Inner::inside;
+i32 last = note("after", 4);
+
+i32 main()
+{
+  std::println("main");
+  return 0;
+}
+// error: 'Registry' is not declared
+//--- file: registry.kpp
+i32 note(const char* name, u64 number)
+{
+  std::print(name, number, " ");
+  return 1;
+}
+
+template <typename T> struct Records
+{
+  struct Inner { static i32 inside; };
+
+  static i32 loaded;
+};
+template <typename T> i32 Records<T>::loaded = note("loaded", sizeof(T));
+template <typename T> i32 Records<T>::Inner::inside = note("inside", sizeof(T));
+//--- step: named by its new name
+// (lines above it,
+// two of them)
+i32 first = note("before", 2 + 5);
+template i32 Records<i16>::Inner::inside;
+i32 last = note("after", 4);
+
+i32 main()
+{
+  std::println("main");
+  return 0;
+}
+// expect: before7 inside2 after4 main
+//--- file: registry.kpp
+i32 note(const char* name, u64 number)
+{
+  std::print(name, number, " ");
+  return 1;
+}
+
+template <typename T> struct Records
+{
+  struct Inner { static i32 inside; };
+
+  static i32 loaded;
+};
+template <typename T> i32 Records<T>::loaded = note("loaded", sizeof(T));
+template <typename T> i32 Records<T>::Inner::inside = note("inside", sizeof(T));
+//--- step: taken out
+// (lines above it,
+// two of them)
+i32 first = note("before", 2 + 5);
+i32 last = note("after", 4);
+
+i32 main()
+{
+  std::println("main");
+  return 0;
+}
+// expect: before7 after4 main
+//--- file: registry.kpp
+i32 note(const char* name, u64 number)
+{
+  std::print(name, number, " ");
+  return 1;
+}
+
+template <typename T> struct Records
+{
+  struct Inner { static i32 inside; };
+
+  static i32 loaded;
+};
+template <typename T> i32 Records<T>::loaded = note("loaded", sizeof(T));
+template <typename T> i32 Records<T>::Inner::inside = note("inside", sizeof(T));

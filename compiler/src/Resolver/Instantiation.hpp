@@ -44,6 +44,10 @@
   // Maps the template parameters of `cls` to the arguments of an instantiation type.
   Subst substFor(const Ty* classTy);
 
+  // What an explicit instantiation instantiates (GlobalScope::explicitInstantiationsOf), its names looked up in ctx, its
+  // static data member as its walk resolved it; cls null where it names no instance of a class template.
+  ExplicitInstantiation instantiatedBy(ExplicitInstantiationDecl* d, const TypeContext& ctx);
+
   // The member type named symbol of class type t, with t's arguments (or those of the base it is
   // declared in); null when t has none. A base that is a template parameter (`template<class T>
   // struct Const : T` over a Map) is searched as the class it is for t: its scope has no such base.

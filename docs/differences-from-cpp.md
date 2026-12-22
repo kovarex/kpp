@@ -1198,6 +1198,17 @@ static_assert(twice(4) == 8);
 - **Why:** templates as computation are dropped, and a runaway template gets slower with each step.
 - **See:** [design 3][d3].
 
+### A function's explicit instantiation asks for nothing (built)
+
+- **C++:** `template int twice<double>(double);` makes the instance in its source file for the others to link with, and
+  is checked as a use of it is.
+- **kpp:** each instance is made once for the program, where it is used, so the line has no effect, and its names are
+  not looked up. One of a class template's instance or of a static data member builds those members at startup, as in
+  C++.
+- **Why:** there are no other source files to make the instance for.
+- **See:** [design 3][d3]; specs `templates/explicit_instantiation_declares_nothing`,
+  `templates/explicit_instantiation_builds_nested_classes_and_single_members`.
+
 ### Constants nest 1024 deep, counted with nothing made before (built)
 
 - **C++:** about 1024 nested instantiations, counted as the compiler meets them: an instantiation

@@ -38,6 +38,7 @@ namespace
       case NodeKind::VariableDecl: return &static_cast<const VariableDecl*>(d)->name;
       case NodeKind::DeductionGuideDecl: return &static_cast<const DeductionGuideDecl*>(d)->name;
       case NodeKind::UsingNameDecl: return &static_cast<const UsingNameDecl*>(d)->name;
+      case NodeKind::ExplicitInstantiationDecl: return instantiatedName(static_cast<const ExplicitInstantiationDecl*>(d));
       default: return nullptr;
     }
   }
@@ -174,7 +175,8 @@ auto GlobalScope::Impl::codePlaceOf(const Decl* code) -> CodePlace
       }
     out.outermost = d;
     const QualifiedName* name = qualifiedNameOf(d);
-    if (d->kind == NodeKind::FunctionDecl || d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::DeductionGuideDecl)
+    if (d->kind == NodeKind::FunctionDecl || d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::DeductionGuideDecl ||
+        (d->kind == NodeKind::ExplicitInstantiationDecl && name))
       path.push_back(name->empty() ? NamePart{} : name->last()); // (none: a lambda's function, an unnamed class)
     in = nullptr;
     if (d->flags & DF_Friend)

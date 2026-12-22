@@ -1322,10 +1322,9 @@ bool GlobalScope::checkerErrorIn(const FunctionDecl* f)
 
 bool GlobalScope::checkerErrorWithin(const ParsedFile* file, uint32_t from, uint32_t to, const FunctionDecl* owner)
 {
+  if (impl->checkerErrorBetween(file, from, to))
+    return true;
   std::lock_guard lock(impl->checkerErrorsMutex);
-  for (const auto& [e, units] : impl->checkerErrorSet)
-    if (e.file == file && e.token >= from && e.token <= to)
-      return true;
   for (auto it = impl->everyAlternativeErrors.lower_bound({file, from}); it != impl->everyAlternativeErrors.end() && it->first == file && it->second <= to; ++it)
     return true;
   // (owner's own, which its emission reports: an instance's copy's, and those of the elements of a `for constexpr` in it,
@@ -1427,10 +1426,6 @@ void GlobalScope::resolveFile(ParsedFile& file, const std::vector<Token>& tokens
   walker.walkDecls(file.decls);
   for (Decl* a : file.absentDecls) // (a false `when`'s dropped declarations: their condition's names resolve too)
     walker.walkWhenCondition(a);
-  // `template struct Registry<int>;`: every member of the instance, used or not ([temp.explicit] 10),
-  // where other instances check the members used (Walker::demandMember).
-  for (auto& [cls, token] : explicitInstantiationsOf(file))
-    walker.instantiateClass(cls, true);
 }
 
 TypeTable& GlobalScope::types() { return impl->types; }
@@ -1626,23 +1621,51 @@ std::vector<std::pair<Expr*, std::string>> GlobalScope::convertedDivisionsOf(con
   return out;
 }
 
-std::vector<std::pair<const Ty*, uint32_t>> GlobalScope::explicitInstantiationsOf(ParsedFile& file)
+std::vector<GlobalScope::ExplicitInstantiation> GlobalScope::explicitInstantiationsOf(const ParsedFile& file)
 {
-  std::vector<std::pair<const Ty*, uint32_t>> out;
-  for (auto& [named, where] : file.explicitInstantiations)
+  std::vector<ExplicitInstantiation> out;
+  auto collect = [&](auto& self, Span<Decl*> decls) -> void
   {
-    // Written at namespace scope: the name looked up from that namespace (the file's top level
-    // when it is in none), as the file sees it.
-    Scope* scope = where && where->ownScope ? where->ownScope : where ? impl->lexicalScopeOf(where) : &impl->root;
-    const LocalStack ofFile(&file);
-    Impl::TokenScope tokenScope(file.tokens, file.text);
-    Impl::TypeContext ctx{scope, &ofFile, nullptr, file.tokens, file.text};
-    const Ty* t = impl->convertType(named, ctx, 0);
-    t = t ? impl->types.unqualified(t) : nullptr;
-    if (t && t->kind == TyKind::Class && t->decl && !t->args.empty() && !impl->types.isDependent(t))
-      out.push_back({t, named->token});
+    for (Decl* d : decls)
+      if (d->kind == NodeKind::NamespaceDecl)
+        self(self, static_cast<NamespaceDecl*>(d)->decls);
+      else if (d->kind == NodeKind::ExplicitInstantiationDecl && static_cast<ExplicitInstantiationDecl*>(d)->type)
+      {
+        LocalStack locals(d);
+        Impl::TokenScope tokenScope(file.tokens, file.text);
+        if (ExplicitInstantiation e = impl->instantiatedBy(static_cast<ExplicitInstantiationDecl*>(d), impl->contextOf(d, locals, nullptr)); e.cls)
+          out.push_back(e);
+      }
+  };
+  collect(collect, file.decls);
+  return out;
+}
+
+std::vector<std::pair<VariableDecl*, const Ty*>> GlobalScope::specializedStaticMembers()
+{
+  std::vector<std::pair<VariableDecl*, VariableDecl*>> written; // (the specialization, the member)
+  for (const auto& [member, specializations] : impl->variableSpecializations)
+    for (VariableDecl* v : specializations)
+      written.push_back({v, static_cast<VariableDecl*>(member)});
+  std::sort(written.begin(), written.end(), [](const auto& a, const auto& b)
+            { return std::make_pair(a.first->file->index, a.first->token) < std::make_pair(b.first->file->index, b.first->token); });
+  std::vector<std::pair<VariableDecl*, const Ty*>> out;
+  for (const auto& [v, member] : written)
+  {
+    Impl::TokenScope tokenScope(v->file->tokens, v->file->text);
+    if (const Ty* cls = impl->specializedClassOf(v, v->name); cls && !v->file->isImported)
+      out.push_back({member, cls});
   }
   return out;
+}
+
+ClassDecl* GlobalScope::nestedClassOf(const ClassDecl* cls, Decl* m)
+{
+  if (m->kind != NodeKind::ClassDecl || !m->templateParams.empty() || (m->flags & DF_Specialization) || static_cast<ClassDecl*>(m)->isClosure)
+    return nullptr;
+  Decl* def = definitionOf(m);
+  auto* c = def && def->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(def) : nullptr;
+  return c && c->isDefinition && c->parent == cls ? c : nullptr;
 }
 
 void GlobalScope::traceLine(const std::string& fileSuffix, uint32_t line)

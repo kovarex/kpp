@@ -145,6 +145,35 @@ auto GlobalScope::Impl::substFor(const Ty* classTy) -> Subst
   return s;
 }
 
+auto GlobalScope::Impl::instantiatedBy(ExplicitInstantiationDecl* d, const TypeContext& ctx) -> ExplicitInstantiation
+{
+  ExplicitInstantiation out{d, nullptr};
+  if (!d->type)
+    return out;
+  // (a static data member's class is what its name is qualified by)
+  NamedType qualifier{};
+  if (d->variable)
+  {
+    qualifier.kind = NodeKind::NamedType;
+    qualifier.token = d->variable->token;
+    qualifier.name = static_cast<NameExpr*>(d->variable)->name;
+    qualifier.name.parts.count -= 1;
+    Decl* member = static_cast<NameExpr*>(d->variable)->resolved;
+    if (!member || member->kind != NodeKind::VariableDecl || !(member->flags & DF_Static) || !owningClassOf(member))
+      return out;
+    out.member = static_cast<VariableDecl*>(member);
+  }
+  const Ty* t = convertType(d->variable ? &qualifier : d->type, ctx, 0);
+  t = t ? types.unqualified(t) : nullptr;
+  if (!t || t->kind != TyKind::Class || !t->decl || types.isDependent(t))
+    return out;
+  if (!t->args.empty())
+    out.cls = t;
+  else
+    out.specialized = !d->variable && (t->decl->flags & DF_Specialization);
+  return out;
+}
+
 auto GlobalScope::Impl::memberTypeOf(const Ty* t, uint32_t symbol, int depth) -> const Ty*
 {
   Scope* inside = classScopeOf(t);

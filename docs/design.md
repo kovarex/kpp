@@ -40,13 +40,15 @@ Clang's model, one file at a time with every name declared before its use, canno
   vtable pointers, which no constant of the shared text can name, is built before every other startup function, by
   the constructor the interpreter ran). Every global is built, whether anything reads it or not (an initializer that
   registers something runs, as in C++): globals of namespaces and static data members of classes that are no
-  templates; a static member of a class template when an instance of it is used, built where its definition is, and
-  every one of an instance an explicit instantiation names (`template class LuaStruct<MapSettings>;`), built where
-  that is written, in the order of the members' definitions, whatever names it first. A static member of a class template's instance, or of an explicit specialization, is
-  built before the globals whose initializers name it, as clang and gcc build them (C++ leaves their order unspecified,
-  [basic.start.dynamic] 1): `static i32 value = N + Sum<N - 1>::value;` gives Sum<100>::value 5050, and a global that
-  names `Late<5>::value` before Late's template in its file reads it built; the rest keep the order above (of a cycle
-  of such names, the one first in that order is built last).
+  templates; a static member of a class template when an instance of it is used, built where its definition is; every
+  one of an instance that an explicit instantiation names (section 3, "Explicit instantiations"), built where that is
+  written, in the order of the members' definitions, whatever names it first; and one specialized for an instance
+  (`template <> i32 Registry<i64>::loaded = registerIt();`), built where that is written. A static member of a class
+  template's instance, or of an explicit specialization, is built before the globals whose initializers name it, as
+  clang and gcc build them (C++ leaves their order unspecified, [basic.start.dynamic] 1): `static i32 value = N +
+  Sum<N - 1>::value;` gives Sum<100>::value 5050, and a global that names `Late<5>::value` before Late's template in
+  its file reads it built; the rest keep the order above (of a cycle of such names, the one first in that order is
+  built last).
 - **`thread_local`** (a global, a static member or a local) is one object per thread, built by each thread at its
   first use (a local at its first pass), not at startup, and destroyed when the thread ends, the last built first,
   with the temporaries its initializer extended after it (kpp_thread_atexit: on Windows a fiber-local slot's
@@ -181,6 +183,20 @@ Clang's model, one file at a time with every name declared before its use, canno
   ([temp.arg.nontype] 2: `Pick<i32>`, `Pick<bool(Thing)>`), a class template's, an alias template's and a variable
   template's, in a type, in a qualifier and in an expression, and in an instance where the argument is one of the
   template's parameters (`Box<N>` of a constant N). A template template parameter takes a template.
+- **Explicit instantiations.** `template` with no parameters after it, at a file's top level or in a namespace, names an
+  instance and declares and defines nothing ([temp.explicit]). `template class LuaStruct<MapSettings>;` builds every
+  static member of the instance at startup, those of the classes nested in it too, and `template i32
+  Registry<i32>::loaded;`, by its type and name, that one. An instance or a member that a specialization defines is
+  the specialization's: nothing more is built. A function's (`template i32 twice<i32>(i32);`) and `extern template`
+  ask for nothing, as each instance is made once, where it is used; the names in them are not looked up. Errors:
+  - one that defines something, a body or an initializer: "an explicit instantiation (`template` with no parameters
+    after it) defines nothing: write `template <>` for a specialization, the parameters for a template, or no
+    `template`";
+  - one that names no instance: a class without its arguments, a class that is no template's instance, a variable that
+    is no static data member of one or has another type than is written;
+  - one written in a class or a function, and `private` before one (section 15);
+  - a variable template's: "the explicit instantiation of a variable template is not built yet (an instance that is
+    used is made without it)".
 - **Class-type template parameters** (C++20 [temp.param] 6): `template<Fixed F>` takes a constant of the class, a
   named constexpr object or a brace list (`scaled<Fixed{3, 14}>()`). The argument is the object's value, its parts
   (bases, then data members) each an integer, bool, char or enumeration value or an object of such parts
@@ -195,8 +211,8 @@ Clang's model, one file at a time with every name declared before its use, canno
 - **Variable templates:** a use is the instance's value, the initializer evaluated for the use's arguments. Its
   object (`&hasBegin<C>`, a reference or a Text piece bound to it) is a constant global per argument list holding that
   value; a builtin trait (`isSame<A, B>`) has none, and a reference binds a temporary. One that is not a const value
-  has its own object per argument list; one whose initializer is no constant, built at startup, is an error: not
-  built yet.
+  has its own object per argument list; one whose initializer is no constant, built at startup, is an error (an
+  explicit specialization's too where nothing names it): not built yet.
 - **Instantiation depth:** a function instance asked for through a chain of more than 64 instances, each asked for by
   the previous one's body, is an error naming the last two, so that a template that instantiates itself with ever
   larger arguments stops. C++ allows 1,024 nested instantiations but counts fewer of them (a function body's calls
@@ -2233,8 +2249,8 @@ Not built yet, in this order, each a change of its own:
   Argument-dependent lookup finds a function private to a list for the list's code, and for any code where a class or
   an enumeration of the arguments is private to the same list: a `std::HashMap<Key, i32>` that Belt declares hashes
   `private(Belt, hashOf) struct Key` by `private(Belt, hashOf) usize hashOf(const Key& key)`.
-- An unmarked specialization or deduction guide of a list's template is the template's in the list's file. In another
-  file it is an error: "'Traits' is private to Belt (a specialization names its template)".
+- An unmarked specialization, explicit instantiation or deduction guide of a list's template is the template's in the
+  list's file. In another file it is an error: "'Traits' is private to Belt (a specialization names its template)".
 - In the IR such a name carries its file's tag with the list's (`belt.kpp@<its file's tag>_<its list's tag>::limit`),
   so two lists' functions of one name and parameters in one file stay apart.
 - The compile server rebuilds in full when a list changes, when a function or class that it names is added or taken
@@ -2291,16 +2307,16 @@ by one, again at every upstream update.
   C++'s.
 - `private` stands on a declaration that declares a name. On one that declares none it is an error ("private is for a
   declaration that declares a name, and a specialization declares none: it is its template's, seen wherever the
-  template is"): an explicit or partial specialization, a deduction guide (it guides its class template wherever the
-  template is named), a definition out of its class's or namespace's block (`i32 Packer::add(i32)`, `i32
-  geometry::area(i32, i32)`: it is what its declaration there says), a `static_assert`, a test, a suite and `main`. A
-  specialization or a deduction guide of a template its file declares private, at the top level or in a block of the
-  same namespace, is private as its template is, written without the word: `template <> struct Traits<f64> {...}`
-  beside `private template <typename T> struct Traits;`, as the converter writes those of a C++ source file's anonymous
-  namespace. In another file it names no template, an error in any namespace: "'Traits' is private to PATH (a
-  specialization names its template)". Before a class's member the word is an error that names the label (`private:`),
-  before a friend declaration one that says a friend is no member, and before an enumerator one that says it is its
-  enumeration's.
+  template is"): an explicit or partial specialization, an explicit instantiation, a deduction guide (it guides its
+  class template wherever the template is named), a definition out of its class's or namespace's block (`i32
+  Packer::add(i32)`, `i32 geometry::area(i32, i32)`: it is what its declaration there says), a `static_assert`, a
+  test, a suite and `main`. A specialization, an explicit instantiation or a deduction guide of a template its file
+  declares private, at the top level or in a block of the same namespace, is private as its template is, written
+  without the word: `template <> struct Traits<f64> {...}` beside `private template <typename T> struct Traits;`, as
+  the converter writes those of a C++ source file's anonymous namespace. In another file it names no template, an
+  error in any namespace: "'Traits' is private to PATH (a specialization names its template)". Before a class's member
+  the word is an error that names the label (`private:`), before a friend declaration one that says a friend is no
+  member, and before an enumerator one that says it is its enumeration's.
 - Every declaration of one entity says `private` alike: a file's declarations of one function (the same parameters),
   class, enumeration or variable, in one namespace, one with `private` and one without, are an error ("'measure' is
   declared private here and without private at PATH:LINE"), as C++ refuses `int f(); static int f() {...}`. A private

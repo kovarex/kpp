@@ -15,6 +15,14 @@ struct Diagnostic
 
 #include "ParsedFile.hpp"
 
+// The name of the class or the static data member that an explicit instantiation instantiates, or null (a function's).
+inline const QualifiedName* instantiatedName(const ExplicitInstantiationDecl* d)
+{
+  if (d->variable)
+    return &static_cast<const NameExpr*>(d->variable)->name;
+  return d->type ? &static_cast<const NamedType*>(d->type)->name : nullptr;
+}
+
 // The library a file is of, as an audience names it (design.md 15): its name, "std" for the standard library's files (its
 // clib/ ones too), empty for the program's.
 inline std::string libraryOfFile(const ParsedFile* file) { return file->isLibrary ? std::string("std") : file->library; }

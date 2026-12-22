@@ -160,10 +160,6 @@ struct ParsedFile
   // The names that the C headers' text (isImported) writes so, `struct NAME`: each names a class of the global namespace,
   // which they declare by it where they do not otherwise (GlobalScope::Impl::importedTags).
   std::unordered_set<uint32_t> tagNames;
-  // `template struct Registry<int>;`: the class an explicit instantiation names, with the
-  // declaration it is written in. It declares nothing; the class's static data members are built
-  // at startup (GlobalScope::explicitInstantiationsOf).
-  std::vector<std::pair<NamedType*, Decl*>> explicitInstantiations;
   // Its test suites (design.md 8.7; parsed only in a --tests build), for the checks across files
   // (driver::checkTestSuites): two suites of one name, two tests of one name in a suite, a depends
   // naming no suite, a cycle. Each with its name's token, its dependencies' and its tests' names

@@ -1009,8 +1009,16 @@
       Decl* d = global.definitionOf(cls->decl);
       if (!d || d->kind != NodeKind::ClassDecl)
         return true;
-      for (Decl* m : static_cast<ClassDecl*>(d)->members)
+      return classRunsAtStartup(static_cast<ClassDecl*>(d));
+    }
+
+    // (the classes nested in the instance's are instantiated with it)
+    bool classRunsAtStartup(ClassDecl* c)
+    {
+      for (Decl* m : c->members)
       {
+        if (ClassDecl* nested = global.nestedClassOf(c, m); nested && classRunsAtStartup(nested))
+          return true;
         if (m->kind != NodeKind::VariableDecl || !(m->flags & DF_Static) || (m->flags & (DF_Typedef | DF_Constexpr | DF_ThreadLocal)) || m->isTemplate)
           continue;
         Decl* definition = global.definitionOf(m);
@@ -1029,12 +1037,18 @@
       if (in.c || !in.parsed)
         return;
       std::map<uint32_t, const Ty*> known;
-      for (auto& [cls, token] : global.explicitInstantiationsOf(*in.parsed))
-        known[token] = cls;
-      for (auto& [named, where] : in.parsed->explicitInstantiations)
+      for (const GlobalScope::ExplicitInstantiation& written : global.explicitInstantiationsOf(*in.parsed))
+        if (!written.member)
+          known[written.decl->type->token] = written.cls;
+      std::vector<ExplicitInstantiationDecl*> classes;
+      forEachNode(in.parsed->decls, [&](Node* n)
       {
-        // (the record's token is the class keyword's: `template class X<int>;`)
-        uint32_t keyword = named->token;
+        if (n->kind == NodeKind::ExplicitInstantiationDecl && static_cast<ExplicitInstantiationDecl*>(n)->type && !static_cast<ExplicitInstantiationDecl*>(n)->variable)
+          classes.push_back(static_cast<ExplicitInstantiationDecl*>(n));
+      });
+      for (const ExplicitInstantiationDecl* d : classes)
+      {
+        uint32_t keyword = d->type->token; // (`class` or `struct`)
         auto cls = known.find(keyword);
         if (keyword < 1 || keyword >= toks.size() || !(toks[keyword].is(Kw::class_) || toks[keyword].is(Kw::struct_)) || !toks[keyword - 1].is(Kw::template_) ||
             (keyword >= 2 && toks[keyword - 2].is(Kw::extern_)))

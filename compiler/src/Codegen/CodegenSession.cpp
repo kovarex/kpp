@@ -2023,16 +2023,24 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   sh.instanceStartupPlaces.clear();
   for (auto& file : files)
     if (!file->isImported)
-      for (auto& [cls, token] : global.explicitInstantiationsOf(*file))
+      for (const GlobalScope::ExplicitInstantiation& written : global.explicitInstantiationsOf(*file))
       {
         size_t from = instanceStartupGlobals.size();
-        e.collectInstanceStartupGlobals(cls, instanceStartupGlobals);
+        if (written.member)
+          e.considerInstanceStartupGlobal(written.member, written.cls, instanceStartupGlobals);
+        else
+          e.collectInstanceStartupGlobals(written.cls, instanceStartupGlobals);
         for (size_t j = from; j < instanceStartupGlobals.size(); ++j)
         {
           auto [v, instance] = instanceStartupGlobals[j];
-          sh.instanceStartupPlaces.emplace("@\"" + e.irString(instance) + "::" + e.sym(v->name.last().symbol) + "\"", Shared::Startup{file->index, token, 0, ""});
+          sh.instanceStartupPlaces.emplace("@\"" + e.irString(instance) + "::" + e.sym(v->name.last().symbol) + "\"",
+                                           Shared::Startup{file->index, written.decl, nullptr, ""});
         }
       }
+  // The static data members specialized for an instance, `template <> i32 Registry<i64>::loaded = first();`: globals of
+  // their own, as any other. (Until 2026-12-22 one that nothing named was never built, silently.)
+  for (const auto& [member, cls] : global.specializedStaticMembers())
+    e.considerInstanceStartupGlobal(member, cls, instanceStartupGlobals, true);
   // Every global built at startup is defined and built, read or not (C++ initialises them all);
   // what their initializers ask for joins the next level's requests. They are the first items of
   // level 0's queue, on all threads with the program's functions: one thread took 4.5 s of the

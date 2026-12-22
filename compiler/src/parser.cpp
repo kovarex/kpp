@@ -176,11 +176,15 @@ namespace
     // so those of a template the file declares private (at its top level, or in a block of the same named namespace) are
     // private as their template is, unmarked: `private template <typename T> struct Traits;` and `template <> struct
     // Traits<f64> { ... }`. Until 2026-12-20 each was written private itself, and one left unmarked was the program's,
-    // where its template was not found ("'Traits' is not declared (a specialization names its template)").
+    // where its template was not found ("'Traits' is not declared (a specialization names its template)"). An explicit
+    // instantiation of a class (`template struct Traits<i32>;`) is its template's too, also one written in a namespace around
+    // the template's (`template struct geometry::Traits<i32>;`).
     void privateTemplatesOwnTheirSpecializations()
     {
       auto templateName = [](const Decl* d) -> uint32_t
       {
+        if (d->kind == NodeKind::ExplicitInstantiationDecl)
+          return instantiatedName(static_cast<const ExplicitInstantiationDecl*>(d))->last().symbol;
         const QualifiedName* name = d->kind == NodeKind::ClassDecl          ? &static_cast<const ClassDecl*>(d)->name
                                     : d->kind == NodeKind::FunctionDecl       ? &static_cast<const FunctionDecl*>(d)->name
                                     : d->kind == NodeKind::VariableDecl       ? &static_cast<const VariableDecl*>(d)->name
@@ -192,6 +196,8 @@ namespace
       {
         if (d->kind == NodeKind::DeductionGuideDecl)
           return true;
+        if (d->kind == NodeKind::ExplicitInstantiationDecl)
+          return static_cast<const ExplicitInstantiationDecl*>(d)->type && !static_cast<const ExplicitInstantiationDecl*>(d)->variable;
         if (d->flags & DF_Specialization)
           return true;
         return (d->kind == NodeKind::FunctionDecl && !static_cast<const FunctionDecl*>(d)->name.empty() &&
@@ -245,16 +251,30 @@ namespace
           }
       if (privateTemplates.empty())
         return;
+      auto declaredIn = [&](const std::vector<uint32_t>& where, const Decl* d)
+      {
+        std::vector<uint32_t> in = where;
+        if (d->kind == NodeKind::ExplicitInstantiationDecl)
+        {
+          const QualifiedName* name = instantiatedName(static_cast<const ExplicitInstantiationDecl*>(d));
+          if (name->global)
+            in.clear();
+          for (size_t i = 0; i + 1 < name->parts.size(); ++i)
+            in.push_back(name->parts[i].symbol);
+        }
+        return in;
+      };
       for (const auto& [where, d] : all)
         if (!d->filePrivate && !d->audience && belongs(d))
           if (uint32_t name = templateName(d); name != UINT32_MAX)
-            if (auto it = privateTemplates.find({where, name}); it != privateTemplates.end())
+            if (auto it = privateTemplates.find({declaredIn(where, d), name}); it != privateTemplates.end())
             {
               // (two of the name that see nothing of each other, `private(Belt) template <typename T> struct Traits` beside
               // `private(Crane) ...`: nothing here says whose it is)
               if (it->second.size() > 1)
-                out.diagnostics.push_back({d->token, "a specialization or a deduction guide of a template that this file declares private to "
-                                                     "several audiences, which it could be of: rename one of the templates (design.md 15)"});
+                out.diagnostics.push_back({d->token, "a specialization, a deduction guide or an explicit instantiation of a template that this file "
+                                                     "declares private to several audiences, which it could be of: rename one of the templates "
+                                                     "(design.md 15)"});
               d->filePrivate = it->second[0].filePrivate;
               d->audience = it->second[0].audience;
               d->audienceList = it->second[0].list;
@@ -3043,6 +3063,8 @@ namespace
                  "template wherever the template is named (design.md 15)";
         case NodeKind::StaticAssertDecl:
           return "private is for a declaration that declares a name, and a static_assert declares none (design.md 15)";
+        case NodeKind::ExplicitInstantiationDecl:
+          return "private is for a declaration that declares a name, and an explicit instantiation declares none (design.md 15)";
         case NodeKind::FunctionDecl:
         {
           auto* f = static_cast<const FunctionDecl*>(d);
@@ -6107,35 +6129,13 @@ namespace
         errorAt(start, "this template header and its specifiers declare nothing: a template header and the specifiers after "
                        "it go before the class, function, variable, alias or concept they declare, not before another "
                        "template header or a namespace");
-      // An explicit instantiation (`template Widget* countsAsButtons<ItemID, double>(...);`,
-      // `template class X<int>;`) declares nothing: the whole program is compiled together, so what
-      // is used is instantiated. Kept, it was a function of its own without a body that calls chose
-      // over the template, and only declared. A class's is recorded (ParsedFile::explicitInstantiations):
-      // its static data members are built at startup, as C++ instantiates them all.
-      struct DropExplicitInstantiation
+      if (!header.present)
       {
-        ~DropExplicitInstantiation() { if (drop && scratch.size() > mark) scratch.resize(mark); }
-
-        std::vector<Node*>& scratch;
-        size_t mark;
-        bool drop;
-      } dropInstantiation{scratch, scratch.size(), !header.present && header.params.empty()};
-      if (at(Kw::class_) || at(Kw::struct_) || at(Kw::union_))
-      {
-        uint32_t classToken = pos;
-        if (parseClassOrElaborated(scope, declFlags, header))
-        {
-          if (dropInstantiation.drop && !((flags | declFlags) & DF_Extern)) // (`extern template class X<int>;` instantiates nothing)
-            if (Decl* d = lastPushedDecl(dropInstantiation.mark); d && d->kind == NodeKind::ClassDecl)
-              if (auto* c = static_cast<ClassDecl*>(d); !c->isDefinition && !c->name.empty() && c->name.last().hasTemplateArgs)
-              {
-                NamedType* named = node<NamedType>(classToken);
-                named->name = c->name;
-                out.explicitInstantiations.push_back({named, currentParent});
-              }
-          return;
-        }
+        parseExplicitInstantiation(scope, start, flags | declFlags, header);
+        return;
       }
+      if ((at(Kw::class_) || at(Kw::struct_) || at(Kw::union_)) && parseClassOrElaborated(scope, declFlags, header))
+        return;
       if (at(Kw::using_))
       {
         parseUsing(header);
@@ -6148,6 +6148,80 @@ namespace
         if (h.params.empty() && h.present)
           declFlags |= DF_Specialization;
         parseDeclarationInnerWithFlags(scope, h, declFlags);
+      }
+    }
+
+    // An explicit instantiation ([temp.explicit]), `template` with no parameters after it: `template struct Registry<i32>;`,
+    // `template Widget* countsAsButtons<ItemID, f64>(...);`. It declares nothing, as the whole program is compiled together and
+    // what is used is instantiated (kept, a function's was a function of its own without a body, which calls chose over the
+    // template): what it is parsed as goes, and an ExplicitInstantiationDecl says what it instantiates, for the static data
+    // members to build at startup. One that defines something was dropped too, silently, until 2026-12-22: calls of
+    // `template i32 twice<i32>(i32 x) { ... }`, a specialization without its `<>`, ran the general twice.
+    void parseExplicitInstantiation(Scope scope, uint32_t start, uint32_t flags, const TemplateHeader& header)
+    {
+      const size_t mark = scratch.size();
+      const uint32_t written = pos;
+      if (at(Kw::using_))
+        parseUsing(header);
+      else if (!((at(Kw::class_) || at(Kw::struct_) || at(Kw::union_)) && parseClassOrElaborated(scope, flags, header)))
+        parseDeclarationInnerWithFlags(scope, header, flags);
+      std::vector<Decl*> parsed;
+      for (size_t i = mark; i < scratch.size(); ++i)
+        parsed.push_back(static_cast<Decl*>(scratch[i]));
+      scratch.resize(mark);
+      if (inRecovery)
+        return;
+      for (Decl* d : parsed)
+      {
+        const QualifiedName* name = nullptr;
+        bool defines = true;
+        if (d->kind == NodeKind::ClassDecl)
+        {
+          name = &static_cast<ClassDecl*>(d)->name;
+          defines = static_cast<ClassDecl*>(d)->isDefinition;
+        }
+        else if (d->kind == NodeKind::FunctionDecl)
+          defines = static_cast<FunctionDecl*>(d)->body || (d->flags & (DF_Default | DF_Delete));
+        else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef))
+        {
+          name = &static_cast<VariableDecl*>(d)->name;
+          defines = static_cast<VariableDecl*>(d)->init != nullptr;
+        }
+        const char* wrong = nullptr;
+        if (defines)
+          wrong = "an explicit instantiation (`template` with no parameters after it) defines nothing: write `template <>` for a "
+                  "specialization, the parameters for a template, or no `template`";
+        else if (scope != Scope::Namespace)
+          wrong = "an explicit instantiation is written at a file's top level or in a namespace, not in a class or a function";
+        else if (name && (name->empty() || (name->parts.size() == 1 && !name->last().hasTemplateArgs)))
+          wrong = d->kind == NodeKind::ClassDecl
+                    ? "an explicit instantiation of a class names an instance of a class template, with its arguments: `template struct Registry<i32>;`"
+                    : "an explicit instantiation of a variable names a static data member of a class template's instance: `template i32 Registry<i32>::count;`";
+        else if (name && d->kind == NodeKind::VariableDecl && name->last().hasTemplateArgs)
+          wrong = "the explicit instantiation of a variable template is not built yet (an instance that is used is made without it)";
+        if (wrong)
+        {
+          if (isKpp())
+            out.diagnostics.push_back({start, wrong});
+          continue;
+        }
+        auto* instantiation = decl<ExplicitInstantiationDecl>(start);
+        if (flags & DF_Extern)
+          ; // (`extern template struct Registry<i32>;` instantiates nothing)
+        else if (d->kind == NodeKind::ClassDecl)
+        {
+          NamedType* named = node<NamedType>(written);
+          named->name = *name;
+          instantiation->type = named;
+        }
+        else if (d->kind == NodeKind::VariableDecl)
+        {
+          NameExpr* named = node<NameExpr>(d->token);
+          named->name = *name;
+          instantiation->type = static_cast<VariableDecl*>(d)->type;
+          instantiation->variable = named;
+        }
+        pushDecl(instantiation);
       }
     }
 
@@ -11963,6 +12037,7 @@ namespace
   template<> constexpr NodeKind Parser::nodeKindOf<ErrorDecl>() { return NodeKind::ErrorDecl; }
   template<> constexpr NodeKind Parser::nodeKindOf<EmptyDecl>() { return NodeKind::EmptyDecl; }
   template<> constexpr NodeKind Parser::nodeKindOf<DeductionGuideDecl>() { return NodeKind::DeductionGuideDecl; }
+  template<> constexpr NodeKind Parser::nodeKindOf<ExplicitInstantiationDecl>() { return NodeKind::ExplicitInstantiationDecl; }
   template<> constexpr NodeKind Parser::nodeKindOf<AsmDecl>() { return NodeKind::AsmDecl; }
   template<> constexpr NodeKind Parser::nodeKindOf<FriendDecl>() { return NodeKind::FriendDecl; }
   template<> constexpr NodeKind Parser::nodeKindOf<ImportDecl>() { return NodeKind::ImportDecl; }

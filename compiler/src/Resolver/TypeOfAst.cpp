@@ -4078,6 +4078,13 @@ auto GlobalScope::Impl::reportCheckerError(const CheckerError& error) -> void
     collect({USE_ReportedError, &*reportedErrors.insert(error).first});
 }
 
+auto GlobalScope::Impl::checkerErrorBetween(const ParsedFile* file, uint32_t from, uint32_t to) -> bool
+{
+  std::lock_guard lock(checkerErrorsMutex);
+  return std::any_of(checkerErrorSet.begin(), checkerErrorSet.end(),
+                     [&](const auto& entry) { return entry.first.file == file && entry.first.token >= from && entry.first.token <= to; });
+}
+
 auto GlobalScope::Impl::reportCheckerWarning(const ParsedFile* file, uint32_t token, const std::string& message) -> void
 {
   std::lock_guard lock(checkerErrorsMutex);

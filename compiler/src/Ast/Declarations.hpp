@@ -373,6 +373,15 @@ struct EmptyDecl : Decl {};
 // `template<typename... Ts> Overload(Ts...) -> Overload<Ts...>;`: class template argument deduction
 // from arguments of these parameter types gives target (DF_Explicit: not for copy-initialisation).
 struct DeductionGuideDecl : Decl { QualifiedName name; Span<Decl*> params; Type* target = nullptr; Expr* requiresClause = nullptr; };
+// An explicit instantiation ([temp.explicit]), which declares nothing. A class's, `template struct Registry<i32>;`: type names
+// the instance, whose static data members are built at startup; a static data member's, `template i32 Registry<i32>::loaded;`:
+// variable names it, type is the type written before it. A function's asks for nothing, as the whole program is compiled
+// together and what is used is instantiated: neither.
+struct ExplicitInstantiationDecl : Decl
+{
+  Type* type = nullptr;
+  Expr* variable = nullptr; // (a NameExpr)
+};
 struct AsmDecl : Decl {};
 struct FriendDecl : Decl { Type* type; Decl* decl; };
 // extern "C" import "header.h"; (pathToken: the string token), or with isDefine `extern "C" define NAME;` or

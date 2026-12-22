@@ -2087,6 +2087,7 @@
 
     void walkDecl(Decl* d);
     void walkDeclUnchecked(Decl* d);
+    void walkExplicitInstantiation(ExplicitInstantiationDecl* d);
 
     // Declarations inside function bodies: add their names to the local stack.
     void declareLocal(Decl* d);

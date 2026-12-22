@@ -1144,10 +1144,26 @@ public:
   // when two are equally good (ambiguousOut), and where a class converts to a pointer or an
   // enumeration otherwise, whose candidates are not here.
   bool builtinOperands(uint32_t op, const Ty* l, const Ty* r, const Ty** lc, const Ty** rc, bool* ambiguousOut = nullptr);
-  // The class instances the explicit instantiations of a file name (`template struct
-  // Registry<int>;`, ParsedFile::explicitInstantiations), in order, each with the token it is
-  // written at; one naming no instance of a class template is left out.
-  std::vector<std::pair<const Ty*, uint32_t>> explicitInstantiationsOf(ParsedFile& file);
+  // What the explicit instantiations of file (ExplicitInstantiationDecl) instantiate, in order: an instance of a class
+  // template, or a class nested in one (`template struct Registry<i32>;`), or one static data member of it alone (member:
+  // `template i32 Registry<i32>::loaded;`). One that names no such thing is left out (its walk's error), and one of an
+  // instance that an explicit specialization is written for (specialized), which has no effect ([temp.explicit] 14).
+  struct ExplicitInstantiation
+  {
+    ExplicitInstantiationDecl* decl;
+    const Ty* cls;
+    VariableDecl* member = nullptr;
+    bool specialized = false;
+  };
+  std::vector<ExplicitInstantiation> explicitInstantiationsOf(const ParsedFile& file);
+  // The definition of the class that member m of class template (or of a class nested in one) cls declares, which an
+  // instance's explicit instantiation instantiates with it ([temp.explicit] 12): null where m is no class, a member
+  // template or a closure, or is only declared. In cls or outside it (`template <typename T> struct Registry<T>::Inner {...}`).
+  ClassDecl* nestedClassOf(const ClassDecl* cls, Decl* m);
+  // The static data members that the program specializes for one instance of a class template each, a global of its own
+  // (`template <> i32 Registry<i64>::loaded = first();`): the class's declaration of the member and the instance, in the
+  // order the specializations are written.
+  std::vector<std::pair<VariableDecl*, const Ty*>> specializedStaticMembers();
   // A conversion's C++ (kpp --convert): each integer division that C++ converts to a floating type implicitly
   // (`float s = a / b;`, its quotient truncated first), which kpp refuses ("an integer division converted to float"),
   // noted by the walks, so that the converter writes the conversion C++ makes (`float(a / b)`). Before the resolve.

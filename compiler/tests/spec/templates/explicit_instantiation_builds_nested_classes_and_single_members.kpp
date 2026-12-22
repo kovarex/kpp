@@ -1,0 +1,54 @@
+// spec: an explicit instantiation of a class (`template struct Registry<i32>;`) builds the static data members of the classes nested in it too, defined in it or outside it, as C++ instantiates every member of it but a member template ([temp.explicit] 12), of a partial specialization's instance that one's members; a nested class's (`template struct Registry<i64>::Inner;`) builds its own, and a static data member's (`template i32 Registry<i8>::loaded;`) that one alone, each where it is written, the same as clang and gcc build
+// factorio: none; until 2026-12-22 the nested classes' and the single members were never built, silently
+i32 note(const char* name, i32 number = 0)
+{
+  std::print(name, number, " ");
+  return 1;
+}
+
+template <typename T> struct Registry
+{
+  struct Inner
+  {
+    struct Deeper { static i32 deep; };
+
+    static i32 inside;
+  };
+  struct Outside;
+  template <typename U> struct Other { static i32 other; };
+
+  static i32 loaded;
+};
+template <typename T> struct Registry<T>::Outside { static i32 outside; };
+template <typename T> i32 Registry<T>::loaded = note("loaded", i32(sizeof(T)));
+template <typename T> i32 Registry<T>::Inner::inside = note("inside", i32(sizeof(T)));
+template <typename T> i32 Registry<T>::Inner::Deeper::deep = note("deep", i32(sizeof(T)));
+template <typename T> i32 Registry<T>::Outside::outside = note("outside", i32(sizeof(T)));
+template <typename T> template <typename U> i32 Registry<T>::Other<U>::other = note("other", i32(sizeof(U)));
+
+template <typename T> struct Registry<T*>
+{
+  struct Inner { static i32 inPointer; };
+
+  static i32 pointer;
+};
+template <typename T> i32 Registry<T*>::pointer = note("pointer", i32(sizeof(T)));
+template <typename T> i32 Registry<T*>::Inner::inPointer = note("inPointer", i32(sizeof(T)));
+
+i32 first = note("first");
+template struct Registry<i32>;
+i32 second = note("second");
+template struct Registry<i16*>;
+template struct Registry<i64>::Inner;
+template struct Registry<i64>::Outside;
+i32 third = note("third");
+template i32 Registry<i8>::loaded;
+template i32 Registry<i8>::Inner::Deeper::deep;
+template struct Registry<i8>::Other<i16>;
+i32 last = note("last");
+
+i32 main()
+{
+  std::println("main");
+  return 0;
+}

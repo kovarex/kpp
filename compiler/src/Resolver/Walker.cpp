@@ -18396,6 +18396,40 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
   checkFunctionNamesBound(uses);
 }
 
+// `template struct Registry<i32>;` names an instance of a class template, `template i32 Registry<i32>::loaded;` a static data
+// member of one, of the type written ([temp.explicit]). Until 2026-12-22 one that names what is not declared, what is private
+// to other code (design.md 15) or no instance did nothing, silently. The instance is made with every member, used or not
+// ([temp.explicit] 10), where other instances check the members used (demandMember).
+auto GlobalScope::Impl::Walker::walkExplicitInstantiation(ExplicitInstantiationDecl* d) -> void
+{
+  if (!d->type)
+    return; // (a function's: nothing is instantiated for it)
+  walkType(d->type);
+  if (d->variable)
+    walkExpr(d->variable);
+  if (impl.checkerErrorBetween(file, d->token, d->endToken))
+    return; // (a name in it that is not declared, is private to other code, or takes no such arguments)
+  const ExplicitInstantiation e = impl.instantiatedBy(d, ctx());
+  if (e.specialized)
+    return;
+  if (!e.cls)
+  {
+    if (d->variable)
+      reportHere(d->variable->token, "an explicit instantiation of a variable names a static data member of a class template's instance: this names none");
+    else
+      reportHere(d->type->token, "an explicit instantiation of a class names an instance of a class template: this names none");
+    return;
+  }
+  if (!e.member)
+    return instantiateClass(e.cls, true);
+  Subst subst = impl.substFor(e.cls);
+  const Ty* written = typeOf(d->type);
+  const Ty* own = impl.declaredTypeOf(e.member, subst.empty() ? nullptr : &subst, 0);
+  if (written && own && written->isKnown() && own->isKnown() && written != own)
+    reportHere(d->type->token, "this explicit instantiation says " + types.toString(written, &symbols) + ", and " + types.toString(e.cls, &symbols) + "::" +
+                                 std::string(symbols.name(e.member->name.last().symbol)) + " is " + types.toString(own, &symbols));
+}
+
 auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
 {
   if (!d)
@@ -18933,6 +18967,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       walkExpr(g->requiresClause);
       break;
     }
+    case NodeKind::ExplicitInstantiationDecl: walkExplicitInstantiation(static_cast<ExplicitInstantiationDecl*>(d)); break;
     case NodeKind::VariableDecl:
     {
       auto* v = static_cast<VariableDecl*>(d);

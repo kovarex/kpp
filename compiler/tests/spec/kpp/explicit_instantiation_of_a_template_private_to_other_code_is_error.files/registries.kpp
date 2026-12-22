@@ -1,0 +1,9 @@
+private template <typename T> struct Hidden { static i32 loaded; };
+template <typename T> i32 Hidden<T>::loaded = 1;
+private(listed) template <typename T> struct Listed { static i32 loaded; };
+template <typename T> i32 Listed<T>::loaded = 2;
+template <typename T> struct Seen { static i32 loaded; };
+template <typename T> i32 Seen<T>::loaded = 3;
+private(listed) struct Key {};
+
+i32 listed() { return Hidden<i32>::loaded + Listed<i32>::loaded + Seen<Key>::loaded; }

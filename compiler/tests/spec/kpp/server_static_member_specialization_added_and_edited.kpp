@@ -1,0 +1,124 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a static data member specialized for an instance of a class template, which nothing names (`template <> i32 Registry<i64>::loaded = note("special", 1);`), is built at startup where it is written once it is added, with its edited initializer, after lines added above it and beside a second one, and no longer once it is taken out
+//--- step: none
+i32 note(const char* name, i32 number)
+{
+  std::print(name, number, " ");
+  return number;
+}
+
+template <typename T> struct Registry { static i32 loaded; };
+template <typename T> i32 Registry<T>::loaded = note("loaded", 0);
+
+i32 first = note("first", 1);
+i32 last = note("last", 2);
+
+i32 main()
+{
+  std::println("main");
+  return 0;
+}
+// expect: first1 last2 main
+//--- step: one added
+i32 note(const char* name, i32 number)
+{
+  std::print(name, number, " ");
+  return number;
+}
+
+template <typename T> struct Registry { static i32 loaded; };
+template <typename T> i32 Registry<T>::loaded = note("loaded", 0);
+
+i32 first = note("first", 1);
+template <> i32 Registry<i64>::loaded = note("special", 3);
+i32 last = note("last", 2);
+
+i32 main()
+{
+  std::println("main");
+  return 0;
+}
+// expect: first1 special3 last2 main
+//--- step: its initializer edited
+i32 note(const char* name, i32 number)
+{
+  std::print(name, number, " ");
+  return number;
+}
+
+template <typename T> struct Registry { static i32 loaded; };
+template <typename T> i32 Registry<T>::loaded = note("loaded", 0);
+
+i32 first = note("first", 1);
+template <> i32 Registry<i64>::loaded = note("edited", 4 + 5);
+i32 last = note("last", 2);
+
+i32 main()
+{
+  std::println("main");
+  return 0;
+}
+// expect: first1 edited9 last2 main
+//--- step: the function it calls edited, longer now, and a global before it
+i32 note(const char* name, i32 number)
+{
+  i32 twice = number * 2;
+  std::print(name, twice, " ");
+  return number;
+}
+
+template <typename T> struct Registry { static i32 loaded; };
+template <typename T> i32 Registry<T>::loaded = note("loaded", 0);
+
+i32 first = note("begin", 7);
+template <> i32 Registry<i64>::loaded = note("edited", 4 + 5);
+i32 last = note("last", 2);
+
+i32 main()
+{
+  std::println("main");
+  return 0;
+}
+// expect: begin14 edited18 last4 main
+//--- step: a second one after the last global
+i32 note(const char* name, i32 number)
+{
+  i32 twice = number * 2;
+  std::print(name, twice, " ");
+  return number;
+}
+
+template <typename T> struct Registry { static i32 loaded; };
+template <typename T> i32 Registry<T>::loaded = note("loaded", 0);
+
+i32 first = note("begin", 7);
+template <> i32 Registry<i64>::loaded = note("edited", 4 + 5);
+i32 last = note("last", 2);
+template <> i32 Registry<i8>::loaded = note("second", 8);
+
+i32 main()
+{
+  std::println("main");
+  return 0;
+}
+// expect: begin14 edited18 last4 second16 main
+//--- step: the first one taken out
+i32 note(const char* name, i32 number)
+{
+  i32 twice = number * 2;
+  std::print(name, twice, " ");
+  return number;
+}
+
+template <typename T> struct Registry { static i32 loaded; };
+template <typename T> i32 Registry<T>::loaded = note("loaded", 0);
+
+i32 first = note("begin", 7);
+i32 last = note("last", 2);
+template <> i32 Registry<i8>::loaded = note("second", 8);
+
+i32 main()
+{
+  std::println("main");
+  return 0;
+}
+// expect: begin14 last4 second16 main

@@ -1,0 +1,14 @@
+// spec: an explicit instantiation names its class as any code of its file does (design.md 15): of a template private to another file, or to a list of functions and classes of which none is its own, it is an error, and so is an argument that is private so
+// factorio: none; until 2026-12-22 it did nothing, silently
+// error: explicit_instantiation_of_a_template_private_to_other_code_is_error.kpp:8: error: 'Hidden' is private to
+// error: explicit_instantiation_of_a_template_private_to_other_code_is_error.kpp:9: error: 'Listed' is private to
+// error: explicit_instantiation_of_a_template_private_to_other_code_is_error.kpp:10: error: 'Hidden' is private to
+// error: explicit_instantiation_of_a_template_private_to_other_code_is_error.kpp:11: error: 'Key' is private to
+// error: explicit_instantiation_of_a_template_private_to_other_code_is_error.kpp:12: error: 'Key' is private to
+template struct Hidden<i32>;
+template struct Listed<i32>;
+template i32 Hidden<i64>::loaded;
+template struct Seen<Key>;
+template i32 Seen<Key>::loaded;
+
+i32 main() { return listed(); }

@@ -528,6 +528,8 @@
   void reportCheckerError(const ParsedFile* file, uint32_t token, const std::string& message, bool unused = false);
 
   void reportCheckerError(const CheckerError& error);
+  // Whether an error is reported at a token of file from `from` to `to`.
+  bool checkerErrorBetween(const ParsedFile* file, uint32_t from, uint32_t to);
   // A warning of the checker's (no error: code is generated), kept by its unit as an error is.
   void reportCheckerWarning(const ParsedFile* file, uint32_t token, const std::string& message);
 

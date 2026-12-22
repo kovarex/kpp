@@ -58,6 +58,7 @@ references Box::grow --line 99
 references geometry::Shape::grow
 references Color::Red
 references Shelf
+references Registered Registered::at
 references Square::grown
 references Circle::label
 # Reads and writes (Stock.kpp): each use of a field or a global marked, one kind alone, a function's refused.
@@ -350,6 +351,7 @@ rename Stock --to Store
 rename Ferry::load --line 11 --to put
 rename Harbour::inspect --to survey
 rename Ferry --to Barge
+rename Registered::at --to place
 rename Store::history --to countsAddedInTheirOrderUnderANameThatPushesTwoOfTheLinesNamingItPastTheStyleLimit
 check
 body Rack

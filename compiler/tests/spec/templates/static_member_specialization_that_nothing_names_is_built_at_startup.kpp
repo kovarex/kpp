@@ -1,0 +1,51 @@
+// spec: a static data member specialized for an instance of a class template (`template <> i32 Registry<i64>::loaded = first();`) is a global of its own, built at startup where it is written, whether anything names it or not, as in C++: of a class nested in the instance, of a class type, in a namespace and through an alias of the instance too; one of a constant is that constant, and the template's own member stays unbuilt while no instance of it is used
+// factorio: none; until 2026-12-22 one that nothing named was never built, silently, so that a registration written so did not run
+i32 note(const char* name, i32 number = 0)
+{
+  std::print(name, number, " ");
+  return 1;
+}
+
+struct Loud
+{
+  Loud(const char* name) { note(name); }
+
+  i32 x = 0;
+};
+
+template <typename T> struct Registry
+{
+  struct Inner { static i32 inside; };
+
+  static i32 loaded;
+  static Loud object;
+  static i32 plain;
+};
+template <typename T> i32 Registry<T>::loaded = note("loaded", i32(sizeof(T)));
+template <typename T> Loud Registry<T>::object = Loud("object");
+template <typename T> i32 Registry<T>::plain = note("plain");
+template <typename T> i32 Registry<T>::Inner::inside = note("inside");
+
+namespace geometry
+{
+  template <typename T> struct Shapes { static i32 loaded; };
+  template <typename T> i32 Shapes<T>::loaded = note("shapes");
+}
+
+i32 first = note("first");
+template <> i32 Registry<i64>::loaded = note("special", 64);
+template <> Loud Registry<i64>::object = Loud("specialObject");
+template <> i32 Registry<i64>::Inner::inside = note("specialInside");
+template <> i32 Registry<i64>::plain = 5;
+i32 middle = note("middle");
+using Small = Registry<i8>;
+template <> i32 Small::loaded = note("small", 8);
+template <> i32 geometry::Shapes<i32>::loaded = note("specialShapes");
+i32 last = note("last");
+
+i32 main()
+{
+  std::println("main");
+  std::println(Registry<i64>::plain);
+  return 0;
+}

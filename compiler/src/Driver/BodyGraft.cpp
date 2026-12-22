@@ -2277,6 +2277,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   {
     // (a using-declaration at a file's top level has no parent: until 2026-12-12 the server crashed naming it)
     std::string what = d->kind == NodeKind::StaticAssertDecl ? std::string("a static_assert")
+                       : d->kind == NodeKind::ExplicitInstantiationDecl ? std::string("an explicit instantiation")
                        : d->kind == NodeKind::UsingNameDecl && !d->parent ? std::string("a using-declaration")
                        : d->kind == NodeKind::UsingNameDecl ? "a using-declaration in " + kept.global->qualifiedName(d->parent)
                        : d->kind == NodeKind::VariableDecl  ? "the initializer of " + kept.global->qualifiedName(const_cast<Decl*>(d))

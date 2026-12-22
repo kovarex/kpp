@@ -281,22 +281,23 @@ namespace codegen
   {
     // The startup functions of the globals built at startup, each with where its global is
     // defined (ctorsText runs them in that order).
-    // (An explicit instantiation's static data member is at the `template class` line, then in
-    // its definitions' order: member is the definition's token there, 0 for any other global.)
-    // A global's, and a function the parser wrote to run at startup (ATTR_Startup: a test's registration), also has its
-    // declaration (at), whose token orders it: a compile server's build moves the tokens of an edited file's kept
-    // declarations, and adds and removes the registrations of the tests added and removed (Emitter::ctorsText).
+    // Its declaration (at) is where it is: a global's, that of a function the parser wrote to run at startup (ATTR_Startup: a
+    // test's registration), the explicit instantiation (ExplicitInstantiationDecl) that asks for an instance's static data
+    // member, then in the order of the members' definitions (member, no other's). By their tokens as they are: a compile
+    // server's build moves those of an edited file's kept declarations, and adds and removes the registrations of the tests
+    // added and removed (Emitter::ctorsText).
     struct Startup
     {
       uint32_t file;
-      uint32_t token;
-      uint32_t member;
+      const Decl* at;
+      const Decl* member;
       std::string function;
-      const Decl* at = nullptr;
       // The static members of class templates' instances that its initializer names (Emitter::noteStartupRead), whose
       // startup functions run before it (ctorsText).
       std::vector<std::string> after;
-      uint32_t place() const { return at ? at->token : token; }
+
+      uint32_t place() const { return this->at ? this->at->token : 0; }
+      uint32_t memberPlace() const { return this->member ? this->member->token : 0; }
     };
     // What a global's startup function does: builds it and registers its destruction; builds it alone
     // (one built before everything else, whose destruction is registered in its place: ExitOnly); or

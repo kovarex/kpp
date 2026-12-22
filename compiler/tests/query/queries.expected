@@ -334,6 +334,17 @@ src/main.kpp
 src/BoxTests.kpp
   19 test Stacking::StartsWithBoxes: test StartsWithBoxes : Shelf(3)
 
+> references Registered Registered::at
+3 uses of Registered in 1 file
+src/Registered.kpp
+  9 (file scope): usize Registered<T>::at = sizeof(T);
+  10 (file scope): template class Registered<Box>;
+  11 (file scope): template usize Registered<Parcel>::at;
+
+1 use of Registered::at in 1 file (0 writes)
+src/Registered.kpp
+  11 read (file scope): template usize Registered<Parcel>::at;
+
 > references Square::grown
 1 use of geometry::Shape::grown in 1 file (1 write)
 src/geometry/Shape.kpp
@@ -2061,6 +2072,10 @@ src/Ferry.kpp: 14, 24, 33
 renamed Ferry to Barge: 4 places in 1 file, at its lines:
 src/Ferry.kpp: 2, 8, 24, 31
 note: src/Ferry.kpp is named after it and keeps its name: rename the file too
+
+> rename Registered::at --to place
+renamed Registered::at to place: 3 places in 1 file, at its lines:
+src/Registered.kpp: 6, 9, 11
 
 > rename Store::history --to countsAddedInTheirOrderUnderANameThatPushesTwoOfTheLinesNamingItPastTheStyleLimit
 renamed Store::history to countsAddedInTheirOrderUnderANameThatPushesTwoOfTheLinesNamingItPastTheStyleLimit: 9 places in 1 file, at its lines:

@@ -248,6 +248,10 @@ namespace
           expr(g->requiresClause);
           break;
         }
+        case NodeKind::ExplicitInstantiationDecl:
+          type(static_cast<ExplicitInstantiationDecl*>(d)->type);
+          expr(static_cast<ExplicitInstantiationDecl*>(d)->variable);
+          break;
         case NodeKind::UsingAliasDecl: type(static_cast<UsingAliasDecl*>(d)->type); break;
         case NodeKind::UsingDirectiveDecl: name(static_cast<UsingDirectiveDecl*>(d)->name); break;
         case NodeKind::UsingNameDecl: name(static_cast<UsingNameDecl*>(d)->name); break;

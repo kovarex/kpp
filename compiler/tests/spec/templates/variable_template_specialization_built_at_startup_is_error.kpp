@@ -1,0 +1,38 @@
+// spec: an explicit specialization of a variable template whose initializer is no constant would be built at startup, as C++ builds it whether anything names it or not, which is not supported yet: it is a compile error where it is written, never left unbuilt; one of a constant, a class object among them, is none
+// factorio: none; until 2026-12-22 one that nothing named was never built, silently
+// error: variable_template_specialization_built_at_startup_is_error.kpp:33: error: codegen does not support a variable template built at startup (counter) yet
+// error: variable_template_specialization_built_at_startup_is_error.kpp:34: error: codegen does not support a variable template built at startup (LIMIT) yet
+// error: variable_template_specialization_built_at_startup_is_error.kpp:35: error: codegen does not support a variable template built at startup (object) yet
+// error: variable_template_specialization_built_at_startup_is_error.kpp:36: error: codegen does not support a variable template built at startup (held) yet
+i32 note(const char* name)
+{
+  std::println(name);
+  return 1;
+}
+
+struct Loud
+{
+  Loud(const char* name) { note(name); }
+
+  i32 x = 0;
+};
+
+struct Point { i32 x = 0; i32 y = 0; };
+struct Holder { template <typename T> static i32 held; };
+template <typename T> i32 Holder::held = 0;
+
+template <typename T> i32 counter = 0;
+template <typename T> const i32 LIMIT = 0;
+template <typename T> Loud object = Loud("general");
+template <typename T> Point point = Point{};
+
+template <> i32 counter<i32> = 3;
+template <> i32 counter<i8> = 3 + 4;
+template <> Point point<i32> = Point{1, 2};
+
+template <> i32 counter<i64> = note("counter");
+template <> const i32 LIMIT<i64> = note("LIMIT");
+template <> Loud object<i64> = Loud("object");
+template <> i32 Holder::held<i64> = note("held");
+
+i32 main() { return 0; }

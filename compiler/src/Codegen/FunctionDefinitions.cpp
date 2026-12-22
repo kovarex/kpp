@@ -982,7 +982,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
     {
       auto lock = sharedLock();
       if (sh.startupFunctions.insert(currentFunctionName).second) // (once: a server's build emits it again)
-        startups.push_back(Shared::Startup{original->file ? original->file->index : 0, original->token, 0, currentFunctionName, original});
+        startups.push_back(Shared::Startup{original->file ? original->file->index : 0, original, nullptr, currentFunctionName});
     }
   }
   try
@@ -1383,13 +1383,25 @@ auto codegen::Emitter::collectStartupGlobals(Span<Decl*> decls, std::vector<Vari
           collectStartupGlobals(Span<Decl*>{&m, 1}, out); // a nested class
       }
     }
-    else if (d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->name.parts.size() == 1)
+    else if (d->kind == NodeKind::VariableDecl && (static_cast<VariableDecl*>(d)->name.parts.size() == 1 || specializesVariableTemplate(d)))
       considerStartupGlobal(static_cast<VariableDecl*>(d), out); // (an out-of-line static member: through its class)
   }
 }
 
+auto codegen::Emitter::specializesVariableTemplate(const Decl* d) -> bool
+{
+  return d->kind == NodeKind::VariableDecl && (d->flags & DF_Specialization) && !(d->flags & DF_Typedef) && d->templateParams.empty() &&
+         !static_cast<const VariableDecl*>(d)->name.empty() && static_cast<const VariableDecl*>(d)->name.last().hasTemplateArgs;
+}
+
 auto codegen::Emitter::considerStartupGlobal(VariableDecl* v, std::vector<VariableDecl*>& out) -> void
 {
+  if (specializesVariableTemplate(v))
+  {
+    if (v->init && !(v->flags & (DF_Constexpr | DF_ThreadLocal)) && !(v->file && v->file->isImported) && !global.isTemplateContext(v))
+      out.push_back(v); // (`template <> i32 counter<i64> = first();`: refused where it is no constant, emitStartupGlobal)
+    return;
+  }
   VariableDecl* def = variableDefinition(v);
   if ((v->flags & (DF_Typedef | DF_Constexpr | DF_ThreadLocal)) || (def->flags & (DF_Constexpr | DF_ThreadLocal)) || v->isTemplate ||
       !v->structuredBindings.empty() || (v->file && v->file->isImported) || global.isTemplateContext(v))
@@ -1418,18 +1430,32 @@ auto codegen::Emitter::collectInstanceStartupGlobals(const Ty* cls, std::vector<
   Decl* d = global.definitionOf(cls->decl);
   if (!d || d->kind != NodeKind::ClassDecl)
     return;
-  for (Decl* m : static_cast<ClassDecl*>(d)->members)
-  {
-    if (m->kind != NodeKind::VariableDecl || !(m->flags & DF_Static))
-      continue;
-    auto* v = static_cast<VariableDecl*>(m);
-    VariableDecl* def = variableDefinition(v);
-    if ((v->flags & (DF_Typedef | DF_Constexpr | DF_ThreadLocal)) || (def->flags & (DF_Constexpr | DF_ThreadLocal)) || v->isTemplate)
-      continue;
-    if (def->init ? def->init->kind == NodeKind::LiteralExpr : !needsConstruction(global.typeOfDeclIn(v, global.classArgsOf(cls)), v))
-      continue;
+  auto* definition = static_cast<ClassDecl*>(d);
+  std::vector<const ClassDecl*> nested; // (one declared in the class and defined further down or outside it is one class)
+  for (Decl* m : definition->members)
+    if (m->kind == NodeKind::VariableDecl)
+      considerInstanceStartupGlobal(static_cast<VariableDecl*>(m), cls, out);
+    // (a class nested in it is instantiated with it, its arguments the instance's. Until 2026-12-22 its static data members
+    // were not built, silently.)
+    else if (ClassDecl* c = global.nestedClassOf(definition, m); c && std::find(nested.begin(), nested.end(), c) == nested.end())
+    {
+      nested.push_back(c);
+      collectInstanceStartupGlobals(types.classType(c, cls->args), out);
+    }
+}
+
+auto codegen::Emitter::considerInstanceStartupGlobal(VariableDecl* v, const Ty* cls, std::vector<std::pair<VariableDecl*, const Ty*>>& out,
+                                                      bool specialized) -> void
+{
+  if (!(v->flags & DF_Static))
+    return;
+  VariableDecl* def = variableDefinition(v, cls);
+  if ((v->flags & (DF_Typedef | DF_Constexpr | DF_ThreadLocal)) || (def->flags & (DF_Constexpr | DF_ThreadLocal)) || v->isTemplate)
+    return;
+  if (specialized != (def != v && (def->flags & DF_Specialization)) || (specialized && !def->init))
+    return; // (one without an initializer declares, [temp.expl.spec] 14)
+  if (def->init ? def->init->kind != NodeKind::LiteralExpr : needsConstruction(global.typeOfDeclIn(v, global.classArgsOf(cls)), v))
     out.push_back({v, cls});
-  }
 }
 
 auto codegen::Emitter::emitStartupGlobal(VariableDecl* v, const Ty* classTy) -> void
@@ -1444,13 +1470,27 @@ auto codegen::Emitter::emitStartupGlobal(VariableDecl* v, const Ty* classTy) -> 
   currentFile = v->file; // its errors point at its declaration
   try
   {
-    globalFor(v, v, classTy);
+    if (specializesVariableTemplate(v))
+      requireConstantSpecialization(v);
+    else
+      globalFor(v, v, classTy);
   }
   catch (Unsupported&)
   {
   }
   currentFunctionName.clear();
   currentFile = nullptr;
+}
+
+auto codegen::Emitter::requireConstantSpecialization(VariableDecl* v) -> void
+{
+  const Ty* t = global.typeOfDecl(v);
+  if (!t || !t->isKnown() || (v->init->kind == NodeKind::LiteralExpr && !isClass(types.stripRef(t))) || (t->isReference() && v->init->kind == NodeKind::NameExpr))
+    return;
+  PreEvaluated value;
+  preEvaluateGlobal(v, v, nullptr, value);
+  if (!value.scalar && !value.data)
+    unsupported(v, "a variable template built at startup (" + qualifiedName(v) + ")");
 }
 
 auto codegen::Emitter::collectFunctions(Span<Decl*> decls, std::vector<FunctionDecl*>& out) -> void
