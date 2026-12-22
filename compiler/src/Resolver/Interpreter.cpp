@@ -2261,22 +2261,6 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
     if (constOfUsingDeclaredMember(n->name, l, ctx, 1, member))
       return member;
   }
-  // `std::Conditional<C, A<T>, B<T>>::size`: a static member of the class the trait gives, under that class's arguments
-  // (`::Type` and the like are the trait's own).
-  if (n->name.parts.size() > 1 && !l.decl && !n->name.last().hasTemplateArgs)
-  {
-    QualifiedName prefix = n->name;
-    prefix.parts.count -= 1;
-    NamedType written{};
-    written.kind = NodeKind::NamedType;
-    written.name = prefix;
-    const Ty* q = typeTraitPart(prefix, ctx.scope, ctx.locals, 1) ? convertType(&written, ctx, 1) : nullptr;
-    q = q ? types.unqualified(types.stripRef(q)) : nullptr;
-    Scope* of = q && q->kind == TyKind::Class && !types.isDependent(q) ? classScopeOf(q) : nullptr;
-    if (Lookup m; of && lookupInScope(of, n->name.last().symbol, m, 1) && m.decl && (m.decl->kind == NodeKind::VariableDecl || m.decl->kind == NodeKind::EnumeratorDecl))
-      if (Subst qs = memberSubst(q, m.foundIn, 1); !qs.pairs.empty())
-        return memberConstant(m.decl, ctx, qs);
-  }
   // `Bits<uint64_t>::count`: a static member of a class template, under that instantiation's
   // arguments; `decltype(check<T>(nullptr))::value` one of the class the decltype names (or of its base), as an enumerator
   // is (until 2026-12-22 `decltype(other)::Count` was that of the instance it is written in, silently).

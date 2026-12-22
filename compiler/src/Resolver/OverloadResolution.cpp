@@ -4733,8 +4733,9 @@ static bool signatureHasDecltype(const FunctionDecl* f)
 }
 
 // Whether f's result or a parameter's type, as written, names a type trait isTrait says is one (`std::EnableIf<std::
-// isFloatingPoint<T>, bool>`, Conditional): the declaration's own typing leaves it no type while its arguments depend on
-// the template's parameters (typeTrait), and typing under the deduced arguments may find it gives none.
+// isFloatingPoint<T>, bool>`, Conditional), or a member of what one gives (`typename std::RemovePointer<T>::Pool*`): the
+// declaration's own typing leaves it no type while its arguments depend on the template's parameters (typeTrait), and
+// typing under the deduced arguments may find it gives none.
 template<typename IsTrait>
 static bool signatureNamesTrait(const FunctionDecl* f, IsTrait isTrait)
 {
@@ -4742,8 +4743,9 @@ static bool signatureNamesTrait(const FunctionDecl* f, IsTrait isTrait)
   auto look = [&](Type* t) {
     if (t && !found)
       forEachNode(t, [&](Node* n) {
-        found = found || (n->kind == NodeKind::NamedType && !static_cast<NamedType*>(n)->name.empty() &&
-                          static_cast<NamedType*>(n)->name.last().hasTemplateArgs && isTrait(static_cast<NamedType*>(n)->name.last().symbol));
+        if (n->kind == NodeKind::NamedType)
+          for (const NamePart& part : static_cast<NamedType*>(n)->name.parts)
+            found = found || (part.hasTemplateArgs && isTrait(part.symbol));
       });
   };
   look(f->returnType);
