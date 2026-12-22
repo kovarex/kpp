@@ -1,0 +1,128 @@
+struct Word {
+  Word *next;
+  const char *text;
+};
+
+struct Number {
+  Number *next;
+  i32 value;
+};
+
+struct Item {
+  Item *next;
+  i32 value;
+  const char *name;
+};
+
+// Two sorts of one header in one file, and another file's of its own (main.cpp), each with names of its own that macros
+// write out: `CompareFn` is sort_words_CompareFn here, sort_numbers_CompareFn below. Until 2026-12-22 the conversion took
+// the typedef's name as the file's, another file's CompareFn beside it, and renamed it before it wrote the macro out
+// (`CompareFnOfWords`, declared twice); and the member that SORT_DATA names, after `->` in SORT_ARG's text, stayed
+// `(node)->SORT_DATA`, no member of the link.
+
+// macro written out at its uses: SORT_LINK
+// macro written out at its uses: SORT_DATA
+// macro written out at its uses: SORT_FUNC
+// sort_impl.h, written here as the preprocessor reads it (in-place-includes.txt)
+// A sort of a linked list that a file writes in place for each type it sorts, as Blender's list_sort_impl.h: the file
+// defines SORT_LINK (the link's type), SORT_FUNC (the function's name) and SORT_DATA (the member compared, or none: the
+// link itself). Its own names are macros, one of each for each sort: sort_words_CompareFn, ...
+
+// macro written out at its uses: list_node
+
+// As many links as 4 KB hold.
+// macro written out at its uses: MAX_LINKS
+
+// macro written out at its uses: CompareFn
+// macro written out at its uses: insert_node
+
+typedef i32 (*sort_words_CompareFn)(const void *, const void *);
+
+private inline Word *sort_words_insert_node(Word *sorted, Word *node, sort_words_CompareFn compare)
+{
+  if (!sorted || compare(((node)->text), ((sorted)->text)) < 0) {
+    node->next = sorted;
+    return node;
+  }
+  Word *after = sorted;
+  while (after->next && compare(((node)->text), ((after->next)->text)) >= 0)
+    after = after->next;
+  node->next = after->next;
+  after->next = node;
+  return sorted;
+}
+
+private Word *sort_words(Word *list, sort_words_CompareFn compare)
+{
+  Word *sorted = nullptr;
+  for (i32 left = i32((4096 / sizeof(Word))); list && left > 0; --left) {
+    Word *next = list->next;
+    sorted = sort_words_insert_node(sorted, list, compare);
+    list = next;
+  }
+  return sorted;
+}
+
+// (the end of sort_impl.h)
+
+// macro written out at its uses: SORT_LINK
+// macro written out at its uses: SORT_FUNC
+// sort_impl.h, written here as the preprocessor reads it (in-place-includes.txt)
+// A sort of a linked list that a file writes in place for each type it sorts, as Blender's list_sort_impl.h: the file
+// defines SORT_LINK (the link's type), SORT_FUNC (the function's name) and SORT_DATA (the member compared, or none: the
+// link itself). Its own names are macros, one of each for each sort: sort_words_CompareFn, ...
+
+// macro written out at its uses: list_node
+
+// As many links as 4 KB hold.
+// macro written out at its uses: MAX_LINKS
+
+// macro written out at its uses: CompareFn
+// macro written out at its uses: insert_node
+
+typedef i32 (*sort_numbers_CompareFn)(const void *, const void *);
+
+private inline Number *sort_numbers_insert_node(Number *sorted, Number *node, sort_numbers_CompareFn compare)
+{
+  if (!sorted || compare((node), (sorted)) < 0) {
+    node->next = sorted;
+    return node;
+  }
+  Number *after = sorted;
+  while (after->next && compare((node), (after->next)) >= 0)
+    after = after->next;
+  node->next = after->next;
+  after->next = node;
+  return sorted;
+}
+
+private Number *sort_numbers(Number *list, sort_numbers_CompareFn compare)
+{
+  Number *sorted = nullptr;
+  for (i32 left = i32((4096 / sizeof(Number))); list && left > 0; --left) {
+    Number *next = list->next;
+    sorted = sort_numbers_insert_node(sorted, list, compare);
+    list = next;
+  }
+  return sorted;
+}
+
+// (the end of sort_impl.h)
+
+i32 compareText(const void *a, const void *b)
+{
+  const char *left = static_cast<const char *>(a), *right = static_cast<const char *>(b);
+  while (*left && *left == *right) {
+    ++left;
+    ++right;
+  }
+  return *left - *right;
+}
+
+private i32 compareNumbers(const void *a, const void *b)
+{
+  return static_cast<const Number *>(a)->value - static_cast<const Number *>(b)->value;
+}
+
+Word *sortedWords(Word *words) { return sort_words(words, compareText); }
+Number *sortedNumbers(Number *numbers) { return sort_numbers(numbers, compareNumbers); }

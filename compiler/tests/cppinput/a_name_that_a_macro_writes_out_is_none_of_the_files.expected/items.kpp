@@ -1,0 +1,101 @@
+// Two sorts of one type of link: the header's MAX_LINKS has one text in both, which the conversion wrote as two constants
+// of one name, "declared here and at", until 2026-12-22.
+
+private using SORT_LINK = Item;
+
+// macro written out at its uses: SORT_FUNC
+// sort_impl.h, written here as the preprocessor reads it (in-place-includes.txt)
+// A sort of a linked list that a file writes in place for each type it sorts, as Blender's list_sort_impl.h: the file
+// defines SORT_LINK (the link's type), SORT_FUNC (the function's name) and SORT_DATA (the member compared, or none: the
+// link itself). Its own names are macros, one of each for each sort: sort_words_CompareFn, ...
+
+// macro written out at its uses: list_node
+
+// As many links as 4 KB hold.
+private const auto MAX_LINKS = (4096 / sizeof(SORT_LINK));
+
+// macro written out at its uses: CompareFn
+// macro written out at its uses: insert_node
+
+typedef i32 (*sort_items_CompareFn)(const void *, const void *);
+
+private inline SORT_LINK *sort_items_insert_node(SORT_LINK *sorted, SORT_LINK *node, sort_items_CompareFn compare)
+{
+  if (!sorted || compare((node), (sorted)) < 0) {
+    node->next = sorted;
+    return node;
+  }
+  SORT_LINK *after = sorted;
+  while (after->next && compare((node), (after->next)) >= 0)
+    after = after->next;
+  node->next = after->next;
+  after->next = node;
+  return sorted;
+}
+
+private SORT_LINK *sort_items(SORT_LINK *list, sort_items_CompareFn compare)
+{
+  SORT_LINK *sorted = nullptr;
+  for (i32 left = i32(MAX_LINKS); list && left > 0; --left) {
+    SORT_LINK *next = list->next;
+    sorted = sort_items_insert_node(sorted, list, compare);
+    list = next;
+  }
+  return sorted;
+}
+
+// (the end of sort_impl.h)
+
+// macro written out at its uses: SORT_DATA
+// macro written out at its uses: SORT_FUNC
+// sort_impl.h, written here as the preprocessor reads it (in-place-includes.txt)
+// A sort of a linked list that a file writes in place for each type it sorts, as Blender's list_sort_impl.h: the file
+// defines SORT_LINK (the link's type), SORT_FUNC (the function's name) and SORT_DATA (the member compared, or none: the
+// link itself). Its own names are macros, one of each for each sort: sort_words_CompareFn, ...
+
+// macro written out at its uses: list_node
+
+// As many links as 4 KB hold.
+// macro constant defined above: MAX_LINKS
+
+// macro written out at its uses: CompareFn
+// macro written out at its uses: insert_node
+
+typedef i32 (*sort_items_by_name_CompareFn)(const void *, const void *);
+
+private inline SORT_LINK *sort_items_by_name_insert_node(SORT_LINK *sorted, SORT_LINK *node, sort_items_by_name_CompareFn compare)
+{
+  if (!sorted || compare(((node)->name), ((sorted)->name)) < 0) {
+    node->next = sorted;
+    return node;
+  }
+  SORT_LINK *after = sorted;
+  while (after->next && compare(((node)->name), ((after->next)->name)) >= 0)
+    after = after->next;
+  node->next = after->next;
+  after->next = node;
+  return sorted;
+}
+
+private SORT_LINK *sort_items_by_name(SORT_LINK *list, sort_items_by_name_CompareFn compare)
+{
+  SORT_LINK *sorted = nullptr;
+  for (i32 left = i32(MAX_LINKS); list && left > 0; --left) {
+    SORT_LINK *next = list->next;
+    sorted = sort_items_by_name_insert_node(sorted, list, compare);
+    list = next;
+  }
+  return sorted;
+}
+
+// (the end of sort_impl.h)
+
+private i32 compareItems(const void *a, const void *b)
+{
+  return static_cast<const Item *>(a)->value - static_cast<const Item *>(b)->value;
+}
+
+Item *sortedItems(Item *items, bool byName)
+{
+  return byName ? sort_items_by_name(items, compareText) : sort_items(items, compareItems);
+}

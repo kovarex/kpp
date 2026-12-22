@@ -1650,11 +1650,14 @@
             // holds, as the preprocessor rescans it and as convertTokens writes such a call in the text:
             // Blender's bmesh_error.hh `#define _BMESH_DUMMY_ABORT abort` (written out: Blender has
             // variables named abort), which BMESH_ASSERT's text calls; until 2026-12-14 its uses in
-            // BMESH_ASSERT's expansions stayed `_BMESH_DUMMY_ABORT()`, "not declared" (36 errors).
+            // BMESH_ASSERT's expansions stayed `_BMESH_DUMMY_ABORT()`, "not declared" (36 errors). A macro that is another
+            // name is one after `.`, `->` and `::` too, as in the text (Blender's list_sort_impl.h: `#define SORT_ARG(n)
+            // ((n)->SORT_IMPL_LINKTYPE_DATA)`, which its includers define as a member's name).
             if (const std::string* om = objectMacroUseAt(name, useOffset);
                 om && (!(j < result.size() && result[j] == '(') || isAliasMacro(name, *om) || (!in.c && !inner)) &&
-                !(i > 0 && (result[i - 1] == '.' || (result[i - 1] == '>' && i > 1 && result[i - 2] == '-') ||
-                            (result[i - 1] == ':' && i > 1 && result[i - 2] == ':'))) &&
+                (!(i > 0 && (result[i - 1] == '.' || (result[i - 1] == '>' && i > 1 && result[i - 2] == '-') ||
+                             (result[i - 1] == ':' && i > 1 && result[i - 2] == ':'))) ||
+                 (!in.c && isPlainName(*om))) &&
                 !cOwnConstant(name))
             {
               next += rescanPainted(*om, useOffset, inside(name));
@@ -5391,10 +5394,15 @@
             insertBefore(t.offset, q->second);
             counts.add("types' plain names before a declarator that kpp's grammar reads as a call written qualified");
           }
+        // (In C++ not where a macro of the name holds, whose text is written below, as the preprocessor replaces it before
+        // the name means anything: Blender's list_sort_impl.h, written in place in each file that sorts a list, declares
+        // `typedef int (*CompareFn)(...)` under `#define CompareFn _BLI_LIST_SORT_PREFIX(CompareFn)`, a name of its own,
+        // linklist_sort_fn_CompareFn, for each sort.)
         if (t.getKind() == TokenKind::Identifier && !fileAliasRenames.empty() &&
             !(i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon))))
           if (auto rename = fileAliasRenames.find(std::string(spelling(i)));
-              rename != fileAliasRenames.end() && !fileAliasHiddenAt(rename->first, t.offset, i + 1 < toks.size() && toks[i + 1].is(P::ColonColon)))
+              rename != fileAliasRenames.end() && (in.c || !objectMacroUseAt(rename->first, t.offset)) &&
+              !fileAliasHiddenAt(rename->first, t.offset, i + 1 < toks.size() && toks[i + 1].is(P::ColonColon)))
           {
             replace(t.offset, t.length, rename->second);
             counts.add("file-local aliases renamed");
@@ -5531,7 +5539,7 @@
             continue;
           }
         // (In C a macro is one after `.` too: zlib's `tree[n].Freq` is `tree[n].fc.freq`. In C++ a macro that is another
-        // name (isAliasMacro) is one after `.`, `->` and `::` too, as the preprocessor has it and as it is where the name
+        // name (isPlainName) is one after `.`, `->` and `::` too, as the preprocessor has it and as it is where the name
         // is declared: OpenTTD's stdafx.h on macOS, `#define GetString OTTD_GetString` (the SDK declares a GetString of its
         // own), renames NWidgetCore's GetString, and so `widget->GetString()` and `::GetString(id)` with it; until
         // 2026-12-05 those stayed as written, naming what was declared no more: "has no member", "not declared". After
@@ -5542,7 +5550,7 @@
           afterScope && i >= 2 && (toks[i - 2].getKind() == TokenKind::Identifier || toks[i - 2].is(P::Greater));
         if (t.getKind() == TokenKind::Identifier && !objectMacros.empty() && !(in.c && afterScope))
           if (const std::string* body = objectMacroUseAt(std::string(spelling(i)), t.offset);
-              body && (in.c || !(afterMember || afterScope) || isAliasMacro(std::string(spelling(i)), *body)) &&
+              body && (in.c || !(afterMember || afterScope) || isPlainName(*body)) &&
               !cNamedConstant(std::string(spelling(i))) && !aliasedFunctionMacroAt(i))
           {
             std::string name(spelling(i));

@@ -5716,6 +5716,12 @@
     // BVH_FUNCTION_NAME bvh_intersect` and 11 others), or one that the code after a function which redefines the macro
     // does not see.
     std::set<std::string> objectMacrosOfSeveralTexts;
+    // C++: a source file's object-like macros whose text is a name and that the file declares something by, itself or
+    // through another macro (convertPreprocessor), written out at their uses (macroToKppText).
+    std::set<std::string> declaringMacros;
+    // C++: the macro constants written where their #define lines stand outside functions, by where the scope around each
+    // begins (UINT32_MAX: the file's own) and its name: the same one again is not written (macroToKppText).
+    std::map<std::pair<uint32_t, std::string>, std::string> macroConstantsWritten;
     // varyingNames and objectMacrosOfSeveralTexts, which varyingNames points to where the file has such macros: a macro
     // whose text names one of them is no constant either, its value at each use the one that holds there.
     std::set<std::string> varyingNamesAndSeveralTexts;

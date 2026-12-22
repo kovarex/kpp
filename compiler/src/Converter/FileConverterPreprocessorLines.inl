@@ -496,7 +496,7 @@
                             (functionMacroNames && callsFunction(body, *functionMacroNames)) || (!in.c && readsMemberOrElement(body)) ||
                             (!in.c && varyingNames && !isStringLiterals(body) && namesVaryingValue(body, *varyingNames)) ||
                             (!in.c && !isStringLiterals(body) && namesVaryingValue(body, std::set<std::string>{name})) ||
-                            (!in.c && objectMacrosOfSeveralTexts.count(name)) ||
+                            (!in.c && (objectMacrosOfSeveralTexts.count(name) || declaringMacros.count(name))) ||
                             (!in.c && !isStringLiterals(body) &&
                              (namesMacroOfNoConstant(body, name, objectMacros, functionMacroNames, varyingNames, 0, functions) ||
                               (functions && callsMacroOfNoConstant(body, *functions, objectMacros, functionMacroNames, varyingNames))))))
@@ -527,7 +527,7 @@
         // that holds there (objectMacrosOfSeveralTexts: Cycles' bvh.h writes its traversal functions from shadow_all.h and
         // traversal.h in place, each named by the `#define BVH_FUNCTION_NAME bvh_intersect` before it, 12 such texts; until
         // 2026-12-14 each was `const auto BVH_FUNCTION_NAME = bvh_intersect;`, another declaration of the name, and every
-        // such function was named BVH_FUNCTION_NAME).
+        // such function was named BVH_FUNCTION_NAME), and one that a source file declares something by (declaringMacros).
         counts.add("spliced macros");
         definitionWrittenOut = true;
         // (its name alone: the text, the body, may be another on another platform, FileOperations'
@@ -724,12 +724,29 @@
             counts.add("C macros defined in a struct written before it");
             return std::string();
           }
+          // The same constant again in one scope, its #define after an #undef: the one above it is this one's too (Blender's
+          // list_sort_impl.h, which listbase.cc writes in place twice, defines MAX_RANKS each time; until 2026-12-22 two
+          // constants, "declared here and at"). Not in a function's body, whose blocks each have their own.
+          const FunctionRange* functionAround = functionRangeAt(offset);
+          auto again = [&](const std::string& constant)
+          {
+            if (in.c || (functionAround && functionAround->body <= offset))
+              return false;
+            auto [at, added] = macroConstantsWritten.emplace(std::pair(innermost ? innermost->begin : UINT32_MAX, name), constant);
+            if (added || at->second != constant)
+              return false;
+            counts.add("macro constants that the file defines again with their text, once");
+            return true;
+          };
+          auto definedAbove = [&]() { return indent + "// macro constant defined above: " + name + std::string(std::count(line.begin(), line.end(), '\n'), '\n'); };
           // A source file's, at its top level: its own, as no other file sees a .cpp file's macros (TraceLog's Codec.cpp
           // and Core's lz4hc.cpp, two copies of LZ4, each with its LZ4_VERSION_RELEASE), unless another file includes it.
           if (!in.c && !isHeader() && !includedElsewhere && !innermost)
           {
             if (braceDepthAt(offset) == 0)
             {
+              if (again(declared))
+                return definedAbove();
               counts.add("macro constants of a source file written private");
               fileScopeMacroConstants.insert(name);
               return indent + "private " + declared + trailing;
@@ -955,6 +972,8 @@
               return std::string();
             }
           }
+          if (again(written))
+            return definedAbove();
           return indent + privately(offset) + trailing;
         }
       }
@@ -1055,6 +1074,26 @@
         for (const auto& [name, t] : texts)
           if (t.several && t.outsideFunction)
             objectMacrosOfSeveralTexts.insert(name);
+        // A source file's whose text is a name and that the file declares something by, itself or through another macro
+        // (declaringMacros), written out at its uses too: C++ declares the text's name there, where a constant of the text
+        // would be another declaration of the macro's (Blender's list_sort_impl.h, written in place in each file that sorts
+        // a list, defines its function as `static list_node *list_sort_do(...)`, `#define list_sort_do SORT_IMPL_FUNC`,
+        // and gpencil_cache_utils.cc has `#define SORT_IMPL_FUNC gpencil_tobject_sort_fn_r` before it: until 2026-12-22 a
+        // constant SORT_IMPL_FUNC and a function SORT_IMPL_FUNC, declared twice).
+        auto otherName = [&](const std::string& name) -> const std::string*
+        {
+          auto t = texts.find(name);
+          return t != texts.end() && isPlainName(t->second.first) && t->second.first != name && !isTypeName(t->second.first) ? &t->second.first : nullptr;
+        };
+        if (!isHeader() && !includedElsewhere && std::any_of(texts.begin(), texts.end(), [&](const auto& t) { return otherName(t.first) != nullptr; }))
+          for (uint32_t i = 0; i < toks.size(); ++i)
+            if (toks[i].getKind() == TokenKind::Identifier && texts.count(std::string(spelling(i))) && declaredNameAt(i))
+              for (std::string name(spelling(i)); const std::string* text = otherName(name); name = *text)
+              {
+                if (!declaringMacros.insert(name).second)
+                  break;
+                objectMacros.emplace(name, *text);
+              }
         // (a macro whose text names one of them, `#define TOTAL (LIMIT * 2)`, varies as a variable's value would: written
         // out at its uses, where the preprocessor rescans it, LIMIT's text there the one that holds there; a constant
         // would have one of LIMIT's texts for every use)

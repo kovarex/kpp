@@ -1,0 +1,98 @@
+// (a type of this file's by the name that the sorts' header has as a macro)
+typedef bool (*CompareFnOfmain)(i32, i32);
+
+private bool descending(i32 a, i32 b) { return a > b; }
+
+private i32 first(const i32 *values, i32 count, CompareFnOfmain before)
+{
+  i32 found = values[0];
+  for (i32 i = 1; i < count; i++) {
+    if (before(values[i], found)) {
+      found = values[i];
+    }
+  }
+  return found;
+}
+
+// This file's sort: links compared by the member that SORT_DATA names, a pointer to their data. The function that the
+// header defines as SORT_FUNC is sort_entries, where a constant `SORT_FUNC = sort_entries` stood beside a function SORT_FUNC
+// until 2026-12-22.
+struct Entry {
+  Entry *next;
+  void *data;
+};
+
+private using SORT_LINK = Entry;
+// macro written out at its uses: SORT_DATA
+// macro written out at its uses: SORT_FUNC
+// sort_impl.h, written here as the preprocessor reads it (in-place-includes.txt)
+// A sort of a linked list that a file writes in place for each type it sorts, as Blender's list_sort_impl.h: the file
+// defines SORT_LINK (the link's type), SORT_FUNC (the function's name) and SORT_DATA (the member compared, or none: the
+// link itself). Its own names are macros, one of each for each sort: sort_words_CompareFn, ...
+
+// macro written out at its uses: list_node
+
+// As many links as 4 KB hold.
+private const auto MAX_LINKS = (4096 / sizeof(SORT_LINK));
+
+// macro written out at its uses: CompareFn
+// macro written out at its uses: insert_node
+
+typedef i32 (*sort_entries_CompareFn)(const void *, const void *);
+
+private inline SORT_LINK *sort_entries_insert_node(SORT_LINK *sorted, SORT_LINK *node, sort_entries_CompareFn compare)
+{
+  if (!sorted || compare(((node)->data), ((sorted)->data)) < 0) {
+    node->next = sorted;
+    return node;
+  }
+  SORT_LINK *after = sorted;
+  while (after->next && compare(((node)->data), ((after->next)->data)) >= 0)
+    after = after->next;
+  node->next = after->next;
+  after->next = node;
+  return sorted;
+}
+
+private SORT_LINK *sort_entries(SORT_LINK *list, sort_entries_CompareFn compare)
+{
+  SORT_LINK *sorted = nullptr;
+  for (i32 left = i32(MAX_LINKS); list && left > 0; --left) {
+    SORT_LINK *next = list->next;
+    sorted = sort_entries_insert_node(sorted, list, compare);
+    list = next;
+  }
+  return sorted;
+}
+
+// (the end of sort_impl.h)
+
+private i32 compareInts(const void *a, const void *b) { return *static_cast<const i32 *>(a) - *static_cast<const i32 *>(b); }
+
+i32 main()
+{
+  Word pear = {nullptr, "pear"}, fig = {&pear, "fig"}, apple = {&fig, "apple"}, plum = {&apple, "plum"};
+  Word *words = sortedWords(&plum);
+  if (words != &apple || words->next != &fig || words->next->next != &pear || words->next->next->next != &plum || plum.next)
+    return 1;
+
+  Number three = {nullptr, 3}, one = {&three, 1}, two = {&one, 2};
+  Number *numbers = sortedNumbers(&two);
+  if (numbers != &one || numbers->next != &two || numbers->next->next != &three || three.next)
+    return 2;
+
+  Item second = {nullptr, 2, "b"}, first_ = {&second, 1, "c"}, third = {&first_, 3, "a"};
+  Item *items = sortedItems(&third, false);
+  if (items != &first_ || items->next != &second || items->next->next != &third || third.next)
+    return 5;
+  items = sortedItems(items, true);
+  if (items != &third || items->next != &second || items->next->next != &first_ || first_.next)
+    return 6;
+
+  i32 values[] = {5, 9, 7};
+  if (first(values, 3, descending) != 9)
+    return 3;
+  Entry a = {nullptr, &values[0]}, b = {&a, &values[1]}, c = {&b, &values[2]};
+  Entry *entries = sort_entries(&c, compareInts);
+  return entries == &a && a.next == &c && c.next == &b && !b.next ? 0 : 4;
+}

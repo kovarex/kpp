@@ -1,0 +1,4 @@
+# The sorts' header is each file's own code, once for each type it sorts.
+items.cpp: sort_impl.h
+main.cpp: sort_impl.h
+words.cpp: sort_impl.h
