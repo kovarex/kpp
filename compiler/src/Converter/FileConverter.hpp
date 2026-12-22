@@ -3716,6 +3716,17 @@
               counts.add("unique_ptr<T[]> to UniqueArray");
             }
           }
+        // (C's name, which stdNames has not, is bare, as the token pass writes it: until 2026-12-22 `std::fprintf` in a
+        // macro's text kept its `std::`, "'std::fprintf' is not declared" at each of OpenImageIO's 166 OIIO_ASSERTs; a
+        // using-declaration of one, `using std::ldexp;` in a comment, stays)
+        if (to.empty() && cStandardLibraryName(name))
+        {
+          size_t before = p == 0 ? std::string::npos : text.find_last_not_of(" \t", p - 1);
+          bool declared = before != std::string::npos && before + 1 < p && before >= 4 && text.compare(before - 4, 5, "using") == 0 &&
+                          (before == 4 || !isIdentChar(text[before - 5]));
+          if (!declared)
+            to = name;
+        }
         if (!to.empty())
         {
           text.replace(p, e - p, to);
