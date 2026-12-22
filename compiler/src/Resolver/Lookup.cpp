@@ -1222,6 +1222,47 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
   return false;
 }
 
+auto GlobalScope::Impl::basesVaryByInstance(Scope* s, int depth) -> bool
+{
+  if (depth > maxNestedLevels || s->baseTypes.empty())
+    return false;
+  ensureBases(s, depth);
+  for (size_t i = 0; i < s->baseScopes.size(); ++i)
+  {
+    if (i < s->baseScopeDependent.size() && s->baseScopeDependent[i])
+      continue;
+    Scope* b = s->baseScopes[i];
+    if (b == s || b->baseTypes.empty())
+      continue;
+    ensureBases(b, depth + 1);
+    // (a parameter, or a member that a parameter decides, has no scope there: ensureBases)
+    if (!b->templateParams.empty() && (b->baseScopes.size() < b->baseTypes.size() ||
+                                       std::any_of(b->baseScopeDependent.begin(), b->baseScopeDependent.end(), [](uint8_t d) { return d != 0; })))
+      return true;
+    if (basesVaryByInstance(b, depth + 1))
+      return true;
+  }
+  return false;
+}
+
+auto GlobalScope::Impl::lookupInClassAround(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withTemplateParams) -> bool
+{
+  const bool found = lookupInScope(s, symbol, out, depth, true, true, withTemplateParams);
+  if (s->kind != ScopeKind::Class || !s->owner || s->owner->kind != NodeKind::ClassDecl || out.absent || out.found == Found::Dependent ||
+      (found && (!out.foundIn || out.foundIn == s || out.foundIn->kind != ScopeKind::Class)) || !basesVaryByInstance(s, depth))
+    return found;
+  // Until 2026-12-22 the scopes' answer was taken, silently: in `struct Row : Via<char>` with `template<typename T> struct
+  // Via : Traits<T>` and a specialization Traits<char>, `type` was the primary Traits's, and in `struct Cell :
+  // Padded<Plain>` with `template<typename T> struct Padded : T`, a type of Plain's was the global one of its name, or
+  // not declared (tbb's mail_outbox, whose atomic_proxy_ptr is of the class that its base padded<...> derives from).
+  const Ty* self = selfType(s->owner);
+  if (!types.isDependent(self))
+    lookupThroughBaseInstances(self, symbol, out, depth + 1);
+  else if (Lookup inBases; lookupInBaseInstances(self, s, symbol, inBases, depth + 1)) // (a template's bases that are the same in each instance)
+    out = inBases;
+  return out.found != Found::No;
+}
+
 auto GlobalScope::Impl::lookupThroughUsings(Scope* s, uint32_t symbol, Lookup& out, int depth, std::vector<Scope*>& seen) -> bool
 {
   if (depth > maxNestedLevels)
@@ -1551,7 +1592,7 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     for (Scope* s = context; owner && s; s = s->parent)
     {
       Lookup l;
-      if (s->kind != ScopeKind::Namespace && lookupInScope(s, symbol, l, depth, true, true, false) && found(l))
+      if (s->kind != ScopeKind::Namespace && lookupInClassAround(s, symbol, l, depth, false) && found(l))
       {
         member = l;
         return true;

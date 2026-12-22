@@ -202,6 +202,13 @@
   // template's parameters, which a member of a base hides ([temp.local] 9).
   bool lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing = true, bool skipDependentBases = false,
                      bool withTemplateParams = true, bool pastOwn = false);
+  // An unqualified name in the class scope s around it: s's own and its bases' that do not depend on its parameters
+  // ([temp.dep] 3), each base's as that instance has it (basesVaryByInstance), before any scope around s.
+  bool lookupInClassAround(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withTemplateParams = true);
+  // Whether one of the classes s derives from (but through a base that depends on s's parameters) is an instance whose own
+  // bases its arguments decide, `template<typename T> struct Padded : T` or `struct Via : Traits<T>`: the scopes, where a
+  // class template has one for all of its instances, do not tell which class that is.
+  bool basesVaryByInstance(Scope* s, int depth);
   // A member of class s, its bases' too: never the class template's parameters, which are no members (a qualified name,
   // `Wrapper<i8>::Value`, a member access, a derived class's lookup; [temp.local] 7, [class.member.lookup] 1).
   bool lookupMember(Scope* s, uint32_t symbol, Lookup& out, int depth)

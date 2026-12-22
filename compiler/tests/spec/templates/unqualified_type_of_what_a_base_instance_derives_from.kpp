@@ -1,0 +1,28 @@
+// spec: an unqualified type or enumerator named in a class is its bases' before any namespace's ([basic.lookup.unqual]), and what a base derives from is that instance's: a specialization that the base's own base picks (`Via<char>` with `template<typename T> struct Via : Traits<T>`), or the class that is its argument (`template<typename T> struct Padded : T`); in a class template too, for a base that does not depend on its parameters (`832 303 2 8 8` and `832 4 8 832 1`, as clang)
+// found by tbb's mailbox.h in Blender (2026-12-22): "'atomic_proxy_ptr' is not declared" in mail_outbox, whose base is padded<unpadded_mail_outbox>; where a namespace had the name too, or the primary template of the base's base, that one was taken, silently
+using type = f32;
+using Item = f32;
+struct Tag { char c[7]; };
+constexpr i32 Z = 9;
+template<typename T> struct Traits { using type = T; struct Tag { T t[2]; }; enum { Z = 1 }; };
+template<> struct Traits<char> { using type = f64; struct Tag { char c[3]; }; enum { Z = 2 }; };
+template<typename T> struct Traits<T*> { using type = T; struct Tag { T c[5]; }; enum { Z = 3 }; };
+template<typename T> struct Via : Traits<T> {};
+template<typename T> struct Padded : T {};
+template<typename T> struct Twice : Via<T*> {};
+template<typename T> struct Items { using Item = T; };
+struct FromVia : Via<char> { static i32 size() { return i32(sizeof(type) * 100 + sizeof(Tag) * 10 + Z); } };
+struct FromTwice : Twice<i16> { static i32 size() { return i32(sizeof(type) * 100 + sizeof(Tag) * 10 + Z); } struct Inner { static i32 size() { return i32(sizeof(type)); } }; };
+struct FromParameter : Padded<Items<i64>> { static i32 size() { return i32(sizeof(Item)); } Item item = 40; };
+template<typename U> struct InTemplate : Via<char>, Items<U> { static i32 size() { return i32(sizeof(type) * 100 + sizeof(Tag) * 10 + Z); } static i32 item() { return i32(sizeof(Item)); } };
+template<typename type> struct Hidden : Via<char> { static i32 size() { return i32(sizeof(type)); } };
+struct Below : FromVia { static i32 size() { return i32(sizeof(type) * 100 + sizeof(Tag) * 10 + Z); } };
+struct Own : Via<char> { using type = char; static i32 size() { return i32(sizeof(type)); } };
+i32 main()
+{
+  FromParameter p;
+  auto item = p.item / 3 * 3;
+  std::println(FromVia::size(), " ", FromTwice::size(), " ", FromTwice::Inner::size(), " ", FromParameter::size(), " ", sizeof(item));
+  std::println(InTemplate<char>::size(), " ", InTemplate<char>::item(), " ", Hidden<char>::size(), " ", Below::size(), " ", Own::size());
+  return 0;
+}
