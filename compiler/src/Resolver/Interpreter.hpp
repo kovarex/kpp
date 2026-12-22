@@ -94,6 +94,8 @@
   // interpreter's operators ask it; codegen's Emitter::bitfieldOperand applies the same rule to its
   // layouts' widths.
   const Ty* bitFieldPromotion(Expr* e, const Ty* t, const Subst* subst = nullptr, int depth = 0);
+  // The width of the bit-field e designates, evaluated so, or nothing where e designates none.
+  std::optional<int64_t> bitFieldWidth(Expr* e, const Subst* subst = nullptr, int depth = 0);
   // The bit-field e designates, or null: a member or a member's name, through parentheses, an
   // assignment to it, a prefix ++ or -- of it, or a built-in comma's right operand (clang's
   // Expr::getSourceBitField).

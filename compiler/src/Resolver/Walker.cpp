@@ -10357,6 +10357,16 @@ auto GlobalScope::Impl::Walker::narrows(Expr* e, const Ty* from, const Ty* to, s
   bool intToInt = integral(f) && integral(t) && !holdsAll(t, f);
   if (!floatNarrower && !intToFloat && !intToInt)
     return false;
+  // A bit-field's values are those of an integer type of its width ([dcl.init.list] 7.4, CWG 2627): `u8 flag{this.reversed};` of a
+  // `u32 reversed : 1` (Unreal's FMovieSceneSkeletalAnimationParams, given to a `uint8 : 1`, "C++ refuses it", until 2026-12-22).
+  if (intToInt)
+    if (std::optional<int64_t> width = impl.bitFieldWidth(e, ctx().subst); width && *width < f->bits)
+    {
+      const int64_t bits = t->kind == TyKind::Bool ? 1 : t->bits;
+      const bool targetUnsigned = t->kind == TyKind::Bool || t->isUnsigned;
+      if (f->isUnsigned == targetUnsigned ? bits >= *width : f->isUnsigned && bits > *width)
+        return false;
+    }
   // The exception: a constant the target holds. (A probe under arguments walks nodes other walks share, so it evaluates
   // nothing that may be kept on them, but a literal, read from its spelling: `T{300}` for a u8 member narrows there too.)
   const Expr* bare = e;

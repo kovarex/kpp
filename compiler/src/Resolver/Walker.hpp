@@ -1398,8 +1398,9 @@
     // ([dcl.init.list] 7): a floating value to an integer; a floating one to a floating type of
     // fewer bits, or an integer to a floating type, unless e is a constant the target holds (and,
     // for an integer, gives back); an integer to an integer type that cannot hold all its type's
-    // values unless e is a constant that fits; a pointer to bool. why: what the message says. A
-    // value the evaluator cannot tell is taken to fit unless e is surely no constant.
+    // values (a bit-field's: those of its width) unless e is a constant that fits; a pointer to
+    // bool. why: what the message says. A value the evaluator cannot tell is taken to fit unless e
+    // is surely no constant.
     // notConstant: e's value is surely none (a conversion function's result that is not constexpr).
     bool narrows(Expr* e, const Ty* from, const Ty* to, std::string& why, bool notConstant = false);
     // An enumerator of an enumeration with a fixed underlying type (written, or an enum class's int), its value just
