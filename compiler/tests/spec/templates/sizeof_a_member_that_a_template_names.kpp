@@ -1,0 +1,55 @@
+// spec: `sizeof(T::Row)` of an enumerator is its enumeration's size, and `sizeof(Held<T>::value)` of a member the size of the type it has in that instance, in a function's code and in constants as where a requirement, a concept, a partial specialization or an overload asks whether it forms
+// (such an operand is read as a type's name: an enumerator gave none, so that every requirement of its size failed, silently)
+template<i32 N> struct Num { static constexpr i32 value = N; };
+struct Nothing { };
+enum class Scoped : i16 { Row = 2, Last };
+struct Plain { enum Kind : i16 { Row = 5, Last }; static constexpr i64 value = 3; };
+template<typename A> struct Held { enum Kind : A { Row = 5, Last }; static constexpr A value = 3; };
+template<typename A> struct Special { static constexpr i8 other = 3; };
+template<typename A> struct Special<A*> { enum Kind : A { Row = 5, Last }; static constexpr A value = 3; };
+template<typename A> struct Derived : Held<A> { };
+template<typename T> i32 body() { return i32(sizeof(T::Row)); }
+template<typename T> i32 argument() { return Num<sizeof(T::Row)>::value; }
+template<typename T> struct Bound { i8 cells[sizeof(T::Row)]; };
+template<typename T, i32 N = sizeof(T::Row)> i32 defaulted() { return N; }
+template<typename T> i32 claused() requires (sizeof(T::Row) > 2) { return 1; }
+template<typename T> i32 claused() requires (sizeof(T::Row) <= 2) { return 2; }
+template<typename T> i32 required() { return requires { sizeof(T::Row); } ? 1 : 0; }
+template<typename T> concept HasRow = requires { sizeof(T::Row); };
+template<typename T> i32 argumentForms() { return requires { typename Num<sizeof(T::Row)>; } ? 1 : 0; }
+template<typename T, typename = void> struct Detect { static constexpr i32 value = 0; };
+template<typename T> struct Detect<T, std::VoidT<decltype(sizeof(T::Row))>> { static constexpr i32 value = 1; };
+template<typename T> i32 chosen(Num<sizeof(T::Row)>*) { return 1; }
+template<typename T> i32 chosen(...) { return 0; }
+template<typename T> void forms(const char* name)
+{
+  std::println(name, " ", required<T>(), HasRow<T> ? 1 : 0, Detect<T>::value, chosen<T>(nullptr));
+}
+template<typename T> void all(const char* name)
+{
+  forms<T>(name);
+  std::println(body<T>(), argument<T>(), i32(sizeof(Bound<T>)), defaulted<T>(), claused<T>(), argumentForms<T>());
+}
+template<typename T> i32 held()
+{
+  i32 forms = requires { sizeof(Held<T>::Row); sizeof(Held<T>::value); } ? 1 : 0;
+  return i32(sizeof(Held<T>::Row)) + 10 * i32(sizeof(Held<T>::value)) + 100 * Num<sizeof(Held<T>::Row)>::value + 1000 * Num<sizeof(Held<T>::value)>::value + 10000 * forms;
+}
+template<typename T> i32 special()
+{
+  i32 forms = requires { sizeof(Special<T*>::Row); } ? 1 : 0;
+  return i32(sizeof(Special<T*>::Row)) + 10 * i32(sizeof(Special<T*>::value)) + 100 * Num<sizeof(Special<T*>::Row)>::value + 10000 * forms;
+}
+i32 main()
+{
+  all<Plain>("plain");
+  all<Held<i16>>("held");
+  all<Held<i64>>("wide");
+  all<Special<i8*>>("special");
+  all<Derived<i32>>("derived");
+  all<Scoped>("scoped");
+  forms<Nothing>("nothing");
+  forms<Special<i8>>("primary");
+  std::println(held<i16>(), " ", held<i64>(), " ", special<i16>(), " ", special<i64>());
+  std::println(i32(sizeof(Plain::Row)), i32(sizeof(Held<i16>::Row)), i32(sizeof(Special<i8*>::Row)), i32(sizeof(Derived<i64>::Row)), i32(sizeof(Scoped::Row)), i32(sizeof(Held<i64>::value)));
+}
