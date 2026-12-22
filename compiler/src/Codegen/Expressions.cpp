@@ -139,13 +139,17 @@ auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr*
     unsupported(e, "taking the address of a function template without all its arguments");
 }
 
+auto codegen::Emitter::operatorRvalue(Value v, Node* e) -> Value
+{
+  if (!operatorWatch || e != operatorWatch->step)
+    return callRvalue(v, e);
+  operatorWatch->seen = true;
+  operatorWatch->returned = v;
+  return operatorWatch->place ? v : callRvalue(v, e);
+}
+
 auto codegen::Emitter::callRvalue(Value v, Node* at) -> Value
 {
-  if (operatorWatch && at == operatorWatch->step)
-  {
-    operatorWatch->seen = true;
-    operatorWatch->returned = v;
-  }
   if (v.ty && v.ty->isReference())
   {
     if (isClass(types.stripRef(v.ty)))
@@ -153,6 +157,17 @@ auto codegen::Emitter::callRvalue(Value v, Node* at) -> Value
     return load(v.text, v.ty, at);
   }
   return v;
+}
+
+auto codegen::Emitter::operatorPlace(Expr* e, Value& value) -> std::optional<std::string>
+{
+  OperatorWatch watch{e, true};
+  {
+    Restore restoreWatch(operatorWatch);
+    operatorWatch = &watch;
+    value = rvalue(e);
+  }
+  return watch.seen ? std::optional<std::string>(resultAddress(watch.returned, e)) : std::nullopt;
 }
 
 auto codegen::Emitter::rvalue(Expr* e) -> Value
@@ -2632,7 +2647,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
       const Ty* cls = types.unqualified(ot);
       const Ty* foundIn = nullptr;
       if (!declaredOnly(cls) && findMemberFunction(cls, operatorName(P::Amp), {}, cls, u, &foundIn, true))
-        return callRvalue(operatorCall(rvalue(u->operand), operatorName(P::Amp), {}, u, true), u);
+        return operatorRvalue(operatorCall(rvalue(u->operand), operatorName(P::Amp), {}, u, true), u);
       const Ty* rt = u->ty ? types.stripRef(u->ty) : nullptr;
       if (!rt || rt->kind != TyKind::Pointer || !rt->inner || types.unqualified(rt->inner) != cls)
         unsupported(u, "a unary operator& that is no member function");
@@ -2657,7 +2672,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
         if (std::optional<Value> pointer = toPointer(p, u))
           p = *pointer;
       if (isClass(p.ty))
-        return callRvalue(operatorCall(p, operatorName(P::Star), {}, u, true), u);
+        return operatorRvalue(operatorCall(p, operatorName(P::Star), {}, u, true), u);
     }
     if (p.ty->kind != TyKind::Pointer)
       unsupported(u, "* on something that is not a pointer");
@@ -2716,13 +2731,13 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
           emitCall("", sig + fname + "(" + argText + ")", mayThrow);
           if (s.hasSret)
             statementTemps.push_back({resultAddr, ret}); // not before: a call that throws built no result to destroy
-          return s.hasSret ? callRvalue({resultAddr, ret, true}, u) : Value{"", types.voidType(), false};
+          return s.hasSret ? operatorRvalue({resultAddr, ret, true}, u) : Value{"", types.voidType(), false};
         }
         std::string r = newTemp();
         emitCall(r + " = ", sig + fname + "(" + argText + ")", mayThrow);
-        return callRvalue({r, ret, false}, u);
+        return operatorRvalue({r, ret, false}, u);
       }
-      return callRvalue(operatorCall(o, opName, {}, u, true), u);
+      return operatorRvalue(operatorCall(o, opName, {}, u, true), u);
     }
     // `++direction`, `direction++` with an operator function declared for the enumeration: the one
     // the checker chose (Walker::enumUnaryOperator), never the built-in increment, which C++ does
@@ -2783,11 +2798,11 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
           emitCall("", s.returnType + " " + fname + "(" + argText + ")", mayThrow);
           if (s.hasSret)
             statementTemps.push_back({resultAddr, ret}); // (after the call: one that throws built no result)
-          return s.hasSret ? callRvalue({resultAddr, ret, true}, u) : Value{"", types.voidType(), false};
+          return s.hasSret ? operatorRvalue({resultAddr, ret, true}, u) : Value{"", types.voidType(), false};
         }
         std::string r = newTemp();
         emitCall(r + " = ", s.returnType + " " + fname + "(" + argText + ")", mayThrow);
-        return callRvalue({r, ret, false}, u);
+        return operatorRvalue({r, ret, false}, u);
       }
     }
     std::string addr = lvalue(u->operand);
@@ -2842,7 +2857,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
             unsupported(u, "a call to " + writtenName(f) + " whose template arguments could not be deduced");
         }
         Expr* arg = u->operand;
-        return callRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(u), Span<Expr*>{&arg, 1}, u), u);
+        return operatorRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(u), Span<Expr*>{&arg, 1}, u), u);
       }
     }
   }
@@ -2883,7 +2898,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
         global.builtinOperands(uint32_t(op), conversionObject(v), nullptr, &scalar, nullptr);
     }
     if (!scalar)
-      return callRvalue(operatorCall(withCheckedConst(v, u->operand), operatorName(op), {}, u, true, operatorResult(u)), u);
+      return operatorRvalue(operatorCall(withCheckedConst(v, u->operand), operatorName(op), {}, u, true, operatorResult(u)), u);
     verifyOperatorCall(u, OperatorCall::Builtin);
     v = convert(v, scalar, u);
   }
@@ -3002,7 +3017,7 @@ auto codegen::Emitter::callChosenOperator(Expr* e, FunctionDecl* f, bool member,
         append(fn, "  store ", llType(et, e), " ", o.text, ", ptr ", thisArg, "\n");
       }
       const Ty* objectTy = enumInstance(et);
-      return callRvalue(callFunction(f, global.classArgsOf(objectTy), objectTy, thisArg, operatorResult(e),
+      return operatorRvalue(callFunction(f, global.classArgsOf(objectTy), objectTy, thisArg, operatorResult(e),
                                      Span<Expr*>{operands.begin() + 1, uint32_t(operands.size() - 1)}, e),
                         e);
     }
@@ -3010,7 +3025,7 @@ auto codegen::Emitter::callChosenOperator(Expr* e, FunctionDecl* f, bool member,
     const Ty* foundIn = isClass(object.ty) ? declaringClass(object.ty, f, e) : nullptr;
     if (!foundIn)
       unsupported(e, "a call of the operator " + writtenName(f) + " the checker chose, on an object of a class that does not declare it");
-    return callRvalue(memberCall(object, f, foundIn, Span<Expr*>{operands.begin() + 1, uint32_t(operands.size() - 1)}, e, operatorResult(e)), e);
+    return operatorRvalue(memberCall(object, f, foundIn, Span<Expr*>{operands.begin() + 1, uint32_t(operands.size() - 1)}, e, operatorResult(e)), e);
   }
   std::vector<const Ty*> argTypes;
   for (Expr* o : operands)
@@ -3023,7 +3038,7 @@ auto codegen::Emitter::callChosenOperator(Expr* e, FunctionDecl* f, bool member,
     if (fnArgs.pairs.size() < f->templateParams.size() + (operands.size() == 1 && classTy ? classTy->args.size() : 0)) // (as unary() and binary() had it)
       unsupported(e, "a call to " + writtenName(f) + " whose template arguments could not be deduced");
   }
-  return callRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(e), operands, e), e);
+  return operatorRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(e), operands, e), e);
 }
 
 codegen::Emitter::PlaceName::PlaceName(Emitter& emitter, const std::string& at, const Ty* t, uint32_t token) : e(emitter)
@@ -3087,8 +3102,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     verifyOperatorCall(b, OperatorCall::Builtin);
     return logical(op == P::AndAnd, b->lhs, b->rhs, b);
   }
-  // (a class's operator, the walk chose: called below; and one a fold's step finds, no walk having typed the step)
-  if (op == P::Comma && !chosen && !(b->call == OperatorCall::Undecided && (userLogicalOperator(b, op) || userEnumLogicalOperator(b, op))))
+  if (builtinComma(b))
   {
     rvalue(b->lhs);
     return rvalue(b->rhs);
@@ -3153,6 +3167,8 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
       b->call == OperatorCall::Rewritten && b->callee && !isClass(lt) && !isClass(rt))
   {
     Expr* operands[2] = {b->rewrittenReversed ? b->rhs : b->lhs, b->rewrittenReversed ? b->lhs : b->rhs};
+    Restore restoreWatch(operatorWatch);
+    operatorWatch = nullptr; // (b is not what that function returns: `!(a == b)`)
     Value result = callChosenOperator(b, b->callee, b->calleeMember, Span<Expr*>{operands, 2});
     switch (op)
     {
@@ -3270,7 +3286,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     if (member)
     {
       verifyOperatorCall(b, OperatorCall::Function, member, true);
-      return callRvalue(operatorCall(rvalue(b->lhs), name, one, b, true, operatorResult(b)), b);
+      return operatorRvalue(operatorCall(rvalue(b->lhs), name, one, b, true, operatorResult(b)), b);
     }
     // A free `operator+(const char*, const String&)` and the like, templates among them
     // (`template<class B, class E> bool operator!=(const Opt<B, E>&, const Opt<B, E>&)`).
@@ -3287,7 +3303,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
             unsupported(b, "a call to " + writtenName(f) + " whose template arguments could not be deduced");
         }
         Expr* args[2] = {b->lhs, b->rhs};
-        return callRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(b), Span<Expr*>{args, 2}, b), b);
+        return operatorRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(b), Span<Expr*>{args, 2}, b), b);
       }
     if (std::optional<Value> rewritten = rewrittenComparison(b, op, lt, rt))
       return *rewritten;
@@ -3461,7 +3477,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     Span<Expr*> one{&rhsExpr, 1};
     Value result = operatorCall(l, name, one, b, false, operatorResult(b));
     if (result.ty)
-      return callRvalue(result, b);
+      return operatorRvalue(result, b);
     if (std::optional<Value> rewritten = rewrittenComparison(b, op, l.ty, nullptr))
       return *rewritten;
     missingOperator(b, l.ty, name);

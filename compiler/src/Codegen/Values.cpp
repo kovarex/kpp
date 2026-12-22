@@ -1375,7 +1375,9 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
       {
         // (the operand once, as rvalue evaluated it: `++f()` bound to a reference calls f once)
         prefixTarget.clear();
-        rvalue(e);
+        Value v;
+        if (std::optional<std::string> place = operatorPlace(e, v))
+          return *place;
         return !prefixTarget.empty() ? prefixTarget : lvalue(u->operand);
       }
       break;
@@ -1457,7 +1459,9 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
         return memberPointerAddress(b);
       if (!b->isKeyword && isAssignment(P(b->op)))
       {
-        Value v = rvalue(e);
+        Value v;
+        if (std::optional<std::string> place = operatorPlace(e, v))
+          return *place;
         if (isClass(v.ty))
           return v.text;
         if (assignedAt == b)
@@ -1466,7 +1470,7 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
           return lvalue(b->lhs); // (evaluating it again changes nothing)
         unsupported(e, "a scalar assignment used as an lvalue whose place was not recorded");
       }
-      if (!b->isKeyword && P(b->op) == P::Comma)
+      if (builtinComma(b))
       {
         rvalue(b->lhs);
         return lvalue(b->rhs);
@@ -1522,7 +1526,11 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
     default:
       break;
   }
-  Value v = rvalue(e);
+  Value v;
+  if (e->kind != NodeKind::UnaryExpr && e->kind != NodeKind::BinaryExpr)
+    v = rvalue(e);
+  else if (std::optional<std::string> place = operatorPlace(e, v))
+    return *place;
   if (isClass(v.ty) || isLambda(v.ty))
     return v.text; // an object in memory already (a closure too: `auto&& add = [&](int x) {...};`)
   std::string slot = newObjectSlot(v.ty, e);

@@ -15646,17 +15646,27 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
   P op = P(b->op);
   if (op == P::Comma)
   {
-    // `(a, b)` with an operator, that takes a's and b's classes (C++ lets a class overload it):
-    // its call; else the built-in comma, b. Until 2026-11-06 always b, the operator ignored.
+    // `(a, b)` with an operator, that takes a's and b's classes or enumerations (C++ lets them overload it): its call; else
+    // the built-in comma, b.
     const Ty* ls = types.stripRef(l), *rs = types.stripRef(r);
-    if (ls && rs && (ls->kind == TyKind::Class || rs->kind == TyKind::Class) && ls->isKnown() && rs->isKnown() && !types.isDependent(ls) &&
-        !types.isDependent(rs))
+    if (!ls || !rs || !ls->isKnown() || !rs->isKnown() || types.isDependent(ls) || types.isDependent(rs))
+      return r;
+    if (ls->kind == TyKind::Class || rs->kind == TyKind::Class)
+    {
       if (const Ty* t = overloadedOperator(op, l, argumentType(b->rhs, r, types), b->token, 2, false, argumentType(b->lhs, l, types));
           t && operatorCall == OperatorCall::Function && operatorChosen)
       {
         call = operatorCall;
         callee = operatorChosen;
         member = operatorIsMember;
+        return t;
+      }
+    }
+    else if ((ls->kind == TyKind::Enum || rs->kind == TyKind::Enum) && ls->kind != TyKind::Void && rs->kind != TyKind::Void)
+      if (bool isMember = false; const Ty* t = enumOperator(op, argumentType(b->lhs, l, types), argumentType(b->rhs, r, types), b->token, &callee, &isMember))
+      {
+        call = OperatorCall::Function;
+        member = isMember;
         return t;
       }
     return r;

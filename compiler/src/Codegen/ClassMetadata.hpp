@@ -658,8 +658,8 @@
     bool conditionalOfPrvalues(ConditionalExpr* c, const Ty* t, Node* at);
     // e as a built-in comma, in parentheses or not (`(x, T(4))`), as binary() evaluates it: its left
     // operand, then its right one, which is the result. Null for anything else, among them a comma
-    // that calls the comma operator of a class the checker chose.
-    BinaryExpr* builtinComma(Expr* e) const;
+    // that calls a class's or an enumeration's comma operator.
+    BinaryExpr* builtinComma(Expr* e);
 
     // context Copy: `T x = init;`, an argument, a return, a reference's temporary: a converting
     // constructor that makes t of init's value is no explicit one (direct-initialization's are), nor is

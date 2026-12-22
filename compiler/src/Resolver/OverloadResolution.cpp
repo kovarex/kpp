@@ -2215,6 +2215,8 @@ auto GlobalScope::Impl::freeOperatorAgainstBuiltin(FunctionDecl* f, const Subst*
   const Ty* ft = declaredTypeOf(f, subst, 0);
   if (!ft || ft->kind != TyKind::Function || ft->args.size() < operands.size() || operands.empty() || operands.size() > 2)
     return 1;
+  if (op == P::Comma || (op == P::Amp && operands.size() == 1))
+    return 1; // (the built-in one is no candidate: it is taken where no function is viable, [over.match.oper] 9)
   bool contextualBool = op == P::Bang || op == P::AndAnd || op == P::OrOr; // (an explicit operator bool converts there)
   bool anyClass = false;
   const Ty* reached[2] = {nullptr, nullptr}; // what the built-in operator takes each operand as

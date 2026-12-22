@@ -1,0 +1,66 @@
+// spec: [over.match.oper] 9: a class's own operator, that returns a value, a reference to its object, to another object or an aggregate, used as an argument, bound to a reference, chained, its address taken and in a lambda (the right operand was taken where a reference was bound: `const i32& bound = (one, two);` was 2, silently); clang's output
+struct Box
+{
+  i32 v = 0;
+};
+struct Sum
+{
+  i32 total = 0;
+  i32 count = 0;
+
+  Sum& operator,(i32 x)
+  {
+    this.total = this.total + x;
+    this.count = this.count + 1;
+    return this;
+  }
+};
+constexpr i32 operator,(Box a, Box b) { return a.v * 10 + b.v + 200; }
+struct Pair
+{
+  Box a;
+  Box b;
+};
+constexpr Pair operator,(Pair a, Box b) { return Pair{a.b, b}; }
+constexpr Box operator,(Box a, Pair b) { return Box{a.v + b.a.v + b.b.v}; }
+i32 sink = 7;
+i32& operator,(Box, i32& x) { x = x + 1; return sink; }
+
+i32 same(const i32& x) { return x; }
+i32 take(i32&& x) { return x; }
+i32 plain(i32 x) { return x; }
+i32 sumOf(const Sum& s) { return s.total * 10 + s.count; }
+i32 boxOf(const Box& b) { return b.v; }
+i32 pairOf(const Pair& p) { return p.a.v * 10 + p.b.v; }
+
+i32 main()
+{
+  Box one{1};
+  Box two{2};
+  std::println(same((one, two)), " ", plain((one, two)), " ", take((one, two)));
+  std::println(same((Box{1}, Box{3})), " ", plain((Box{1}, two)));
+  const i32& bound = (one, two);
+  i32 copy = (one, two);
+  std::println(bound, " ", copy, " ", (one, two) + 1, " ", -(one, two));
+  Sum sum;
+  Sum& same2 = (sum, 1, 2, 3);
+  same2.total = same2.total + 100;
+  std::println(sum.total, " ", sum.count);
+  std::println(sumOf((sum, 5)), " ", sum.count);
+  i32 x = 5;
+  i32& named = (one, x);
+  named = named + 1;
+  std::println(x, " ", sink);
+  i32 first = same((one, x));
+  i32 second = plain((one, x));
+  std::println(first, " ", second, " ", x);
+  Pair p{Box{1}, Box{2}};
+  std::println(pairOf((p, one)), " ", boxOf((one, p)), " ", (p, two).a.v, " ", (two, p).v);
+  const Pair& kept = (p, two);
+  const Box& keptBox = (two, p);
+  std::println(pairOf(kept), " ", keptBox.v);
+  i32* where = &(one, x);
+  std::println(where == &sink);
+  auto f = [](const i32& y) { return y; };
+  std::println(f((one, two)));
+}

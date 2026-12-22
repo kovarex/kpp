@@ -4057,12 +4057,17 @@ auto codegen::Emitter::conditionalOfPrvalues(ConditionalExpr* c, const Ty* t, No
   return prvalue;
 }
 
-auto codegen::Emitter::builtinComma(Expr* e) const -> BinaryExpr*
+auto codegen::Emitter::builtinComma(Expr* e) -> BinaryExpr*
 {
   while (e && e->kind == NodeKind::ParenExpr)
     e = static_cast<ParenExpr*>(e)->inner;
   auto* b = e && e->kind == NodeKind::BinaryExpr ? static_cast<BinaryExpr*>(e) : nullptr;
-  return b && !b->isKeyword && P(b->op) == P::Comma && (verifyDecisions() || !recordedOperator(b)) ? b : nullptr;
+  if (!b || b->isKeyword || P(b->op) != P::Comma)
+    return nullptr;
+  // (an operator function the walk chose; one codegen finds where no walk did, for a fold's step)
+  const bool undecided = b->call == OperatorCall::Undecided || !choicesRecorded || verifyDecisions();
+  const bool own = recordedOperator(b) || (undecided && (userLogicalOperator(b, P::Comma) || userEnumLogicalOperator(b, P::Comma)));
+  return own ? nullptr : b;
 }
 
 auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr* init, Node* at, ConversionContext context) -> void

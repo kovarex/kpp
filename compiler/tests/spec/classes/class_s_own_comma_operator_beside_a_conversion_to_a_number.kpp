@@ -1,0 +1,18 @@
+// spec: [over.match.oper] 9: the comma has no built-in candidate, so a class's own operator, is taken where one is viable, also for a class that converts to a number (the built-in one was taken: `(one, two)` was the second box's number, silently); clang's output
+struct Box
+{
+  i32 v = 0;
+
+  constexpr implicit operator i32() const { return this.v; }
+};
+
+constexpr i32 operator,(Box a, Box b) { return a.v * 10 + b.v; }
+constexpr i32 operator,(Box a, i32 b) { return a.v * 100 + b; }
+
+i32 main()
+{
+  Box one{1}, two{2};
+  std::println((one, two), " ", (one, 5));
+  constexpr i32 n = (Box{3}, Box{4});
+  std::println(n);
+}

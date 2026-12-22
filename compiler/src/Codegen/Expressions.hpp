@@ -19,15 +19,22 @@
 
     // Value of a call result for use as an rvalue (reference results are loaded).
     Value callRvalue(Value v, Node* at);
-    // What the operator function called for `step` returned, as callRvalue was given it: a fold's next step takes the
-    // object a returned reference refers to, its const and its category kept (foldOverOperators).
+    // The same of what the operator function called for operator expression e returned (operatorWatch notes it).
+    Value operatorRvalue(Value v, Node* e);
+    // What the operator function called for `step` returned: a fold's next step takes the object a returned reference refers
+    // to, its const and its category kept (foldOverOperators), and lvalue that object (operatorPlace: a scalar a returned
+    // reference refers to is not read then).
     struct OperatorWatch
     {
       const Node* step = nullptr;
+      bool place = false;
       bool seen = false;
       Value returned{};
     };
     OperatorWatch* operatorWatch = nullptr;
+    // Operator expression e (unary or binary), evaluated for its place: where it calls an operator function, that call's
+    // result as a call's is (resultAddress), the object a reference it returns refers to. Else nothing, and value is e's.
+    std::optional<std::string> operatorPlace(Expr* e, Value& value);
     // A fold with an operand of a class, a closure or an enumeration, step by step.
     Value foldOverOperators(FoldExpr* f, Expr* pattern, Expr* init, bool right, Decl* typePack);
     // Whether a fold over `,`, `&&` or `||` may call an operator function: an operand of a class, a closure or an
