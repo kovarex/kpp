@@ -1,0 +1,46 @@
+// spec: [func.invoke] 1: std::invoke takes only what is_invocable takes, so a function that names `decltype(std::invoke(f, args...))` is no candidate where the call cannot be made
+// found by Blender's conversion (TBB's parallel_for_each, which picks by it whether the body takes a feeder): invoke took everything, so both functions were candidates for a body without one, "a call that did not resolve"
+struct Feeder { i32 more = 5; };
+
+template<typename Body>
+struct Selector
+{
+  template<typename Item>
+  static auto call(const Body &body, Item &item, Feeder *feeder) -> decltype(std::invoke(body, item, *feeder), void())
+  {
+    std::invoke(body, item, *feeder);
+  }
+  template<typename Item>
+  static auto call(const Body &body, Item &item, Feeder *) -> decltype(std::invoke(body, item), void())
+  {
+    std::invoke(body, item);
+  }
+};
+
+struct Counter
+{
+  i32 n = 0;
+  void add(i32 by) { this.n += by; }
+};
+
+template<typename F, typename... Args>
+concept Invokes = requires(F f, Args... args) { std::invoke(f, args...); };
+
+i32 main()
+{
+  Feeder feeder;
+  i32 total = 0, item = 3;
+  auto one = [&](i32 &v) { total += v; };
+  auto two = [&](i32 v, Feeder &f) { total += v * 100 + f.more; };
+  Selector<decltype(one)>::call(one, item, &feeder);
+  Selector<decltype(two)>::call(two, item, &feeder);
+  std::println(total);
+
+  Counter counter;
+  std::invoke(&Counter::add, counter, 4);
+  std::invoke(&Counter::add, &counter, 5);
+  std::println(counter.n, " ", std::invoke(&Counter::n, counter));
+  std::println(Invokes<decltype(one), i32>, " ", Invokes<decltype(&Counter::add), Counter, i32>, " ", Invokes<decltype(&Counter::add), Counter *, i32>, " ",
+               Invokes<decltype(&Counter::add), i32, i32>, " ", Invokes<i32, i32>);
+  return 0;
+}

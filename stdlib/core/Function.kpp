@@ -270,7 +270,7 @@ struct MemberPointerClass<R C::*> { using Type = C; };
 // ReferenceWrapper of one, or anything else `*` turns into one (a pointer, a UniquePtr, a
 // SharedPtr). A pointer to a data member gives that member of the one argument, found the same
 // way. Anything else is called with all the arguments. Specified in docs/stdlib/function.md.
-template<typename F, typename... Args>
+template<typename F, typename... Args> requires isInvocable<F, Args...>
 decltype(auto) invoke(F&& f, Args&&... args)
 {
   if constexpr (isMemberPointer<Decay<F>>)
