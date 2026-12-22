@@ -133,8 +133,7 @@ None of the members specified in docs/stdlib/ are missing. Map, Set, MultiMap, M
 emplaced entry in its node, so its type needs no copy (spec library/hash_map_emplace_builds_the_entry_in_its_node).
 
 Streams (streams.md) have no `exceptions()` (a stream that throws on failure), `readsome`, `sync`, `imbue` and
-`getloc`, istream_iterator and ostream_iterator, `quoted`, `put_time` and `get_time`, and `>>` into a char array; a
-program that uses one does not compile.
+`getloc`, `quoted`, `put_time` and `get_time`, and `>>` into a char array; a program that uses one does not compile.
 
 Not in the library (time.md has what replaces each): the C++20 calendar and time zones of
 `<chrono>` (year_month_day, weekday, the other calendar types and their `/` syntax, time_zone,

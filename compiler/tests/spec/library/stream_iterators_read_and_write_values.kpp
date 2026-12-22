@@ -1,0 +1,28 @@
+// spec: IstreamIterator<T> (std::istream_iterator) reads values with `>>`, one when it is made and one at each step, until a read fails and it equals the end; OstreamIterator<T> (std::ostream_iterator) writes each value given to it with `<<`, then its delimiter
+// found by: Blender's libraries, OpenColorIO's `std::vector<std::string>(std::istream_iterator<std::string>(stream), std::istream_iterator<std::string>())` and `copy(v.begin(), v.end(), std::ostream_iterator<T>(std::cout, " "))`
+i32 main()
+{
+  std::StringStream stream("  one two\tthree\n");
+  std::Vector<std::String> words(std::IstreamIterator<std::String>(stream), std::IstreamIterator<std::String>());
+  std::println(words.size(), " ", words[0], ",", words[2], ".");
+
+  std::StringStream numbers("4 5 6 x 7");
+  std::IstreamIterator<i32> at(numbers);
+  std::IstreamIterator<i32> end;
+  i32 before = *at++;
+  std::println(before, " ", *at, " ", at == end);
+  i32 sum = 0;
+  for (; at != end; ++at)
+    sum += *at;
+  std::println(sum, " ", numbers.fail());
+  static_assert(std::isSame<std::IteratorTraits<std::IstreamIterator<i32>>::value_type, i32>);
+
+  std::OutStringStream out;
+  const std::Vector<i32> values = {1, 2, 3};
+  std::copy(values.begin(), values.end(), std::OstreamIterator<i32>(out, ", "));
+  std::OstreamIterator<std::StringView> texts(out);
+  *texts++ = "a";
+  *texts = "b";
+  std::println(out.str());
+  return 0;
+}

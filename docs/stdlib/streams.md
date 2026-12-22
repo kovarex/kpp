@@ -21,6 +21,10 @@ not compile.
   String read and written, only read, only written.
 - `cout`, `cerr`, `clog` (OutStreams over C's stdout and stderr) and `cin` (an InStream over stdin).
 - `IstreambufIterator<char>` (std::istreambuf_iterator): an input iterator over the bytes of an InStream.
+- `IstreamIterator<T>` (std::istream_iterator): an input iterator over the values `stream >> value` reads, the first read
+  when it is made of a stream; one made of none is the end, which an iterator becomes when a read fails.
+- `OstreamIterator<T>` (std::ostream_iterator): an output iterator over an OutStream, which `stream << value` writes each
+  value given to it with, then the delimiter: `OstreamIterator<i32>(stream, ", ")`.
 - `StreamSize`, `StreamOff` and `StreamPos` (std::streamsize, std::streamoff, std::streampos): a count of bytes, an
   offset, and a place in a stream.
 

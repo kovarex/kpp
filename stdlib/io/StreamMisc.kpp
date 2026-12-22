@@ -1,5 +1,5 @@
-// Miscellaneous stream types: IstreambufIterator and StreamSize, rarely used but mapped from
-// std::istreambuf_iterator and std::streamsize.
+// Miscellaneous stream types, rarely used: IstreambufIterator, IstreamIterator and OstreamIterator, and StreamSize
+// (std::istreambuf_iterator, std::istream_iterator, std::ostream_iterator and std::streamsize).
 
 using StreamSize = i64;
 
@@ -36,4 +36,81 @@ private:
   bool atEnd() const { return !this.stream || this.stream->peekByte() == -1; }
 
   InStream* stream = nullptr;
+};
+
+// IstreamIterator<T> (std::istream_iterator<T>): an input iterator over the values of T that `stream >> value` reads, the
+// first read when it is made. A read that fails makes it the end, which a default-constructed one is
+// (`Vector<String> words(IstreamIterator<String>(stream), IstreamIterator<String>())`).
+template<typename T>
+class IstreamIterator
+{
+public:
+  using value_type = T;
+  using difference_type = i64;
+  using pointer = const T*;
+  using reference = const T&;
+  using iterator_category = InputIteratorTag;
+
+  IstreamIterator() = default;
+  implicit IstreamIterator(InStream& s) : stream(&s) { this.read(); }
+
+  const T& operator*() const { return this.value; }
+  const T* operator->() const { return &this.value; }
+
+  IstreamIterator& operator++()
+  {
+    this.read();
+    return this;
+  }
+
+  IstreamIterator operator++(i32)
+  {
+    IstreamIterator before = this;
+    this.read();
+    return before;
+  }
+
+  bool operator==(const IstreamIterator& other) const { return this.stream == other.stream; }
+
+private:
+  void read()
+  {
+    if (this.stream && !(*this.stream >> this.value))
+      this.stream = nullptr;
+  }
+
+  InStream* stream = nullptr;
+  T value = T();
+};
+
+// OstreamIterator<T> (std::ostream_iterator<T>): an output iterator that writes each T assigned through it with
+// `stream << value`, and the delimiter, where it has one, after each.
+template<typename T>
+class OstreamIterator
+{
+public:
+  using value_type = void;
+  using difference_type = i64;
+  using pointer = void;
+  using reference = void;
+  using iterator_category = OutputIteratorTag;
+
+  implicit OstreamIterator(OutStream& s) : stream(&s) {}
+  OstreamIterator(OutStream& s, const char* delimiter) : stream(&s), delimiter(delimiter) {}
+
+  OstreamIterator& operator=(const T& value)
+  {
+    *this.stream << value;
+    if (this.delimiter)
+      *this.stream << this.delimiter;
+    return this;
+  }
+
+  OstreamIterator& operator*() { return this; }
+  OstreamIterator& operator++() { return this; }
+  OstreamIterator& operator++(i32) { return this; }
+
+private:
+  OutStream* stream;
+  const char* delimiter = nullptr;
 };
