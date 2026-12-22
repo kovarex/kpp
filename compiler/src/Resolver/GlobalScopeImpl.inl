@@ -82,7 +82,7 @@
       return;
     const Decl* in = declarationAt(file, where, b->token);
     LocalStack locals = in ? LocalStack(in) : LocalStack(&file);
-    Scope* scope = lexicalScopeOf(where);
+    Scope* scope = lexicalScopeOf(where ? where : const_cast<Decl*>(in)); // (at the top of a scoped library's file: the library's)
     // The initializer of a variable at a namespace's or a class's scope has the namespace or the class for its place (the
     // parser's currentParent): its names are visible, as C++ looks the name up from inside it. (Until 2026-12-14 from the
     // scope around it, so that `(Handler)&target` in a namespace stayed the bitwise and of a type and a function: oneTBB's
