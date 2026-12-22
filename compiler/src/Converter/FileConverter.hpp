@@ -4318,6 +4318,10 @@
     std::unordered_set<uint32_t> nameExprTokens;
     // The labels' names (`end:` of a `goto end;`): a label's name is no use of a name, the library's or any other.
     std::unordered_set<uint32_t> labelTokens;
+    // Where the names that constructors' member initializers start with are in the text, a macro's among them: Cycles'
+    // `: REGISTER_KERNEL(integrator_init_from_camera)` with `#define REGISTER_KERNEL(name) name(KERNEL_FUNCTIONS(name))`,
+    // whose expansion starts with the name of the member it initializes (expandMacroOnce).
+    std::unordered_set<uint32_t> memberInitializerUses;
     // The bodies of the file's member functions, in their class or out of line, and the class each is a member of
     // (Resolver::owningClass): where an unqualified name finds the class's members before a namespace's, the global one's
     // and those a using-directive brings ([basic.lookup.unqual] 8, classMemberNamedAt).

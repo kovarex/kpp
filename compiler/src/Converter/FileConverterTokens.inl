@@ -218,10 +218,50 @@
       }
       return out;
     }
+    // Whether the text ends in offsetof's member designator, `offsetof(KernelParams, ` before the member (offsetofMemberAt's
+    // place, in an expansion's text). Not in an index in it (`offsetof(S, items[`).
+    static bool endsInOffsetofDesignator(const std::string& text)
+    {
+      size_t open = text.size();
+      for (int nested = 0; open-- > 0;)
+      {
+        char c = text[open];
+        if (c == ';' || c == '{' || c == '}')
+          return false;
+        if (c == ')' || c == ']')
+          ++nested;
+        else if ((c == '(' || c == '[') && nested-- == 0)
+          break;
+      }
+      if (open == std::string::npos || text[open] != '(')
+        return false;
+      size_t end = open;
+      while (end > 0 && (text[end - 1] == ' ' || text[end - 1] == '\t'))
+        --end;
+      size_t start = end;
+      while (start > 0 && isIdentChar(text[start - 1]))
+        --start;
+      std::string_view name = std::string_view(text).substr(start, end - start);
+      if (name != "offsetof" && name != "__builtin_offsetof")
+        return false;
+      // (after the comma that ends the type, whose template arguments' commas are inside angle brackets)
+      int nesting = 0;
+      for (size_t k = open + 1; k < text.size(); ++k)
+        if (text[k] == '(' || text[k] == '[' || text[k] == '<')
+          ++nesting;
+        else if (text[k] == ')' || text[k] == ']' || text[k] == '>')
+          --nesting;
+        else if (nesting == 0 && text[k] == ',')
+          return true;
+      return false;
+    }
+
     // The macro's body with the arguments put in. spellings, when given, are the arguments as written,
     // which # and ## take (C++ stringizes and pastes the tokens as they are), a place right after
     // `.`, `->` or `::` (a member's name: Agui's Listener puts its argument in `this->NAME` and
-    // `other.NAME`); elsewhere args, the arguments with the conversion's rewrites. An argument passed on
+    // `other.NAME`) and the other places of a member's name that is no expression, offsetof's designator
+    // (endsInOffsetofDesignator) and the member that an expansion among a constructor's initializers initializes
+    // (memberInitializerUses); elsewhere args, the arguments with the conversion's rewrites. An argument passed on
     // to another macro takes both, tagged (taggedArgument), for that macro to choose by its own use
     // of it: UpgradableEntity's dispatch puts its call after `->`, UnitTest++'s TEST passes its name
     // on to be pasted and stringized, CHECK passes its value on to be evaluated. rescanned, from a rescan
@@ -260,8 +300,9 @@
       };
       std::string variadicArgs = variadic(m) ? variadicOf(args) : std::string();
       bool afterPaste = false;
+      int depth = 0; // of the body's parentheses, brackets and braces
       // The text of argument k put in at body position at (just after the parameter's name): its
-      // spelling after # or next to ##, or after `.`, `->` or `::`; both, tagged, inside another
+      // spelling after # or next to ##, or as a member's name; both, tagged, inside another
       // macro's arguments; else the rewritten argument.
       auto argumentAt = [&](size_t k, size_t at, bool stringize, bool pasteBefore) -> std::string
       {
@@ -274,6 +315,9 @@
         size_t last = out.find_last_not_of(" \t");
         bool member = last != std::string::npos &&
                       (out[last] == '.' || (last > 0 && out[last] == '>' && out[last - 1] == '-') || (last > 0 && out[last] == ':' && out[last - 1] == ':'));
+        member = member || endsInOffsetofDesignator(out) ||
+                 (!rescanned && depth == 0 && (last == std::string::npos || out[last] == ',') && next < b.size() && (b[next] == '(' || b[next] == '{') &&
+                  memberInitializerUses.count(useOffset));
         bool forwarded = std::find(macroCalls.begin(), macroCalls.end(), true) != macroCalls.end();
         std::string argument = k < args.size() ? args[k] : std::string();
         std::string spelling = k < spellings->size() ? (*spellings)[k] : std::string();
@@ -415,6 +459,7 @@
           i = end;
           continue;
         }
+        depth += (c == '(' || c == '[' || c == '{') - (c == ')' || c == ']' || c == '}');
         out += c;
         ++i;
       }

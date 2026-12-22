@@ -767,6 +767,7 @@
               walkStmt(f->body, owner);
               inStaticMemberBody = aroundStatic;
             }
+            noteMemberInitializerUses(f);
             for (const FunctionDecl::CtorInit& init : f->ctorInits)
               for (Expr* a : init.args)
                 walkExpr(a, global.owningClass(f));
@@ -884,6 +885,42 @@
     // - a pointer, a reference or a built-in type, one argument: `T* p = x;`, `i32 n = x;`;
     // - anything else (a class with an InitializerList constructor, whose list kpp's braces would
     //   choose, as Vector's, a library class, an alias, a template parameter): `T x = T(args);`.
+    // The `:` before a constructor's member initializers, UINT32_MAX where it is not found.
+    uint32_t initializersColon(const FunctionDecl* f) const
+    {
+      int depth = 0;
+      for (uint32_t k = f->body->token; k-- > f->token;)
+        if (toks[k].is(P::RParen) || toks[k].is(P::RBrace) || toks[k].is(P::RBracket))
+          ++depth;
+        else if (toks[k].is(P::LParen) || toks[k].is(P::LBrace) || toks[k].is(P::LBracket))
+          --depth;
+        else if (depth == 0 && toks[k].is(P::Colon))
+          return k;
+      return UINT32_MAX;
+    }
+
+    // The names that a constructor's member initializers start with, a macro's use among them (memberInitializerUses).
+    void noteMemberInitializerUses(const FunctionDecl* f)
+    {
+      uint32_t before = f->ctorInits.empty() || !f->body ? UINT32_MAX : initializersColon(f);
+      if (before == UINT32_MAX)
+        return;
+      int depth = 0;
+      for (uint32_t k = before + 1; k < f->body->token; ++k)
+      {
+        const Token& t = toks[k];
+        if (t.getKind() == TokenKind::Directive)
+          continue;
+        if (t.is(P::LParen) || t.is(P::LBrace) || t.is(P::LBracket))
+          ++depth;
+        else if (t.is(P::RParen) || t.is(P::RBrace) || t.is(P::RBracket))
+          --depth;
+        else if (depth == 0 && t.getKind() == TokenKind::Identifier && (toks[before].is(P::Colon) || toks[before].is(P::Comma)))
+          memberInitializerUses.insert(t.offset);
+        before = k;
+      }
+    }
+
     // A member function whose body goes inside its class (collectInlineBodies): its declaration's
     // `;` and its out-of-class definition marked for resolveInlineBodies, which moves the body (with
     // a constructor's initializers) to the declaration once the whole output file is written.
@@ -945,25 +982,9 @@
         return;
       // (the body's start: its `{`, or a constructor's `:` before its initializers; the text moved
       // starts where the declarator ends, its line break included)
-      uint32_t start = f->body->token;
-      if (!f->ctorInits.empty())
-      {
-        int depth = 0;
-        uint32_t k = start;
-        while (k > f->token)
-        {
-          --k;
-          if (toks[k].is(P::RParen) || toks[k].is(P::RBrace) || toks[k].is(P::RBracket))
-            ++depth;
-          else if (toks[k].is(P::LParen) || toks[k].is(P::LBrace) || toks[k].is(P::LBracket))
-            --depth;
-          else if (depth == 0 && toks[k].is(P::Colon))
-            break;
-        }
-        if (!toks[k].is(P::Colon))
-          return; // (not found: the definition stays where it is)
-        start = k;
-      }
+      uint32_t start = f->ctorInits.empty() ? f->body->token : initializersColon(f);
+      if (start == UINT32_MAX)
+        return; // (not found: the definition stays where it is)
       if (start == 0)
         return;
       // (a definition a macro's use makes, InputAction.cpp's CALL_ON_EVERY_INPUT_ACTION_TYPE: its

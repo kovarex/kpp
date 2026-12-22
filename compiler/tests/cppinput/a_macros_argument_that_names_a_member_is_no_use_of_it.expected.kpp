@@ -1,0 +1,75 @@
+// An argument that a macro puts where C++ takes a member's name and no expression gets no `this.`: the member that an
+// expansion among a constructor's initializers initializes, and offsetof's member, also through a second macro
+// (Cycles' CPUKernels, and its CUDA and HIP devices' KERNEL_DATA_ARRAY; until 2026-12-22 `this.first(...)` and
+// `offsetof(KernelParams, this.image_info)`, neither of which kpp reads).
+
+typedef i32 (*Fn)(i32);
+
+private bool same(const char *a, const char *b)
+{
+  while (*a && *a == *b) {
+    a++;
+    b++;
+  }
+  return *a == *b;
+}
+
+struct KernelParams
+{
+  i32 data;
+  i32 image_info;
+  i32 tail[3];
+};
+
+private i32 kernel_first(i32 a) { return a + 1; }
+private i32 kernel_avx2_first(i32 a) { return a + 10; }
+private i32 kernel_second(i32 a) { return a + 2; }
+private i32 kernel_avx2_second(i32 a) { return a + 20; }
+
+template <typename F> struct Function
+{
+  Function() = delete;
+  Function(F plain, F avx2) : plain(plain), avx2(avx2) {}
+  F plain, avx2;
+};
+
+struct Kernels
+{
+  Function<Fn> first;
+  Function<Fn> second;
+  i32 a, b, c;
+  i32 twice(i32 value) const { return value * 2; }
+  Kernels();
+};
+
+Kernels::Kernels()
+    : /* Integrator. */
+      first(kernel_first, kernel_avx2_first),
+      second(kernel_second, kernel_avx2_second),
+      a(7), b{7 + 1},
+      c(this->twice(4))
+{
+}
+
+class Device
+{
+public:
+  i32 image_info = 100;
+  i32 tail = 1;
+
+  i32 offset(const char *name) const
+  {
+    if (same(name, "data")) { return i32(offsetof(KernelParams, data)) + i32(offsetof(KernelParams, data)); }
+    if (same(name, "image_info")) { return i32(offsetof(KernelParams, image_info)) + i32(offsetof(KernelParams, image_info)); }
+    return this->image_info + i32(offsetof(KernelParams, tail[1]));
+  }
+};
+
+i32 main()
+{
+  const Kernels k;
+  const Device d;
+  if (k.first.plain(1) != 2 || k.second.avx2(1) != 21 || k.a != 7 || k.b != 8 || k.c != 8)
+    return 1;
+  return d.offset("data") == 0 && d.offset("image_info") == 8 && d.offset("x") == 112 ? 0 : 2;
+}
