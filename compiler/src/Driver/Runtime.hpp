@@ -45,7 +45,7 @@
   // A file a program links besides its own objects, made once from text by command(input, output)
   // into the import cache (%TEMP%\kpp-imports), under `stem-HASH.ext`: the hash of the text, the
   // tools' path and the flags (another compiler making one at once makes the same). The text is
-  // written to `stem-PID.in` first. The file's path, or "" with an error printed.
+  // written to `stem-PID/stem.in` first. The file's path, or "" with an error printed.
   std::string madeOnce(const std::string& stem, const std::string& ext, const std::string& text, const Options& options,
                        const std::function<std::string(const std::string&, const std::string&)>& command);
 

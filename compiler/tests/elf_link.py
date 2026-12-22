@@ -5,7 +5,8 @@
 # - EXE.link.lld.rsp is there, and clang given EXE.link.rsp links the same file, byte for byte;
 # - with a clang that does not answer (a script that fails for `-###`), the link goes through clang, and there is no
 #   EXE.link.lld.rsp;
-# - a link that fails is an error of the build with the linker's message.
+# - a link that fails is an error of the build with the linker's message;
+# - the same program built with another import cache, whose files another process makes, is the same file.
 # And a project's builds after its first: ld.lld is started beside kpp's build and reads its arguments from a pipe
 # (Project/Build.cpp, host::EarlyProgram). Such a build links the program with its edit; one that changes nothing, or
 # whose compile fails, says nothing of the linker, which it ends.
@@ -111,6 +112,12 @@ def main():
         through = subprocess.run([clang[1], '@' + os.path.join(work, 'app.link.rsp')], cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if through.returncode or not linked or contents('app') != linked:
             failures.append('clang given app.link.rsp links another file (exit %d): %s\n%s' % (through.returncode, through.stdout, lines))
+
+        kept = os.path.join(folder, 'kept')
+        os.mkdir(kept)
+        built = build('app', TMPDIR=kept)
+        if built.returncode or not os.listdir(os.path.join(kept, 'kpp-imports')) or contents('app') != linked:
+            failures.append('another import cache (exit %d) gives another file: %s' % (built.returncode, built.stdout))
 
         # (kpp looks for ld.lld beside clang and on PATH, which may have only ld.lld-19)
         os.mkdir(os.path.join(folder, 'silent'))
