@@ -1,0 +1,70 @@
+// spec: the noexcept operator reads `f(declval<A>()...)`, `T(declval<A>()...)` and `new (place) T(declval<A>()...)` element by element, as clang does: each argument's conversion to its parameter, a copy made for a parameter by value, a pack of parameters too, and the constructor chosen; until 2026-12-22 "the noexcept operator does not decide a construction of a class not known here"
+// found by: Blender's libraries, abseil's any_invocable.h (std::is_nothrow_invocable_r of a callable and a pack) and what std::is_nothrow_constructible asks
+private struct Heavy
+{
+  Heavy() {}
+  Heavy(const Heavy& other) { (void)other; }
+  Heavy(Heavy&& other) noexcept { (void)other; }
+};
+
+private struct FromInt
+{
+  implicit FromInt(i32 x) { (void)x; }
+};
+
+private struct ToInt
+{
+  implicit operator i32() const { return 1; }
+};
+
+private struct Two
+{
+  i32 b;
+
+  Two(const Heavy& a, i32 b) noexcept : b(b) { (void)a; }
+};
+
+private template<typename T>
+void one(T x) noexcept { (void)x; }
+private template<typename... T>
+void many(T... x) noexcept { (void)sizeof...(x); }
+private template<typename... T>
+void refs(T&&... x) noexcept { (void)sizeof...(x); }
+
+private void fixed(FromInt x, i32 y) noexcept
+{
+  (void)x;
+  (void)y;
+}
+
+private void two(i32 x, const FromInt& y) noexcept
+{
+  (void)x;
+  (void)y;
+}
+
+private template<typename... A>
+constexpr bool callsFixed() { return noexcept(fixed(std::declval<A>()...)); }
+private template<typename... A>
+constexpr bool callsTwo() { return noexcept(two(std::declval<A>()...)); }
+private template<typename... A>
+constexpr bool callsMany() { return noexcept(many(std::declval<A>()...)); }
+private template<typename... A>
+constexpr bool callsRefs() { return noexcept(refs(std::declval<A>()...)); }
+private template<typename T, typename... A>
+constexpr bool makes() { return noexcept(T(std::declval<A>()...)); }
+private template<typename T, typename... A>
+constexpr bool makesNew() { return noexcept(new (std::declval<void*>()) T(std::declval<A>()...)); }
+
+i32 main()
+{
+  Heavy heavy;
+  std::println("by value ", noexcept(one(heavy)), " ", noexcept(one(Heavy())), " ", noexcept(one(std::move(heavy))));
+  std::println("a pack ", noexcept(many(1, heavy)), " ", noexcept(many(heavy, 1)), " ", noexcept(many(1, std::move(heavy))));
+  std::println("no pack ", noexcept(refs(1, heavy)), " ", noexcept(fixed(1, 2)), " ", noexcept(fixed(FromInt(1), 2)));
+  std::println("to fixed ", callsFixed<i32, i32>(), " ", callsFixed<FromInt, i32>(), " ", callsTwo<i32, i32>(), " ", callsTwo<ToInt, FromInt>(), " ", callsTwo<i32, FromInt>());
+  std::println("to a pack ", callsMany<i32, Heavy&>(), " ", callsMany<i32, Heavy>(), " ", callsMany<>(), " ", callsRefs<Heavy&, i32>());
+  std::println("construct ", makes<Heavy, Heavy>(), " ", makes<Heavy, Heavy&>(), " ", makes<Two, Heavy&, i32>(), " ", makes<Two, Heavy&, ToInt>(), " ", makes<i32, ToInt>(), " ", makes<i32>());
+  std::println("new ", makesNew<Heavy, Heavy>(), " ", makesNew<Heavy, Heavy&>(), " ", makesNew<Two, Heavy&, i32>(), " ", makesNew<Two, Heavy&, ToInt>());
+  return 0;
+}

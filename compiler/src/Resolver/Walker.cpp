@@ -7662,6 +7662,16 @@ auto GlobalScope::Impl::Walker::isEmptyExpansion(Expr* a) -> bool
   return pt && pt->kind == TyKind::Pack && pt->args.empty();
 }
 
+auto GlobalScope::Impl::Walker::packPattern(Expr* a) -> Expr*
+{
+  if (a->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(a)->isKeyword && static_cast<UnaryExpr*>(a)->postfix &&
+      P(static_cast<UnaryExpr*>(a)->op) == P::Ellipsis && static_cast<UnaryExpr*>(a)->operand)
+    a = static_cast<UnaryExpr*>(a)->operand;
+  while (a->kind == NodeKind::ParenExpr && static_cast<ParenExpr*>(a)->inner)
+    a = static_cast<ParenExpr*>(a)->inner;
+  return a;
+}
+
 auto GlobalScope::Impl::Walker::argTypesOf(const Span<Expr*>& args, std::vector<Expr*>* from) -> std::vector<const Ty*>
 {
   bool walked = walkedArgs && args.data == walkedArgs && args.size() == walkedArgTypes.size();
@@ -7680,9 +7690,7 @@ auto GlobalScope::Impl::Walker::argTypesOf(const Span<Expr*>& args, std::vector<
       // by value or forwarding, so that a forwarding reference given one deduces an lvalue
       // reference and forward<> copies it (`Args... args` given a String deduced String, and
       // makeUnique moved from it: templates/by_value_pack_element_forwards_as_lvalue).
-      Expr* pattern = expansion ? static_cast<UnaryExpr*>(a)->operand : a;
-      while (pattern->kind == NodeKind::ParenExpr && static_cast<ParenExpr*>(pattern)->inner)
-        pattern = static_cast<ParenExpr*>(pattern)->inner;
+      Expr* pattern = packPattern(a);
       for (const Ty* e : t->args)
       {
         out.push_back(argumentType(pattern, e, types));
@@ -17291,7 +17299,31 @@ auto GlobalScope::Impl::Walker::defaultMembersThrow(const Ty* t, size_t given, s
   return any;
 }
 
-auto GlobalScope::Impl::Walker::constructingThrows(const Ty* t, const std::vector<const Ty*>& argTypes, std::string& unsupported, int depth) -> bool
+auto GlobalScope::Impl::Walker::conversionToClass(const Ty* argType, const Ty* u, bool explicitCast, const Ty*& result, Subst& opArgs, std::string& unsupported) -> FunctionDecl*
+{
+  const Ty* a = argType ? types.unqualified(types.stripRef(argType)) : nullptr;
+  if (!a || a->kind != TyKind::Class || a->isBraceList() || a == u || impl.isBaseClass(u, a))
+    return nullptr;
+  // (a constructor of u's own that takes it comes first; u's copy and move constructors take what the operator gives)
+  bool ambiguous = false;
+  if (FunctionDecl* own = impl.chooseConstructor(u, {argType}, nullptr, nullptr, false, &ambiguous); own || ambiguous)
+  {
+    Subst s = impl.substFor(u);
+    const Ty* p = own && own->templateParams.empty() && !own->params.empty() ? impl.declaredTypeOf(own->params[0], s.empty() ? nullptr : &s, 0) : nullptr;
+    if (!p || types.unqualified(types.stripRef(p)) != u)
+      return nullptr;
+  }
+  FunctionDecl* op = impl.chooseConversion(impl.conversionObject(argType), u, GlobalScope::ConversionKind::ToType, explicitCast, nullptr, &opArgs, explicitCast, &ambiguous);
+  if (!op || ambiguous)
+    return nullptr;
+  const Ty* signature = impl.declaredTypeOf(op, opArgs.pairs.empty() ? nullptr : &opArgs, 0);
+  result = signature && signature->kind == TyKind::Function ? signature->inner : nullptr;
+  if (!result || !result->isKnown())
+    unsupported = "a conversion function whose type is not known here";
+  return op;
+}
+
+auto GlobalScope::Impl::Walker::constructingThrows(const Ty* t, const std::vector<const Ty*>& argTypes, std::string& unsupported, int depth, bool explicitCast) -> bool
 {
   const Ty* u = t ? types.unqualified(types.stripRef(t)) : nullptr;
   while (u && u->kind == TyKind::Array)
@@ -17307,23 +17339,40 @@ auto GlobalScope::Impl::Walker::constructingThrows(const Ty* t, const std::vecto
   if (argTypes.size() == 1 && argTypes[0])
     if (const Ty* a = types.unqualified(types.stripRef(argTypes[0])); a == u || (a->kind == TyKind::Class && impl.isBaseClass(u, a)))
     {
-      std::optional<bool> nothrow = impl.constructibleFromSelf(u, argTypes[0]->kind != TyKind::LRef && !argTypes[0]->isConst, TraitForm::Nothrow);
+      std::optional<bool> nothrow = impl.constructibleFromSelf(u, argTypes[0]->kind != TyKind::LRef && !types.stripRef(argTypes[0])->isConst, TraitForm::Nothrow);
       if (!nothrow)
         unsupported = "a copy of a class that has none here";
       return !nothrow.value_or(true);
     }
+  // Another class's conversion function: it gives the object itself, or what the object is copied from.
+  if (argTypes.size() == 1)
+  {
+    const Ty* result = nullptr;
+    Subst opArgs;
+    if (FunctionDecl* op = conversionToClass(argTypes[0], u, explicitCast, result, opArgs, unsupported))
+    {
+      if (!unsupported.empty())
+        return false;
+      bool any = functionThrows(op, opArgs.pairs.empty() ? nullptr : &opArgs, unsupported);
+      return ((result->isReference() || types.unqualified(result) != u) && constructingThrows(u, {result}, unsupported, depth + 1)) || any;
+    }
+  }
   bool ambiguous = false;
-  FunctionDecl* f = impl.chooseConstructor(u, argTypes, nullptr, nullptr, false, &ambiguous);
+  const Ty* inheritedFrom = nullptr;
+  FunctionDecl* f = impl.chooseConstructor(u, argTypes, nullptr, &inheritedFrom, false, &ambiguous);
   if (ambiguous)
   {
     unsupported = "a construction of a class by constructors equally good";
     return false;
   }
-  Subst subst = impl.substFor(u);
+  Subst subst = impl.substFor(inheritedFrom ? inheritedFrom : u);
   if (f && !f->templateParams.empty())
     impl.deduceCall(f, impl.declaredTypeOf(f, &subst, 0), argTypes, subst);
   if (f && (!defaultedWhereDeclared(f) || (f->flags & DF_Noexcept)))
-    return functionThrows(f, subst.pairs.empty() ? nullptr : &subst, unsupported);
+  {
+    bool any = parametersThrow(f, impl.declaredTypeOf(f, subst.pairs.empty() ? nullptr : &subst, 0), argTypes, unsupported, depth + 1);
+    return functionThrows(f, subst.pairs.empty() ? nullptr : &subst, unsupported) || any;
+  }
   // No default constructor (constructors declared, none taking no argument, or a deleted one): no construction
   // to ask about, the construction's own error (checkDefaultConstruction), not the parts' of an implicit one.
   if (!f && argTypes.empty() && !missingDefaultConstructor(u).empty())
@@ -17340,14 +17389,44 @@ auto GlobalScope::Impl::Walker::constructingThrows(const Ty* t, const std::vecto
       return false;
     }
     for (size_t i = 0; i < argTypes.size(); ++i)
-      any = constructingThrows(parts[i], {argTypes[i]}, unsupported, depth + 1) || any;
+      any = givenThrows(argTypes[i], parts[i], false, unsupported, depth + 1) || any;
   }
   return defaultMembersThrow(u, argTypes.size(), unsupported, depth) || any;
 }
 
-auto GlobalScope::Impl::Walker::convertingThrows(Expr* from, const Ty* to, bool explicitCast, std::string& unsupported) -> bool
+auto GlobalScope::Impl::Walker::parametersThrow(FunctionDecl* f, const Ty* signature, const std::vector<const Ty*>& argTypes, std::string& unsupported, int depth) -> bool
 {
-  const Ty* a = from && from->ty ? types.unqualified(types.stripRef(from->ty)) : nullptr;
+  bool any = false;
+  std::vector<const Ty*> parameters = parameterTypes(signature);
+  for (size_t i = 0; i < argTypes.size() && i < parameters.size(); ++i)
+    any = givenThrows(argTypes[i], parameters[i], false, unsupported, depth) || any;
+  for (size_t i = argTypes.size(); i < f->params.size(); ++i)
+    if (auto* p = static_cast<ParamDecl*>(f->params[i]); p->defaultValue)
+      any = canThrow(p->defaultValue, unsupported) || any;
+  return any;
+}
+
+auto GlobalScope::Impl::Walker::parameterTypes(const Ty* signature) -> std::vector<const Ty*>
+{
+  std::vector<const Ty*> parameters;
+  if (!signature)
+    return parameters;
+  for (const Ty* p : signature->args)
+    if (p && p->kind == TyKind::Pack && !p->args.empty())
+      parameters.insert(parameters.end(), p->args.begin(), p->args.end());
+    else
+      parameters.push_back(p);
+  return parameters;
+}
+
+auto GlobalScope::Impl::Walker::convertingThrows(Expr* from, const Ty* to, bool explicitCast, std::string& unsupported, const Ty* element) -> bool
+{
+  return givenThrows(argumentType(from, element ? element : from ? from->ty : nullptr, types), to, explicitCast, unsupported, 0);
+}
+
+auto GlobalScope::Impl::Walker::givenThrows(const Ty* given, const Ty* to, bool explicitCast, std::string& unsupported, int depth) -> bool
+{
+  const Ty* a = given ? types.unqualified(types.stripRef(given)) : nullptr;
   const Ty* t = to ? types.unqualified(types.stripRef(to)) : nullptr;
   if (!a || !t || !a->isKnown() || !t->isKnown() || types.isDependent(a) || types.isDependent(t))
   {
@@ -17356,6 +17435,11 @@ auto GlobalScope::Impl::Walker::convertingThrows(Expr* from, const Ty* to, bool 
   }
   if (a->kind != TyKind::Class && t->kind != TyKind::Class)
     return false;
+  if (a->isBraceList())
+  {
+    unsupported = "a braced list as an argument";
+    return false;
+  }
   bool byReference = to->isReference();
   // A prvalue of the class is built where the parameter is; a reference binds what it can.
   bool same = a == t || (a->kind == TyKind::Class && t->kind == TyKind::Class && impl.isBaseClass(t, a));
@@ -17363,15 +17447,21 @@ auto GlobalScope::Impl::Walker::convertingThrows(Expr* from, const Ty* to, bool 
     return false;
   if (t->kind == TyKind::Class)
   {
-    bool built = same && a == t && !from->ty->isReference() && !isLvalueExpression(from);
-    bool constructs = !built && constructingThrows(t, {argumentType(from, from->ty, types)}, unsupported);
+    // (a reference another class's conversion function gives is what a reference is bound to)
+    const Ty* result = nullptr;
+    Subst opArgs;
+    if (byReference)
+      if (FunctionDecl* op = conversionToClass(given, t, explicitCast, result, opArgs, unsupported); op && result && result->isReference())
+        return functionThrows(op, opArgs.pairs.empty() ? nullptr : &opArgs, unsupported);
+    bool built = a == t && !given->isReference();
+    bool constructs = !built && constructingThrows(t, {given}, unsupported, depth, explicitCast);
     return constructs || destroyingThrows(t, unsupported);
   }
   const Ty* foundIn = nullptr;
   Subst opArgs;
   bool ambiguous = false;
-  FunctionDecl* op = impl.chooseConversion(impl.conversionObject(argumentType(from, from->ty, types)), t, GlobalScope::ConversionKind::ToType, explicitCast, &foundIn,
-                                          &opArgs, explicitCast, &ambiguous);
+  FunctionDecl* op = impl.chooseConversion(impl.conversionObject(given), t, GlobalScope::ConversionKind::ToType, explicitCast, &foundIn, &opArgs, explicitCast,
+                                          &ambiguous);
   if (!op || ambiguous)
   {
     unsupported = "a conversion of a class to a scalar";
@@ -17380,27 +17470,60 @@ auto GlobalScope::Impl::Walker::convertingThrows(Expr* from, const Ty* to, bool 
   return functionThrows(op, opArgs.pairs.empty() ? nullptr : &opArgs, unsupported);
 }
 
+auto GlobalScope::Impl::Walker::constructionThrows(const Ty* made, Span<Expr*> args, std::string& unsupported) -> bool
+{
+  std::vector<Expr*> from;
+  std::vector<const Ty*> argTypes = argTypesOf(args, &from);
+  const Ty* t = made ? types.unqualified(types.stripRef(made)) : nullptr;
+  if (!t || !t->isKnown())
+  {
+    unsupported = "a construction of a type not known here";
+    return false;
+  }
+  if (t->kind != TyKind::Class || made->isReference())
+  {
+    if (argTypes.size() != 1 || !from[0])
+      return false;
+    Expr* a = packPattern(from[0]);
+    return convertingThrows(a, made, true, unsupported, from[0]->ty && from[0]->ty->kind == TyKind::Pack ? from[0]->ty->args[0] : nullptr);
+  }
+  return constructingThrows(t, argTypes, unsupported, 0, true) || destroyingThrows(t, unsupported);
+}
+
 auto GlobalScope::Impl::Walker::callArgumentsThrow(FunctionDecl* f, const Ty* signature, const Subst* subst, Span<Expr*> args, std::string& unsupported) -> bool
 {
   bool any = false;
-  for (size_t i = 0; i < args.size(); ++i)
+  // A parameter pack's and an argument pack's elements are a parameter and an argument each (`f(declval<Args>()...)`).
+  std::vector<const Ty*> parameters = parameterTypes(signature);
+  size_t given = 0;
+  auto takes = [&](Expr* a, const Ty* element)
   {
-    Expr* a = args[i];
+    const Ty* parameter = given < parameters.size() ? parameters[given] : nullptr;
+    ++given;
+    if (parameter && a && (!parameter->isKnown() || types.isDependent(parameter) || parameter->kind == TyKind::Pack))
+      parameter = nullptr; // (a parameter of a template, as the call's instance has it: by the argument's own type)
+    if (parameter)
+      any = convertingThrows(a, parameter, false, unsupported, element) || any;
+  };
+  for (Expr* a : args)
+  {
     if (a && a->kind == NodeKind::BraceInitExpr)
     {
       unsupported = "a braced list as an argument";
       return false;
     }
+    if (isEmptyExpansion(a))
+      continue;
     any = canThrow(a, unsupported) || any;
-    const Ty* parameter = signature && i < signature->args.size() ? signature->args[i] : nullptr;
-    if (parameter && a && (!parameter->isKnown() || types.isDependent(parameter) || parameter->kind == TyKind::Pack))
-      parameter = nullptr; // (a parameter of a template, as the call's instance has it: by the argument's own type)
-    if (parameter)
-      any = convertingThrows(a, parameter, false, unsupported) || any;
+    if (a && a->ty && a->ty->kind == TyKind::Pack)
+      for (const Ty* element : a->ty->args)
+        takes(packPattern(a), element);
+    else
+      takes(a, nullptr);
   }
   // The default arguments of those left out ([expr.call] 4 evaluates them where the call is).
   if (f)
-    for (size_t i = args.size(); i < f->params.size(); ++i)
+    for (size_t i = given; i < f->params.size(); ++i)
       if (auto* p = static_cast<ParamDecl*>(f->params[i]); p->defaultValue)
         any = canThrow(p->defaultValue, unsupported) || any;
   (void)subst;
@@ -17471,17 +17594,13 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
       bool any = false;
       for (Expr* a : n->placement)
         any = canThrow(a, unsupported) || any;
-      std::vector<const Ty*> argTypes;
       Span<Expr*> args = n->args;
       if (n->braced && args.size() == 1 && args[0]->kind == NodeKind::BraceInitExpr)
         args = static_cast<BraceInitExpr*>(args[0])->args;
       for (Expr* a : args)
-      {
         any = canThrow(a, unsupported) || any;
-        argTypes.push_back(a && a->ty ? argumentType(a, a->ty, types) : nullptr);
-      }
       const Ty* made = e->ty && e->ty->kind == TyKind::Pointer ? e->ty->inner : nullptr;
-      any = constructingThrows(made, argTypes, unsupported) || any;
+      any = constructingThrows(made, argTypesOf(args), unsupported, 0, true) || any;
       if (n->allocator)
         return functionThrows(n->allocator, activeSubst, unsupported) || any;
       return n->placement.empty() || any;
@@ -17491,7 +17610,7 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
       auto* u = static_cast<UnaryExpr*>(e);
       if (u->call == OperatorCall::Function && u->callee)
         return operatorThrows(u->callee, u->calleeMember, u->operand, nullptr) || temporaryThrows(e);
-      if (scalar(u->operand))
+      if (scalar(u->operand) || (!u->isKeyword && P(u->op) == P::Ellipsis)) // (`x...`: its pattern, whatever its elements are)
         return canThrow(u->operand, unsupported);
       if (!u->isKeyword && P(u->op) == P::Bang)
         return canThrow(u->operand, unsupported) || convertingThrows(u->operand, types.boolType(), true, unsupported); // `!x`, a condition
@@ -17526,7 +17645,7 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
       if (!b->isKeyword && P(b->op) == P::Assign && b->lhs->ty && b->rhs->ty && !scalar(b->lhs))
       {
         const Ty* t = types.unqualified(types.stripRef(b->lhs->ty));
-        std::optional<bool> nothrow = impl.assignableFromSelf(t, b->rhs->ty->kind != TyKind::LRef && !isLvalueExpression(b->rhs), TraitForm::Nothrow);
+        std::optional<bool> nothrow = impl.assignableFromSelf(t, b->rhs->ty->kind != TyKind::LRef && !types.stripRef(b->rhs->ty)->isConst && !isLvalueExpression(b->rhs), TraitForm::Nothrow);
         if (!nothrow)
           unsupported = "an assignment of a class that has none here";
         bool l = canThrow(b->lhs, unsupported), r = canThrow(b->rhs, unsupported);
@@ -17603,7 +17722,18 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
         return any || (to && to->isReference() && !(from && target && (from == target || impl.isBaseClass(target, from))));
       }
       if (to && to->isReference())
-        return any;
+      {
+        // Of the operand's own class, its base's or one derived from it, and what a reinterpret_cast or a const_cast names:
+        // the operand itself. Else a static_cast binds the reference to what the conversion gives ([expr.static.cast] 4):
+        // `static_cast<const String&>("a")` constructs a String.
+        const Ty* from = operand->ty ? types.unqualified(types.stripRef(operand->ty)) : nullptr;
+        const Ty* target = types.unqualified(types.stripRef(to));
+        bool itself = !from || from == target || (from->kind != TyKind::Class && target->kind != TyKind::Class) || impl.isBaseClass(target, from) ||
+                      impl.isBaseClass(from, target);
+        bool converts = e->kind == NodeKind::NamedCastExpr ? static_cast<NamedCastExpr*>(e)->castKind == Kw::static_cast_
+                                                           : operand->ty && impl.conversionRank(argumentType(operand, operand->ty, types), to, 0) < NotViable;
+        return (!itself && converts && convertingThrows(operand, to, true, unsupported)) || any;
+      }
       if (to && operand->ty)
         any = convertingThrows(operand, to, true, unsupported) || any;
       return any;
@@ -17615,21 +17745,9 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
       if (f->braced && args.size() == 1 && args[0]->kind == NodeKind::BraceInitExpr)
         args = static_cast<BraceInitExpr*>(args[0])->args;
       bool any = false;
-      std::vector<const Ty*> argTypes;
       for (Expr* a : args)
-      {
         any = canThrow(a, unsupported) || any;
-        argTypes.push_back(a && a->ty ? argumentType(a, a->ty, types) : nullptr);
-      }
-      const Ty* t = f->ty ? types.unqualified(types.stripRef(f->ty)) : nullptr;
-      if (!t || !t->isKnown())
-      {
-        unsupported = "a construction of a type not known here";
-        return false;
-      }
-      if (t->kind != TyKind::Class)
-        return any || (args.size() == 1 && args[0] && !scalar(args[0]) && convertingThrows(args[0], t, true, unsupported));
-      return constructingThrows(t, argTypes, unsupported) || any || destroyingThrows(t, unsupported);
+      return constructionThrows(f->ty, args, unsupported) || any;
     }
     case NodeKind::TypeidExpr:
     {
@@ -17711,15 +17829,10 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
                      (callee->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(callee)->isType) ||
                      (callee->kind == NodeKind::VariableDecl && (callee->flags & DF_Typedef))))
       {
-        const Ty* t = e->ty ? types.unqualified(types.stripRef(e->ty)) : nullptr;
         bool any = false;
-        std::vector<const Ty*> argTypes;
         for (Expr* a : c->args)
-        {
           any = canThrow(a, unsupported) || any;
-          argTypes.push_back(a && a->ty ? argumentType(a, a->ty, types) : nullptr);
-        }
-        return constructingThrows(t, argTypes, unsupported) || any || (t && t->kind == TyKind::Class && destroyingThrows(t, unsupported));
+        return constructionThrows(e->ty, c->args, unsupported) || any;
       }
       // `p()`, `(o.*m)()`, `l()`: noexcept as the pointer's function type, or the closure's call operator, says.
       const Ty* through = c->callee && c->callee->ty ? types.unqualified(types.stripRef(c->callee->ty)) : nullptr;

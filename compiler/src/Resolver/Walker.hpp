@@ -1058,6 +1058,8 @@
     // from, when given, gets the argument each came from (an expansion for each of its elements), and null for an
     // expansion whose pack is not known yet, whose elements are not known either.
     std::vector<const Ty*> argTypesOf(const Span<Expr*>& args, std::vector<Expr*>* from = nullptr);
+    // What each element of the argument a, a pack's expansion `(x)...`, is made by: x.
+    Expr* packPattern(Expr* a);
 
     // The argument list of the call being typed and the types this walk gave its expressions, which
     // argTypesOf uses for it instead of the types on the AST nodes: the AST is shared, and another
@@ -2012,9 +2014,22 @@
     // What an expression calls without naming it ([except.spec] 6), for canThrow.
     bool functionThrows(FunctionDecl* f, const Subst* subst, std::string& unsupported);
     bool destroyingThrows(const Ty* t, std::string& unsupported);
-    bool constructingThrows(const Ty* t, const std::vector<const Ty*>& argTypes, std::string& unsupported, int depth = 0);
+    bool constructingThrows(const Ty* t, const std::vector<const Ty*>& argTypes, std::string& unsupported, int depth = 0, bool explicitCast = false);
+    // The conversion function by which an argument of another class becomes the class u, and the type it gives; null where a
+    // constructor of u takes the argument.
+    FunctionDecl* conversionToClass(const Ty* argType, const Ty* u, bool explicitCast, const Ty*& result, Subst& opArgs, std::string& unsupported);
     bool defaultMembersThrow(const Ty* t, size_t given, std::string& unsupported, int depth);
-    bool convertingThrows(Expr* from, const Ty* to, bool explicitCast, std::string& unsupported);
+    // The conversion of an argument to a parameter's type. (element: from is a pack expansion's pattern, for this one of
+    // its elements)
+    bool convertingThrows(Expr* from, const Ty* to, bool explicitCast, std::string& unsupported, const Ty* element = nullptr);
+    // The same of the type an argument presents (argTypesOf's: an lvalue's an lvalue reference, a prvalue's its own).
+    bool givenThrows(const Ty* given, const Ty* to, bool explicitCast, std::string& unsupported, int depth);
+    // The conversions of a constructor's arguments to its parameters, and the default arguments of those left out.
+    bool parametersThrow(FunctionDecl* f, const Ty* signature, const std::vector<const Ty*>& argTypes, std::string& unsupported, int depth);
+    // A function type's parameter types, a pack's elements one each.
+    std::vector<const Ty*> parameterTypes(const Ty* signature);
+    // `T(args)`, `T{args}` for made, T: the object's construction and, a temporary, its destruction; a reference's binding.
+    bool constructionThrows(const Ty* made, Span<Expr*> args, std::string& unsupported);
     bool callArgumentsThrow(FunctionDecl* f, const Ty* signature, const Subst* subst, Span<Expr*> args, std::string& unsupported);
 
     // kpp requires nullptr (kovarex, 2026-11-04; design.md, "The core language"): e, the literal 0 of kpp's own sources (in

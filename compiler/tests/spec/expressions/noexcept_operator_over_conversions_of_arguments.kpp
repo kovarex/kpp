@@ -1,0 +1,136 @@
+// spec: the noexcept operator asks what an argument's conversion to its parameter calls, as clang does: another class's conversion function (what it gives by value is the parameter itself, what it gives by reference is copied for a parameter by value and bound by one by reference), a converting constructor, the copy a parameter by value takes, a temporary a reference is bound to; for a constructor's arguments and an aggregate's elements the same, and the default arguments of those left out; a const rvalue is copied, not moved; until 2026-12-22 a conversion function's own exceptions did not count, nor a constructor's arguments'
+// found by: writing std::is_nothrow_convertible and std::is_nothrow_constructible for Blender's libraries (abseil's any_invocable.h), whose answers were true for classes that throw
+private struct Heavy
+{
+  Heavy() {}
+  Heavy(const Heavy& other) { (void)other; }
+  Heavy(Heavy&& other) noexcept { (void)other; }
+
+  Heavy& operator=(const Heavy& other)
+  {
+    (void)other;
+    return this;
+  }
+
+  Heavy& operator=(Heavy&& other) noexcept
+  {
+    (void)other;
+    return this;
+  }
+};
+
+private struct FromInt
+{
+  implicit FromInt(i32 x) { (void)x; }
+};
+
+private struct FromIntQuiet
+{
+  implicit FromIntQuiet(i32 x) noexcept { (void)x; }
+};
+
+private struct ToHeavy
+{
+  implicit operator Heavy() const { return Heavy(); }
+};
+
+private struct ToHeavyQuiet
+{
+  implicit operator Heavy() const noexcept { return Heavy(); }
+};
+
+private struct ToHeavyRef
+{
+  Heavy h;
+
+  implicit operator const Heavy&() const { return this.h; }
+};
+
+private struct ToHeavyRefQuiet
+{
+  Heavy h;
+
+  implicit operator const Heavy&() const noexcept { return this.h; }
+};
+
+private struct Child : Heavy
+{
+  Child() {}
+  Child(const Child& other) noexcept { (void)other; }
+};
+
+private struct ToInt
+{
+  implicit operator i32() const { return 1; }
+};
+
+private struct ToIntQuiet
+{
+  implicit operator i32() const noexcept { return 1; }
+};
+
+private i32 loud() { return 3; }
+private i32 quiet() noexcept { return 3; }
+
+private struct Taker
+{
+  Taker(i32 x, FromInt y) noexcept
+  {
+    (void)x;
+    (void)y;
+  }
+
+  Taker(FromIntQuiet x) noexcept { (void)x; }
+  Taker(const Heavy& x, i32 y = loud()) noexcept
+  {
+    (void)x;
+    (void)y;
+  }
+
+  Taker(const char* x, i64 y, i64 z = quiet()) noexcept
+  {
+    (void)x;
+    (void)(y + z);
+  }
+};
+
+private struct Inherits : Taker
+{
+  using Taker::Taker;
+};
+
+private struct Parts
+{
+  i32 number;
+  const Heavy& heavy;
+};
+
+private void byValue(Heavy x) noexcept { (void)x; }
+private void byRef(const Heavy& x) noexcept { (void)x; }
+private void byRvalue(Heavy&& x) noexcept { (void)x; }
+private void fromInt(const FromInt& x) noexcept { (void)x; }
+private void fromIntQuiet(FromIntQuiet x) noexcept { (void)x; }
+
+i32 main()
+{
+  ToHeavy a;
+  ToHeavyQuiet b;
+  ToHeavyRef c;
+  ToHeavyRefQuiet d;
+  Child child;
+  Heavy heavy;
+  std::println("by value ", noexcept(byValue(a)), " ", noexcept(byValue(b)), " ", noexcept(byValue(c)), " ", noexcept(byValue(d)));
+  std::println("by reference ", noexcept(byRef(a)), " ", noexcept(byRef(b)), " ", noexcept(byRef(c)), " ", noexcept(byRef(d)));
+  std::println("temporaries ", noexcept(byRvalue(a)), " ", noexcept(byRvalue(b)), " ", noexcept(fromInt(1)), " ", noexcept(fromIntQuiet(1)));
+  std::println("made of one ", noexcept(Heavy(a)), " ", noexcept(Heavy(b)), " ", noexcept(Heavy(c)), " ", noexcept(Heavy(d)));
+  std::println("cast from i32 ", noexcept(static_cast<const FromInt&>(1)), " ", noexcept(static_cast<const FromIntQuiet&>(1)), " ", noexcept(static_cast<FromInt&&>(1)));
+  std::println("cast ", noexcept(static_cast<const Heavy&>(a)), " ", noexcept(static_cast<const Heavy&>(d)), " ", noexcept(static_cast<const Heavy&>(child)), " ", noexcept(static_cast<Child&>(heavy)));
+  std::println("derived ", noexcept(byValue(child)), " ", noexcept(byValue(std::move(child))), " ", noexcept(byRef(child)));
+  const Heavy fixed;
+  std::println("const ", noexcept(byValue(static_cast<const Heavy&&>(fixed))), " ", noexcept(heavy = fixed), " ", noexcept(heavy = std::move(heavy)));
+  std::println("constructor's ", noexcept(Taker(1, 2)), " ", noexcept(Taker(1, std::declval<FromInt>())), " ", noexcept(Taker(3)), " ", noexcept(Taker(ToInt(), std::declval<FromInt>())), " ", noexcept(Taker(ToIntQuiet(), std::declval<FromInt>())));
+  std::println("defaults ", noexcept(Taker(heavy)), " ", noexcept(Taker(heavy, 1)), " ", noexcept(Taker("x", 2)), " ", noexcept(Taker(b, 2)));
+  std::println("inherited ", noexcept(Inherits(1, 2)), " ", noexcept(Inherits(heavy)), " ", noexcept(Inherits(heavy, 1)), " ", noexcept(Inherits(ToInt(), std::declval<FromInt>())));
+  std::println("aggregate ", noexcept(Parts{1, heavy}), " ", noexcept(Parts{ToInt(), heavy}), " ", noexcept(Parts{ToIntQuiet(), heavy}), " ", noexcept(Parts{1, a}));
+  return 0;
+}
