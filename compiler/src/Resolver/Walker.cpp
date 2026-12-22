@@ -17745,10 +17745,17 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
       Decl* callee = c->callee && c->callee->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(c->callee)->resolved
                      : c->callee && c->callee->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(c->callee)->resolved
                                                                             : nullptr;
-      // `T(a, b)`, `T{a}` parsed as a call: a construction, and a destruction at the expression's end.
-      if (callee && (callee->kind == NodeKind::ClassDecl || (callee->flags & DF_Constructor) || callee->kind == NodeKind::UsingAliasDecl ||
+      // `T(a, b)`, `T{a}` parsed as a call: a construction, and a destruction at the expression's end; of a scalar, `usize(0)`,
+      // a conversion. (A built-in type's name and a trait's have no declaration: until 2026-12-22 such a call among the operand's
+      // arguments was one "through a pointer or a closure", which the operator did not decide.)
+      auto namesType = [&](const QualifiedName& name)
+      {
+        return (name.parts.size() == 1 && !name.parts[0].hasTemplateArgs && impl.builtinByName(name.parts[0].symbol)) || impl.typeTraitPart(name, scope, &locals, 0);
+      };
+      if (callee ? callee->kind == NodeKind::ClassDecl || callee->kind == NodeKind::EnumDecl || (callee->flags & DF_Constructor) || callee->kind == NodeKind::UsingAliasDecl ||
                      (callee->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(callee)->isType) ||
-                     (callee->kind == NodeKind::VariableDecl && (callee->flags & DF_Typedef))))
+                     (callee->kind == NodeKind::VariableDecl && (callee->flags & DF_Typedef))
+                 : c->callee && c->callee->kind == NodeKind::NameExpr && namesType(static_cast<NameExpr*>(c->callee)->name))
       {
         bool any = false;
         for (Expr* a : c->args)

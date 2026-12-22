@@ -1,0 +1,38 @@
+// spec: the noexcept operator over a conversion written as a call of a scalar type's name, alone and as an argument: a built-in type (`usize(0)`), an enumeration, an alias, a template parameter and a type function of the library (`std::UnderlyingType<Mode>(1)`) convert a number without throwing, and an object as its conversion function says ([except.spec] 6)
+// found by Blender's conversion (2026-12-22, tsl::robin_hash's `static_assert(noexcept(std::declval<GrowthPolicy>().bucket_for_hash(std::size_t(0))))`)
+struct Quiet { operator i32() const noexcept { return 2; } operator usize() const noexcept { return 3; } };
+struct Loud { operator i32() const { return 2; } operator usize() const { return 3; } };
+enum class Mode : u8 { Off, On };
+using Count = u32;
+
+struct Policy
+{
+  usize bucket(usize hash) const noexcept { return hash % 7; }
+  usize slow(usize hash) const { return hash % 5; }
+  bool is(Mode mode) const noexcept { return mode == Mode::On; }
+};
+
+template<typename P> struct Table
+{
+  static_assert(noexcept(std::declval<P>().bucket(usize(0))), "bucket must be noexcept");
+  static_assert(!noexcept(std::declval<P>().slow(usize(0))), "slow may throw");
+  static constexpr bool byNumber = noexcept(std::declval<const P&>().bucket(usize(1.5)));
+  static constexpr bool byLoud = noexcept(std::declval<const P&>().bucket(usize(std::declval<Loud>())));
+  usize at(usize hash) const { return P().bucket(hash) + P().slow(hash); }
+};
+
+template<typename T, typename From> constexpr bool converts = noexcept(T(std::declval<From>()));
+
+template<typename T> bool passes(const Policy& policy) { return noexcept(policy.bucket(T(3))); }
+
+i32 main()
+{
+  Policy policy;
+  i32 number = 4;
+  std::println(Table<Policy>::byNumber, " ", Table<Policy>::byLoud, " ", Table<Policy>().at(12));
+  std::println(noexcept(usize(0)), " ", noexcept(i32(number)), " ", noexcept(f32(number) + f32(1)), " ", noexcept(usize(policy.slow(1))));
+  std::println(noexcept(policy.is(Mode(1))), " ", noexcept(Mode(number)), " ", noexcept(policy.bucket(Count(number))), " ", noexcept(policy.bucket(std::UnderlyingType<Mode>(1))));
+  std::println(converts<i32, i64>, " ", converts<i32, Quiet>, " ", converts<i32, Loud>, " ", converts<usize, Quiet>, " ", converts<usize, Loud>);
+  std::println(passes<i8>(policy), " ", passes<usize>(policy), " ", passes<f64>(policy), " ", noexcept(policy.bucket(usize(Quiet()))), " ", noexcept(policy.bucket(usize(Loud()))));
+  return 0;
+}
