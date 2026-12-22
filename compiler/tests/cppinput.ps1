@@ -25,7 +25,8 @@
 # merge three platforms. A case with
 # NAME.uses\LIB\ directories uses the scoped libraries LIB, each one's kpp files as a converted C library's are
 # (its interface files begin with the interface's line): it is converted with --convert-library LIB, and built
-# with --library-root LIB. A C++ case with a NAME.sources file is given its directory and then the files that file
+# with --library-root LIB. A case with a NAME.libraries file uses those of kpp's own libraries (libraries\) that it names,
+# one to a line, and is built with them alike. A C++ case with a NAME.sources file is given its directory and then the files that file
 # names (paths below the directory, one to a line), with --convert-base the directory's parent, as harness.cmd
 # converts a C++ library: its directory for the headers, then the .cc files its sources.txt names; a C case with one
 # is given those files alone, as convert.cmd converts a C library whose sources.txt names files (SDL3's). A case with a
@@ -102,6 +103,11 @@ $runCase =
       $usesOption += @('--convert-library', $used.Name, $used.FullName)
       $rootsOption += @('--library-root', $used.Name, $used.FullName)
     }
+  }
+  $ownLibraries = Join-Path $root "cppinput\$name.libraries"
+  if (Test-Path $ownLibraries)
+  {
+    foreach ($used in @(Get-Content $ownLibraries | Where-Object { $_ })) { $rootsOption += @('--this-reference-library', $used, '--library-root', $used, (Join-Path $root "..\..\libraries\$used\src")) }
   }
   # (the files given after the directory, NAME.sources, written at their paths below the directory's parent)
   $baseOption = @()

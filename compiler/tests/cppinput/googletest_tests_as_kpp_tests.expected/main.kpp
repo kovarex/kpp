@@ -1,0 +1,101 @@
+// cppinput: GoogleTest's tests become kpp's own (Converter/GoogleTests.inl): TEST and TEST_F, EXPECT as `check`, ASSERT as
+// `require`, what is streamed into one as its message, and a fixture run by the library testing's Running
+
+namespace shapes {
+struct Point {
+  f32 xy[2];
+  f32 operator[](i32 i) const { return this->xy[i]; }
+  bool is_origin() const { return this->xy[0] == 0 && this->xy[1] == 0; }
+};
+
+private i32 parse(const std::String &text)
+{
+  if (text.empty()) {
+    throw std::InvalidArgument("no text");
+  }
+  return text[0] - '0';
+}
+
+private const char *name_of(i32 sides) { return sides == 3 ? "triangle" : nullptr; }
+
+test shapes_point_Origin
+{
+  Point p = {{0.0f, 0.0f}};
+  check(p.is_origin());
+  check(!(p[0] == 1.0f && p[1] == 1.0f));
+  check(p[0] == 0.0f, "x of ", name_of(3));
+  check(testing::isFloatEqual(p[1] + 0.1f, 0.1f));
+  Point q = {{0.001f, -0.001f}};
+  { check(testing::isNear(p[0], q[0], 0.01f)); check(testing::isNear(p[1], q[1], 0.01f)); } (void)0;
+}
+
+test shapes_point_Numbers
+{
+  std::Vector<i32> a = {1, 2, 3};
+  std::Vector<i32> b(a);
+  EXPECT_EQ_VECTOR(a, b);
+  require(a.size() == 3);
+  require(a[0] != a[1]);
+  check(a[0] < a[1]);
+  check(a[2] >= 3);
+  if (a[0] == 1)
+    check(b[0] == 1);
+  else
+    check(false, "b is ", b[0], ", not a's");
+}
+
+test shapes_text_Names
+{
+  char buffer[16] = "square";
+  check(std::StringView(name_of(3)) == "triangle");
+  check("square" == std::StringView(buffer));
+  check(name_of(4) == nullptr);
+  check(std::StringView(buffer) != "triangle");
+  check(name_of(4) == nullptr);
+  check(std::String(buffer) == "square");
+}
+
+test shapes_text_Parse
+{
+  check(parse("4") == 4);
+  checkThrows<std::InvalidArgument>(parse(""));
+  check(testing::throwsAny([&] { parse(""); }));
+  parse("1");
+  check(testing::throwsAny([&] { {
+    i32 sides = parse("3");
+    parse(std::String(sides - 3, 'x'));
+  }; }));
+}
+
+test class ShapesTest : public testing::Test {
+ protected:
+  void SetUp() override
+  {
+    this->sides_ = 4;
+    require(this->sides_ == 4);
+  }
+  void TearDown() override { this->sides_ = 0; }
+  bool has_sides(i32 count) const { return this->sides_ == count; }
+  i32 sides_ = 0;
+};
+
+test ShapesTest_Sides : testing::Running<ShapesTest>
+{
+  check(has_sides(4), "it has ", sides_, "; ", "a square");
+  ++sides_;
+  check(sides_ == 5, "a square");
+}
+
+test ShapesTest_SidesAgain : testing::Running<ShapesTest>
+{
+  check(has_sides(4));
+}
+
+test ShapesTest_Skipped : testing::Running<ShapesTest>
+{
+  if (has_sides(4)) {
+    return testing::skip("a square is no triangle");
+  }
+  fail("not skipped");
+}
+}  // namespace shapes

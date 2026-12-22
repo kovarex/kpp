@@ -1,0 +1,20 @@
+// A fixture's base, as GoogleTest's: SetUp() runs before a test's body and TearDown() after it, both in the object whose
+// member the body is, and SetUpTestSuite() before the first test of the fixture that the process runs. A test is
+// `test Name : testing::Running<Fixture>`, and Running calls them.
+class Test
+{
+public:
+  virtual ~Test() {}
+  static void SetUpTestSuite() {}
+  static void TearDownTestSuite() {}
+  // (their names until GoogleTest 1.10, which a fixture may define instead)
+  static void SetUpTestCase() {}
+  static void TearDownTestCase() {}
+  // (Running's calls: a fixture may override the two as private)
+  void runSetUp() { this.SetUp(); }
+  void runTearDown() { this.TearDown(); }
+
+protected:
+  virtual void SetUp() {}
+  virtual void TearDown() {}
+};

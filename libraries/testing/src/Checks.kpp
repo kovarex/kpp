@@ -1,0 +1,57 @@
+// What GoogleTest's checks of floating-point numbers and exceptions compute, as functions for a check:
+// `check(isNear(a, b, 0.01))`.
+
+// EXPECT_NEAR's: the two are at most error apart, or equal (two infinities).
+bool isNear(f64 left, f64 right, f64 error) { return left == right || std::abs(left - right) <= error; }
+
+// EXPECT_FLOAT_EQ's and EXPECT_DOUBLE_EQ's: at most four representable numbers apart. NaN equals nothing.
+bool isFloatEqual(f32 left, f32 right)
+{
+  if (std::isnan(left) || std::isnan(right))
+    return false;
+  u32 a = orderOf(std::bitCast<u32>(left)), b = orderOf(std::bitCast<u32>(right));
+  return (a > b ? a - b : b - a) <= 4;
+}
+
+bool isDoubleEqual(f64 left, f64 right)
+{
+  if (std::isnan(left) || std::isnan(right))
+    return false;
+  u64 a = orderOf(std::bitCast<u64>(left)), b = orderOf(std::bitCast<u64>(right));
+  return (a > b ? a - b : b - a) <= 4;
+}
+
+// EXPECT_ANY_THROW's: whether calling body throws. (A require that fails in it ends the test.)
+test template<typename F>
+bool throwsAny(F body)
+{
+  try
+  {
+    body();
+  }
+  catch (const TestEnded&)
+  {
+    throw;
+  }
+  catch (...)
+  {
+    return true;
+  }
+  return false;
+}
+
+// GTEST_SKIP's: ends the test, which passes, and prints why.
+test template<typename... Ts>
+[[noreturn]] void skip(const Ts&... why)
+{
+  std::println("skipped: ", currentTestName(), sizeof...(Ts) ? ": " : "", why...);
+  throw TestEnded();
+}
+
+// A floating-point number's bits as a number that grows as the float does: -0.0 and 0.0 have the same one.
+private template<typename U>
+U orderOf(U bits)
+{
+  constexpr U sign = U(1) << (sizeof(U) * 8 - 1);
+  return bits & sign ? U(~bits + 1) : U(sign | bits);
+}

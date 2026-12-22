@@ -161,6 +161,7 @@ namespace
 #include "Converter/TemplateHead.inl"
 #include "Converter/NativeTests.inl"
 #include "Converter/CatchTests.inl"
+#include "Converter/GoogleTests.inl"
 #include "Converter/AlignContinuations.inl"
 #include "Converter/FileConverter.hpp"
 

@@ -13,6 +13,9 @@
 // element (`check(!set.insert(0).second)`, `check(!(a == b))`).
 static const char nativeOperandOpen = '\x06', nativeOperandClose = '\x07', nativeStreamOpen = '\x0e', nativeStreamClose = '\x0f';
 static const char nativeConditionOpen = '\x10', nativeConditionClose = '\x11', nativeNegatedOpen = '\x12', nativeNegatedClose = '\x13';
+// GoogleTest's (GoogleTests.inl): \x17 operand \x07 is an operand too, but two C strings stay pointers, which EXPECT_EQ
+// compares as such (EXPECT_STREQ their texts).
+static const char googleOperandOpen = '\x17';
 
 // The expression without parentheses that hold all of it, unless a comma stands in them (Catch2's
 // `CHECK((a == b))` is `a == b`; `(a, b)` stays).
@@ -55,7 +58,7 @@ static std::string withoutEnclosingParentheses(const std::string& expression)
 
 static std::string withTestMarksResolved(std::string text)
 {
-  const char marks[] = {nativeOperandOpen, nativeStreamOpen, nativeConditionOpen, nativeNegatedOpen, 0};
+  const char marks[] = {nativeOperandOpen, googleOperandOpen, nativeStreamOpen, nativeConditionOpen, nativeNegatedOpen, 0};
   if (text.find_first_of(marks) == std::string::npos)
     return text;
   // The characters at the inner text's top level, outside brackets and literals.
@@ -92,7 +95,7 @@ static std::string withTestMarksResolved(std::string text)
   for (size_t open = text.find_first_of(marks); open != std::string::npos; open = text.find_first_of(marks, open))
   {
     char kind = text[open];
-    bool operand = kind == nativeOperandOpen;
+    bool operand = kind == nativeOperandOpen || kind == googleOperandOpen;
     // (the innermost: an operand's own marks are resolved by its own expansion, but a mark may
     // still hold one put in by an argument passed on)
     char closing = operand ? nativeOperandClose : kind == nativeStreamOpen ? nativeStreamClose : kind == nativeConditionOpen ? nativeConditionClose : nativeNegatedClose;
@@ -123,7 +126,7 @@ static std::string withTestMarksResolved(std::string text)
       // pointers in a check is an error; the others the compiler points out. `.str()` gives text, a
       // String or a char pointer, RailDirection's `const char* str() const`: a StringView either way)
       for (const char* call : {".c_str()", "->c_str()", ".what()", "->what()", ".get<const char*>()", "->get<const char*>()", ".str()", "->str()"})
-        if (!loose && inner.size() > strlen(call) && inner.compare(inner.size() - strlen(call), strlen(call), call) == 0)
+        if (!loose && kind == nativeOperandOpen && inner.size() > strlen(call) && inner.compare(inner.size() - strlen(call), strlen(call), call) == 0)
           out = "std::StringView(" + inner + ")";
     }
     else if (kind == nativeConditionOpen)

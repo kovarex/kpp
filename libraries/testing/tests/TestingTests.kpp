@@ -1,0 +1,99 @@
+// testing: the order in which a fixture's functions run, and the checks' functions.
+
+std::Vector<std::String> steps;
+
+class Fixture : public Test
+{
+public:
+  static void SetUpTestSuite() { steps.push_back("suite"); }
+  static void TearDownTestSuite() { steps.push_back("suite ends"); }
+  Fixture() { steps.push_back("constructor"); }
+  ~Fixture() override { steps.push_back("destructor"); }
+  i32 value = 0;
+
+private:
+  void SetUp() override
+  {
+    steps.push_back("set up");
+    this.value = 7;
+  }
+
+  void TearDown() override { steps.push_back("tear down"); }
+};
+
+class OtherFixture : public Test
+{
+};
+
+suite Fixtures
+{
+  test first : Running<Fixture>
+  {
+    check(this.value == 7);
+    this.value = 8;
+    steps.push_back("first");
+  }
+  test second : Running<Fixture>
+  {
+    check(this.value == 7, "each test has a fixture of its own");
+    steps.push_back("second");
+  }
+  test other : Running<OtherFixture>
+  {
+    steps.push_back("other");
+  }
+}
+
+test whatRunsAroundATest
+{
+  require(runTest("Fixtures.other")); // (in whatever process this runs, no test of Fixture ran just before)
+  steps.clear();
+  for (const char* name : {"Fixtures.first", "Fixtures.second", "Fixtures.other"})
+    require(runTest(name));
+  std::String all;
+  for (const std::String& step : steps)
+    all << step << ", ";
+  check(all == "suite, constructor, set up, first, tear down, destructor, constructor, set up, second, tear down, destructor, "
+               "suite ends, other, ");
+}
+
+test numbersNearEachOther
+{
+  check(isNear(1.0, 1.05, 0.1));
+  check(!isNear(1.0, 1.2, 0.1));
+  check(isNear(std::Limits<f64>::infinity(), std::Limits<f64>::infinity(), 0.1));
+  check(!isNear(std::Limits<f64>::quiet_NaN(), std::Limits<f64>::quiet_NaN(), 0.1));
+}
+
+test floatsFourNumbersApart
+{
+  f32 one = 1.0f;
+  f32 four = std::bitCast<f32>(std::bitCast<u32>(one) + 4), five = std::bitCast<f32>(std::bitCast<u32>(one) + 5);
+  check(isFloatEqual(one, four));
+  check(!isFloatEqual(one, five));
+  check(isFloatEqual(0.0f, -0.0f));
+  check(isFloatEqual(std::bitCast<f32>(2u), std::bitCast<f32>(0x80000002u)));
+  check(!isFloatEqual(std::Limits<f32>::quiet_NaN(), std::Limits<f32>::quiet_NaN()));
+  check(isDoubleEqual(0.1 + 0.2, 0.3));
+  check(!isDoubleEqual(0.3, 0.3000000001));
+}
+
+test whatThrows
+{
+  check(throwsAny([] { throw 1; }));
+  check(!throwsAny([] {}));
+}
+
+test skippedTestPasses
+{
+  skip("no ", 1);
+  fail("a skipped test goes on");
+}
+
+test resultWithItsMessage
+{
+  AssertionResult failed = AssertionFailure() << "row " << 3;
+  check(!failed);
+  check(std::StringView(failed.failure_message()) == "row 3");
+  check(AssertionSuccess());
+}

@@ -2112,17 +2112,23 @@
     {
       // A file that includes Catch2's header: its macros as kpp's tests (CatchTests.inl), over a header's of
       // their names.
-      if (!in.c && includesCatch(text))
+      auto seedTestMacros = [&](const std::map<std::string, std::pair<std::vector<std::string>, std::string>>& macros)
       {
-        catchTests = true;
-        for (const auto& [name, macro] : catchMacros())
+        for (const auto& [name, macro] : macros)
         {
           LocalMacro m;
           m.params = macro.first;
           m.body = macro.second;
           localMacros[name].push_back(m);
         }
+      };
+      if (!in.c && includesHeader(text, isCatchHeader))
+      {
+        catchTests = true;
+        seedTestMacros(catchMacros());
       }
+      else if (googleTests)
+        seedTestMacros(googleTestMacros());
       if (headerMacros)
         for (const auto& [name, macro] : *headerMacros)
         {
@@ -6214,6 +6220,7 @@
     std::vector<std::string> todos; // "line: text"
     std::vector<std::string> errors; // "line: text": what the conversion has no kpp for, each an error of the conversion
     bool catchTests = false; // the file includes Catch2's header: its macros are seeded (seedHeaderMacros)
+    bool googleTests = false; // it includes GoogleTest's, itself or through headers of the conversion: the same
     std::string_view text;
     const std::vector<Token>& toks;
   };

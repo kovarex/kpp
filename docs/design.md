@@ -1168,8 +1168,8 @@ nothing when the build printed an error, whatever its exit code, as a test the p
 silently not run.
 
 **8.7 Suites, fixtures, dependencies and the rest of the checks.** Suites, fixtures, dependencies, generated tests
-and the checks of a UnitTest++ or Catch2 test suite are kpp's own, so such tests convert to native tests instead of
-their expanded macros. The parser writes each test, fixture class and suite registration as tokens it then reads;
+and the checks of a UnitTest++, Catch2 or GoogleTest test suite are kpp's own, so such tests convert to native tests
+instead of their expanded macros. The parser writes each test, fixture class and suite registration as tokens it then reads;
 the runner (compiler/src/tests.cpp) orders the suites when it starts.
 ```
 suite DragBuildingBelt depends DragBuilding, TransportBelt
@@ -1313,6 +1313,14 @@ suite DragBuildingBelt depends DragBuilding, TransportBelt
   name once, "The core language"), a `GENERATE` a loop over its values, and `INFO` and `CAPTURE` the messages of the
   checks after them; what has no counterpart stays Catch2's macro, a compile error. `kpp --test --this-pointer` builds
   such tests before the passes convert `this`.
+- **GoogleTest's tests** convert likewise (Converter/GoogleTests.inl), in a file that includes GoogleTest's or
+  GoogleMock's header, itself or through a converted one: `TEST(Suite, Name)` is `test Suite_Name`, `TEST_F(Fixture,
+  Name)` `test Fixture_Name : testing::Running<Fixture>`, an `EXPECT` `check` and an `ASSERT` `require` (which ends
+  the test, where GoogleTest's returns from its function), and what is streamed into one its message. A fixture's
+  `SetUp()` and `TearDown()`, the numbers compared within a tolerance and `GTEST_SKIP` are of kpp's library
+  [testing](../libraries/testing/README.md), which the converted program uses (`use("testing")` in its build.kpp, or
+  `--library-root testing DIR`, with `--this-reference-library testing` beside `--this-pointer`). `TEST_P`,
+  `EXPECT_THAT`, death tests and GoogleMock stay macros, compile errors.
 
 ### 9. Exceptions and RTTI
 - kpp has exceptions, with C++'s `throw`/`try`/`catch` semantics, implemented on LLVM's unwinding: Windows SEH on

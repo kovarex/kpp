@@ -85,6 +85,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     bool scopeInterface = false; // converted from an interface header (overrides/interface.txt)
     std::vector<std::string> scopeFunctions; // and its functions
     bool catchTests = false; // its file includes Catch2's header (CatchTests.inl)
+    bool googleTests = false; // it includes GoogleTest's (GoogleTests.inl)
     bool c = false;          // a C source or header
   };
   std::map<std::string, std::vector<Piece>> outputs; // output path -> header piece(s) then source piece(s)
@@ -544,6 +545,19 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (!converted)
         externalIncludes[k].insert(name.filename().string());
     }
+  }
+  // The files that see GoogleTest's macros (GoogleTests.inl): its header's includers, themselves or through others (Blender's
+  // tests include their own testing/testing.h, which includes it).
+  std::vector<bool> googleTestFiles(inputs.size(), false);
+  for (bool more = true; more;)
+  {
+    more = false;
+    for (size_t k = 0; k < inputs.size(); ++k)
+      if (!googleTestFiles[k] && !inputs[k].c &&
+          (std::any_of(externalIncludes[k].begin(), externalIncludes[k].end(), isGoogleTestHeader) ||
+           std::any_of(includedInputs[k].begin(), includedInputs[k].end(),
+                       [&](size_t header) { return googleTestFiles[header] || isGoogleTestHeader(inputs[header].path.filename().string()); })))
+        googleTestFiles[k] = more = true;
   }
   // An includer macro header (includerMacroHeaders) comes first in the header that relies on it, once
   // every file that includes that header has been seen to include the macro header before it.
@@ -5312,6 +5326,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     }
     std::string key = rel.substr(0, rel.size() - ext.size()) + ".kpp";
     FileConverter fc(in, global, symbols);
+    fc.googleTests = googleTestFiles[size_t(&in - inputs.data())];
     fc.cInterfaceHeaders = &cInterfaceHeaders;
     fc.cInterfacePaths = &cInterfacePaths;
     fc.cInterfaceBareNames = &cInterfaceBareNames;
@@ -5651,6 +5666,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     piece.scopeFunctions = fc.scopeFunctions;
     cKppLinkage.insert(fc.cKppLinkage.begin(), fc.cKppLinkage.end());
     piece.catchTests = fc.catchTests;
+    piece.googleTests = fc.googleTests;
     piece.c = in.c;
     outputs[key].push_back(std::move(piece));
     for (auto& [k, v] : fc.counts.values)
@@ -5866,13 +5882,16 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     bool catchTests = std::any_of(pieces.begin(), pieces.end(), [](const Piece& p) { return p.catchTests; });
     if (catchTests)
       text = withCatchTestsResolved(std::move(text), total);
+    bool googleTests = std::any_of(pieces.begin(), pieces.end(), [](const Piece& p) { return p.googleTests; });
+    if (googleTests)
+      text = withGoogleTestsResolved(std::move(text), total);
     // (a conversion the configurations merge gets them in convertMerge, the last step, with the empty
     // lines: here, around an #if group's marks, the texts of two configurations would differ; so do its
     // long lines, StyleLongLines.inl)
     if (!convertMarks)
       text = withOneLiners(withLongLinesSplit(text));
-    // (Catch2's CHECK is `check`: a function that calls it is a test one too, and no `check` is renamed)
-    if (catchTests)
+    // (Catch2's CHECK and GoogleTest's EXPECT are `check`: a function that calls it is a test one too, and no `check` is renamed)
+    if (catchTests || googleTests)
       text = withTestDeclarationsMarked(std::move(text), total, true);
     else if (convertNativeTests && key.rfind("tests/", 0) == 0)
       text = withTestDeclarationsMarked(withLocalChecksRenamed(std::move(text), total), total);

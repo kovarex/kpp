@@ -1,0 +1,12 @@
+// The test program's own header, which includes GoogleTest's, with a macro and a function over GoogleTest's checks.
+
+test template<typename T>
+inline void EXPECT_EQ_VECTOR(const std::Vector<T> &expected, const std::Vector<T> &actual)
+{
+  check(expected.size() == actual.size());
+  if (expected.size() == actual.size()) {
+    for (usize i = 0; i < expected.size(); ++i) {
+      check(expected[i] == actual[i], "Element mismatch at index ", i);
+    }
+  }
+}
