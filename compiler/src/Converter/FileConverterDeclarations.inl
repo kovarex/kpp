@@ -3526,7 +3526,7 @@
         }
         else if (toks[k].getKind() == TokenKind::Identifier || toks[k].getKind() == TokenKind::Keyword)
         {
-          if (!words.count(word) && !(in.parsed && in.parsed->isMacroOf(in.parsed->specifierMacros, word)))
+          if (!words.count(word) && !(in.parsed && in.parsed->isMacroOf(in.parsed->specifierMacros, word, toks[k].offset)))
             return false;
           ++k;
         }

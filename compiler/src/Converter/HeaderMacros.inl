@@ -1110,21 +1110,28 @@ const std::set<std::string>& SourceConfiguration::cFunctionStatementMacros() con
 
 SourceConfiguration::~SourceConfiguration() = default;
 
-std::vector<std::set<std::string, std::less<>>>
-SourceConfiguration::macrosOfOtherFiles(const std::map<std::string, std::vector<size_t>, std::less<>>& macros,
-                                        const std::function<void(size_t, const std::function<void(size_t)>&)>& parallel) const
+std::vector<ParsedFile::MacroPlaces>
+SourceConfiguration::macroPlaces(const std::map<std::string, std::vector<MacroDefinitions>, std::less<>>& macros,
+                                 const std::function<void(size_t, const std::function<void(size_t)>&)>& parallel) const
 {
   const size_t count = impl->paths.size();
+  auto definedBy = [](const std::vector<MacroDefinitions>& definers, size_t i) -> const MacroDefinitions*
+  {
+    auto own = std::find_if(definers.begin(), definers.end(), [&](const MacroDefinitions& of) { return of.text == i; });
+    return own == definers.end() ? nullptr : &*own;
+  };
+  // (by file, the names that stand where no definition of its own holds)
   std::vector<std::set<std::string, std::less<>>> names(count);
   parallel(count, [&](size_t i)
   {
     if (macros.empty())
       return;
     const std::string code = significantText(configuredText(i)); // (its comments blanked)
-    identifiersIn(code, 0, code.size(), false, [&](const std::string& name, size_t)
+    identifiersIn(code, 0, code.size(), false, [&](const std::string& name, size_t at)
     {
-      if (auto m = macros.find(name); m != macros.end() && std::find(m->second.begin(), m->second.end(), i) == m->second.end())
-        names[i].insert(name);
+      if (auto m = macros.find(name); m != macros.end())
+        if (const MacroDefinitions* own = definedBy(m->second, i); !own || !own->holdsAt(at))
+          names[i].insert(name);
     });
   });
   // (by file, the files that read it, itself among them, as the bits of words: a file and the headers its #include lines
@@ -1140,30 +1147,53 @@ SourceConfiguration::macrosOfOtherFiles(const std::map<std::string, std::vector<
       if (uint64_t& word = readers[j][i / 64]; !(word >> (i % 64) & 1))
       {
         word |= uint64_t(1) << (i % 64);
-        work.insert(work.end(), impl->reaches[j].begin(), impl->reaches[j].end());
+        for (const auto& [header, lines] : impl->reaches[j])
+          work.push_back(header);
       }
     }
   }
   const std::vector<char> units = impl->translationUnits();
+  std::vector<char> included(count, 0);
+  for (const auto& files : impl->reaches)
+    for (const auto& [header, lines] : files)
+      included[header] = 1;
+  std::vector<ParsedFile::MacroPlaces> places(count);
   parallel(count, [&](size_t i)
   {
-    std::erase_if(names[i], [&](const std::string& name)
+    auto readBy = [&](size_t j) { return (readers[i][j / 64] >> (j % 64) & 1) != 0; };
+    const bool readOnce = impl->results[i]->pragmaOnce || !impl->results[i]->guard.empty();
+    // (whether a macro of another file is one in this file)
+    auto holdsHere = [&](const MacroDefinitions& of)
     {
-      const std::vector<size_t>& definers = macros.find(name)->second;
-      return std::any_of(definers.begin(), definers.end(), [&](size_t d)
-      {
-        // (a header that no file includes: what reads it is not known here)
-        const std::string extension = impl->paths[d].extension().string();
-        if (units[d] && extension != ".cpp" && extension != ".cc")
-          return true;
-        for (size_t w = 0; w < readers[i].size(); ++w)
-          if (readers[i][w] & readers[d][w])
-            return true;
+      if (of.text == i)
         return false;
-      });
-    });
+      // (a header that no file includes: what reads it is not known here)
+      const std::string extension = impl->paths[of.text].extension().string();
+      if (units[of.text] && extension != ".cpp" && extension != ".cc")
+        return true;
+      // (in the headers that its #include lines read where it holds)
+      for (const auto& [header, lines] : impl->reaches[of.text])
+        if (readBy(header) && (lines.empty() || std::any_of(lines.begin(), lines.end(), [&](uint32_t line) { return of.holdsAt(line); })))
+          return true;
+      // (and one that a header leaves defined, in what a file that includes the header reads after it: not in a header that
+      // it includes itself before, which C++ has read then)
+      if (!included[of.text] || of.ranges.back().second != SIZE_MAX || (readOnce && readBy(of.text)))
+        return false;
+      for (size_t w = 0; w < readers[i].size(); ++w)
+        if (readers[i][w] & readers[of.text][w])
+          return true;
+      return false;
+    };
+    for (const std::string& name : names[i])
+    {
+      const std::vector<MacroDefinitions>& definers = macros.find(name)->second;
+      if (std::any_of(definers.begin(), definers.end(), holdsHere))
+        continue;
+      const MacroDefinitions* own = definedBy(definers, i);
+      places[i].emplace(name, own ? own->ranges : std::vector<std::pair<size_t, size_t>>());
+    }
   });
-  return names;
+  return places;
 }
 
 const std::string& SourceConfiguration::configuredText(size_t i) const { return impl->results[i]->configured; }

@@ -3,8 +3,10 @@
 // AST for the kpp subset (tolerant of C++ so the Factorio corpus can be used as a benchmark).
 // Nodes live in a per-file arena and are never freed individually.
 #include "lexer.hpp"
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>

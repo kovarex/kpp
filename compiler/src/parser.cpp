@@ -473,7 +473,7 @@ namespace
     bool atMacroName(int ahead = 0) const
     {
       return atIdent(ahead) &&
-             (isAllCaps(spelling(ahead)) || out.isMacroOf(out.specifierMacros, spelling(ahead)));
+             (isAllCaps(spelling(ahead)) || out.isMacroOf(out.specifierMacros, spelling(ahead), tok(ahead).offset));
     }
     // A macro the parse of the C++ the converter reads passes over where a specifier or a qualifier stands: one of
     // specifier words (ParsedFile::specifierMacros), or a function-like one of nothing with its arguments
@@ -484,11 +484,12 @@ namespace
       if (!atIdent(ahead))
         return false;
       std::string_view s = spelling(ahead);
-      return out.isMacroOf(out.specifierMacros, s) || (out.isMacroOf(out.nothingFunctionMacros, s) && at(P::LParen, ahead + 1));
+      const size_t offset = tok(ahead).offset;
+      return out.isMacroOf(out.specifierMacros, s, offset) || (out.isMacroOf(out.nothingFunctionMacros, s, offset) && at(P::LParen, ahead + 1));
     }
     void skipSpecifierMacro()
     {
-      bool arguments = out.isMacroOf(out.nothingFunctionMacros, spelling()) && at(P::LParen, 1);
+      bool arguments = out.isMacroOf(out.nothingFunctionMacros, spelling(), tok().offset) && at(P::LParen, 1);
       advance();
       if (arguments)
         skipBalanced();
@@ -1232,7 +1233,7 @@ namespace
         return false; // preprocessed C and kpp: there are no macros to guess at (in kpp, `F(x) int y = 2;` is a call without its ';')
       // (a function-like macro of nothing whatever its case, ParsedFile::nothingFunctionMacros: taken where a declaration
       // follows its arguments, below)
-      if (!atMacroName() && !(atIdent() && out.isMacroOf(out.nothingFunctionMacros, spelling()) && at(P::LParen, 1)))
+      if (!atMacroName() && !(atIdent() && out.isMacroOf(out.nothingFunctionMacros, spelling(), tok().offset) && at(P::LParen, 1)))
         return false;
       // Never the class's own name.
       if (tok().id == currentClassName)
@@ -1242,7 +1243,7 @@ namespace
       // `ccl_device_forceinline ccl_global float *f(`, two of them before the type, glog's `GOOGLE_GLOG_DLL_DECL
       // std::ostream& operator<<(`, fast_float's `fastfloat_really_inline FASTFLOAT_CONSTEXPR20 bool` (until 2026-12-08
       // the first was read as a type, the second as the name it declared, and the parse lost there).
-      if (out.isMacroOf(out.specifierMacros, spelling()))
+      if (out.isMacroOf(out.specifierMacros, spelling(), tok().offset))
       {
         advance();
         return true;
@@ -3796,7 +3797,7 @@ namespace
       // ccl_device_template_spec, ParsedFile::specializationMacros): that header, so that what follows specializes the
       // template it names, as the preprocessor makes it (passed over as a macro of specifier words, it declared a function
       // of its own beside the template, whose declaration the conversion then took for a forward one and dropped).
-      if (atIdent() && out.isMacroOf(out.specializationMacros, spelling(0)) && !at(P::LParen, 1))
+      if (atIdent() && out.isMacroOf(out.specializationMacros, spelling(0), tok().offset) && !at(P::LParen, 1))
       {
         parseTemplate(scope, 0, true);
         return;
@@ -4969,7 +4970,7 @@ namespace
     {
       return at(Kw::new_, i) || at(Kw::sizeof_, i) || at(Kw::alignof_, i) || at(P::PlusPlus, i) || at(P::MinusMinus, i) || at(P::Plus, i) ||
              at(P::Minus, i) || at(P::Bang, i) || at(P::Tilde, i) || (at(P::Amp, i) && (atIdent(i + 1) || at(P::ColonColon, i + 1))) ||
-             (atIdent(i) && out.isMacroOf(out.valueMacros, spelling(i)));
+             (atIdent(i) && out.isMacroOf(out.valueMacros, spelling(i), tok(i).offset));
     }
 
     // At token i: a type named by a name (qualified, with template arguments) with no `*` or `&` after it, then a name

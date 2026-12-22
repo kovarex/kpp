@@ -1,0 +1,4 @@
+const auto EDGE = 2;
+const auto SIDE = 7;
+
+inline i32 side() { return SIDE; }

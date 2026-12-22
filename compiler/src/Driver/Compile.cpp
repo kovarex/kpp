@@ -1164,32 +1164,45 @@ int compile(int argc, char** argv)
     // whose own #define a header's `#ifndef` drops: gflags.h's GFLAGS_DLL_DECL, an empty -D flag of Blender's build.)
     if (!options.cSources)
     {
-      std::string predefined = convertPredefinedMacroText();
-      std::vector<std::string*> parsedTexts = {&predefined};
-      for (size_t i : cppFiles)
-        parsedTexts.push_back(configured[i].empty() ? &files[i].text : &configured[i]);
-      std::map<std::string, std::vector<size_t>, std::less<>> definers;
-      options.specifierMacros = cppSpecifierMacroNames(parsedTexts, &options.specializationMacros, &options.nothingFunctionMacros,
-                                                       &options.valueMacros, &definers);
-      // (but in a file with which C++ reads none that defines one it is a name like any other; the build's own, of the first
-      // text, are macros in every file)
-      std::erase_if(definers, [](const auto& macro) { return macro.second.front() == 0; });
-      for (auto& [name, texts] : definers)
-        for (size_t& text : texts)
-          --text;
       const auto parallel = [&](size_t count, const std::function<void(size_t)>& body) { parallelFor(count, options.threads, body); };
-      std::vector<std::set<std::string, std::less<>>> others = configuration->macrosOfOtherFiles(definers, parallel);
-      for (size_t k = 0; k < others.size(); ++k)
-        if (!others[k].empty())
-          options.otherFilesMacros.emplace(cppFiles[k], std::move(others[k]));
-      // (then the program's macros written out in the statements that the parse cannot read with them)
+      auto findMacros = [&]
+      {
+        std::string predefined = convertPredefinedMacroText();
+        std::vector<std::string*> parsedTexts = {&predefined};
+        for (size_t i : cppFiles)
+          parsedTexts.push_back(configured[i].empty() ? &files[i].text : &configured[i]);
+        std::map<std::string, std::vector<MacroDefinitions>, std::less<>> definers;
+        options.specializationMacros.clear();
+        options.nothingFunctionMacros.clear();
+        options.valueMacros.clear();
+        options.specifierMacros = cppSpecifierMacroNames(parsedTexts, &options.specializationMacros, &options.nothingFunctionMacros,
+                                                         &options.valueMacros, &definers);
+        // (but where no file that C++ reads there has defined one it is a name like any other; the build's own, of the first
+        // text, are macros everywhere)
+        std::erase_if(definers, [](const auto& macro) { return macro.second.front().text == 0; });
+        for (auto& [name, texts] : definers)
+          for (MacroDefinitions& of : texts)
+            --of.text;
+        std::vector<ParsedFile::MacroPlaces> places = configuration->macroPlaces(definers, parallel);
+        options.macroPlaces.clear();
+        for (size_t k = 0; k < places.size(); ++k)
+          if (!places[k].empty())
+            options.macroPlaces.emplace(cppFiles[k], std::move(places[k]));
+      };
+      findMacros();
+      // (then the program's macros written out in the statements that the parse cannot read with them, which moves the text
+      // after them)
       SymbolTable symbols;
-      for (size_t k : configuration->writeOutMacrosNotRead([&](size_t k, const std::string& text) { return cppParseErrors(cppFiles[k], text, symbols, options); },
-                                                           parallel))
+      const std::vector<size_t> edited =
+        configuration->writeOutMacrosNotRead([&](size_t k, const std::string& text) { return cppParseErrors(cppFiles[k], text, symbols, options); },
+                                             parallel);
+      for (size_t k : edited)
       {
         files[cppFiles[k]].text = *configuration->editedText(k);
         configured[cppFiles[k]] = configuration->configuredText(k);
       }
+      if (!edited.empty())
+        findMacros();
     }
     options.configuration = configuration.get();
   }

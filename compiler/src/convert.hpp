@@ -57,6 +57,19 @@ void cStatementMacroEnds(std::vector<Token>& tokens, std::string_view text, cons
 
 // Writes one .kpp file per input (a header and its source of the same stem merged into one)
 // under outDir, mirroring the paths below `roots`. A file of the same relative path under
+// Where a text defines a macro: the text, by its index, and the ranges of it from each #define line of the name to the #undef
+// line after it, to SIZE_MAX without one (cppSpecifierMacroNames' definers).
+struct MacroDefinitions
+{
+  size_t text;
+  std::vector<std::pair<size_t, size_t>> ranges;
+
+  bool holdsAt(size_t offset) const
+  {
+    return std::any_of(ranges.begin(), ranges.end(), [&](const auto& range) { return range.first <= offset && offset < range.second; });
+  }
+};
+
 // The preprocessor configuration of a conversion: which #if branches of each C++ file stay, as
 // the game's FastDebug build selects them (convert.cpp, "the preprocessor configuration"), with the
 // object-like macros a file defines and those the configured headers it includes leave defined.
@@ -84,12 +97,14 @@ public:
   // calls a body for each index below a count, on the driver's threads. Returns the files with such uses (editedText).
   std::vector<size_t> writeOutMacrosNotRead(const std::function<std::vector<uint32_t>(size_t file, const std::string&)>& errorsIn,
                                             const std::function<void(size_t, const std::function<void(size_t)>&)>& parallel);
-  // C++: by file, the names of macros' that its configured text has and that are macros of other files alone: each file
-  // that defines one (macros' second, indexes of the files) is read by no file that reads this one, or by none of the
-  // headers this one includes. `debug` is a function of OpenImageIO's strutil.h, and a macro of nothing in OpenEXR's
-  // IexMathFpu.cpp.
-  std::vector<std::set<std::string, std::less<>>> macrosOfOtherFiles(const std::map<std::string, std::vector<size_t>, std::less<>>& macros,
-                                                                     const std::function<void(size_t, const std::function<void(size_t)>&)>& parallel) const;
+  // C++: by file, the names of macros' that its configured text has where they are no macros, with the places where the file
+  // defines them as such, none for a macro of other files alone. A file's own definitions hold from their #define lines to
+  // the #undef; another file's (macros' second, of the files by their indexes) in the headers that its #include lines read
+  // there, and one that it leaves defined in each file that C++ reads after it. `debug` is a function of OpenImageIO's
+  // strutil.h, and a macro of nothing in OpenEXR's IexMathFpu.cpp; blenlib's templates have a parameter T, which Blender's
+  // mball_tessellate.cc defines as 3 after its #include lines.
+  std::vector<ParsedFile::MacroPlaces> macroPlaces(const std::map<std::string, std::vector<MacroDefinitions>, std::less<>>& macros,
+                                                   const std::function<void(size_t, const std::function<void(size_t)>&)>& parallel) const;
   // File i's text with the uses of either kind written out, which the configuration preprocessed instead of texts[i]; null
   // where it wrote none out.
   const std::string* editedText(size_t i) const;
@@ -186,12 +201,12 @@ std::string convertPredefinedMacroText();
 // with specializations, those of them whose every definition begins with `template<>`, for the parse to read as that header;
 // with nothingFunctions, the function-like macros whose every definition is nothing, for the parse to pass over with their
 // arguments where it passes over a macro of specifier words; with values, the object-like macros whose every definition
-// begins as no type does, which begin no parameter; with definers, the indexes of the texts that define each.
+// begins as no type does, which begin no parameter; with definers, where the texts define each.
 std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std::string*>& texts,
                                                           std::set<std::string, std::less<>>* specializations = nullptr,
                                                           std::set<std::string, std::less<>>* nothingFunctions = nullptr,
                                                           std::set<std::string, std::less<>>* values = nullptr,
-                                                          std::map<std::string, std::vector<size_t>, std::less<>>* definers = nullptr);
+                                                          std::map<std::string, std::vector<MacroDefinitions>, std::less<>>* definers = nullptr);
 // And the declarations its function-like macros make at file scope where its texts as the configuration preprocesses
 // them use them (SDL_x11dyn.h's SDL_X11_SYM, `typedef rc(*SDL_DYNX11FN_##fn) params; extern SDL_DYNX11FN_##fn
 // X11_##fn;`): for each text, the expansion of each such use that is a typedef or an extern declaration, for

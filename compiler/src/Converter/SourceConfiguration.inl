@@ -1177,7 +1177,12 @@ struct SourceConfiguration::Impl
       if (recordIncluders)
         includers[j].insert(i);
       if (!running.empty())
-        reaches[runs[running.back()].root].insert(j);
+      {
+        const Run& run = runs[running.back()];
+        std::vector<uint32_t>& lines = reaches[run.root][j];
+        if (run.file == run.root)
+          lines.push_back(at);
+      }
       IncludeSite site{i, here, hereSystem, hereOnce, at, name, angled};
       return of(j, &site);
     };
@@ -1590,14 +1595,15 @@ struct SourceConfiguration::Impl
   // preprocesses, for atInclude's and headerInContext's, which preprocess a header where an #include includes it, the
   // run whose #include line that is (SIZE_MAX for `of`'s), and the file whose `of` run that is in the end (root);
   // running, those being made, the innermost last; ofRun, a file's run by `of`; reaches, by file, the files that the
-  // #include lines of its runs include (includedBy): its `of` run's, and those made in it.
+  // #include lines of its runs include (includedBy): its `of` run's, whose offsets in the file are with each, and those made
+  // in it.
   struct Run
   {
     size_t file, parent, root;
   };
   std::vector<Run> runs;
   std::vector<size_t> running, ofRun;
-  std::vector<std::set<size_t>> reaches;
+  std::vector<std::map<size_t, std::vector<uint32_t>>> reaches;
   struct Running
   {
     Impl& impl;
@@ -1686,8 +1692,8 @@ struct SourceConfiguration::Impl
   std::vector<char> translationUnits() const
   {
     std::vector<char> included(paths.size(), 0), unit(paths.size(), 0);
-    for (const std::set<size_t>& files : reaches)
-      for (size_t j : files)
+    for (const auto& files : reaches)
+      for (const auto& [j, lines] : files)
         included[j] = 1;
     for (size_t i = 0; i < paths.size(); ++i)
     {
@@ -1889,7 +1895,7 @@ struct SourceConfiguration::Impl
   {
     std::vector<std::vector<size_t>> readers(paths.size());
     for (size_t k = 0; k < reaches.size(); ++k)
-      for (size_t j : reaches[k])
+      for (const auto& [j, lines] : reaches[k])
         readers[j].push_back(k);
     std::vector<char> again(paths.size(), 0);
     std::vector<size_t> work = given;

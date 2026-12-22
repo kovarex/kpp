@@ -32,13 +32,21 @@ struct ParsedFile
   // And its object-like macros whose every definition begins as no type does (`#define SUFFIX "_old"`, `#define LIMIT (3 +
   // 4)`), which begin no function's parameter, or null.
   const std::set<std::string, std::less<>>* valueMacros = nullptr;
-  // And the names of the four that are macros in other files alone, none of which C++ reads with this one, where they name
-  // what this file declares (SourceConfiguration::macrosOfOtherFiles), or null.
-  const std::set<std::string, std::less<>>* otherFilesMacros = nullptr;
-  // Whether a name is one of the macros of names, one of the four, in this file.
-  bool isMacroOf(const std::set<std::string, std::less<>>* names, std::string_view name) const
+  // And the names of the four that this file has where they are no macros of its own or of a file that C++ reads before it:
+  // each with the ranges of the text where this file defines it as one, none for a macro of other files alone
+  // (SourceConfiguration::macroPlaces). Or null.
+  using MacroPlaces = std::map<std::string, std::vector<std::pair<size_t, size_t>>, std::less<>>;
+  const MacroPlaces* macroPlaces = nullptr;
+  // Whether a name at an offset of this file's text is one of the macros of names, one of the four.
+  bool isMacroOf(const std::set<std::string, std::less<>>* names, std::string_view name, size_t offset) const
   {
-    return names && names->count(name) && !(otherFilesMacros && otherFilesMacros->count(name));
+    if (!names || !names->count(name))
+      return false;
+    if (!macroPlaces)
+      return true;
+    auto places = macroPlaces->find(name);
+    return places == macroPlaces->end() || std::any_of(places->second.begin(), places->second.end(), [&](const auto& range)
+                                                       { return range.first <= offset && offset < range.second; });
   }
   // The namespace-scope declarations a false `when` dropped (design.md 19), each with its parent: not
   // declarations of the program, but names a lookup stops at (the resolver's index, Scope::absent).

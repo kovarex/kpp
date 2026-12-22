@@ -271,8 +271,8 @@ static void setCppMacros(ParsedFile& parsed, size_t file, const Options& options
     parsed.nothingFunctionMacros = &options.nothingFunctionMacros;
   if (!options.valueMacros.empty())
     parsed.valueMacros = &options.valueMacros;
-  if (auto others = options.otherFilesMacros.find(file); others != options.otherFilesMacros.end())
-    parsed.otherFilesMacros = &others->second;
+  if (auto places = options.macroPlaces.find(file); places != options.macroPlaces.end())
+    parsed.macroPlaces = &places->second;
 }
 
 std::vector<uint32_t> cppParseErrors(size_t file, const std::string& text, SymbolTable& symbols, const Options& options)

@@ -4874,15 +4874,15 @@ std::string convertPredefinedMacroText()
 // parse lost at the parameter, "expected ')' after parameters", and the function's body was not converted). With values,
 // the object-like macros whose every definition in the texts begins as no type does, with a literal, `(`, a sign, `{`, a
 // keyword of an expression, a call of a literal (Unreal's `TEXT("...")`) or such a macro: no function's parameter begins
-// with one, so `Registrar joined(PREFIX SUFFIX);` is an object. With definers, the texts that define each of the names of
-// the three, by their indexes, for SourceConfiguration::macrosOfOtherFiles.
+// with one, so `Registrar joined(PREFIX SUFFIX);` is an object. With definers, where the texts define each of the names of
+// the three, for SourceConfiguration::macroPlaces.
 std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std::string*>& texts,
                                                           std::set<std::string, std::less<>>* specializations,
                                                           std::set<std::string, std::less<>>* nothingFunctions,
                                                           std::set<std::string, std::less<>>* values,
-                                                          std::map<std::string, std::vector<size_t>, std::less<>>* definers)
+                                                          std::map<std::string, std::vector<MacroDefinitions>, std::less<>>* definers)
 {
-  std::map<std::string, std::vector<size_t>, std::less<>> definedIn;
+  std::map<std::string, std::vector<MacroDefinitions>, std::less<>> definedIn;
   std::map<std::string, std::set<std::string>> bodies;
   std::set<std::string> functionLike;
   std::map<std::string, bool> functionOfNothing; // (each function-like macro: whether its every body is nothing)
@@ -4899,14 +4899,24 @@ std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std:
         continue;
       size_t end = token.begin, after = 0;
       std::string line = cMacroLogicalLine(*text, token.begin, end);
-      if (cDirectiveWord(line, after) != "define")
+      const std::string word = cDirectiveWord(line, after);
+      if (word != "define" && word != "undef")
         continue;
       size_t k = line.find_first_not_of(' ', after);
       std::string name = k == std::string::npos ? std::string() : cMacroIdentifierAt(line, k);
       if (name.empty())
         continue;
-      if (std::vector<size_t>& of = definedIn[name]; of.empty() || of.back() != t)
-        of.push_back(t);
+      if (word == "undef")
+      {
+        if (auto of = definedIn.find(name); of != definedIn.end() && of->second.back().text == t && of->second.back().ranges.back().second == SIZE_MAX)
+          of->second.back().ranges.back().second = token.begin;
+        continue;
+      }
+      std::vector<MacroDefinitions>& of = definedIn[name];
+      if (of.empty() || of.back().text != t)
+        of.push_back({t, {}});
+      if (std::vector<std::pair<size_t, size_t>>& ranges = of.back().ranges; ranges.empty() || ranges.back().second != SIZE_MAX)
+        ranges.push_back({token.begin, SIZE_MAX});
       if (k + name.size() < line.size() && line[k + name.size()] == '(')
       {
         functionLike.insert(name);
