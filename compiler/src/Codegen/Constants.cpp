@@ -2113,7 +2113,7 @@ auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool 
   const HeadNames& numbers = sh.headNames;
   if (!numbers.madeFor(sh))
     throw std::logic_error("codegen: module " + std::to_string(k) +
-                           " assembled without its build's name numbers (prepareHeadNames)");
+                           " assembled without its build's name numbers (prepareAssembly)");
   constexpr uint32_t none = HeadNames::none;
   enum : uint8_t
   {

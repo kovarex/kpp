@@ -788,7 +788,7 @@ namespace codegen
     size_t declUnitsCopied = 0; // the bytes of the Copy units with their lines' ends
     std::vector<std::vector<uint32_t>> homeNameGlobals;
     std::vector<uint32_t> namedBySharedGlobals;
-    // Module assembly's names as numbers (Emitter::modulePieces), made by prepareHeadNames once the texts, the fold and the
+    // Module assembly's names as numbers (Emitter::modulePieces), made by prepareAssembly once the texts, the fold and the
     // placement are final and before the modules are assembled, read-only while they are. A name's number is its place among
     // definedIn's entries (a function by its IR name, with its sigil), past them its place among `extra`'s (a placed one
     // definedIn lacks); per number what a module asks of the name: where it is defined (moduleDefining), its declare line,

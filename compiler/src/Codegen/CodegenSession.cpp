@@ -733,41 +733,67 @@ static void pieceInputsOf(Emitter& e, const Shared& sh, unsigned k, uint64_t sha
 // What every piece takes by name from the program's shared texts (pieceInputsOf's shared): the shared declarations but their type
 // lines, which each piece's trace holds those of (Shared::PieceTrace: a class's layout changed, the pieces that hold its line are
 // assembled again, not every piece), how many type lines there are, and the shared definitions.
-static uint64_t pieceSharedInputs(const Shared& sh)
+static uint64_t pieceSharedInputs(const Shared& sh, unsigned threads)
 {
   const std::string& text = sh.decls.text;
-  const char* end = text.data() + text.size();
-  const char* from = text.data();
-  uint64_t decls = 0;
-  bool inText = true; // (the type lines are views into the text, in its order: else it is hashed whole)
-  for (const Shared::TypeLine& t : sh.typeLines)
+  const char* const end = text.data() + text.size();
+  auto after = [&](const Shared::TypeLine& t) { return std::min(end, t.line.data() + t.line.size() + 1); };
+  // The declarations between the type lines in parts, each of so many type lines and what stands before them, the last with what
+  // stands after them all; and the shared definitions, the largest text, by themselves.
+  constexpr size_t together = 1024;
+  const size_t lines = sh.typeLines.size(), parts = lines / together + 1;
+  std::vector<uint64_t> hashes(parts + 1, 0);
+  std::atomic<bool> inText{true}; // (the type lines are views into the text, in its order: else it is hashed whole)
+  std::atomic<size_t> next{0};
+  auto hash = [&](unsigned)
   {
-    if (t.line.data() < from || t.line.data() + t.line.size() > end)
+    for (size_t part; (part = next++) <= parts;)
     {
-      inText = false;
-      break;
+      if (part == 0)
+      {
+        hashes[parts] = NameHash::hash(sh.shared.text.data(), sh.shared.text.size());
+        continue;
+      }
+      const size_t first = (part - 1) * together, last = std::min(lines, part * together);
+      const char* from = first ? after(sh.typeLines[first - 1]) : text.data();
+      uint64_t h = 0;
+      for (size_t t = first; t < last; ++t)
+      {
+        std::string_view line = sh.typeLines[t].line;
+        if (line.data() < from || line.data() + line.size() > end)
+        {
+          inText = false;
+          return;
+        }
+        h = (h ^ NameHash::hash(from, size_t(line.data() - from))) * 0x9E3779B97F4A7C15ull;
+        from = after(sh.typeLines[t]);
+      }
+      if (part == parts)
+        h = (h ^ NameHash::hash(from, size_t(end - from))) * 0x9E3779B97F4A7C15ull;
+      hashes[part - 1] = h;
     }
-    decls = (decls ^ NameHash::hash(from, size_t(t.line.data() - from))) * 0x9E3779B97F4A7C15ull;
-    from = std::min(end, t.line.data() + t.line.size() + 1);
-  }
-  decls = inText ? (decls ^ NameHash::hash(from, size_t(end - from))) * 0x9E3779B97F4A7C15ull : NameHash::hash(text.data(), text.size()) ^ 1;
-  const uint64_t parts[] = {decls, sh.typeLines.size(), NameHash::hash(sh.shared.text.data(), sh.shared.text.size())};
-  return NameHash::hash(reinterpret_cast<const char*>(parts), sizeof parts);
+  };
+  onThreads(unsigned(std::max<size_t>(1, std::min<size_t>(threads, parts + 1))), hash);
+  if (!inText)
+    hashes.assign({NameHash::hash(text.data(), text.size()), hashes[parts], 1});
+  hashes.push_back(lines);
+  return NameHash::hash(reinterpret_cast<const char*>(hashes.data()), hashes.size() * sizeof hashes[0]);
 }
 
 // The hashes of the texts a piece's trace takes by name or key (Shared::PieceTrace): each type line's, and each debug type's text
 // and definition, made again as each build assembles, its texts made by then.
 static void hashTakenTexts(Shared& sh, unsigned threads)
 {
-  sh.typeLineHashes.resize(sh.typeLines.size());
-  for (size_t t = 0; t < sh.typeLines.size(); ++t)
-    sh.typeLineHashes[t] = takenTextHash(sh.typeLines[t].line);
-  if (!sh.fullDebugInfo)
-    return;
-  std::atomic<size_t> next{0};
+  const size_t lines = sh.typeLines.size();
+  sh.typeLineHashes.resize(lines);
+  constexpr size_t together = 1024;
+  std::atomic<size_t> nextLines{0}, nextShard{sh.fullDebugInfo ? 0 : Shared::debugTypeShardCount};
   auto hash = [&](unsigned)
   {
-    for (size_t s; (s = next++) < Shared::debugTypeShardCount;)
+    for (size_t from; (from = nextLines.fetch_add(together)) < lines;)
+      for (size_t t = from; t < std::min(lines, from + together); ++t)
+        sh.typeLineHashes[t] = takenTextHash(sh.typeLines[t].line);
+    for (size_t s; (s = nextShard++) < Shared::debugTypeShardCount;)
       for (auto& entry : sh.debugTypeShards[s].types)
       {
         entry.second.textHash = takenTextHash(entry.second.text);
@@ -1496,9 +1522,12 @@ static PieceSources pieceSources(const Shared& sh, bool atBarrier)
 }
 
 // Shared::HeadNames for the modules assembled next, from definedIn, placedIn, declareLines, the homed globals, sharedDeclared,
-// folded and the shared texts as they are now: each number's facts asked once, on the threads.
-static void prepareHeadNames(Shared& sh, unsigned threads)
+// folded and the shared texts as they are now: each number's facts asked once, on the threads. The program pieces' sources, where
+// the build is in pieces, made meanwhile by the first of them.
+static std::optional<PieceSources> prepareAssembly(Shared& sh, unsigned threads)
 {
+  std::optional<PieceSources> sources;
+  std::atomic<bool> sourcesTaken{!sh.splitPieces};
   using HeadNames = Shared::HeadNames;
   HeadNames& names = sh.headNames;
   names = HeadNames();
@@ -1515,6 +1544,8 @@ static void prepareHeadNames(Shared& sh, unsigned threads)
   std::atomic<size_t> next{0};
   auto take = [&](unsigned)
   {
+    if (!sourcesTaken.exchange(true))
+      sources = pieceSources(sh, false);
     for (size_t from; (from = next.fetch_add(chunk)) < count;)
       for (size_t n = from, end = std::min(count, from + chunk); n < end; ++n)
       {
@@ -1545,6 +1576,7 @@ static void prepareHeadNames(Shared& sh, unsigned threads)
     if (uint32_t n = names.numberOf(sh, name); n != HeadNames::none)
       names.sharedReferences.push_back(n);
   names.made = true;
+  return sources;
 }
 
 // Module k's program piece (Shared::splitPieces): the definitions its program functions own and their
@@ -2624,10 +2656,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     result.pieces.resize(outputs);
   std::vector<NameKeySet> stubbedIn(outputs);
   std::vector<std::string> pieceErrors(e.moduleCount);
-  std::optional<PieceSources> sources;
-  if (sh.splitPieces)
-    sources = pieceSources(sh, false);
-  prepareHeadNames(sh, unsigned(emitters.size()));
+  std::optional<PieceSources> sources = prepareAssembly(sh, unsigned(emitters.size()));
   std::atomic<unsigned> nextModule{0};
   // (A module's definitions may be placed in another (placeShortDefinitions): they are freed once
   // every module is assembled; its own declarations as soon as it is, both its pieces with it.)
@@ -2739,7 +2768,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   if (keep && keepTexts && !failed && sh.splitPieces && !sh.importableModules && !sh.reachShared &&
       std::all_of(pieceErrors.begin(), pieceErrors.end(), [](const std::string& errors) { return errors.empty(); }))
   {
-    const uint64_t sharedInputs = pieceSharedInputs(sh);
+    const uint64_t sharedInputs = pieceSharedInputs(sh, unsigned(emitters.size()));
     sh.pieceInputs.assign(outputs, 0);
     std::atomic<unsigned> nextInputs{0};
     auto take = [&](unsigned thread)
@@ -2785,10 +2814,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     // The modules it assembled (none, when every function came out the same), then all the others
     // assembled from the state it left: each must be the build's.
     std::vector<std::string> texts(rebuilt ? again.changedModules.size() : 0);
-    std::optional<PieceSources> sourcesNow;
-    if (sh.splitPieces && rebuilt)
-      sourcesNow = pieceSources(sh, false);
-    prepareHeadNames(sh, unsigned(emitters.size()));
+    std::optional<PieceSources> sourcesNow = prepareAssembly(sh, unsigned(emitters.size()));
     std::atomic<unsigned> nextCheck{0};
     auto assembleAll = [&](unsigned t)
     {
@@ -3259,6 +3285,50 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     };
     onThreads(std::max(1u, std::min(session.threads, unsigned(emitters.size()))), work);
   };
+  // What a pass over everything the program has looks at first: work(part) for each part in [0, parts), on threads (a module's
+  // definitions, a range of a table's buckets), reading what the pass goes by and changing nothing but each entry's own kept
+  // answers. The pass itself then goes over what they found, in order, on this thread. (Each pass looked on this thread: half
+  // of the 0.1 s codegen took of a small edit of the game.)
+  auto onParts = [&](size_t parts, const auto& work)
+  {
+    std::atomic<size_t> next{0};
+    auto take = [&](unsigned)
+    {
+      for (size_t part; (part = next++) < parts;)
+        work(part);
+    };
+    onThreads(unsigned(std::max<size_t>(1, std::min<size_t>({session.threads, 16, parts}))), take);
+  };
+  // The places of the definitions that wanted holds of, by module.
+  auto definitionsWhere = [&](const auto& wanted)
+  {
+    std::vector<std::vector<uint32_t>> found(sh.moduleCount);
+    onParts(sh.moduleCount, [&](size_t k)
+    {
+      for (uint32_t i = 0; i < sh.definitions[k].size(); ++i)
+        if (wanted(sh.definitions[k][i]))
+          found[k].push_back(i);
+    });
+    return found;
+  };
+  // The entries of a hash table that wanted holds of.
+  auto entriesWhere = [&](auto& table, const auto& wanted)
+  {
+    using Entry = std::remove_reference_t<decltype(*table.begin())>;
+    const size_t buckets = table.bucket_count(), parts = std::min<size_t>(64, buckets / 512 + 1);
+    std::vector<std::vector<Entry*>> found(parts);
+    onParts(parts, [&](size_t part)
+    {
+      for (size_t b = buckets * part / parts; b < buckets * (part + 1) / parts; ++b)
+        for (auto it = table.begin(b); it != table.end(b); ++it)
+          if (wanted(*it))
+            found[part].push_back(&*it);
+    });
+    std::vector<Entry*> all;
+    for (const std::vector<Entry*>& entries : found)
+      all.insert(all.end(), entries.begin(), entries.end());
+    return all;
+  };
   // What the changed and removed functions' emissions added goes (their definitions, their
   // lambdas' operators, their static locals); the changed and the added ones are emitted again,
   // each in its file's module as a program function is. A template's function (or a local class's)
@@ -3392,16 +3462,28 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // default constructor, which may throw, where a build from scratch printed false, silently
   // (kpp/server_trait_value_follows_an_edit).
   std::vector<const Decl*> traitSourcesChanged;
-  for (auto it = sh.traitValues.begin(); it != sh.traitValues.end();)
   {
-    std::optional<bool> kept = e.global.keptTraitValue(it->first.first, it->first.second);
-    if (kept && *kept == it->second.value)
+    std::vector<decltype(sh.traitValues)::iterator> taken;
+    taken.reserve(sh.traitValues.size());
+    for (auto it = sh.traitValues.begin(); it != sh.traitValues.end(); ++it)
+      taken.push_back(it);
+    std::vector<char> stands(taken.size());
+    constexpr size_t together = 256;
+    onParts((taken.size() + together - 1) / together, [&](size_t part)
     {
-      ++it;
-      continue;
-    }
-    traitSourcesChanged.insert(traitSourcesChanged.end(), it->second.sources.begin(), it->second.sources.end());
-    it = sh.traitValues.erase(it); // (taken again where the code holding it is emitted again)
+      for (size_t i = part * together; i < std::min(taken.size(), (part + 1) * together); ++i)
+      {
+        std::optional<bool> kept = e.global.keptTraitValue(taken[i]->first.first, taken[i]->first.second);
+        stands[i] = kept && *kept == taken[i]->second.value;
+      }
+    });
+    for (size_t i = 0; i < taken.size(); ++i)
+      if (!stands[i])
+      {
+        const std::vector<const Decl*>& sources = taken[i]->second.sources;
+        traitSourcesChanged.insert(traitSourcesChanged.end(), sources.begin(), sources.end());
+        sh.traitValues.erase(taken[i]); // (taken again where the code holding it is emitted again)
+      }
   }
   // So are the names qualifiednameof wrote (Shared::namesWritten): one written otherwise now, an instance in it given another
   // alias or none (GlobalScope::aliasNameOf, made again after such an edit), is held by code that is emitted again, noted by
@@ -3565,11 +3647,16 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   };
   HashedNames positionsMovedIn; // (the owners emitted again for their positions alone: by the definitions' pass)
   if (!movedPositions.empty())
+  {
+    const std::vector<std::vector<uint32_t>> moved = definitionsWhere([&](const Shared::Definition& d)
+    {
+      return !d.positions.empty() && std::any_of(d.positions.begin(), d.positions.end(), positionMoved);
+    });
     for (unsigned k = 0; k < sh.moduleCount; ++k)
-      for (const Shared::Definition& d : sh.definitions[k])
+      for (uint32_t i : moved[k])
       {
-        if (d.positions.empty() || !std::any_of(d.positions.begin(), d.positions.end(), positionMoved) || owners.holdsOwnerOf(d) ||
-            positionsMovedIn.holdsOwnerOf(d))
+        const Shared::Definition& d = sh.definitions[k][i];
+        if (owners.holdsOwnerOf(d) || positionsMovedIn.holdsOwnerOf(d))
           continue;
         if (d.emitted)
           positionsMovedIn.insert(d.owner);
@@ -3594,6 +3681,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         if (!d.emitted || !instanceOfEdited(d))
           sameClosures.insert(d.owner);
       }
+  }
   // Each emitter's verdicts on which callees are trivial (inlined) were taken on the old bodies:
   // taken again. (A changed body that is trivial now is inlined by callers that only called it
   // before, which codegen does not know: the server passes an edited function's callers too.)
@@ -3693,10 +3781,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // (kpp/server_class_held_by_a_constant_array_stays_laid_out_after_an_edit_of_its_first_reader).
   auto layoutKey = [&](const Ty* t) -> const Ty*
   {
-    if (!t || sh.structs.count(t))
-      return t;
     const Ty* u = e.types.unqualified(t);
-    if (u == t || sh.structs.count(u) || !e.isClass(u))
+    if (u == t || sh.structs.count(t))
+      return t;
+    if (sh.structs.count(u) || !e.isClass(u))
       return u;
     try
     {
@@ -3864,23 +3952,22 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     return found;
   };
   bool oldCopies = false;
-  erase_if(sh.privateCopies, [&](const auto& copy)
-  {
-    if (!owners.count(copy.first))
-      return false;
-    if (declaresTypes(copy.second))
+  for (const std::string& name : owners.names)
+    if (auto copy = sh.privateCopies.find(name); copy != sh.privateCopies.end())
     {
-      goneBodies.insert(copy.second);
-      oldCopies = true;
+      if (declaresTypes(copy->second))
+      {
+        goneBodies.insert(copy->second);
+        oldCopies = true;
+      }
+      sh.privateCopies.erase(copy);
     }
-    return true;
-  });
-  std::unordered_map<const Decl*, bool> goneDeclIn;
-  auto goneDecl = [&](const Decl* d)
+  using GoneDecls = std::unordered_map<const Decl*, bool>; // (each declaration's verdict, once taken)
+  auto goneDeclOf = [&](const Decl* d, GoneDecls& known)
   {
     if (!d || goneBodies.empty())
       return false;
-    auto [it, isNew] = goneDeclIn.emplace(d, false);
+    auto [it, isNew] = known.emplace(d, false);
     if (isNew)
       for (const Decl* p = d->parent; p; p = p->parent)
         if (goneBodies.count(p))
@@ -3890,6 +3977,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         }
     return it->second;
   };
+  GoneDecls goneDeclIn;
+  auto goneDecl = [&](const Decl* d) { return goneDeclOf(d, goneDeclIn); };
   // An instance made for the closure of a lambda whose writer is emitted again with a new body (`applyTo<closure>`):
   // the old lambda's, which no one calls now; dropped, not emitted again (the new lambda's instance is
   // made by its first use). Not a writer emitted again with the body it had (sameClosures).
@@ -3899,24 +3988,26 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // added before it printed what the old member gave, kpp/server_local_struct_member_edited_with_a_line_added).
   // (Every type the instance is made of, each once: the types form a DAG, a lambda nested in holders
   // to any depth; none is cut off, which would keep an instance for a closure that no longer exists.)
-  std::unordered_map<const Ty*, bool> oldClosureIn;
-  std::function<bool(const Ty*)> oldClosure = [&](const Ty* t)
+  using OldClosures = std::unordered_map<const Ty*, bool>; // (each type's verdict, once taken)
+  std::function<bool(const Ty*, OldClosures&, GoneDecls&)> oldClosureOf = [&](const Ty* t, OldClosures& known, GoneDecls& gone)
   {
     if (!t)
       return false;
-    if (auto known = oldClosureIn.find(t); known != oldClosureIn.end())
-      return known->second;
-    oldClosureIn[t] = false; // (a cycle, if any, holds no old closure through itself)
+    if (auto it = known.find(t); it != known.end())
+      return it->second;
+    known[t] = false; // (a cycle, if any, holds no old closure through itself)
     bool found = false;
     if (e.isLambda(t))
       if (auto writer = sh.closureWriters.find(e.types.unqualified(t));
           writer != sh.closureWriters.end() && owners.count(writer->second.writtenIn) && !sameClosures.count(writer->second.writtenIn))
         found = true;
-    found = found || goneDecl(t->decl) || oldClosure(t->inner);
+    found = found || goneDeclOf(t->decl, gone) || oldClosureOf(t->inner, known, gone);
     for (const Ty* a : t->args)
-      found = found || oldClosure(a);
-    return oldClosureIn[t] = found;
+      found = found || oldClosureOf(a, known, gone);
+    return known[t] = found;
   };
+  OldClosures oldClosureIn;
+  auto oldClosure = [&](const Ty* t) { return oldClosureOf(t, oldClosureIn, goneDeclIn); };
   // Its name released: the new closure's instance has it, and is asked for by its first use (every
   // emitter's answers forget it too, all at once below: one pass over each emitter's answers, not one
   // per name, which an edit of the game's fmain made 7 s).
@@ -4162,17 +4253,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // had, sameClosures): until one is, no instance made for a lambda's closure is made for an old one (forOldClosure). The writers
   // by their names' hashes (ClosureWriter::writtenInHash); each owner the definitions' pass adds is tested against them.
   std::vector<size_t> writerHashes;
-  writerHashes.reserve(sh.closureWriters.size());
-  for (auto& [t, writer] : sh.closureWriters)
-    if (!writer.writtenIn.empty())
-    {
-      if (!writer.writtenInHashed)
-      {
-        writer.writtenInHash = std::hash<std::string>()(writer.writtenIn);
-        writer.writtenInHashed = true;
-      }
-      writerHashes.push_back(writer.writtenInHash);
-    }
+  for (const auto* entry : entriesWhere(sh.closureWriters, [](auto& entry)
+       {
+         ClosureWriter& writer = entry.second;
+         if (!writer.writtenInHashed && !writer.writtenIn.empty())
+         {
+           writer.writtenInHash = std::hash<std::string>()(writer.writtenIn);
+           writer.writtenInHashed = true;
+         }
+         return !writer.writtenIn.empty();
+       }))
+    writerHashes.push_back(entry->second.writtenInHash);
   std::sort(writerHashes.begin(), writerHashes.end());
   auto writesLambdas = [&](const std::string& name)
   {
@@ -4192,18 +4283,47 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // (madeTrivial).
   std::vector<const Shared::Definition*> editedInstances;
   bool aged = false; // (a writer whose lambdas' closures are new ones added to the owners: see below)
-  for (unsigned k = 0; k < sh.moduleCount; ++k)
-    for (const Shared::Definition& d : sh.definitions[k])
+  auto holdsEdited = [&](const Shared::Definition& d)
+  {
+    return std::any_of(d.inlined.begin(), d.inlined.end(), [&](const Decl* body) { return edited.count(body) != 0 || rechecked.count(body) != 0; });
+  };
+  // The places by module of the definitions, none of an owner's, that the pass may emit again or drop whatever owners it adds
+  // (asked), and of those made of a lambda's closure (ofLambdas), which it asks about from where a writer of lambdas is among the
+  // owners (oldWriters).
+  std::vector<std::vector<uint32_t>> asked(sh.moduleCount), ofLambdas(sh.moduleCount);
+  onParts(sh.moduleCount, [&](size_t k)
+  {
+    for (uint32_t i = 0; i < sh.definitions[k].size(); ++i)
     {
+      const Shared::Definition& d = sh.definitions[k][i];
+      if (owners.holdsOwnerOf(d))
+        continue;
+      const bool local = d.emitted && madeOfLocals(d);
+      const bool laidOut = !droppedLayouts.empty() && !d.layouts.empty(); // (usesDropped's memo is the pass's)
+      if (!d.emitted ? (d.closure || d.owner == d.name) && (laidOut || holdsEdited(d))
+                     : laidOut || holdsEdited(d) || instanceOfEdited(d) || !goneClasses.empty() || ofRemovedTemplate(*d.emitted) || (local && goneIn(d)) ||
+                         (local && d.asked.hasLambda && !movedBodies.empty()) || positionsMovedIn.holdsOwnerOf(d))
+        asked[k].push_back(i);
+      if (local && d.asked.hasLambda)
+        ofLambdas[k].push_back(i);
+    }
+  });
+  auto firstFrom = [](const std::vector<uint32_t>& places, size_t from)
+  {
+    auto it = std::lower_bound(places.begin(), places.end(), from);
+    return it == places.end() ? SIZE_MAX : size_t(*it);
+  };
+  for (unsigned k = 0; k < sh.moduleCount; ++k)
+    for (size_t i = 0; (i = std::min(firstFrom(asked[k], i), oldWriters ? firstFrom(ofLambdas[k], i) : SIZE_MAX)) != SIZE_MAX; ++i)
+    {
+      const Shared::Definition& d = sh.definitions[k][i];
       if (!d.emitted)
       {
         // A call operator a constant made (Emitter::emitOwnCallOperator) and a global's constructor (Shared::globalInits, the
         // owner of the lambdas its initializer writes), each its own owner with no record of an emission: emitted again on its
         // own when a layout it used changed or a body it inlined was edited (the operator as the definitions go below, the
         // constructor with the globals emitted again, its lambdas' closures the types they were).
-        if ((!d.layouts.empty() || !d.inlined.empty()) && (d.closure || d.owner == d.name) && !owners.holdsOwnerOf(d) &&
-            ((!droppedLayouts.empty() && usesDropped(d)) ||
-             std::any_of(d.inlined.begin(), d.inlined.end(), [&](const Decl* body) { return edited.count(body) != 0 || rechecked.count(body) != 0; })))
+        if (!owners.holdsOwnerOf(d) && ((!droppedLayouts.empty() && usesDropped(d)) || holdsEdited(d)))
         {
           if (d.closure && sh.ownCallOperators.count(d.closure))
           {
@@ -4224,7 +4344,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       bool local = madeOfLocals(d);
       bool forOld = (local && ((oldWriters && d.asked.hasLambda) || goneIn(d)) && forOldClosure(*d.emitted)) || forGoneClass(*d.emitted) ||
                     ofRemovedTemplate(*d.emitted);
-      bool inlinesEdited = std::any_of(d.inlined.begin(), d.inlined.end(), [&](const Decl* body) { return edited.count(body) != 0 || rechecked.count(body) != 0; });
+      bool inlinesEdited = holdsEdited(d);
       bool layoutDropped = !droppedLayouts.empty() && usesDropped(d);
       bool again = forOld || inlinesEdited || instanceOfEdited(d) || layoutDropped || (local && d.asked.hasLambda && forMovedClosure(*d.emitted)) ||
                    positionsMovedIn.holdsOwnerOf(d);
@@ -4535,17 +4655,41 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // stayed, calling an operator that went with its writer: `i32 local()` made `i64 local()`, whose lambda a pointer held, did not
   // link ("undefined symbol: local::__lambda_8d40fd33_0::operator()()"; found by the edit fuzzer, seed 127; spec
   // kpp/server_lambda_as_a_pointer_to_function_goes_with_its_function_made_again).
-  erase_if(sh.thunkClosures, [&](const auto& thunk)
   {
-    if (!oldClosure(thunk.second))
-      return false;
-    owners.insert(thunk.first);
-    return true;
+    constexpr size_t together = 512;
+    std::vector<std::vector<std::string>> old((sh.thunkClosures.size() + together - 1) / together);
+    onParts(old.size(), [&](size_t part)
+    {
+      OldClosures known;
+      GoneDecls gone;
+      for (size_t i = part * together; i < std::min(sh.thunkClosures.size(), (part + 1) * together); ++i)
+        if (const auto& thunk = sh.thunkClosures.begin()[i]; oldClosureOf(thunk.second, known, gone))
+          old[part].push_back(thunk.first);
+    });
+    for (const std::vector<std::string>& names : old)
+      for (const std::string& name : names)
+      {
+        owners.insert(name);
+        sh.thunkClosures.erase(name);
+      }
+  }
+  std::vector<char> holdsDropped(sh.moduleCount, 0); // (whether an owner has a text in the module)
+  onParts(sh.moduleCount, [&](size_t k)
+  {
+    auto ofOwner = [&](const auto& text) { return owners.holdsOwnerOf(text); };
+    holdsDropped[k] = std::any_of(sh.definitions[k].begin(), sh.definitions[k].end(), ofOwner) ||
+                      std::any_of(sh.ownedEntries[k].begin(), sh.ownedEntries[k].end(), ofOwner);
   });
   for (unsigned k = 0; k < sh.moduleCount; ++k)
   {
     Dropped& was = dropped[k];
     std::vector<Shared::Definition>& defs = sh.definitions[k];
+    if (!holdsDropped[k])
+    {
+      was.keptDefinitions = defs.size();
+      was.keptOwned = sh.ownedEntries[k].size();
+      continue;
+    }
     std::vector<uint64_t> droppedOwners; // the owners of the module's dropped texts, by their names' hashes (Shared::tableUsers)
     size_t kept = 0;
     for (size_t i = 0; i < defs.size(); ++i)
@@ -4708,13 +4852,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   std::vector<std::string> goneHelpers;
   // (an owner the passes above added whose private copy declares types: the passes, which drop what was made of an old copy's
   // types, ran before it was an owner: codegen in full)
-  for (const auto& [name, copy] : sh.privateCopies)
-    if (owners.count(name) && declaresTypes(copy))
+  for (const std::string& name : owners.names)
+    if (auto copy = sh.privateCopies.find(name); copy != sh.privateCopies.end() && declaresTypes(copy->second))
     {
       out.declined = "the function " + name + ", emitted again from a private copy that declares types of its own";
       return out;
     }
-  erase_if(sh.privateCopies, [&](const auto& copy) { return owners.count(copy.first) != 0; });
+  for (const std::string& name : owners.names)
+    sh.privateCopies.erase(name);
   std::unordered_set<const Ty*> droppedTypes;
   // The layouts that go with them (goneKeys, below), those of the changed layouts' among them (droppedKeys): not laid out again
   // where a changed layout's are, nor their tables made again. One that held a changed layout (a local class of an instance
@@ -4743,27 +4888,33 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       tablesTakenOut[k].push_back(name);
     }
   };
-  for (auto& [t, info] : sh.closures)
-    if (auto writer = sh.closureWriters.find(t);
-        droppedNames.count(info.functionName) ||
-        (writer != sh.closureWriters.end() && owners.holds(writer->second.writtenIn, writer->second.writtenInHash, writer->second.writtenInHashed))) // (a generic lambda's operators are instances: by its writer)
+  auto ofDropped = [&](const auto& closure) // (a generic lambda's operators are instances: by its writer)
+  {
+    if (droppedNames.count(closure.second.functionName))
+      return true;
+    auto writer = sh.closureWriters.find(closure.first);
+    return writer != sh.closureWriters.end() && owners.count(writer->second.writtenIn) != 0;
+  };
+  for (auto* closure : entriesWhere(sh.closures, ofDropped))
+  {
+    auto& [t, info] = *closure;
+    auto writer = sh.closureWriters.find(t);
+    sh.closuresEmitted.erase(t);
+    if (!ownOperatorClosures.count(t) && (writer == sh.closureWriters.end() || !sameClosures.count(writer->second.writtenIn)))
+      droppedTypes.insert(t);
+    // A closure kept as it was laid out (its writer emitted again with the body it had, a constant's call operator): what a
+    // capture copies or refers to may have another type now, that body's walk done again having typed it anew
+    // (`[v = this.reading]` once the member is an i64, `auto r = this.reading;` and `[r]`), where the lambda's type is the one
+    // it was (its parameters' and its result's). Codegen in full, which lays the closure out anew, as a build from scratch
+    // does. Until 2026-12-13 the closure stayed as it was: the call operator emitted again read an i64 from the field of the
+    // i32 it had held, silently, and copying a String into the field of the Vector it had held did not build (spec
+    // kpp/server_closure_copying_a_member_whose_type_changed_holds_the_new_type).
+    else if (info.laidOut && !e.closureFieldsStand(t, info))
     {
-      sh.closuresEmitted.erase(t);
-      if (!ownOperatorClosures.count(t) && (writer == sh.closureWriters.end() || !sameClosures.count(writer->second.writtenIn)))
-        droppedTypes.insert(t);
-      // A closure kept as it was laid out (its writer emitted again with the body it had, a constant's call operator): what a
-      // capture copies or refers to may have another type now, that body's walk done again having typed it anew
-      // (`[v = this.reading]` once the member is an i64, `auto r = this.reading;` and `[r]`), where the lambda's type is the one
-      // it was (its parameters' and its result's). Codegen in full, which lays the closure out anew, as a build from scratch
-      // does. Until 2026-12-13 the closure stayed as it was: the call operator emitted again read an i64 from the field of the
-      // i32 it had held, silently, and copying a String into the field of the Vector it had held did not build (spec
-      // kpp/server_closure_copying_a_member_whose_type_changed_holds_the_new_type).
-      else if (info.laidOut && !e.closureFieldsStand(t, info))
-      {
-        out.declined = "the closure of " + e.irString(t) + ", kept as it was laid out, holds another type now";
-        return out;
-      }
+      out.declined = "the closure of " + e.irString(t) + ", kept as it was laid out, holds another type now";
+      return out;
     }
+  }
   // So do the class instances the resolver took out (no one asks for them now: `Boxed<int>` after an
   // edit made it `Boxed<long long>`): their layouts and names go (a build from scratch has neither).
   for (const Ty* t : droppedClasses)
@@ -6114,10 +6265,21 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       for (size_t i = dropped[k].keptDefinitions; i < sh.definitions[k].size(); ++i)
         for (const Ty* t : sh.definitions[k][i].layouts)
           unusedLayouts.erase(layoutKey(t));
-    for (unsigned k = 0; k < sh.moduleCount && !unusedLayouts.empty(); ++k)
-      for (size_t i = 0; i < std::min(dropped[k].keptDefinitions, sh.definitions[k].size()); ++i)
-        for (const Ty* t : sh.definitions[k][i].layouts)
-          unusedLayouts.erase(layoutKey(t));
+    if (!unusedLayouts.empty())
+    {
+      std::vector<std::vector<const Ty*>> used(sh.moduleCount); // (a spelling of one of them, or one whose key layoutKey finds here)
+      onParts(sh.moduleCount, [&](size_t k)
+      {
+        for (size_t i = 0; i < std::min(dropped[k].keptDefinitions, sh.definitions[k].size()); ++i)
+          for (const Ty* t : sh.definitions[k][i].layouts)
+            if (const Ty* u = e.types.unqualified(t); unusedLayouts.count(u) || (u != t && (unusedLayouts.count(t) || !sh.structs.count(u))))
+              used[k].push_back(t);
+      });
+      for (const std::vector<const Ty*>& spelled : used)
+        for (const Ty* t : spelled)
+          if (!unusedLayouts.empty())
+            unusedLayouts.erase(layoutKey(t));
+    }
     // (a field's class, also one held in an array: `RowCell cells[2]`; a layout that stays holds its fields' classes, a
     // union its members' (until 2026-12-12 none: its fields are its storage, and an anonymous struct of a union that only a
     // dropped function used went, its debug definition with it), and one it keeps so holds its own, kept below)
@@ -6808,7 +6970,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     sh.pieceInputs.resize(outputs, 0);
     sh.pieceTraces.resize(outputs);
     hashTakenTexts(sh, session.threads);
-    const uint64_t shared = pieceSharedInputs(sh);
+    const uint64_t shared = pieceSharedInputs(sh, session.threads);
     std::atomic<size_t> nextInputs{0};
     auto take = [&](unsigned t)
     {
@@ -6833,10 +6995,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   assembled.insert(assembled.end(), compared.begin(), compared.end());
   out.modules.resize(outputs);
   out.changedModules.assign(outputs, false);
-  std::optional<PieceSources> sources;
-  if (sh.splitPieces)
-    sources = pieceSources(sh, false);
-  prepareHeadNames(sh, session.threads);
+  std::optional<PieceSources> sources = prepareAssembly(sh, session.threads);
   std::vector<std::string> pieceErrors(assembled.size());
   std::vector<Shared::PieceTrace> traces(byInputs ? outputs : 0);
   std::atomic<size_t> nextModule{0};
