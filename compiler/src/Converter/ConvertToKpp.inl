@@ -473,6 +473,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         {
           if (cAngled && &c == &candidates[0])
             continue;
+          // (the paths are compared as Windows does, without regard to case: an interface header, c-headers.txt's, is no
+          // converted file whose name has other capitals: audaspace's `#include <sndfile.h>`, libsndfile's, in the folder
+          // of its own SndFile.h, was that file until 2026-12-22, and nothing imported libsndfile's names)
+          if (cInterfaceHeaders.count(name.filename().string()) && inputs[it->second].path.filename() != name.filename())
+            continue;
           if (it->second == k)
           {
             // (a header's `#include "NAME"` of itself, which C finds beside it and its guard makes nothing, SDL3's

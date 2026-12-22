@@ -1,0 +1,2 @@
+# The program's C include directories, below the case's files (cppinput.ps1: --cinclude on its run).
+include
