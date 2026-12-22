@@ -1,0 +1,26 @@
+// spec: a function that is declared extern "C" and defined without saying it again is one function, C's, also where it takes or returns a class by value: C's calls of it (the .c file's) and kpp's find the values, and its address names it alone
+struct S12 { i32 a, b, c; };
+struct S24 { i64 a, b, c; };
+struct D2 { f64 x, y; };
+
+extern "C" i32 kppTakeS12(S12 s);
+extern "C" i64 kppTakeS24(S24 s);
+extern "C" f64 kppTakeD2(D2 s);
+extern "C" S24 kppMakeS24(i64 a);
+extern "C" i64 kppCalled(S24 s);
+
+i32 kppTakeS12(S12 s) { return s.a * 100 + s.b * 10 + s.c; }
+i64 kppTakeS24(S24 s) { return s.a * 100 + s.b * 10 + s.c; }
+f64 kppTakeD2(D2 s) { return s.x * 10 + s.y; }
+S24 kppMakeS24(i64 a) { return S24{a, a + 1, a + 2}; }
+i64 kppCalled(S24 s) { return s.a + s.b + s.c; }
+
+extern "C" i32 checkDefinedInKpp();
+
+i32 main()
+{
+  std::println(checkDefinedInKpp());
+  auto taken = &kppCalled;
+  std::println(kppCalled(S24{1, 2, 3}), " ", taken(S24{4, 5, 6}), " ", u64(&kppCalled) == u64(taken));
+  return 0;
+}

@@ -656,7 +656,12 @@ void GlobalScope::finishIndex()
       for (size_t i = 0; i < ct->args.size(); ++i)
         same = same && impl->types.unqualified(ct->args[i]) == impl->types.unqualified(et->args[i]);
       if (same)
+      {
         e->flags |= DF_ExternC;
+        // (its type, kept above, is a C function's now: one that takes or returns a class by value passes it as C does. Until
+        // 2026-12-22 the kept one stayed, so that the two were an overload set, ambiguous in every call and in `&name`)
+        e->cachedType.store(nullptr, std::memory_order_release);
+      }
     }
   }
   impl->externCRedeclarations.clear();
