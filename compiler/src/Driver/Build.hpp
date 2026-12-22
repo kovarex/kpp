@@ -54,6 +54,7 @@
     // What the reports print that a later build of the kept program cannot recompute.
     std::string importsLine, indexLine;
     std::map<std::string, ConfigDeclared> configDeclared; // the config:: constants its sources declare (configDeclarations)
+    std::map<size_t, std::vector<ConfigDeclaration>> configFound; // (by the file whose text declares them, as it does)
     double indexTime = 0, finishTime = 0; // (the index line again, when a later build changed the entries)
     size_t indexScopes = 0, indexEntries = 0; // as the index left them (the resolve adds instances' after)
     std::vector<std::string> clashes;
@@ -102,8 +103,8 @@
     // does not read a file whose stamp is the same again (compile).
     std::vector<FileStamp> stamps;
     std::vector<uint64_t> textHashes;
-    // A compile server's build: the files whose texts are the kept build's, copied as they were (their stamps the same), which
-    // its incremental build does not compare again (the game's 138 MB at each language-server check, kovarex 2026-11-18).
+    // A compile server's build: the files whose texts are the kept build's (their stamps the same), which its incremental
+    // build neither compares again (the game's 138 MB at each language-server check, kovarex 2026-11-18) nor has.
     std::vector<uint8_t> textsKept;
     // An incremental build renumbered a kept lambda's closure or a kept class or enumeration (one added or removed above it in
     // its file): the names in the code carry the numbers (`f::Local@6c1f0e2a_3`), so codegen runs in full (its session keeps
