@@ -2422,8 +2422,9 @@ by one, again at every upstream update.
 - C++: a macro constant (`const auto NAME = value;`, `private` in a source file, at its top level and in its namespaces'
   blocks, as no other file sees its macros) is the rest of its file's and its includers', as the preprocessor makes it
   every later line's, not its scope's alone. One defined in a namespace or among a function's statements, whose value is
-  literals (numbers, strings, `true`, `false`, `nullptr`, `NULL`, the built-in types' names in a cast, the file's
-  constants written so before it and the headers' macros of such values, each of one text in the program), is
+  literals (numbers, characters, strings, `true`, `false`, `nullptr`, `NULL`, the built-in types' names in a cast, the
+  file's constants written so before it and the headers' macros of such values, each of one text in the program; as
+  its function-like macros' uses leave it, OpenImageIO's `DDS_MAKE4CC('D', 'X', 'T', '1')`), is
   written before its outermost namespace where the code after that namespace names it, or the code after the function
   (one the file defines once and names nowhere before its #define); a header's in a namespace is written so where no
   file of the conversion gives its name another text, its includers naming it in other namespaces, and one in the body

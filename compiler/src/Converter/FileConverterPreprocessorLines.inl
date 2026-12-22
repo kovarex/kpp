@@ -807,9 +807,12 @@
           // And the names of the program's constants that macros of its headers give, by literals too (literalMacroConstants), and
           // of the built-in types, in a cast: Blender's UI_interface_c.hh has `#define UI_TOOLBAR_COLUMN (1.25f *
           // ICON_DEFAULT_HEIGHT_TOOLBAR)` in namespace blender::ui, which area.cc names in namespace blender, and iTaSC's
-          // ControlledObject.hpp `#define CONSTRAINT_ID_ALL ((unsigned int)-1)`.
-          bool literals = isValueOfLiterals(checked, [&](const std::string& word)
-                                            { return fileScopeMacroConstants.count(word) || (literalMacroConstants && literalMacroConstants->count(word)); });
+          // ControlledObject.hpp `#define CONSTRAINT_ID_ALL ((unsigned int)-1)`. As written, or with its function-like macros
+          // expanded: OpenImageIO's dds_pvt.h has `#define DDS_4CC_DXT1 DDS_MAKE4CC('D', 'X', 'T', '1')` in namespace
+          // DDS_pvt, which its reader and writer name in others (until 2026-12-22 18 errors of kpp's check).
+          auto constantOfTheProgram = [&](const std::string& word)
+          { return fileScopeMacroConstants.count(word) || (literalMacroConstants && literalMacroConstants->count(word)); };
+          bool literals = isValueOfLiterals(checked, constantOfTheProgram) || isValueOfLiterals(directiveWithoutComments(body), constantOfTheProgram);
           // A header's in the body of a function at its top level, which the code after the function names (the xxhash.h that
           // OpenColorIO has, `#define XXH_SECRET_MERGEACCS_START 11` in XXH3_hashLong_64b_internal, which
           // XXH3_hashLong_128b_internal names): before the function, as a source file's, a constant of the program, where its

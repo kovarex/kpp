@@ -1113,11 +1113,13 @@
     for (size_t k = 0; k < text.size();)
       if (text[k] == '"' || text[k] == '\'')
       {
-        size_t e = text.find(text[k], k + 1);
-        k = e == std::string::npos ? text.size() : e + 1;
+        size_t e = k + 1;
+        while (e < text.size() && text[e] != text[k])
+          e += text[e] == '\\' ? 2 : 1;
+        k = e + 1;
       }
       else if (isdigit((unsigned char)text[k]))
-        while (k < text.size() && (isIdentChar(text[k]) || text[k] == '.'))
+        while (k < text.size() && (isIdentChar(text[k]) || text[k] == '.' || (text[k] == '\'' && isDigitSeparator(text, k))))
           ++k;
       else if (isalpha((unsigned char)text[k]) || text[k] == '_')
       {
