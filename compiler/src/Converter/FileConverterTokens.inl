@@ -6310,7 +6310,8 @@
           }
         }
         if (t.getKind() == TokenKind::Identifier && i + 2 < toks.size() &&
-            !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon) || toks[i - 1].getKind() == TokenKind::Identifier)) &&
+            !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon) || toks[i - 1].getKind() == TokenKind::Identifier ||
+                        toks[i - 1].is(Kw::template_))) && // (`settings.template get<0>()`, `Info::template get<T>()`: a member's)
             !shadowedAt(std::string(spelling(i)), t.offset, true))
         {
           // What C++ finds by its argument and kpp's std would too only for a class: `begin(cells)` of an array,
