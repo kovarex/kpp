@@ -4845,6 +4845,10 @@
         if (toks[op - 1].getKind() == TokenKind::Identifier && programNames && programNames->templateNames.count(std::string(spelling(op - 1))) &&
             !valueNamedAt(std::string(spelling(op - 1)), toks[op - 1].offset) && !(op >= 2 && (toks[op - 2].is(P::Dot) || toks[op - 2].is(P::Arrow))))
           continue;
+        // (nor after a name of the standard library's, a template's before a `<`: ceres's `struct CompatibleJetOperands :
+        // std::integral_constant` with its `<` on a line of its own, whose last `0>>` was written `(0>>`, a parse error)
+        if (op >= 3 && toks[op - 1].getKind() == TokenKind::Identifier && toks[op - 2].is(P::ColonColon) && spelling(op - 3) == "std")
+          continue;
         bool shift = false;
         uint32_t end = op + 1;
         for (int depth = 0; end < toks.size(); ++end)
