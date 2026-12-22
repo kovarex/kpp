@@ -237,11 +237,29 @@ auto GlobalScope::Impl::thisTypeIn(const TypeContext& ctx) -> const Ty*
   Decl* cls = ctx.scope ? enclosingClassDecl(ctx.scope) : nullptr;
   if (!cls)
     return nullptr;
-  const Ty* self = ctx.subst ? substitute(selfType(cls), *ctx.subst) : selfType(cls);
+  Subst whole; // (its packs whole in a pattern typed for one element: selfUnder)
+  const Subst* arguments = withPacksWhole(ctx, whole);
+  const Ty* self = arguments ? substitute(selfType(cls), *arguments) : selfType(cls);
   if (const Decl* code = ctx.locals ? ctx.locals->code : nullptr; code && code->kind == NodeKind::FunctionDecl)
     self = types.qualified(self, (code->flags & DF_Const) != 0, (code->flags & DF_Volatile) != 0);
   return cls->kind == NodeKind::EnumDecl ? types.lref(self) : types.pointer(self);
 }
+
+auto GlobalScope::Impl::hasObjectAt(const LocalStack& locals, const Node* e) -> bool
+{
+  const Decl* code = locals.code;
+  if (!code || (code->flags & (DF_Static | DF_Friend | DF_Typedef)))
+    return false;
+  if (code->kind == NodeKind::FunctionDecl)
+    return e->token >= code->token;
+  if (code->kind != NodeKind::VariableDecl)
+    return false;
+  bool initializes = false;
+  if (Expr* init = static_cast<const VariableDecl*>(code)->init)
+    forEachNode(init, [&](Node* n) { initializes = initializes || (n->kind == e->kind && n->token == e->token); });
+  return initializes;
+}
+
 auto GlobalScope::Impl::mayNotForm(uint8_t written, const Subst& s) -> bool
 {
   if (written & WRITES_Forming)
