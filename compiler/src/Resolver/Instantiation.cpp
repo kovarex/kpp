@@ -3724,8 +3724,11 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         });
         return found;
       };
-      bool dependentExpr =
-        d->expr && own.subst && !own.subst->empty() && (mentionsBound(d->expr, *own.subst) || (genericParts && dependentPart(genericParts)));
+      // (and one that names a function's parameter pack in the pattern of an expansion, `List<Wrap<decltype(values)>...>` of
+      // `Ts&&... values`: the walk of the function's instance typed it with the pack whole. Until 2026-12-22 that was the type
+      // for each element, `Wrap<A, B>` twice of an A and a B, silently.)
+      bool dependentExpr = d->expr && own.subst && !own.subst->empty() &&
+                           (mentionsBound(d->expr, *own.subst) || (genericParts && dependentPart(genericParts)) || namesElement(d->expr, own));
       if ((own.function || own.tokens) && own.subst && !own.subst->empty() && d->expr &&
           (!generic->isKnown() || types.isDependent(generic) || dependentExpr))
       {
@@ -4905,6 +4908,45 @@ auto GlobalScope::Impl::hasLambda(Node* n, int depth) -> bool
   }
 }
 
+auto GlobalScope::Impl::parameterPackNamed(const Node* n, const LocalStack* locals) -> Decl*
+{
+  if (n->kind != NodeKind::NameExpr && n->kind != NodeKind::NamedType)
+    return nullptr;
+  const QualifiedName& name = n->kind == NodeKind::NameExpr ? static_cast<const NameExpr*>(n)->name : static_cast<const NamedType*>(n)->name;
+  if (!name.alone() || name.parts[0].hasTemplateArgs || name.parts[0].symbol == UINT32_MAX)
+    return nullptr;
+  Decl* d = n->kind == NodeKind::NameExpr ? static_cast<const NameExpr*>(n)->resolved : static_cast<const NamedType*>(n)->resolved; // (`sizeof(ps)`: a type)
+  if (!d && locals)
+    d = locals->find(name.parts[0].symbol);
+  return d && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack ? d : nullptr;
+}
+
+auto GlobalScope::Impl::namesElement(Expr* e, const TypeContext& ctx) -> bool
+{
+  bool element = false;
+  auto look = [&](Node* n)
+  {
+    Decl* pack = element ? nullptr : parameterPackNamed(n, ctx.locals);
+    if (!pack)
+      return;
+    std::vector<Decl*> typePacks;
+    packParamsIn(declaredTypeOf(pack, nullptr, 0), typePacks);
+    for (Decl* p : typePacks)
+      if (const Ty* bound = ctx.subst->find(p))
+        element = element || bound->kind != TyKind::Pack ||
+                  (ctx.elementPacks && std::find(ctx.elementPacks->begin(), ctx.elementPacks->end(), p) != ctx.elementPacks->end());
+  };
+  auto expandsItsOwn = [](Node* n)
+  {
+    auto* u = static_cast<UnaryExpr*>(n);
+    return n->kind == NodeKind::PackType || n->kind == NodeKind::FoldExpr || (n->kind == NodeKind::SizeofExpr && static_cast<SizeofExpr*>(n)->isPack) ||
+           (n->kind == NodeKind::UnaryExpr && !u->isKeyword && u->postfix && P(u->op) == P::Ellipsis);
+  };
+  if (e && ctx.subst)
+    forEachNodeExcept(e, look, expandsItsOwn);
+  return element;
+}
+
 auto GlobalScope::Impl::isBarePack(const Type* pattern) -> bool
 {
   if (!pattern || pattern->kind != NodeKind::NamedType)
@@ -5016,16 +5058,17 @@ auto GlobalScope::Impl::packsNamedIn(Node* n, const Subst& s, std::vector<Decl*>
     packsNamedIn(q.typeQualifier, s, out, depth + 1);
     // A function parameter pack (`ps` of `Ps*... ps`, a generic lambda's `const auto&... ps`): the template packs its
     // type names, bound whole by s (until 2026-11-22 none, so `Tuple<decltype(*ps)...>` was typed once, `Tuple<unknown>`:
-    // Unreal's UE::Zip, `TTuple<decltype(*Iters)...>(*Iters...)`).
-    if (locals && q.parts.size() == 1 && !q.typeQualifier && !q.global && !q.parts[0].hasTemplateArgs && q.parts[0].symbol != UINT32_MAX)
-      if (Decl* d = locals->find(q.parts[0].symbol); d && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack)
-      {
-        std::vector<Decl*> typePacks;
-        packParamsIn(declaredTypeOf(d, nullptr, 0), typePacks);
-        for (Decl* p : typePacks)
-          if (const Ty* bound = s.find(p); bound && bound->kind == TyKind::Pack && std::find(out.begin(), out.end(), p) == out.end())
-            out.push_back(p);
-      }
+    // Unreal's UE::Zip, `TTuple<decltype(*Iters)...>(*Iters...)`). As the walk bound the name, too, for the code generator
+    // and the evaluator, whose contexts have none of the function's locals: until 2026-12-22 `List<Wrap<decltype(ps)>...>`
+    // was a list of one there, however many ps there are, silently.
+    if (Decl* d = parameterPackNamed(n, locals))
+    {
+      std::vector<Decl*> typePacks;
+      packParamsIn(declaredTypeOf(d, nullptr, 0), typePacks);
+      for (Decl* p : typePacks)
+        if (const Ty* bound = s.find(p); bound && bound->kind == TyKind::Pack && std::find(out.begin(), out.end(), p) == out.end())
+          out.push_back(p);
+    }
     for (const NamePart& part : q.parts)
     {
       if (part.symbol != UINT32_MAX)
@@ -5046,6 +5089,7 @@ auto GlobalScope::Impl::packsNamedIn(Node* n, const Subst& s, std::vector<Decl*>
     case NodeKind::ArrayType:
       packsNamedIn(static_cast<ArrayType*>(n)->element, s, out, depth + 1);
       packsNamedIn(static_cast<ArrayType*>(n)->size, s, out, depth + 1);
+      packsNamedIn(static_cast<ArrayType*>(n)->asIndex, s, out, depth + 1); // (the reading that the walk bound the names of)
       break;
     case NodeKind::DecltypeType: packsNamedIn(static_cast<DecltypeType*>(n)->expr, s, out, depth + 1); break;
     case NodeKind::FunctionType:
@@ -5053,6 +5097,7 @@ auto GlobalScope::Impl::packsNamedIn(Node* n, const Subst& s, std::vector<Decl*>
       for (Decl* p : static_cast<FunctionType*>(n)->params)
         if (p && p->kind == NodeKind::ParamDecl)
           packsNamedIn(static_cast<ParamDecl*>(p)->type, s, out, depth + 1);
+      packsNamedIn(static_cast<FunctionType*>(n)->asCall, s, out, depth + 1); // (`Numbers<Wrap<decltype(ps)>::width()...>`)
       break;
     case NodeKind::NameExpr: inName(static_cast<NameExpr*>(n)->name); break;
     case NodeKind::CallExpr:
