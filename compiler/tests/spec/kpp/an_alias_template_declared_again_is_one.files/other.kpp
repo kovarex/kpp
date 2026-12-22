@@ -1,0 +1,11 @@
+template<typename X> using Ref = RefBase<X, Table>;
+template<typename Q> using Pointer = Q*;
+template<typename... S> using PackOf = Pack<i32, S...>;
+template<Mode Which, i32 Count> using Runs = Run<Which, Count>;
+i32 fromOther()
+{
+  i32 value = 5;
+  const Ref<i32> ref{&value, {7}};
+  const Pointer<i32> pointer = &value;
+  return ref.get() * 100 + *pointer * 10 + PackOf<i8>::count + Runs<Mode::Slow, 1>::value;
+}

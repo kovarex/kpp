@@ -1750,6 +1750,33 @@ std::vector<std::string> GlobalScope::topLevelClashes()
       t = impl->declaredTypeOf(m, nullptr, 0);
     return t && t->isKnown() && !Impl::mentionsUnknown(t) ? t : nullptr;
   };
+  // Whether two alias templates are one that is declared again ([temp.alias], as C++ takes it in one file too: Unreal's
+  // `template<typename ShaderType> using TShaderRef = ...;` in four headers): parameters of the same kinds by position and
+  // the same type, b's parameters read as a's. One with a default argument, a constraint or a parameter that is itself a
+  // template is not compared: two templates.
+  auto sameAliasTemplate = [&](const Decl* a, const Decl* b)
+  {
+    if (a->kind != NodeKind::UsingAliasDecl || b->kind != NodeKind::UsingAliasDecl || a->templateParams.empty() ||
+        a->templateParams.size() != b->templateParams.size())
+      return false;
+    Subst s;
+    for (size_t i = 0; i < a->templateParams.size(); ++i)
+    {
+      auto* pa = static_cast<TemplateParamDecl*>(a->templateParams[i]);
+      auto* pb = static_cast<TemplateParamDecl*>(b->templateParams[i]);
+      if (pa->isType != pb->isType || pa->isPack != pb->isPack || pa->defaultArg || pb->defaultArg || !pa->innerParams.empty() ||
+          !pb->innerParams.empty() || (pa->isType && (pa->valueType || pb->valueType)))
+        return false;
+      const Ty* constant = pa->isType ? nullptr : impl->constantParamType(pa, nullptr, nullptr, 0);
+      if (!pa->isType && (!constant || !constant->isKnown() || constant != impl->constantParamType(pb, nullptr, nullptr, 0)))
+        return false;
+      s.pairs.push_back({pb, impl->types.param(pa)});
+    }
+    const Ty* ta = impl->declaredTypeOf(const_cast<Decl*>(a), nullptr, 0);
+    const Ty* tb = impl->declaredTypeOf(const_cast<Decl*>(b), nullptr, 0);
+    return ta && tb && ta->isKnown() && tb->isKnown() && !Impl::mentionsUnknown(ta) && !Impl::mentionsUnknown(tb) &&
+           impl->substitute(tb, s) == ta;
+  };
   // A constant's declaration spelled token by token, when it reads no name but its own (literals,
   // keywords, punctuation: nothing in it means something else in another file), or nothing.
   auto constantSpelling = [&](const Decl* d)
@@ -1790,7 +1817,7 @@ std::vector<std::string> GlobalScope::topLevelClashes()
     return std::vector<std::string>{};
   };
   // Two declarations of one name that are one entity, or one overload set: functions, two names of
-  // one type, or one constant written alike in two files (`const auto M_1_2_PI = 0.159154943091895335769;`
+  // one type, one alias template, or one constant written alike in two files (`const auto M_1_2_PI = 0.159154943091895335769;`
   // from a macro of the game's and one of Lua's; in C++ each file had its own, of the same value). A
   // using-declaration is what it names: `using Gpu::Vec4;` beside `using Vec4 = Gpu::Vec4;` is one name, and
   // `using Gpu::count;` beside a function count one overload set; one that names nothing is an error of its own.
@@ -1803,6 +1830,8 @@ std::vector<std::string> GlobalScope::topLevelClashes()
     if (a->kind == NodeKind::FunctionDecl && b->kind == NodeKind::FunctionDecl)
       return true;
     if (const Ty* ta = typeNamed(a); ta && ta == typeNamed(b))
+      return true;
+    if (sameAliasTemplate(a, b))
       return true;
     std::vector<std::string> sa = constantSpelling(a);
     return !sa.empty() && sa == constantSpelling(b);
