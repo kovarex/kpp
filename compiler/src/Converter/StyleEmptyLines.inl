@@ -490,7 +490,8 @@ inline std::string withOneLiners(const std::string& input)
     return false;
   };
   // Whether line i's `;` alone is an empty statement or declaration: the code above it ends with `;` or `{`, or
-  // with a `}` whose `{` opens no class, struct, union or enum, no initializer (`= {`) and no lambda (`= [...]`).
+  // with a `}` whose `{` opens no class, struct, union or enum, no initializer (`= {`), no lambda (`= [...]`) and no
+  // braces of an expression (`= Text{}`, Unreal's MetasoundMathNodes.cpp, whose `;` two lines below went until 2026-12-22).
   auto emptyStatement = [&](size_t i)
   {
     size_t p = i;
@@ -515,8 +516,17 @@ inline std::string withOneLiners(const std::string& input)
           for (size_t m = head; m <= k; ++m)
             headCode += (m > head ? " " : "") + (m == k ? code[m].substr(0, j) : code[m]);
           std::string_view h = trimmed(headCode);
+          // (a type's name before the braces, where a block's `{` follows a `)`, a namespace's name, a result's type or
+          // one of these words)
+          size_t word = h.size();
+          while (word > 0 && isIdentChar(h[word - 1]))
+            --word;
+          std::string_view last = h.substr(word);
+          bool typeName = (!last.empty() || endsWith(h, ">")) && last != "else" && last != "do" && last != "try" && last != "const" &&
+                          last != "volatile" && last != "noexcept" && last != "override" && last != "final" && last != "mutable" &&
+                          !hasWord(h, "namespace") && !hasWord(h, "requires") && h.find(") ->") == std::string_view::npos;
           return !(hasWord(h, "class") || hasWord(h, "struct") || hasWord(h, "union") || hasWord(h, "enum") || endsWith(h, "=") ||
-                   endsWith(h, "return") || h.find("= [") != std::string_view::npos || h.find("=[") != std::string_view::npos);
+                   typeName || h.find("= [") != std::string_view::npos || h.find("=[") != std::string_view::npos);
         }
     return false;
   };
