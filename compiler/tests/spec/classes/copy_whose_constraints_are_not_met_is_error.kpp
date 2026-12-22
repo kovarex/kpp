@@ -1,0 +1,67 @@
+// spec: a class that declares a copy constructor has no implicit one ([class.copy.ctor] 6), so an instance that satisfies the constraints of none of its copy constructors cannot be copied, nor can a class around it
+// factorio: none; until 2026-12-22 its members were copied one by one, silently
+// error: copy_whose_constraints_are_not_met_is_error.kpp:31: error: copying Box<int64>, none of whose copy constructors' constraints it satisfies (in copyOf(Box<int64>&))
+// error: copy_whose_constraints_are_not_met_is_error.kpp:35: error: copying Box<int64>, none of whose copy constructors' constraints it satisfies (in variable(const Box<int64>&))
+// error: copy_whose_constraints_are_not_met_is_error.kpp:41: error: moving Box<int64>, none of whose copy constructors' constraints it satisfies (in moved(Box<int64>&))
+// error: copy_whose_constraints_are_not_met_is_error.kpp:47: error: copying Around<int64>, whose implicit copy constructor is deleted: its member held of type Box<int64>, none of whose copy constructors' constraints it satisfies (in around(Around<int64>&))
+// error: copy_whose_constraints_are_not_met_is_error.kpp:53: error: copying Box<int64>, none of whose copy constructors' constraints it satisfies (in captured(Box<int64>&))
+// error: copy_whose_constraints_are_not_met_is_error.kpp:64: error: copying Box<int64>, none of whose copy constructors' constraints it satisfies (in main())
+template<typename T>
+concept Small = sizeof(T) <= 4;
+
+template<typename T>
+struct Box
+{
+  Box(T value) : value(value) {}
+  Box(const Box& other) requires Small<T> : value(other.value + 1) {}
+
+  T value = T();
+};
+
+template<typename T>
+struct Around
+{
+  Box<T> held;
+};
+
+static_assert(std::isCopyConstructible<Box<i32>> && !std::isCopyConstructible<Box<i64>>);
+static_assert(std::isCopyConstructible<Around<i32>> && !std::isCopyConstructible<Around<i64>>);
+
+i64 valueOf(Box<i64> box) { return box.value; }
+Box<i64> copyOf(Box<i64>& box) { return box; }
+
+i64 variable(const Box<i64>& box)
+{
+  Box<i64> t = box;
+  return t.value;
+}
+
+i64 moved(Box<i64>& box)
+{
+  Box<i64> t = std::move(box);
+  return t.value;
+}
+
+i64 around(Around<i64>& box)
+{
+  Around<i64> t{box};
+  return t.held.value;
+}
+
+i64 captured(Box<i64>& box)
+{
+  return [box] { return box.value; }();
+}
+
+i32 main()
+{
+  Box<i32> small(1);
+  Box<i32> copy = small;
+  Around<i32> aroundSmall{copy};
+  Around<i32> aroundCopy = aroundSmall;
+  Box<i64> box(2);
+  Around<i64> aroundBox{Box<i64>(3)};
+  std::println(aroundCopy.held.value, valueOf(box), copyOf(box).value, variable(box), moved(box), around(aroundBox));
+  std::println(captured(box));
+  return 0;
+}

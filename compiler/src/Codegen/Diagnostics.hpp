@@ -56,6 +56,8 @@
     // shown: false when the failure follows from a checker error: a name or a type the checker
     // reported as not declared (followsUndeclared), which the build fails with already.
     [[noreturn]] void fail(Node* at, const std::string& message, bool shown = true);
+    // A failure noted as fail's, after which the function is emitted on: what else it holds and names is checked too.
+    void failAndGoOn(Node* at, const std::string& message, bool shown = true);
     // Whether node at is an expression that holds an error the checker reported: one at a token from
     // its first to its last (its subtree's), in the file being emitted. Only an expression (a call,
     // an argument, a conversion): a failure on a declaration (a local array whose length the checker

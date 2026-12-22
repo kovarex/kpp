@@ -1,0 +1,57 @@
+// spec: an object captured by its name is captured whether the body names it or not ([expr.prim.lambda.capture] 7): by copy the closure holds a copy, made and destroyed with it, also in a function that a constant expression runs too, in a template and in a lambda inside another
+// factorio: none; until 2026-12-22 refused in a function that a constant expression runs: "codegen does not support a capture of a variable the function being emitted does not have yet"
+struct Part
+{
+  constexpr Part(i32* count, i32 number) : count(count), number(number) {}
+  constexpr Part(const Part& other) : count(other.count), number(other.number + 1) { *this.count = *this.count + 1; }
+  constexpr ~Part() { *this.count = *this.count + 100; }
+
+  i32* count = nullptr;
+  i32 number = 0;
+};
+
+constexpr i32 counted(i32 number)
+{
+  i32 count = 0;
+  {
+    Part part(&count, number);
+    auto f = [part, number] { return number; };
+    count = count + f() * 10000;
+    [part, &number] { number = number + 1; }();
+    count = count + number * 1000000;
+  }
+  return count;
+}
+
+template<typename T>
+constexpr i32 ofTemplate(T number)
+{
+  i32 count = 0;
+  {
+    Part part(&count, number);
+    for (T n = 0; n < 2; ++n)
+      count = count + [part, n] { return n; }() * 10000;
+  }
+  return count;
+}
+
+constexpr i32 inside(i32 number)
+{
+  i32 count = 0;
+  {
+    Part part(&count, number);
+    count = count + [part, number] { return [part] { return 3; }() + number; }() * 10000;
+  }
+  return count;
+}
+
+constexpr i32 COUNTED = counted(2);
+constexpr i32 OF_TEMPLATE = ofTemplate(2);
+constexpr i32 INSIDE = inside(2);
+
+i32 main()
+{
+  std::println(COUNTED, " ", OF_TEMPLATE, " ", INSIDE);
+  std::println(counted(2), " ", ofTemplate(2), " ", inside(2));
+  return 0;
+}

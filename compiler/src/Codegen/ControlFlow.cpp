@@ -500,7 +500,7 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
       if (!isClass(t))
         return v;
       std::string copy = newObjectSlot(t, f);
-      copyConstruct(copy, v.text, t, f);
+      constructFromPlace(copy, t, v.text, v.ty, f, true);
       return {copy, t, true};
     };
     b = byValue(b);

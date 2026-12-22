@@ -217,7 +217,7 @@
     // The type of `*__begin`: a pointer's pointee as an lvalue, else the result of the operator* that it calls.
     const Ty* elementTypeOf(const Ty* iterator, Node* at);
     // Whether an element of elementTy is an lvalue of the loop variable's own type vt, which a reference refers to and a
-    // value copies, by no constructor template that takes it better (templateTakesObject); or an owner that vt reads
+    // value copies, by no constructor that takes it better (constructorTakesObject); or an owner that vt reads
     // (elementIsOwnerRead).
     bool elementIsOfVariable(const Ty* elementTy, const Ty* vt, Node* at);
     // Whether a loop variable of type vt, a non-const lvalue reference, binds an object that an element of elementTy names:

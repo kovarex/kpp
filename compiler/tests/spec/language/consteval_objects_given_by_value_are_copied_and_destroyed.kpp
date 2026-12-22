@@ -1,0 +1,121 @@
+// spec: a constant expression copies, moves and destroys the objects the program does: what a function returning `auto` returns, a lambda's and an operator's parameters by value, the elements of `Ts... values`, a temporary that an element of `Ts&&... values` refers to ([expr.const] 5, [class.temporary])
+// factorio: none; until 2026-12-22 none of these ran a copy or move constructor or a destructor in constants, silently
+struct Log
+{
+  constexpr void add(i32 value) { this.digest = this.digest + i64(value) * value; } // (whatever the order they end in)
+
+  i64 digest = 0;
+};
+
+struct Part
+{
+  constexpr Part(Log* log, i32 number) : log(log), number(number) {}
+  constexpr Part(const Part& other) : log(other.log), number(other.number + 100) { this.log->add(1000 + this.number); }
+
+  constexpr Part(Part&& other) : log(other.log), number(other.number + 300)
+  {
+    this.log->add(3000 + this.number);
+    other.number = 0;
+  }
+
+  constexpr ~Part() { this.log->add(5000 + this.number); }
+
+  Log* log = nullptr;
+  i32 number = 0;
+};
+
+constexpr auto copyOf(const Part& part) { return part; }
+constexpr auto movedOf(Part& part) { return std::move(part); }
+constexpr decltype(auto) memberOf(std::Array<Part, 2>& parts) { return parts[1]; }
+
+template<typename... Ts>
+constexpr i32 sum(Ts... values) { return (values.number + ... + 0); }
+template<typename... Ts>
+constexpr i32 sumOf(Ts&&... values) { return (values.number + ... + 0); }
+template<typename... Ts>
+constexpr i32 forwarded(Ts&&... values) { return sum(std::forward<Ts>(values)...); }
+
+template<typename... Ts>
+constexpr i32 changed(Ts... values)
+{
+  auto f = [values...]() mutable
+  {
+    ((values.number = values.number + 1), ...);
+    return (values.number + ... + 0);
+  };
+  return f() * 1000 + f() - (values.number + ... + 0);
+}
+
+constexpr i32 made(i32 way, Log& log)
+{
+  Part part(&log, 1);
+  const Part fixed(&log, 2);
+  auto take = [](Part given) { return given.number; };
+  auto pass = [](Part given) { return given; };
+  auto generic = [](auto given, auto&& bound) { return given.number * 1000 + bound.number; };
+  switch (way)
+  {
+    case 0:
+      return copyOf(part).number;
+    case 1:
+      return movedOf(part).number * 1000 + part.number;
+    case 2:
+      return take(part) * 1000 + take(Part(&log, 3));
+    case 3:
+      return take(std::move(part)) * 1000 + part.number;
+    case 4:
+      return pass(part).number;
+    case 5:
+      return generic(fixed, Part(&log, 4));
+    case 6:
+      return sum(part, fixed, Part(&log, 5));
+    case 7:
+      return sumOf(part, fixed, Part(&log, 6));
+    case 8:
+      return forwarded(part, fixed, Part(&log, 7), std::move(part));
+    case 9:
+      return changed(part, fixed);
+    default:
+      std::Array<Part, 2> parts{part, fixed};
+      auto copy = memberOf(parts);
+      return copy.number;
+  }
+}
+
+struct Answer
+{
+  i32 number = 0;
+  i64 digest = 0;
+};
+
+constexpr Answer answer(i32 way)
+{
+  Log log;
+  Answer all;
+  all.number = made(way, log);
+  all.digest = log.digest;
+  return all;
+}
+
+constexpr i32 WAYS = 11;
+
+constexpr std::Array<Answer, WAYS> answers()
+{
+  std::Array<Answer, WAYS> all;
+  for (i32 way = 0; way < WAYS; ++way)
+    all[usize(way)] = answer(way);
+  return all;
+}
+
+constexpr std::Array<Answer, WAYS> CONSTANTS = answers();
+
+i32 main()
+{
+  for (i32 way = 0; way < WAYS; ++way)
+  {
+    const Answer ran = answer(way);
+    const Answer& constant = CONSTANTS[usize(way)];
+    std::println(way, " ", ran.number, " ", ran.digest, " ", constant.number, " ", constant.digest);
+  }
+  return 0;
+}
