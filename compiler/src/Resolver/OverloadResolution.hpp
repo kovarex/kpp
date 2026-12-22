@@ -396,6 +396,7 @@
   // The concept's definition evaluated for the arguments given (a trailing pack parameter takes
   // the rest); nullopt when that cannot be told.
   std::optional<bool> conceptHolds(VariableDecl* concept_, const std::vector<const Ty*>& given, int depth, bool constraint);
+  std::optional<bool> conceptHoldsFor(VariableDecl* concept_, const std::vector<const Ty*>& given, int depth, bool constraint); // (computed)
 
   // The concept a constrained template parameter of owner names (`template<SmallInt T>`,
   // `template<SameAs<U> T>`, a constant one's placeholder `template<SmallInt auto V>`), or null (an
