@@ -518,14 +518,15 @@ void forEachNodeExcept(Node* root, const std::function<void(Node*)>& each, const
   w.node(root);
 }
 
-void forEachPatternName(LambdaExpr* lambda, const std::function<void(Node*)>& each)
+void forEachPatternName(Node* node, const std::function<void(Node*)>& each)
 {
   std::unordered_set<uint32_t> own;
-  for (const LambdaCapture& capture : lambda->captures)
-    if (capture.init)
-      own.insert(capture.symbol);
+  if (node->kind == NodeKind::LambdaExpr)
+    for (const LambdaCapture& capture : static_cast<LambdaExpr*>(node)->captures)
+      if (capture.init)
+        own.insert(capture.symbol);
   std::vector<Node*> names;
-  forEachNodeExcept(lambda, [&](Node* n)
+  forEachNodeExcept(node, [&](Node* n)
   {
     if (n->kind == NodeKind::ParamDecl)
       own.insert(static_cast<ParamDecl*>(n)->name);
