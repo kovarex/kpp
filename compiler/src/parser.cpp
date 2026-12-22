@@ -1623,6 +1623,15 @@ namespace
       noteRole(closeAt, FormatTemplateClose);
     }
 
+    // Whether e is `x[]` or an index of it, `x[][4]`.
+    static bool indexesNothing(const Expr* e)
+    {
+      for (; e && e->kind == NodeKind::IndexExpr; e = static_cast<const IndexExpr*>(e)->base)
+        if (static_cast<const IndexExpr*>(e)->args.empty())
+          return true;
+      return false;
+    }
+
     Node* parseTemplateArgument(bool& sawLogical)
     {
       // Try a type first; if what follows is not a valid continuation, parse an expression.
@@ -1703,7 +1712,9 @@ namespace
             restore(save);
             bool logical = false;
             Expr* index = parseExpressionNoGreater(logical);
-            if (!inRecovery && pos == after && index && index->kind == NodeKind::IndexExpr)
+            // (not one without a value in its brackets, `rank<i32[][4]>`, `rank<i32[]>`: an array type's, never a statement's
+            // `u[]`. Until 2026-12-22 the first was one: "u[] repeats its statement once per alternative of a typed union".)
+            if (!inRecovery && pos == after && index && index->kind == NodeKind::IndexExpr && !indexesNothing(index))
               static_cast<ArrayType*>(array)->asIndex = index;
             else
               redoSplits(save, typeSplits);
@@ -6929,11 +6940,7 @@ namespace
         if (n->kind == NodeKind::IndexExpr && static_cast<IndexExpr*>(n)->args.empty())
           read.insert(n->token);
       });
-      // (nor one closing a template's arguments, `std::makeUnique<u8[]>(n)`: an array type's, the parse having tried it as an
-      // expression too)
-      found.erase(std::remove_if(found.begin(), found.end(), [&](const EveryAlternative& a) {
-        return !read.count(a.open) || (a.open + 2 < toks.size() && (toks[a.open + 2].is(P::Greater) || toks[a.open + 2].is(P::Shr)));
-      }), found.end());
+      found.erase(std::remove_if(found.begin(), found.end(), [&](const EveryAlternative& a) { return !read.count(a.open); }), found.end());
       // (in a declaration, a `[]` before its `=` is the declared type's: `TUniquePtr<uint8[]> Buffer(new uint8[n]);`,
       // Unreal's, `std::UniquePtr<u8[]> b;`, whose template argument the parse also tried as an expression; until
       // 2026-11-24 "u[] in a declaration is written in the initializer of one variable")
