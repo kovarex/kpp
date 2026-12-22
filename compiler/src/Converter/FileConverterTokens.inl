@@ -1983,10 +1983,12 @@
     // std::string;`, and its DEFINE_CHECK_STROP_IMPL's `string* Check##func##expected##Impl(...)` was left bare in each of
     // its four functions until 2026-12-15. Not in the arguments put in (between \x04 and \x05: code, qualified in their
     // context), literals, members (after `.`, `->` or `::`), a destructor's name, nor a name the text declares (`T name
-    // =`, `struct Name {`: one of its own, wherever the text names it).
+    // =`, `struct Name {`: one of its own, wherever the text names it). A namespace's name before `::` is the one C++'s
+    // translation unit finds where the macro is used (namespaceTheUnitFinds).
     std::string qualifyDirectiveNames(const std::string& s, uint32_t offset)
     {
-      if ((directiveRanges.empty() && stdDirectiveRanges.empty() && !headerStdNames && stdUsingNames.empty()) || offset == UINT32_MAX)
+      bool namespaces = nestedNamespaces && visibleNamespaces && s.find("::") != std::string::npos;
+      if ((directiveRanges.empty() && stdDirectiveRanges.empty() && !headerStdNames && stdUsingNames.empty() && !namespaces) || offset == UINT32_MAX)
         return s;
       // (the words outside the arguments and literals: their starts and ends)
       std::vector<std::pair<size_t, size_t>> words;
@@ -2123,7 +2125,15 @@
         if (start < written || reached || destructor || declared.count(name) || wordBefore(start) == "goto")
           continue;
         bool beforeColons = a + 1 < s.size() && s[a] == ':' && s[a + 1] == ':';
-        if (size_t nameEnd = beforeColons ? stdQualifiedInText(s, start) : 0; nameEnd != 0)
+        if (std::string found = beforeColons && namespaces ? namespaceTheUnitFinds(name, offset) : std::string(); !found.empty())
+        {
+          out.append(s, written, start - written);
+          out += found;
+          written = end;
+          qualified = true;
+          counts.add("namespaces kpp finds elsewhere in the whole program written as C++'s translation unit finds them in a macro's text");
+        }
+        else if (size_t nameEnd = beforeColons ? stdQualifiedInText(s, start) : 0; nameEnd != 0)
         {
           out.append(s, written, start - written);
           size_t nameStart = nameEnd;
@@ -2599,7 +2609,15 @@
       bool alias = i >= 3 && toks[i - 1].is(P::Assign) && toks[i - 2].getKind() == TokenKind::Identifier && toks[i - 3].is(Kw::namespace_);
       if ((!qualifier && !directive && !alias) || (!directive && i > 0 && toks[i - 1].is(Kw::namespace_)))
         return {}; // (`namespace a::b {` declares)
-      std::string name(spelling(i));
+      return namespaceTheUnitFinds(std::string(spelling(i)), toks[i].offset);
+    }
+    // The same for a namespace's name written at offset, before `::`: a macro's text has it where the macro is used
+    // (qualifyDirectiveNames; until 2026-12-22 it stayed as the macro has it: ED_armature.hh's EBONE_SELECTABLE,
+    // `(animrig::bone_is_visible(arm, ebone) && ...)`, used in blender::ed::object).
+    std::string namespaceTheUnitFinds(const std::string& name, uint32_t offset) const
+    {
+      if (!nestedNamespaces || !visibleNamespaces || !scopeNames || in.c)
+        return {};
       auto keys = nestedNamespaces->find(name);
       if (keys == nestedNamespaces->end())
         return {};
@@ -2610,7 +2628,7 @@
       };
       std::string kpp, cpp;
       bool kppFound = false, cppFound = false;
-      const std::string around = namespaceAround(toks[i].offset);
+      const std::string around = namespaceAround(offset);
       for (std::string scope = around;;)
       {
         bool isNamespace = keys->second.count(scope + name + "::") > 0;
