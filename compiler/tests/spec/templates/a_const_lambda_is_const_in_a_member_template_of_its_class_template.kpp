@@ -1,0 +1,42 @@
+// spec: [temp.deduct.general] 3, [over.ics.ref] 1: with a lambda's type for a class template's Body, `const Body &` of a member template is the const closure, as any other class is
+// found by Blender's conversion (TBB's parallel_for_each_operator_selector, whose Body is a lambda): the member template's own arguments took the const away, so no call with a const body resolved ("a call that did not resolve"), and a `const Body *` it returns was `Body *` without an error
+template<typename Body>
+struct Selector
+{
+  template<typename Item>
+  static void call(const Body &body, Item &item) { body(item); }
+
+  template<typename Item>
+  void callOn(const Body *body, Item &item) const { (*body)(item); }
+
+  template<typename Item>
+  static const Body *none(Item) { return nullptr; }
+
+  template<typename Item>
+  static i32 which(const Body &, Item) { return 1; }
+  template<typename Item>
+  static i32 which(Body &, Item) { return 2; }
+};
+
+template<typename Body, typename Item>
+void each(Item *first, i32 count, const Body &body)
+{
+  for (i32 i = 0; i < count; ++i)
+    Selector<Body>::call(body, first[i]);
+  Selector<Body>{}.callOn(&body, first[0]);
+}
+
+i32 main()
+{
+  i32 values[3] = {1, 2, 3};
+  i32 total = 0;
+  auto add = [&total](i32 &value) { total += value; value *= 10; };
+  each(values, 3, add);
+  std::println(total, " ", values[0], " ", values[2]);
+
+  using Add = decltype(add);
+  const Add &constant = add;
+  std::println(Selector<Add>::which(constant, 0), " ", Selector<Add>::which(add, 0));
+  std::println(std::isConst<std::RemovePointer<decltype(Selector<Add>::none(1))>>);
+  return 0;
+}
