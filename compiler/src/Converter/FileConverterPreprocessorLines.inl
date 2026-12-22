@@ -1246,7 +1246,13 @@
                                                          // names undeclared. Not tchar.h, whose names the conversion
                                                          // writes itself, tcharNames and knownMacros)
                                                          "winhttp.h", "usp10.h", "mmsystem.h", "bcrypt.h", "winnls.h",
-                                                         "processthreadsapi.h", "regstr.h"};
+                                                         "processthreadsapi.h", "regstr.h",
+                                                         // (fenv.h: Blender's expr_pylike_eval.cc, `#include <cfenv>`
+                                                         // for its fetestexcept(FE_DIVBYZERO | FE_INVALID); setjmp.h by
+                                                         // C++'s name <csetjmp>, OpenImageIO's jpeg_pvt.h; until
+                                                         // 2026-12-22 both were removed as headers the conversion does
+                                                         // not know, their names undeclared)
+                                                         "fenv.h", "setjmp.h"};
           size_t open = rest.find_first_of("<\"");
           size_t close = rest.find_first_of(">\"", open + 1);
           std::string header = open != std::string::npos && close != std::string::npos ? rest.substr(open + 1, close - open - 1) : "";
@@ -1256,7 +1262,8 @@
                                                                     {"cstdarg", "stdarg.h"}, {"ctime", "time.h"}, {"cwchar", "wchar.h"},
                                                                     {"cfloat", "float.h"}, {"climits", "limits.h"}, {"cstdint", "stdint.h"},
                                                                     {"cstddef", "stddef.h"}, {"cassert", "assert.h"}, {"csignal", "signal.h"},
-                                                                    {"clocale", "locale.h"}, {"cwctype", "wctype.h"}, {"cinttypes", "inttypes.h"}};
+                                                                    {"clocale", "locale.h"}, {"cwctype", "wctype.h"}, {"cinttypes", "inttypes.h"},
+                                                                    {"cfenv", "fenv.h"}, {"csetjmp", "setjmp.h"}};
           bool cInterface = cInterfaceHeaders && cInterfaceHeaders->count(base) && cInterfaceInclude(header, base);
           if (siblingIncludes && siblingIncludes->count(header))
           {
