@@ -49,6 +49,12 @@
   static bool samePlace(const Audience::Place& a, const Audience::Place& b);
   // Whether list a names the function or the class that code is of, or one around it.
   static bool listHolds(const Audience* a, const CodePlace& code);
+  // Whether code may name what is private to list a: a holds it, or it is of a declaration private itself to a list, each
+  // function and class of which may. Those alone use that declaration, so what it names reaches no other code.
+  bool listOpenTo(const Audience* a, const CodePlace& code);
+  // Whether each function and class of the list of may name what is private to list a. asking: the lists being asked about,
+  // so that two lists which only name what is private to each other open nothing.
+  bool listWithin(const Audience* of, const Audience* a, std::vector<const Audience*>& asking);
   // Whether d declares symbol.
   bool declaresName(const Decl* d, uint32_t symbol) const;
   // Whether the code that asks for symbol, a name in the scope own of a list's names, may name it: the code locals tell

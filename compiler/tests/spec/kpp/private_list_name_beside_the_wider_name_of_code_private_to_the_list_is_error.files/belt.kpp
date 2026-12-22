@@ -1,0 +1,5 @@
+class Belt
+{
+public:
+  i32 run() const { return helper(); }
+};

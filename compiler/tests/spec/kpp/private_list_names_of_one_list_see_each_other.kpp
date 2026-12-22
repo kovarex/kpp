@@ -1,0 +1,52 @@
+// spec: what is private to a list of functions and classes may name what else is private to that list, as the same code alone uses both (design.md 15): a function takes a class of its list, calls another function of it and names its variables, a struct has members of one, a variable is built from one, a template's instance and a lambda name them; and so may it what is private to a longer list, and a member under a label of the list
+// factorio: none
+class Belt
+{
+public:
+  i32 run()
+  {
+    advance(this.state);
+    advance(this.state);
+    const Pair pair{this.state, shared};
+    return total(pair) * 1000 + STEP * 100 + openedOf(Gate()) * 10 + counted();
+  }
+
+private:
+  State state;
+};
+
+class Crane
+{
+public:
+  i32 lift() const { return lifted(); }
+};
+
+private(Belt) struct State { i32 x = 1; };
+private(Belt) i32 STEP = State().x + 1;
+private(Belt) State shared{7};
+private(Belt) void bump(State& state) { state.x += STEP; }
+private(Belt) void advance(State& state) { bump(state); }
+private(Belt) struct Pair { State first; State second; };
+private(Belt) template <typename T> i32 sum(const T& a, const T& b) { return a.x + b.x + State().x - 1; }
+private(Belt) i32 total(const Pair& pair)
+{
+  const auto both = [](const Pair& p) { return sum<State>(p.first, p.second); };
+  return both(pair);
+}
+
+class Gate
+{
+private(Belt):
+  i32 opened = 5;
+};
+private(Belt) i32 openedOf(const Gate& gate) { return gate.opened; }
+
+private(Belt, Crane) i32 weight = 4;       // for both
+private(Belt) i32 counted() { return weight; }
+private(Crane) i32 lifted() { return weight + 5; }
+
+i32 main()
+{
+  std::println(Belt().run(), " ", Crane().lift());
+  return 0;
+}

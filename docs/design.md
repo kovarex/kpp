@@ -2254,10 +2254,13 @@ Not built yet, in this order, each a change of its own:
   members defined out of it and its static members' initializers, its specializations and deduction guides, the friend
   functions defined in it; and every instance of a listed template. It goes no further: what a listed function calls,
   a class derived from a listed one, and a listed class's friends are not of it.
-- A declaration private to a list sees its own name: a function that calls itself, a class in its members, a variable
-  whose declaration defines its class. Another declaration private to the same list sees it where the list names that
-  one too: `private(Belt, advance) struct State {...};` beside `private(Belt) void advance(State& state) {...}`. Open:
-  whether what is private to one list sees one another without being named in it.
+- What is private to a list may name what else is private to that list, as the same code alone uses both:
+  `private(Belt) void advance(State& state) {...}` beside `private(Belt) struct State {...};`. So may it what is
+  private to other lists that each of its own list's functions and classes may name, `private(Belt, Crane) struct
+  State {...};`. Not what one of them may not: `private(Belt, Crane) void reset(State& state)` of Belt's State is an
+  error, as Crane does not see State. A member under a label `private(Belt):` is open to the same code. A declaration
+  sees its own name too: a function that calls itself, a class in its members, a variable whose declaration defines
+  its class.
 - A name private to a list hides no other name of its namespace, and none hides it: the list's code finds it beside
   the others of its spelling, and functions so named are one overload set. So another declaration of the name that
   some of that code sees is an error, but for a function of other parameters: "'limit' is declared private(Belt,
@@ -2269,7 +2272,7 @@ Not built yet, in this order, each a change of its own:
   a member under a label "Account::balance is private to its class and to Belt::drop and Crane, named in Belt::take".
   Argument-dependent lookup finds a function private to a list for the list's code, and for any code where a class or
   an enumeration of the arguments is private to the same list: a `std::HashMap<Key, i32>` that Belt declares hashes
-  `private(Belt, hashOf) struct Key` by `private(Belt, hashOf) usize hashOf(const Key& key)`.
+  `private(Belt) struct Key` by `private(Belt) usize hashOf(const Key& key)`.
 - An unmarked specialization, explicit instantiation or deduction guide of a list's template is the template's in the
   list's file. In another file it is an error: "'Traits' is private to Belt (a specialization names its template)".
 - In the IR such a name carries its file's tag with the list's (`belt.kpp@<its file's tag>_<its list's tag>::limit`),

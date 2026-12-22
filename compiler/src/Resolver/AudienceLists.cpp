@@ -236,6 +236,29 @@ auto GlobalScope::Impl::listHolds(const Audience* a, const CodePlace& code) -> b
   return false;
 }
 
+auto GlobalScope::Impl::listOpenTo(const Audience* a, const CodePlace& code) -> bool
+{
+  std::vector<const Audience*> asking;
+  return listHolds(a, code) || (code.outermost && listWithin(audienceOfDecl(code.outermost), a, asking));
+}
+
+auto GlobalScope::Impl::listWithin(const Audience* of, const Audience* a, std::vector<const Audience*>& asking) -> bool
+{
+  if (!of || !of->listIn || std::find(asking.begin(), asking.end(), of) != asking.end())
+    return false;
+  if (of == a)
+    return true;
+  if (!listsResolved)
+    resolveAudienceList(const_cast<Audience&>(*of), false);
+  asking.push_back(of);
+  const bool each = !of->listed.empty() && std::all_of(of->listed.begin(), of->listed.end(), [&](const Audience::Place& p)
+  {
+    return listHolds(a, CodePlace{nullptr, {p}}) || listWithin(p.home->audience, a, asking);
+  });
+  asking.pop_back();
+  return each;
+}
+
 auto GlobalScope::Impl::declaresName(const Decl* d, uint32_t symbol) const -> bool
 {
   if (d->kind == NodeKind::UsingAliasDecl)
@@ -276,7 +299,7 @@ auto GlobalScope::Impl::mayNameListed(uint32_t symbol, Scope* own, Scope* contex
   }
   if (!listsResolved)
     resolveAudienceList(const_cast<Audience&>(*a), false);
-  if (listHolds(a, *place))
+  if (listOpenTo(a, *place))
     return true;
   if (!known)
     if (const std::vector<Entry>* entries = own->find(symbol); entries && !entries->empty())
@@ -346,14 +369,16 @@ auto GlobalScope::Impl::filesOfCode(const Decl* d, std::vector<const ParsedFile*
 
 auto GlobalScope::Impl::listClashes(std::vector<std::string>& out, const std::function<bool(Decl*, Decl*)>& clash) -> void
 {
-  // (whether some code is of a function or class of both)
-  auto overlap = [](const Audience& a, const Audience& b)
+  // (whether some code may name what is private to both)
+  auto overlap = [&](const Audience& a, const Audience& b)
   {
+    std::vector<const Audience*> asking;
+    auto open = [&](const Audience& to, const Audience::Place& p) { return listWithin(p.home->audience, &to, asking); };
     for (const Audience::Place& x : a.listed)
       for (const Audience::Place& y : b.listed)
       {
         const bool inner = x.path.size() >= y.path.size();
-        if (listHolds(inner ? &b : &a, CodePlace{nullptr, {inner ? x : y}}))
+        if (listHolds(inner ? &b : &a, CodePlace{nullptr, {inner ? x : y}}) || open(b, x) || open(a, y))
           return true;
       }
     return false;
@@ -386,6 +411,14 @@ auto GlobalScope::Impl::listClashes(std::vector<std::string>& out, const std::fu
     for (const std::vector<Decl*>& named : audience->named)
       for (const Decl* d : named)
         filesOfCode(d, files);
+    // (and of what is private to a list whose functions and classes all may name them, this one's names too: listOpenTo)
+    for (const auto& [other, theirs] : audienceScopes)
+      if (std::vector<const Audience*> asking; listWithin(other, audience, asking))
+        for (uint32_t i = 0; i < theirs->shardCount; ++i)
+          for (const auto& [symbol, entries] : theirs->shards[i].map)
+            for (const Entry& e : entries)
+              if (e.decl)
+                filesOfCode(e.decl, files);
     auto add = [&](Scope* theirs)
     {
       if (theirs && std::find(seen.begin(), seen.end(), theirs) == seen.end())

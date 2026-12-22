@@ -191,7 +191,7 @@ auto GlobalScope::Impl::labelAudienceHolds(const Decl* member, const Decl* code)
   if (member->labelAudience == AUDIENCE_List)
   {
     const Audience* list = member->file->audienceLists[member->audienceList - 1].audience;
-    return list && listHolds(list, codePlaceOf(code));
+    return list && listOpenTo(list, codePlaceOf(code));
   }
   if (member->labelAudience == AUDIENCE_File)
     return from == member->file || from->path == member->file->path; // (a compile server's file parsed again is the same file)
