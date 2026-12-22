@@ -5503,7 +5503,13 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       {
         // The C ellipsis (`f(...)`, `printf(const char*, ...)`): an ellipsis conversion, worse than
         // any standard or user-defined one ([over.ics.rank] 2), so `f(FromInt)` beats `f(...)`
-        // given an int; a pack's element not known yet stays a conversion.
+        // given an int; a pack's element not known yet stays a conversion. It takes a value, which void has none
+        // ([expr.call] 11).
+        if ((f->flags & DF_Variadic) && argTypes[i] && argTypes[i]->kind == TyKind::Void)
+        {
+          ok = false;
+          break;
+        }
         c.ranks.push_back((f->flags & DF_Variadic) ? 6 : 3);
         c.refs.push_back(false);
         c.params.push_back(nullptr);

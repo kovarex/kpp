@@ -11791,6 +11791,13 @@ auto GlobalScope::Impl::Walker::checkArgumentCount(const Span<Decl*>* params, co
   }
   else
     return false;
+  if (variadic)
+    for (size_t i = total; i < args.size(); ++i)
+      if (args[i] && args[i]->ty && args[i]->ty->kind == TyKind::Void)
+      {
+        reportHere(args[i]->token, "argument " + std::to_string(i + 1) + " of the call of " + callee + " is void, which has no value to pass to `...` ([expr.call] 11)");
+        return true;
+      }
   // A Text parameter, the last (design.md 14), takes the remaining arguments, however many, and none.
   if (total > 0 && fnTy && fnTy->kind == TyKind::Function && impl.textParameterOf(fnTy) == total - 1)
   {
