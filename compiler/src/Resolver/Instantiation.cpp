@@ -59,6 +59,24 @@ auto GlobalScope::Impl::enclosingArgCount(Decl* cls) -> size_t
   return 0;
 }
 
+auto GlobalScope::Impl::classParamsOf(const Decl* d) -> Span<Decl*>
+{
+  Decl* cls = d && d->parent && d->parent->kind == NodeKind::ClassDecl ? d->parent : nullptr;
+  return cls && !static_cast<ClassDecl*>(cls)->isClosure ? effectiveParams(cls) : Span<Decl*>{};
+}
+
+auto GlobalScope::Impl::withPacksWhole(const TypeContext& ctx, Subst& storage, const Span<Decl*>* own) -> const Subst*
+{
+  if (!ctx.subst || !ctx.wholePacks || ctx.wholePacks == ctx.subst || (own && own->empty()))
+    return ctx.subst;
+  storage = *ctx.subst;
+  for (Subst::Pair& q : storage.pairs)
+    if (!own || std::find(own->begin(), own->end(), q.param) != own->end())
+      if (const Ty* w = ctx.wholePacks->find(q.param); w && w->kind == TyKind::Pack && q.type && q.type->kind != TyKind::Pack)
+        q.type = w;
+  return &storage;
+}
+
 auto GlobalScope::Impl::enumTypeIn(Decl* e, const Subst* subst) -> const Ty*
 {
   Span<Decl*> params = effectiveParams(e);
@@ -959,7 +977,8 @@ auto GlobalScope::Impl::baseSubstForUnqualified(const Lookup& l, const TypeConte
   if (l.found != Found::Member || !l.foundIn || l.foundIn->kind != ScopeKind::Class || !l.decl || depth > maxNestedLevels)
     return {};
   uint32_t symbol = l.decl->kind == NodeKind::EnumeratorDecl ? static_cast<EnumeratorDecl*>(l.decl)->name : absentName(l.decl);
-  const Ty* base = baseInstanceAround(l.foundIn, ctx, ctx.subst, symbol, depth);
+  Subst whole;
+  const Ty* base = baseInstanceAround(l.foundIn, ctx, withPacksWhole(ctx, whole), symbol, depth);
   if (!base || types.isDependent(base))
     return {};
   return substFor(base);
@@ -1360,7 +1379,10 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
       if (an.last().hasTemplateArgs && l.decl->kind == NodeKind::VariableDecl && !l.decl->templateParams.empty())
         if (VariableDecl* primary = primaryVariableTemplate(l))
         {
-          v = variableTemplateValue(primary, an.last(), ctx, depth + 1, an.parts.size() > 1 ? (qs.pairs.empty() ? nullptr : &qs) : ctx.subst);
+          Subst whole;
+          const Span<Decl*> own = classParamsOf(primary);
+          const Subst* outer = an.parts.size() == 1 ? withPacksWhole(ctx, whole, &own) : qs.pairs.empty() ? nullptr : &qs;
+          v = variableTemplateValue(primary, an.last(), ctx, depth + 1, outer);
           if (!v)
             return types.unknown();
         }
@@ -2647,27 +2669,14 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
   // The arguments written in lastPart are the naming code's: its names, its arguments (writtenIn), never the qualifier's
   // that ctx binds first for d's own type (spec templates/member_template_named_through_another_instance).
   const TypeContext& argsCtx = writtenIn ? *writtenIn : ctx;
-  // ctx's arguments with the packs of the class that declares d whole: inside a pattern typed or run for one element of an
-  // expansion, ctx.subst binds each pack the expansion expands to that element and ctx.wholePacks binds them whole. A member
-  // alias or typedef of the class, declared outside the pattern, has them whole, as its own expansion expands them
-  // ([temp.variadic] 5): `using VariantType = TVariant<Ts...>;` named in `{ &TVariantLoadFromArchiveCaller<Ts,
-  // VariantType>::Load... }` is TVariant<bool, FString> for each element. Until 2026-12-02 it was TVariant<bool>, ..., one
-  // element's: the constant chose another class's function, silently (spec
-  // templates/member_alias_in_an_expansion_has_the_packs_whole). Only the class's own parameters (and those of the classes
-  // around it): ctx.subst also holds the arguments of the code that names d (qualifierSubst's, an alias template's
-  // caller's), whose packs d's type cannot name, and a namespace's alias template has ctx's arguments as they are.
-  // storage holds the substitution made.
-  auto packsWhole = [&ctx, d](Subst& storage) -> const Subst*
-  {
-    if (!ctx.subst || !ctx.wholePacks || ctx.wholePacks == ctx.subst || !d->parent || d->parent->kind != NodeKind::ClassDecl)
-      return ctx.subst;
-    Span<Decl*> own = effectiveParams(d->parent);
-    storage = *ctx.subst;
-    for (Subst::Pair& q : storage.pairs)
-      if (std::find(own.begin(), own.end(), q.param) != own.end())
-        if (const Ty* w = ctx.wholePacks->find(q.param); w && w->kind == TyKind::Pack && q.type && q.type->kind != TyKind::Pack)
-          q.type = w;
-    return &storage;
+  // ctx's arguments with the packs of the class that declares d whole (withPacksWhole), for its member aliases, typedefs and
+  // enumerations: `using VariantType = TVariant<Ts...>;` named in `{ &TVariantLoadFromArchiveCaller<Ts, VariantType>::Load... }`
+  // is TVariant<bool, FString> for each element. Until 2026-12-02 it was TVariant<bool>, ..., one element's: the constant chose
+  // another class's function, silently (spec templates/member_alias_in_an_expansion_has_the_packs_whole). (A namespace's alias
+  // template has ctx's arguments as they are.)
+  auto packsWhole = [&ctx, d](Subst& storage) {
+    const Span<Decl*> own = classParamsOf(d);
+    return withPacksWhole(ctx, storage, &own);
   };
   switch (d->kind)
   {
@@ -2696,16 +2705,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       // `static_cast<const Holder&>(this).get<Is>()...` in `template<u32... Is, typename... Ts> struct Holder<Seq<Is...>,
       // Ts...>` named Holder<0, i32>, a class of one element (Unreal's UE::Zip: its elements' types were unknown).
       Subst wholeOwn;
-      const Subst* own = ctx.subst;
-      if (ctx.subst && ctx.wholePacks && ctx.wholePacks != ctx.subst)
-      {
-        wholeOwn = *ctx.subst;
-        for (Subst::Pair& q : wholeOwn.pairs)
-          if (q.param && q.param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(q.param)->isPack)
-            if (const Ty* whole = ctx.wholePacks->find(q.param))
-              q.type = whole;
-        own = &wholeOwn;
-      }
+      const Subst* own = withPacksWhole(ctx, wholeOwn);
       if (!lastPart.hasTemplateArgs && !params.empty() && l.found == Found::Member && l.foundIn && l.foundIn == def->ownScope &&
           depth < 32)
       {
@@ -2914,7 +2914,8 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         normalizeValueArgs(params, args, depth);
         return types.enumType(def, Span<const Ty*>{args.data(), uint32_t(args.size())});
       }
-      return enumTypeIn(def, ctx.subst);
+      Subst whole;
+      return enumTypeIn(def, packsWhole(whole));
     }
     case NodeKind::TemplateParamDecl:
       if (ctx.subst)
@@ -3826,14 +3827,7 @@ auto GlobalScope::Impl::forEachElement(Type* pattern, const TypeContext& ctx, co
   // mixins take the class itself, `TProperties::mixin<Typedef<TBaseType, TTag, TProperties...>, TBaseType>...`,
   // compared another class (spec templates/nested_expansion_in_a_pack_of_bases).
   Subst wholeSubst;
-  if (ctx.subst && ctx.wholePacks && ctx.wholePacks != ctx.subst)
-  {
-    wholeSubst = *ctx.subst;
-    for (Subst::Pair& q : wholeSubst.pairs)
-      if (const Ty* w = ctx.wholePacks->find(q.param); w && w->kind == TyKind::Pack && q.type && q.type->kind != TyKind::Pack)
-        q.type = w;
-    whole.subst = &wholeSubst;
-  }
+  whole.subst = withPacksWhole(ctx, wholeSubst);
   std::vector<Decl*> packs;
   if (whole.subst && !isBarePack(pattern))
     packsNamedIn(pattern, *whole.subst, packs, 0, ctx.locals, ctx.scope);
