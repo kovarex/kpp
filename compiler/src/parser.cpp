@@ -864,79 +864,129 @@ namespace
       }
     }
 
+    // One attribute of a `[[...]]` list by its name, at the current token: kpp's own and C++'s, and MSVC's (vendor "msvc")
+    // that say the same.
+    void readAttribute(std::string_view vendor)
+    {
+      std::string_view a = atIdent() ? symbols.name(tok().id) : spelling(); // (by its name: a token the parser wrote has its test's place, parseTest)
+      if (a.size() > 4 && a.starts_with("__") && a.ends_with("__"))
+        a = a.substr(2, a.size() - 4); // (C23's other spelling of its own, a C header's: `[[__noreturn__]]`)
+      if (vendor == "clang" ? a != "noinline" : vendor == "msvc" ? a != "no_unique_address" && a != "noinline" && a != "forceinline" : !vendor.empty())
+        return;
+      if (a == "noinline")
+        pendingAttributes |= ATTR_NoInline;
+      else if (a == "forceinline")
+        pendingAttributes |= ATTR_ForceInline;
+      else if (a == "vectorcall")
+        pendingAttributes |= ATTR_VectorCall;
+      else if (a == "packed" && isKpp() && at(P::LParen, 1))
+      {
+        // `[[packed(N)]]`: the class laid out as under `#pragma pack(N)` (ClassDecl::pack), each member's
+        // alignment at most N; the converter writes it for C++'s pragma.
+        std::string_view n = at(TokenKind::Number, 2) && at(P::RParen, 3) ? spelling(2) : std::string_view();
+        if (n != "1" && n != "2" && n != "4" && n != "8" && n != "16")
+          errorAt(pos, "[[packed(N)]] takes 1, 2, 4, 8 or 16, as #pragma pack does");
+        else
+        {
+          pendingPack = uint8_t(atoi(std::string(n).c_str()));
+          pendingPackAt = pos;
+        }
+      }
+      else if (a == "packed")
+        pendingAttributes |= ATTR_Packed;
+      else if (a == "c" && isKpp())
+        pendingAttributes |= ATTR_C;
+      else if (a == "foreign_vtable")
+        pendingAttributes |= ATTR_ForeignVtable;
+      else if (a == "nodiscard")
+        pendingAttributes |= ATTR_NoDiscard;
+      else if (a == "noreturn" || a == "_Noreturn")
+        pendingAttributes |= ATTR_NoReturn;
+      else if (a == "no_unique_address")
+        pendingAttributes |= ATTR_NoUniqueAddress; // (`msvc::` is the spelling MSVC honours: Unreal's UE_NO_UNIQUE_ADDRESS
+                                                   // converted for Windows; skipped until 2026-11-30, its member took storage)
+      else if (a == "maybe_unused")
+        pendingAttributes |= ATTR_MaybeUnused;
+      else if (a == "__kpp_startup")
+        pendingAttributes |= ATTR_Startup;
+      else if (a == "deprecated")
+      {
+        pendingAttributes |= ATTR_Deprecated;
+        pendingDeprecation = at(P::LParen, 1) && at(TokenKind::String, 2) ? pos + 2 : UINT32_MAX; // its reason
+      }
+    }
+
+    // `[[a, b(...), gnu::c(...)]]`, each attribute by its name. GNU's (`gnu::`, or every one of `[[using gnu: b, c]]`) are
+    // __attribute__'s, as GCC and clang have them (readGnuAttribute); one kpp does not know says nothing, as C++ has it
+    // ([dcl.attr.grammar] 6). (Until 2026-12-22 the first alone was read, and of GNU's noreturn alone:
+    // `[[gnu::packed]]` and `[[gnu::aligned(16)]]` laid nothing out, silently, and so did `[[maybe_unused, noinline]]`.)
+    void parseBracketAttributes()
+    {
+      const uint32_t open = pos;
+      advance();
+      advance();
+      std::string_view vendorOfAll;
+      if (at(Kw::using_) && atIdent(1) && at(P::Colon, 2))
+      {
+        vendorOfAll = spelling(1);
+        for (int i = 0; i < 3; ++i)
+          advance();
+      }
+      while (!at(TokenKind::End) && !at(P::RBracket))
+      {
+        if (at(P::LParen) || at(P::LBracket) || at(P::LBrace))
+        {
+          skipBalanced(); // (its arguments)
+          continue;
+        }
+        if (!atIdent() && !at(TokenKind::Keyword))
+        {
+          advance(); // (a comma)
+          continue;
+        }
+        std::string_view vendor = vendorOfAll;
+        if (at(P::ColonColon, 1) && (atIdent(2) || at(TokenKind::Keyword, 2)))
+        {
+          vendor = spelling();
+          advance();
+          advance();
+        }
+        if (vendor == "gnu" || vendor == "__gnu__")
+          readGnuAttribute();
+        else
+        {
+          readAttribute(vendor);
+          advance();
+        }
+      }
+      if (at(P::RBracket) && at(P::RBracket, 1))
+      {
+        advance();
+        advance();
+        return;
+      }
+      int level = 2;
+      while (level > 0 && !at(TokenKind::End))
+      {
+        if (at(P::LBracket))
+          ++level;
+        else if (at(P::RBracket))
+          --level;
+        advance();
+      }
+      // `i32 cells[[] { return 4; }()];`: `[[` begins an attribute in C++ too ([dcl.attr.grammar] 7), where this is an error.
+      // Until 2026-12-22 the bound was skipped as one, and cells was a single i32, silently.
+      if (level == 0)
+        errorAt(open, "`[[` begins an attribute, which ends with `]]`: write a bound that begins with a lambda in parentheses, "
+                      "`[([] {...}())]`");
+    }
+
     void skipAttributes()
     {
       for (;;)
       {
         if (at(P::LBracket) && at(P::LBracket, 1))
-        {
-          const uint32_t open = pos;
-          advance();
-          advance();
-          if (atIdent())
-          {
-            std::string_view a = symbols.name(tok().id); // (by its name: a token the parser wrote has its test's place, parseTest)
-            if (a == "noinline")
-              pendingAttributes |= ATTR_NoInline;
-            else if (a == "forceinline")
-              pendingAttributes |= ATTR_ForceInline;
-            else if (a == "vectorcall")
-              pendingAttributes |= ATTR_VectorCall;
-            else if (a == "packed" && isKpp() && at(P::LParen, 1))
-            {
-              // `[[packed(N)]]`: the class laid out as under `#pragma pack(N)` (ClassDecl::pack), each member's
-              // alignment at most N; the converter writes it for C++'s pragma.
-              uint32_t at0 = pos;
-              std::string_view n = at(TokenKind::Number, 2) && at(P::RParen, 3) ? spelling(2) : std::string_view();
-              if (n != "1" && n != "2" && n != "4" && n != "8" && n != "16")
-                errorAt(at0, "[[packed(N)]] takes 1, 2, 4, 8 or 16, as #pragma pack does");
-              else
-              {
-                pendingPack = uint8_t(atoi(std::string(n).c_str()));
-                pendingPackAt = at0;
-              }
-            }
-            else if (a == "packed")
-              pendingAttributes |= ATTR_Packed;
-            else if (a == "c" && isKpp())
-              pendingAttributes |= ATTR_C;
-            else if (a == "foreign_vtable")
-              pendingAttributes |= ATTR_ForeignVtable;
-            else if (a == "nodiscard")
-              pendingAttributes |= ATTR_NoDiscard;
-            else if (a == "noreturn" || a == "__noreturn__" || a == "_Noreturn" ||
-                     ((a == "gnu" || a == "__gnu__") && at(P::ColonColon, 1) && atIdent(2) && (spelling(2) == "noreturn" || spelling(2) == "__noreturn__")))
-              pendingAttributes |= ATTR_NoReturn; // (C23's spellings and GNU's, a C header's: `[[__noreturn__]]`, `[[gnu::noreturn]]`)
-            else if (a == "no_unique_address" ||
-                     (a == "msvc" && at(P::ColonColon, 1) && atIdent(2) && spelling(2) == "no_unique_address"))
-              pendingAttributes |= ATTR_NoUniqueAddress; // (MSVC's spelling, the one MSVC honours: Unreal's UE_NO_UNIQUE_ADDRESS
-                                                         // converted for Windows; skipped until 2026-11-30, its member took storage)
-            else if (a == "maybe_unused" || a == "__maybe_unused__")
-              pendingAttributes |= ATTR_MaybeUnused;
-            else if (a == "__kpp_startup")
-              pendingAttributes |= ATTR_Startup;
-            else if (a == "deprecated")
-            {
-              pendingAttributes |= ATTR_Deprecated;
-              pendingDeprecation = at(P::LParen, 1) && at(TokenKind::String, 2) ? pos + 2 : UINT32_MAX; // its reason
-            }
-          }
-          int level = 2;
-          uint32_t inner = 0; // the `]` of the second `[`
-          while (level > 0 && !at(TokenKind::End))
-          {
-            if (at(P::LBracket))
-              ++level;
-            else if (at(P::RBracket) && --level == 1)
-              inner = pos;
-            advance();
-          }
-          // `i32 cells[[] { return 4; }()];`: `[[` begins an attribute in C++ too ([dcl.attr.grammar] 7), where this is an error.
-          // Until 2026-12-22 the bound was skipped as one, and cells was a single i32, silently.
-          if (level == 0 && inner + 2 != pos)
-            errorAt(open, "`[[` begins an attribute, which ends with `]]`: write a bound that begins with a lambda in parentheses, "
-                          "`[([] {...}())]`");
-        }
+          parseBracketAttributes();
         else if (at(Kw::alignas_) && at(P::LParen, 1))
         {
           // `alignas(16)`: kept for the class declared next (ignored elsewhere for now). A type that
@@ -1058,80 +1108,83 @@ namespace
       advance();
       advance();
       while (!at(TokenKind::End) && !at(P::RParen))
+        if (!accept(P::Comma))
+          readGnuAttribute();
+      expect(P::RParen, "expected ')' after __attribute__((...))");
+      expect(P::RParen, "expected ')' after __attribute__((...))");
+    }
+
+    // One of them, its name at the current token, and its arguments: `[[gnu::a(...)]]`'s too (parseBracketAttributes).
+    void readGnuAttribute()
+    {
+      uint32_t at0 = pos;
+      std::string_view name = atIdent() || at(TokenKind::Keyword) ? spelling() : std::string_view();
+      if (name.size() > 4 && name.starts_with("__") && name.ends_with("__"))
+        name = name.substr(2, name.size() - 4);
+      advance();
+      if (name == "aligned" || name == "align")
       {
-        if (accept(P::Comma))
-          continue;
-        uint32_t at0 = pos;
-        std::string_view name = atIdent() || at(TokenKind::Keyword) ? spelling() : std::string_view();
-        if (name.size() > 4 && name.starts_with("__") && name.ends_with("__"))
-          name = name.substr(2, name.size() - 4);
-        advance();
-        if (name == "aligned" || name == "align")
+        Expr* alignment = nullptr;
+        if (accept(P::LParen))
         {
-          Expr* alignment = nullptr;
-          if (accept(P::LParen))
-          {
-            alignment = parseExpression();
-            expect(P::RParen, "expected ')' after __attribute__((aligned(...)))");
-          }
-          else
-            alignment = biggestAlignment(at0);
-          pendingAlignment = alignment;
-          pendingGnuAlignment = alignment;
-          continue;
+          alignment = parseExpression();
+          expect(P::RParen, "expected ')' after __attribute__((aligned(...)))");
         }
-        if (name == "target" && at(P::LParen))
-        {
-          // its string literals joined (`target("sse4.1")`, clang's headers' `__target__("avx2")`)
-          uint32_t open = pos;
-          advance();
-          std::string text;
-          while (at(TokenKind::String))
-          {
-            std::string_view s = spelling();
-            if (s.size() < 2 || s.front() != '"' || s.back() != '"' || s.find('\\') != std::string_view::npos)
-              break;
-            text += s.substr(1, s.size() - 2);
-            advance();
-          }
-          if (!at(P::RParen) || text.empty())
-          {
-            errorAt(at0, "GCC's target attribute takes string literals without escapes: `target(\"sse4.1,avx2\")`");
-            pos = open;
-            skipBalanced();
-            continue;
-          }
-          advance();
-          pendingGnuTarget = symbols.intern(text);
-          continue;
-        }
-        if (name == "packed")
-          pendingGnuPacked = true;
-        else if (name == "mode")
-        {
-          pendingGnuMode = true;
-          // (the mode by its name, with or without its underscores: word, unwind_word, pointer and DI are 8 bytes on every
-          // target kpp builds for, x86-64's and arm64's)
-          std::string_view mode = at(P::LParen) && atIdent(1) ? spelling(1) : std::string_view();
-          if (mode.size() > 4 && mode.starts_with("__") && mode.ends_with("__"))
-            mode = mode.substr(2, mode.size() - 4);
-          pendingGnuModeEightBytes = mode == "word" || mode == "unwind_word" || mode == "pointer" || mode == "DI";
-        }
-        else if (name == "noreturn")
-          pendingAttributes |= ATTR_NoReturn;
-        else if (name == "noinline")
-          pendingAttributes |= ATTR_NoInline;
-        else if (name == "returns_twice")
-          pendingGnuReturnsTwice = true;
-        else if (name == "vector_size" && isC())
-          sawVectorSize = true;
-        else if (name == "vector_size" && isKpp())
-          errorAt(at0, "GCC's vector_size attribute is not supported: kpp's SIMD types are the compiler's own (__m128, __m128i, __m128d)");
-        if (at(P::LParen))
-          skipBalanced();
+        else
+          alignment = biggestAlignment(at0);
+        pendingAlignment = alignment;
+        pendingGnuAlignment = alignment;
+        return;
       }
-      expect(P::RParen, "expected ')' after __attribute__((...))");
-      expect(P::RParen, "expected ')' after __attribute__((...))");
+      if (name == "target" && at(P::LParen))
+      {
+        // its string literals joined (`target("sse4.1")`, clang's headers' `__target__("avx2")`)
+        uint32_t open = pos;
+        advance();
+        std::string text;
+        while (at(TokenKind::String))
+        {
+          std::string_view s = spelling();
+          if (s.size() < 2 || s.front() != '"' || s.back() != '"' || s.find('\\') != std::string_view::npos)
+            break;
+          text += s.substr(1, s.size() - 2);
+          advance();
+        }
+        if (!at(P::RParen) || text.empty())
+        {
+          errorAt(at0, "GCC's target attribute takes string literals without escapes: `target(\"sse4.1,avx2\")`");
+          pos = open;
+          skipBalanced();
+          return;
+        }
+        advance();
+        pendingGnuTarget = symbols.intern(text);
+        return;
+      }
+      if (name == "packed")
+        pendingGnuPacked = true;
+      else if (name == "mode")
+      {
+        pendingGnuMode = true;
+        // (the mode by its name, with or without its underscores: word, unwind_word, pointer and DI are 8 bytes on every
+        // target kpp builds for, x86-64's and arm64's)
+        std::string_view mode = at(P::LParen) && atIdent(1) ? spelling(1) : std::string_view();
+        if (mode.size() > 4 && mode.starts_with("__") && mode.ends_with("__"))
+          mode = mode.substr(2, mode.size() - 4);
+        pendingGnuModeEightBytes = mode == "word" || mode == "unwind_word" || mode == "pointer" || mode == "DI";
+      }
+      else if (name == "noreturn")
+        pendingAttributes |= ATTR_NoReturn;
+      else if (name == "noinline")
+        pendingAttributes |= ATTR_NoInline;
+      else if (name == "returns_twice")
+        pendingGnuReturnsTwice = true;
+      else if (name == "vector_size" && isC())
+        sawVectorSize = true;
+      else if (name == "vector_size" && isKpp())
+        errorAt(at0, "GCC's vector_size attribute is not supported: kpp's SIMD types are the compiler's own (__m128, __m128i, __m128d)");
+      if (at(P::LParen))
+        skipBalanced();
     }
 
     // GCC's largest alignment, which `__attribute__((aligned))` without a value gives (glibc's pthread.h: `}

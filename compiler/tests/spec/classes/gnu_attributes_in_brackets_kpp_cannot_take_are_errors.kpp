@@ -1,0 +1,24 @@
+// spec: GCC's attributes in brackets are errors where __attribute__((...))'s are, never skipped: a target attribute on a variable, vector_size, mode, a typedef's own alignment, a packed enumeration
+// found converting Blender: only the first attribute of the brackets was read, and of GNU's noreturn alone, so that each of these was skipped silently
+// error: gnu_attributes_in_brackets_kpp_cannot_take_are_errors.kpp:8: error: GCC's target attribute is a function's: the instruction sets its code may use
+// error: gnu_attributes_in_brackets_kpp_cannot_take_are_errors.kpp:10: error: GCC's vector_size attribute is not supported
+// error: gnu_attributes_in_brackets_kpp_cannot_take_are_errors.kpp:12: error: GCC's mode attribute (a type of another size) is not supported
+// error: gnu_attributes_in_brackets_kpp_cannot_take_are_errors.kpp:14: error: a typedef with an aligned attribute of its own
+// error: gnu_attributes_in_brackets_kpp_cannot_take_are_errors.kpp:16: error: an enum with GCC's packed or aligned attribute
+[[gnu::target("avx2")]] i32 wide = 0;
+
+typedef f32 Floats [[gnu::vector_size(16)]];
+
+i32 small [[using gnu: unused, mode(QI)]] = 0;
+
+typedef u32 Aligned32 [[gnu::aligned(16)]];
+
+enum class [[nodiscard, gnu::packed]] Packed : u8
+{
+  A
+};
+
+i32 main()
+{
+  return 0;
+}

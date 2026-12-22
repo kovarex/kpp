@@ -1,0 +1,74 @@
+// spec: GCC's attributes in brackets are those of __attribute__((...)), as GCC and clang have them: [[gnu::packed]] and [[gnu::aligned(16)]] lay a class, a data member and a variable out, also with underscores ([[__gnu__::__packed__]]), after another attribute of the list ([[nodiscard, gnu::packed]]) and as [[using gnu: packed, aligned(2)]]; every attribute of a list is read, [[maybe_unused, noreturn]]'s second too, and those kpp does not know say nothing; the expected output is clang's for the same program in C++
+// found converting Blender: blenlib's structure_of_array_conversion.cc gives its AVX2 loops [[gnu::target("avx2"), gnu::noinline]], and only the first attribute of the brackets was read, and of GNU's noreturn alone: a [[gnu::packed]] struct had its members' alignment and a [[gnu::aligned(16)]] variable its type's, silently
+struct [[gnu::packed]] Header
+{
+  u8 kind;
+  u32 size;
+};
+
+struct [[gnu::aligned(16)]] Lane
+{
+  u8 first;
+};
+
+struct [[nodiscard, gnu::packed, gnu::cold]] Second
+{
+  u8 kind;
+  u64 size;
+};
+
+struct [[using gnu: packed, aligned(2)]] Both
+{
+  u8 kind;
+  u32 size;
+};
+
+struct [[__gnu__::__packed__]] Underscores
+{
+  u8 kind;
+  u16 size;
+};
+
+struct Members
+{
+  u8 kind;
+  [[gnu::aligned(8)]] u8 aligned;
+  [[gnu::packed]] u32 packed;
+  u8 last [[gnu::aligned(4)]];
+};
+
+[[gnu::aligned(64)]] u8 cacheLine = 7;
+
+[[maybe_unused, noreturn, gnu::cold]] void fail()
+{
+  throw 1;
+}
+
+// (no error that it ends without a return: fail never does)
+[[gnu::cold, gnu::noinline]] i32 checked(i32 value)
+{
+  if (value > 0)
+    return value;
+  fail();
+}
+
+i32 main()
+{
+  std::println(sizeof(Header), " ", alignof(Header), " ", offsetof(Header, size));
+  std::println(sizeof(Lane), " ", alignof(Lane));
+  std::println(sizeof(Second), " ", offsetof(Second, size));
+  std::println(sizeof(Both), " ", alignof(Both), " ", offsetof(Both, size));
+  std::println(sizeof(Underscores), " ", offsetof(Underscores, size));
+  std::println(sizeof(Members), " ", alignof(Members), " ", offsetof(Members, aligned), " ", offsetof(Members, packed), " ", offsetof(Members, last));
+  [[gnu::aligned(128)]] u8 local = cacheLine;
+  std::println(usize(&cacheLine) % 64, " ", usize(&local) % 128, " ", local);
+  try
+  {
+    std::println(checked(5), " ", checked(-5));
+  }
+  catch (i32 e)
+  {
+    std::println("failed ", e);
+  }
+  return 0;
+}

@@ -403,8 +403,8 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   (Itanium's pack lowers it, GCC's packed keeps it) or a member's type has a required alignment (MSVC's pack keeps
   it). Another N, one on anything but a class, and one beside `[[packed]]` are errors.
 - **GCC's `packed` and `aligned` attributes** (`__attribute__((packed))`, `__attribute__((__aligned__(16)))`, a bare
-  `aligned`: 16), in an imported header and in kpp code alike (the converter writes C's), belong where GCC and clang
-  put them:
+  `aligned`: 16; in brackets too, `[[gnu::packed]]`, `[[using gnu: packed, aligned(16)]]`), in an imported header and
+  in kpp code alike (the converter writes C's), belong where GCC and clang put them:
   - after `struct` or `union`, or after the closing brace: the class's. A packed class's data members have alignment
     1, an aligned struct or an SSE vector too, but for an alignment written on the member itself, which it keeps; the
     class's own alignment rounds its size up (`struct { char c; int i; } __attribute__((packed, aligned(2)))` is 6
@@ -588,6 +588,9 @@ values): "kpp has no macros". The C and C++ that a conversion or an import reads
 8. **Attributes for the compiler's real modifiers, and checks instead of warnings.**
    - `[[noinline]]` and `[[forceinline]]`; `[[vectorcall]]`, `[[optimize]]` and `[[no_sanitize]]` are taken and do
      nothing yet. GCC's `__attribute__((noinline))`, which a converted C library keeps, is `[[noinline]]`.
+   - Brackets hold a list, each attribute read by its name (`[[nodiscard, noinline]]`). GCC's, `[[gnu::target("avx2"),
+     gnu::noinline]]` or `[[using gnu: target("avx2"), noinline]]`, are those of `__attribute__((...))`. One that kpp
+     does not know says nothing, as in C++.
    - C++'s `[[nodiscard]]` and `[[deprecated("why")]]` warn as C++ compilers do: an expression statement that
      discards a call's result where the function, or the class or enumeration it returns, is `[[nodiscard]]` (a cast
      to void says it is meant), and a call of a `[[deprecated]]` function, with its reason. They are on by default,
