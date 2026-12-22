@@ -215,6 +215,9 @@
   // other parts are: one that is neither const nor constexpr, or a class's field. Such an e is no constant, where one that the
   // evaluator has no value for may be.
   bool readsNoConstant(Expr* e);
+  // The type of `this` in ctx's code: of the class or enumeration around it under its arguments, with the const and volatile
+  // of the member function it is; null where there is no class.
+  const Ty* thisTypeIn(const TypeContext& ctx);
   // Whether what writes() says of a declaration may not form under the arguments s.
   static bool mayNotForm(uint8_t written, const Subst& s);
   // Whether C++ has no type of the kind that a type node of kind `kind` writes, made of `of` ([temp.deduct] 11): a pointer to a

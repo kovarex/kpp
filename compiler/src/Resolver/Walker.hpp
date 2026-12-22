@@ -1249,6 +1249,12 @@
     bool choiceVaries(const Ty* result, Decl* d, const std::vector<Entry>* overloads, const NamePart* written, const Subst* classSubst);
     // Such a call: its callee named and typed by none of them.
     const Ty* leftUnchosen(CallExpr* c, Expr* callee, Decl*& resolved);
+    // Whether the requirements of requires-expression r hold, asked of a probe that has r's parameters in scope: each probed on
+    // a copy of its own, its names' access checked for fn (null: no function) in context, in the class instance self. Nothing
+    // where one depends on a parameter without an argument or is not decided yet; undecidedThrows: what of a compound
+    // requirement's `noexcept` is not, with its place.
+    std::optional<bool> requirementsMet(RequiresExpr* r, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self,
+                                        std::vector<std::pair<uint32_t, std::string>>* undecidedThrows = nullptr);
 
     // Whether e, walked (under parentheses and a `&`), names a function template without template
     // arguments, or several functions: with no target type to choose one by, C++ has no expression

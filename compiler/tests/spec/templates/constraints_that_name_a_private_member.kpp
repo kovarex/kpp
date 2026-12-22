@@ -1,0 +1,42 @@
+// spec: [temp.constr.atomic] 3, [temp.constr.normal] 1.4, [temp.deduct] 8: a private member named in a constraint is no error: the atomic constraint that names it is not satisfied, so `T::count > 2 || Any<T>` is by its other side, and a concept whose argument names it is asked without it; a requires-expression over it is false in a body, a class's member, a variable and a requires clause
+// found 2026-12-22 by comparing small programs with clang: `requires (T::count > 2 || Any<T>)` for a class whose count is private was the error "Priv::count is private"
+class Priv { using type = i16; static constexpr i32 count = 3; i32 get() const { return 1; } };
+struct A { using type = i16; static constexpr i32 count = 3; i32 get() const { return 1; } };
+template<typename T> concept Big = sizeof(T) >= 2;
+template<typename T> concept Any = true;
+template<typename T> requires (Big<typename T::type> || Any<T>) i32 a(i32) { return 1; }
+template<typename T> i32 a(...) { return 0; }
+template<typename T> requires (T::count > 2 || Any<T>) i32 b(i32) { return 1; }
+template<typename T> i32 b(...) { return 0; }
+template<typename T> requires (!Big<typename T::type>) i32 c(i32) { return 1; }
+template<typename T> i32 c(...) { return 0; }
+template<typename T> requires (requires { typename T::type; } || Any<T>) i32 d(i32) { return 1; }
+template<typename T> i32 d(...) { return 0; }
+template<typename T> i32 e() { return requires { typename T::type; } ? 1 : 0; }
+template<typename T> i32 f() { return requires { T::count; } ? 1 : 0; }
+template<typename T> i32 g() { return requires(const T& t) { t.get(); } ? 1 : 0; }
+template<typename T> i32 h() { if constexpr (requires { typename T::type; }) return sizeof(typename T::type); else return 0; }
+template<typename T> i32 i() { if constexpr (requires(const T& t) { t.get(); }) return T().get(); else return 0; }
+template<typename T> struct J { static constexpr i32 value = requires { typename T::type; } ? 1 : 0; };
+template<typename T> struct K { i32 f(i32) requires (Big<typename T::type> || Any<T>) { return 1; } i32 f(...) { return 0; } };
+template<typename T> struct L { static constexpr i32 value = 0; };
+template<typename T> requires (Big<typename T::type> || Any<T>) struct L<T> { static constexpr i32 value = 1; };
+template<typename T> requires (Big<typename T::type> || Any<T>) constexpr i32 m = 1;
+template<typename T> i32 n() { return requires { requires Big<typename T::type> || Any<T>; } ? 1 : 0; }
+i32 main()
+{
+  std::println(a<A>(0), a<Priv>(0));
+  std::println(b<A>(0), b<Priv>(0));
+  std::println(c<A>(0), c<Priv>(0));
+  std::println(d<A>(0), d<Priv>(0));
+  std::println(e<A>(), e<Priv>());
+  std::println(f<A>(), f<Priv>());
+  std::println(g<A>(), g<Priv>());
+  std::println(h<A>(), h<Priv>());
+  std::println(i<A>(), i<Priv>());
+  std::println(J<A>::value, J<Priv>::value);
+  std::println(K<A>().f(0), K<Priv>().f(0));
+  std::println(L<A>::value, L<Priv>::value);
+  std::println(m<A>, m<Priv>);
+  std::println(n<A>(), n<Priv>());
+}

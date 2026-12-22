@@ -109,6 +109,13 @@ TypeTable::TypeTable() : impl(new Impl)
 
 TypeTable::~TypeTable() { delete impl; }
 
+auto TypeTable::unformed() -> const Ty*
+{
+  Ty t{TyKind::Unknown};
+  t.count = 1;
+  return intern(t);
+}
+
 const Ty* TypeTable::intern(const Ty& t)
 {
   uint64_t h = hashTy(t);

@@ -46,6 +46,9 @@ public:
   const Ty* boolType() const { return bool_; }
   const Ty* nullptrType() const { return nullptr_; }
   const Ty* unknown() const { return unknown_; }
+  // What a concept's parameter is bound to where the argument written for it does not form (conceptArguments): unknown, and told
+  // apart from what the compiler does not know.
+  const Ty* unformed();
   const Ty* autoType() const { return auto_; }
   // `decltype(auto)`: a placeholder whose deduced type is the expression's decltype as it is
   // (references kept), where `auto` decays it. Kind Auto, count = 1.

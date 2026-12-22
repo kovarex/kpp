@@ -1,0 +1,20 @@
+// spec: [temp.arg.nontype], [expr.prim.id] 4: `Flag<Has<T>>` and `Flag<!ns::Req<T>>`: a concept-id and its negation as a constant template argument, 0 or 1 for each type
+// found 2026-12-22 by comparing small programs with clang: `Flag<Has<T>>` for a T without type was "the constexpr variable value is no constant the compiler could evaluate"
+struct A { using type = i32; static constexpr i32 count = 3; };
+struct B { };
+template<typename T> concept Has1 = sizeof(typename T::type) == 4;
+namespace ns
+{
+  template<typename T> concept Has = sizeof(typename T::type) == 4;
+  template<typename T> concept Req = requires { typename T::type; T::count; };
+}
+template<bool N> struct Flag { static constexpr i32 value = N; };
+template<typename T> struct S1 { static constexpr i32 value = Flag<Has1<T>>::value; };
+template<typename T> struct S2 { static constexpr i32 value = Flag<ns::Has<T>>::value; };
+template<typename T> struct S3 { static constexpr i32 value = Flag<!ns::Req<T>>::value; };
+i32 main()
+{
+  std::println(S1<A>::value, " ", S1<B>::value);
+  std::println(S2<A>::value, " ", S2<B>::value);
+  std::println(S3<A>::value, " ", S3<B>::value);
+}

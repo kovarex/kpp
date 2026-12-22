@@ -979,7 +979,7 @@ auto GlobalScope::Impl::convertsOnlyAccessibly(Node* node, FunctionDecl* fn, con
   }
 }
 
-auto GlobalScope::Impl::checkAccessIn(Decl* d, const NamingClasses& through, const Ty* self, Node* root) -> void
+auto GlobalScope::Impl::checkAccessIn(Decl* d, const NamingClasses& through, bool instance, const Ty* self, Node* root) -> void
 {
   Node* top = root ? root : d;
   FunctionDecl* fn = d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
@@ -991,9 +991,13 @@ auto GlobalScope::Impl::checkAccessIn(Decl* d, const NamingClasses& through, con
   // `this.elements.num()` had no naming class: TSet<..., true>'s (a multimap's) `if constexpr (!bAllowDuplicateKeys)`
   // branch was "TSparseArrayBase::Num is protected, named in TSet::TryReplaceExisting" until 2026-11-29 (Unreal Engine).
   std::unordered_set<const Node*> discarded;
+  // Neither an instance's requires clause: a name in it that these arguments make inaccessible is no error, its atomic constraint
+  // is not satisfied, and another one of an `||` was (until 2026-12-22 `requires (Big<typename T::type> || Any<T>)` of a T whose
+  // type is private was an error). The template's own walk checks the names that depend on no parameter.
   auto skipped = [&](Node* n)
   {
-    return discarded.count(n) || (n != top && n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->isClosure);
+    return discarded.count(n) || (instance && fn && n == fn->requiresClause) ||
+           (n != top && n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->isClosure);
   };
   // A member named through a class of the template's parameters (`Set<W> s; s.storage`) is the primary template's in the walk of
   // the template itself. Where the class has specialisations, theirs is another one, of its own access, so the walk of each

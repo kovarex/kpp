@@ -1402,7 +1402,16 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
       // a parameter took the overload models' `sizeof(resolve<C, T>(nullptr)) == 2` finds without T for true whatever T is, so
       // f was a candidate for every T (Unreal's FixupParams, TEnableIf<TModels_V<...>> beside its `!`, was ambiguous), and
       // `noexcept(f<bool>(1))` or `decltype(f<bool>(1))` was silently of the overload C++ drops.
-      if (an.last().hasTemplateArgs && l.decl->kind == NodeKind::VariableDecl && !l.decl->templateParams.empty())
+      if (VariableDecl* concept_ = an.last().hasTemplateArgs ? conceptOf(l.decl) : nullptr)
+      {
+        // (`Flag<Has<T>>`: whether the concept holds, never its expression as a value, which is none where a part of it does
+        // not form)
+        std::optional<bool> holds = conceptValue(concept_, an.last(), ctx, depth + 1);
+        if (!holds)
+          return types.unknown();
+        v = ConstValue::integer(*holds, types.boolType());
+      }
+      else if (an.last().hasTemplateArgs && l.decl->kind == NodeKind::VariableDecl && !l.decl->templateParams.empty())
         if (VariableDecl* primary = primaryVariableTemplate(l))
         {
           Subst whole;

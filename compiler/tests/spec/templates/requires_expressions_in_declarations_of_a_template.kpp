@@ -1,0 +1,44 @@
+// spec: [expr.prim.req] 5: a requires-expression in a template's declaration is asked for each instance's arguments: in a member's type, an array's length, an enumerator, an alias, a default argument, a default member initializer, a constexpr function's body, a signature's type, a noexcept specification and a specialization's constraint
+// found 2026-12-22 by comparing small programs with clang: the answer that one instance gave stayed on the template's own expression, so `pick2(T())`, `noexcept(exc<T>())` and others gave the first type's answer for all types, silently
+struct A { i32 v = 1; i8 w = 5; };
+struct B { i64 v = 2; i16 w = 6; };
+struct C { };
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename T> struct S
+{
+  static constexpr i32 n = requires(T t) { t.w; } ? 5 : 6;
+  Num<requires(T t) { t.w; } ? 5 : 6> member;
+  i32 cells[requires(T t) { t.w; } ? 2 : 3];
+  enum E { one = requires(T t) { t.w; } ? 7 : 8 };
+  using Type = Num<requires(T t) { t.w; } ? 9 : 10>;
+  static i32 defaulted(i32 x = requires(T t) { t.w; } ? 11 : 12) { return x; }
+  template<typename U = Num<(requires(T t) { t.w; }) ? 13 : 14>> static i32 u() { return U::value; }
+  i32 field = requires(T t) { t.w; } ? 15 : 16;
+};
+template<typename T> constexpr i32 pick(T t) { if constexpr (requires { t.w; }) return 1; return 2; }
+template<typename T> constexpr i32 pick2(T) { return requires(T u) { u.w; } ? 1 : 2; }
+template<typename T> constexpr i32 pick3() { constexpr bool b = requires(T u) { u.w; }; return b ? 1 : 2; }
+template<typename T> constexpr i32 pick4() { return Num<requires(T u) { u.w; } ? 1 : 2>::value; }
+template<typename T, i32 N = requires(T t) { t.w; } ? 21 : 22> i32 def() { return N; }
+template<typename T> auto sig(T) -> Num<requires(T t) { t.w; } ? 23 : 24> { return {}; }
+template<typename T> i32 par(Num<requires(T t) { t.w; } ? 25 : 26> n) { return decltype(n)::value; }
+template<typename T, i32 N> requires (N == (requires(T t) { t.w; } ? 1 : 2)) i32 con() { return 1; }
+template<typename T, i32 N> i32 con() { return 2; }
+template<typename T> i32 exc() noexcept(requires(T t) { t.w; }) { return 1; }
+template<typename T> struct Spec { static constexpr i32 value = 0; };
+template<typename T> requires (requires(T t) { t.w; } || sizeof(T) > 100) struct Spec<T> { static constexpr i32 value = 1; };
+template<typename T> using Al = Num<requires(T t) { t.w; } ? 27 : 28>;
+template<typename T> void row(const char* name)
+{
+  S<T> s;
+  static constexpr i32 a = pick(T()), b = pick2(T()), c = pick3<T>(), d = pick4<T>();
+  std::println(name, " ", S<T>::n, " ", decltype(s.member)::value, " ", sizeof(s.cells) / 4, " ", i32(S<T>::one), " ", S<T>::Type::value, " ", S<T>::defaulted(), " ", S<T>::u(), " ", s.field);
+  std::println("  ", a, b, c, d, pick(T()), pick2(T()), pick3<T>(), pick4<T>(), " ", def<T>(), " ", decltype(sig(T()))::value, " ", con<T, 1>(), con<T, 2>(), " ", noexcept(exc<T>()), " ", Spec<T>::value, " ", Al<T>::value);
+}
+i32 main()
+{
+  row<A>("A");
+  row<B>("B");
+  row<C>("C");
+  row<A>("A");
+}
