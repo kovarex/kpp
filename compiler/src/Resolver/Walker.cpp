@@ -4058,6 +4058,9 @@ auto GlobalScope::Impl::Walker::checkValueArgumentsFit(NamedType* t, const Looku
       }
     if (expansion)
       return;
+    if (std::string mismatch; !p->isType && p->innerParams.empty() &&
+                              impl.argumentForms(written, a, p, earlier.pairs.empty() ? nullptr : &earlier, ctx(), 0, &mismatch) == Impl::Formed::No && !mismatch.empty())
+      reportCheck(written->token, valueMismatchMessage(mismatch, p, impl.debugName(last.symbol)));
     const Ty* bound = of ? impl.valueArgumentAs(a, of) : a;
     args.push_back(bound);
     if (!p->isPack)
@@ -4070,6 +4073,12 @@ auto GlobalScope::Impl::Walker::valueNarrowingMessage(const std::string& narrows
   std::string param = p && p->name != UINT32_MAX ? std::string(symbols.name(p->name)) : std::string("parameter");
   return "a template argument narrows " + narrows + ", " + (owner.empty() ? param : owner + "'s " + param) +
          " ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant";
+}
+
+auto GlobalScope::Impl::Walker::valueMismatchMessage(const std::string& mismatch, const TemplateParamDecl* p, const std::string& owner) -> std::string
+{
+  std::string param = p && p->name != UINT32_MAX ? std::string(symbols.name(p->name)) : std::string("parameter");
+  return "a template argument of type " + mismatch + ", the type of " + (owner.empty() ? param : owner + "'s " + param);
 }
 
 auto GlobalScope::Impl::Walker::argumentsTemplate(NamedType* t, const Lookup& found, Span<Decl*>& params, size_t& first) -> Decl*
@@ -7787,6 +7796,19 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, con
     Decl* param = n ? templateParams[std::min(std::min(before, n - 1), firstPack)] : nullptr;
     const Ty* t = explicitArgument(written, param, aligned ? &earlier : nullptr);
     bool expansion = written && written->kind == NodeKind::PackType;
+    // One whose type does not convert to its parameter's: as a narrowing (`which<Color::Red>()` beside `template<Color C> i32
+    // which()` names no `template<i32 N> i32 which()`; until 2026-12-22 ambiguous, and alone the number, silently).
+    if (auto* p = static_cast<TemplateParamDecl*>(param);
+        p && !p->isType && p->innerParams.empty() && !expansion && written && !(narrowing && !narrowing->message.empty()) && !(inGenericTemplate() && !activeSubst))
+      if (std::string mismatch; impl.argumentForms(written, t, p, aligned ? &earlier : nullptr, ctx(), 0, &mismatch) == Impl::Formed::No && !mismatch.empty())
+      {
+        uint32_t symbol = owner && owner->kind == NodeKind::FunctionDecl ? impl.functionSymbol(static_cast<FunctionDecl*>(owner)->name) : UINT32_MAX;
+        Narrowing found{written->token, valueMismatchMessage(mismatch, p, symbol == UINT32_MAX ? std::string() : std::string(symbols.name(symbol)))};
+        if (narrowing)
+          *narrowing = std::move(found);
+        else
+          reportCheck(found.token, found.message);
+      }
     if (expansion && t && t->kind == TyKind::Pack)
     {
       given.insert(given.end(), t->args.begin(), t->args.end());
