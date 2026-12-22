@@ -1784,6 +1784,31 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     }
     return asInt(call2("llvm.x86." + operation, v4i, v4i, a, b), v4i);
   }
+  if (name == "_mm_sha256rnds2_epu32" || name == "_mm_sha256msg1_epu32" || name == "_mm_sha256msg2_epu32")
+  {
+    // Two rounds of SHA-256 by the third's lower two words (message and constant), the message schedule's two steps
+    std::string operation = name.substr(4, name.size() - 10); // (between _mm_ and _epu32)
+    sseExtension("sha");
+    need(operation == "sha256rnds2" ? 3 : 2);
+    std::string a = arg(0, v4i), b = arg(1, v4i);
+    if (operation == "sha256rnds2")
+    {
+      std::string k = arg(2, v4i);
+      std::string i = sseIntrinsic("llvm.x86.sha256rnds2", ll(v4i), ll(v4i) + ", " + ll(v4i) + ", " + ll(v4i));
+      return asInt(sseCall(i, ll(v4i), ll(v4i) + " " + a + ", " + ll(v4i) + " " + b + ", " + ll(v4i) + " " + k), v4i);
+    }
+    return asInt(call2("llvm.x86." + operation, v4i, v4i, a, b), v4i);
+  }
+  if (name == "_mm_clmulepi64_si128")
+  {
+    // The carry-less product (GF(2)'s polynomials) of a 64-bit half of each, the immediate's bits 0 and 4 naming the halves
+    need(3);
+    sseExtension("pclmul");
+    std::string a = arg(0, v2i64), b = arg(1, v2i64);
+    std::string i = sseIntrinsic("llvm.x86.pclmulqdq", ll(v2i64), ll(v2i64) + ", " + ll(v2i64) + ", i8");
+    return asInt(sseCall(i, ll(v2i64), ll(v2i64) + " " + a + ", " + ll(v2i64) + " " + b + ", i8 " +
+                                         std::to_string(constArg(2) & 0xFF)), v2i64);
+  }
   // --- SSE4.1's tests of bits under a mask (ptest) ---
   if (name == "_mm_testz_si128" || name == "_mm_testc_si128" || name == "_mm_testnzc_si128" || name == "_mm_test_all_zeros" ||
       name == "_mm_test_mix_ones_zeros" || name == "_mm_test_all_ones")

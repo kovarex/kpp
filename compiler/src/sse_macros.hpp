@@ -46,7 +46,8 @@ inline const Ty* sseMacroResult(std::string_view name, TypeTable& types)
       name == "_mm_bslli_si128" || name == "_mm_srli_si128" || name == "_mm_bsrli_si128" || name == "_mm_alignr_epi8" ||
       name == "_mm_blend_epi16" || name == "_mm_mpsadbw_epu8" || name == "_mm_insert_epi16" || name == "_mm_insert_epi8" ||
       name == "_mm_insert_epi32" || name == "_mm_insert_epi64" || name == "_mm_aeskeygenassist_si128" ||
-      name == "_mm_sha1rnds4_epu32" || name == "_mm_cmpistrm" || name == "_mm_cmpestrm")
+      name == "_mm_sha1rnds4_epu32" || name == "_mm_clmulepi64_si128" || name == "_mm_cmpistrm" ||
+      name == "_mm_cmpestrm")
     return m128i;
   if (name == "_mm_extract_epi16" || name == "_mm_extract_epi8" || name == "_mm_extract_epi32" || name == "_mm_extract_ps" ||
       name == "_MM_SHUFFLE" || name == "_MM_SHUFFLE2")

@@ -1,0 +1,148 @@
+// spec: PCLMULQDQ's _mm_clmulepi64_si128 (the carry-less product of a 64-bit half of each vector, the immediate's bits 0 and 4 naming the halves: the four products beside the bits' own computation) and SHA's _mm_sha256rnds2_epu32, _mm_sha256msg1_epu32 and _mm_sha256msg2_epu32 (SHA-256 of "abc", the same as the words' own computation where the processor has them), each the instruction in a function compiled for its extension, as MSVC compiles them anywhere, or in one whose target attribute names it: whether the processor has it is the program's to ask (cpuid); the expected output is clang's for the same program in C++ (-mssse3 -mpclmul -msha)
+// found giving OpenSSL's port the processor's instructions for AES-GCM and SHA-256: GHASH's _mm_clmulepi64_si128, a macro of clang's __wmmintrin_pclmul.h, and shaintrin.h's functions, whose bodies call clang's builtins ("a call that did not resolve")
+// arch: x86_64 (x86's PCLMULQDQ and SHA: intrin.h and cpuid.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+extern "C" import "cpuid.h";
+
+void printHex(std::StringView what, __m128i v)
+{
+  u64 halves[2] = {};
+  _mm_storeu_si128((__m128i*)halves, v);
+  std::println(what, " ", std::hex(halves[1], 16), std::hex(halves[0], 16));
+}
+
+// The product of two polynomials over GF(2), a bit a coefficient, a shifted copy for each bit
+void multiplyBits(std::StringView what, u64 a, u64 b)
+{
+  u64 low = 0;
+  u64 high = 0;
+  for (i32 i = 0; i < 64; ++i)
+    if ((b >> i & 1) != 0)
+    {
+      low ^= a << i;
+      high ^= i == 0 ? 0 : a >> (64 - i);
+    }
+  std::println(what, " ", std::hex(high, 16), std::hex(low, 16));
+}
+
+__attribute__((target("pclmul"))) __m128i lowHalves(__m128i a, __m128i b)
+{
+  return _mm_clmulepi64_si128(a, b, 0x00);
+}
+
+const u32 K[64] = {
+  0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+  0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+  0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+  0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+  0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+  0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+  0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+  0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u};
+
+u32 rotateRight(u32 x, i32 n) { return (x >> n) | (x << (32 - n)); }
+
+// SHA-256 of one 64-byte block, on 32-bit words
+void sha256Words(u32* state, const u8* block)
+{
+  u32 w[64] = {};
+  for (i32 i = 0; i < 16; ++i)
+    w[i] = u32(block[4 * i]) << 24 | u32(block[4 * i + 1]) << 16 | u32(block[4 * i + 2]) << 8 | u32(block[4 * i + 3]);
+  for (i32 i = 16; i < 64; ++i)
+  {
+    u32 s0 = rotateRight(w[i - 15], 7) ^ rotateRight(w[i - 15], 18) ^ (w[i - 15] >> 3);
+    u32 s1 = rotateRight(w[i - 2], 17) ^ rotateRight(w[i - 2], 19) ^ (w[i - 2] >> 10);
+    w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+  }
+  u32 v[8] = {};
+  for (i32 i = 0; i < 8; ++i)
+    v[i] = state[i];
+  for (i32 i = 0; i < 64; ++i)
+  {
+    u32 t1 = v[7] + (rotateRight(v[4], 6) ^ rotateRight(v[4], 11) ^ rotateRight(v[4], 25)) + ((v[4] & v[5]) ^ (~v[4] & v[6])) + K[i] + w[i];
+    u32 t2 = (rotateRight(v[0], 2) ^ rotateRight(v[0], 13) ^ rotateRight(v[0], 22)) + ((v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]));
+    for (i32 j = 7; j > 0; --j)
+      v[j] = v[j - 1];
+    v[4] += t1;
+    v[0] = t1 + t2;
+  }
+  for (i32 i = 0; i < 8; ++i)
+    state[i] += v[i];
+}
+
+// The same with SHA's instructions, the state as they take it: A, B, E, F in one register, C, D, G, H in the other
+void sha256Instructions(u32* state, const u8* block)
+{
+  __m128i swap = _mm_set_epi64x(0x0c0d0e0f08090a0b, 0x0405060700010203);
+  __m128i badc = _mm_shuffle_epi32(_mm_loadu_si128((const __m128i*)state), 0xB1);
+  __m128i efgh = _mm_shuffle_epi32(_mm_loadu_si128((const __m128i*)(state + 4)), 0x1B);
+  __m128i abef = _mm_alignr_epi8(badc, efgh, 8);
+  __m128i cdgh = _mm_blend_epi16(efgh, badc, 0xF0);
+  __m128i abefBefore = abef;
+  __m128i cdghBefore = cdgh;
+  __m128i w[16] = {};
+  for (i32 i = 0; i < 4; ++i)
+    w[i] = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)(block + 16 * i)), swap);
+  for (i32 i = 4; i < 16; ++i)
+    w[i] = _mm_sha256msg2_epu32(_mm_add_epi32(_mm_sha256msg1_epu32(w[i - 4], w[i - 3]), _mm_alignr_epi8(w[i - 1], w[i - 2], 4)), w[i - 1]);
+  for (i32 i = 0; i < 16; ++i)
+  {
+    __m128i sum = _mm_add_epi32(w[i], _mm_loadu_si128((const __m128i*)(K + 4 * i)));
+    cdgh = _mm_sha256rnds2_epu32(cdgh, abef, sum);
+    abef = _mm_sha256rnds2_epu32(abef, cdgh, _mm_shuffle_epi32(sum, 0x0E));
+  }
+  abef = _mm_add_epi32(abef, abefBefore);
+  cdgh = _mm_add_epi32(cdgh, cdghBefore);
+  __m128i feba = _mm_shuffle_epi32(abef, 0x1B);
+  __m128i dchg = _mm_shuffle_epi32(cdgh, 0xB1);
+  _mm_storeu_si128((__m128i*)state, _mm_blend_epi16(feba, dchg, 0xF0));
+  _mm_storeu_si128((__m128i*)(state + 4), _mm_alignr_epi8(dchg, feba, 8));
+}
+
+int main()
+{
+  u32 eax = 0, ebx = 0, ecx = 0, edx = 0;
+  __get_cpuid(1, &eax, &ebx, &ecx, &edx);
+  bool pclmul = ((ecx >> 1) & 1) != 0;
+  __get_cpuid_count(7, 0, &eax, &ebx, &ecx, &edx);
+  bool sha = ((ebx >> 29) & 1) != 0;
+  if (!pclmul)
+  {
+    std::println("no PCLMULQDQ");
+    return 1;
+  }
+  u64 a[2] = {0x63746f725d53475dull, 0x7b5b546573745665ull};
+  u64 b[2] = {0x5b477565726f6e5dull, 0x4869285368617929ull};
+  __m128i x = _mm_loadu_si128((const __m128i*)a);
+  __m128i y = _mm_loadu_si128((const __m128i*)b);
+  printHex("low by low  ", lowHalves(x, y));
+  multiplyBits("  bit by bit", a[0], b[0]);
+  printHex("high by low ", _mm_clmulepi64_si128(x, y, 0x01));
+  multiplyBits("  bit by bit", a[1], b[0]);
+  printHex("low by high ", _mm_clmulepi64_si128(x, y, 0x10));
+  multiplyBits("  bit by bit", a[0], b[1]);
+  printHex("high by high", _mm_clmulepi64_si128(x, y, 0x11));
+  multiplyBits("  bit by bit", a[1], b[1]);
+
+  u8 message[64] = {};
+  message[0] = 'a';
+  message[1] = 'b';
+  message[2] = 'c';
+  message[3] = 0x80;
+  message[63] = 24;
+  u32 words[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au, 0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
+  u32 instructions[8] = {};
+  for (i32 i = 0; i < 8; ++i)
+    instructions[i] = words[i];
+  sha256Words(words, message);
+  if (sha)
+    sha256Instructions(instructions, message);
+  bool same = true;
+  for (i32 i = 0; i < 8; ++i)
+  {
+    std::print(std::hex(words[i], 8));
+    same = same && (!sha || instructions[i] == words[i]);
+  }
+  std::println(" ", same ? 1 : 0);
+  return 0;
+}
