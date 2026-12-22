@@ -4748,8 +4748,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // kept its definition in the server's build (--verify-incremental: "what it wrote differs" with --debug-info;
   // kpp/server_class_no_longer_used). One laid out again by this build's emissions (an edited function's lambda held in a class
   // instance: the same name) is defined again below, its home assembled again only when its definition changed; one laid out
-  // again by a later build's use is defined by that build (Shared::debugClassesUndefined: the shared declarations kept its
-  // type line, so nothing else says it is back).
+  // again by a later build's use is defined by that build, as one it names first is (firstNamed, below).
   std::vector<uint64_t> debugClassesDropped; // their keys (Emitter::debugType's: the IR spelling's hash)
   auto dropDebugClass = [&](const Ty* t)
   {
@@ -6555,13 +6554,18 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // (the classes whose member functions with code changed: defined again, unless prepareModuleTexts did above; and the homes
   // made again without the classes whose definitions went with their layouts, which prepareModuleTexts did only where a new
   // type line called it after them)
-  // And a class this build names whose definition an earlier build dropped (Shared::debugClassesUndefined): laid out again, its
-  // type line is the one the shared declarations kept, so no new type line called prepareModuleTexts for it.
-  bool undefinedNamed = false;
-  for (uint64_t key : sh.debugClassesUndefined)
-    if (const Shared::DebugTypeText* entry = sh.findDebugType(key); entry && entry->generation == sh.debugGeneration)
-      undefinedNamed = true;
-  if ((classesNamedAgain && !layoutsReplaced && newTypes.empty()) || ((!debugClassesDropped.empty() || undefinedNamed) && newTypes.empty()))
+  // And a class that no definition was made for yet, or one that went with its layout in an earlier build, which this build names: laid
+  // out by a function that names it nowhere (its member functions inlined until now) or laid out again, its type line is in the shared
+  // declarations already, so no new type line called prepareModuleTexts for it.
+  bool firstNamed = false;
+  for (Shared::DebugTypeShard& shard : sh.debugTypeShards)
+  {
+    std::lock_guard lock(shard.mutex);
+    for (uint64_t key : shard.classesNamed)
+      if (auto it = shard.types.find(key); it != shard.types.end() && it->second.type && it->second.generation == sh.debugGeneration)
+        firstNamed = firstNamed || it->second.definitionGeneration == UINT32_MAX;
+  }
+  if (((classesNamedAgain && !layoutsReplaced) || !debugClassesDropped.empty() || firstNamed) && newTypes.empty())
     e.homeDebugClasses();
   // A class whose definition went and that no emission of this build named again: its home loses the definition.
   for (uint64_t key : debugClassesDropped)
@@ -6575,9 +6579,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       }
       sh.unassembled.resize(sh.moduleCount);
       sh.unassembled[key % sh.moduleCount] = true;
-      sh.debugClassesUndefined.insert(key);
     }
-  std::erase_if(sh.debugClassesUndefined, [&](uint64_t key) { return sh.debugClassesDefined.count(key) != 0; });
   std::vector<unsigned> which;
   std::vector<bool> linesOnly(sh.moduleCount, false); // (texts changed in their lines alone, debug or assert lines: linesOnlyModules)
   // (before the merge below, which sorts by text: those not written by addDefinition, a shared function homed now, main's.

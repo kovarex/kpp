@@ -474,7 +474,7 @@ namespace codegen
       uint32_t generation = 0;
       const Ty* type = nullptr;       // a class's, as its build named it
       DebugText definition;           // a class's members, bases and vtable pointer
-      uint32_t definitionGeneration = UINT32_MAX;
+      uint32_t definitionGeneration = UINT32_MAX; // (that: none made yet, or it went with the class's layout: rebuildModules)
       bool hasCode = false;           // a member function's: a definition names it (rebuildModules takes it back with the definition)
       uint64_t textHash = 0, definitionHash = 0; // (theirs while takenTextsHashed: hashTakenTexts, PieceTrace)
     };
@@ -1016,10 +1016,6 @@ namespace codegen
     // (Emitter::staticConstant), by that constant: an edit of it defines them again (rebuildModules).
     std::mutex debugConstantReadersMutex;
     std::unordered_map<const Decl*, std::unordered_set<const Ty*>> debugConstantReaders;
-    // The classes whose definition a compile server's build dropped with their layout (rebuildModules' dropDebugClass) and
-    // that no build has defined again since. A build that names one again defines it (homeDebugClasses): laid out again, it
-    // has the type line the shared declarations kept, so no new type line calls prepareModuleTexts for it.
-    std::unordered_set<uint64_t> debugClassesUndefined;
     // --debug-info's globals (Emitter::debugGlobal), by their IR names' hash: the metadata of each,
     // which the module whose text defines it gets (appendDebugTypes).
     std::unordered_map<uint64_t, std::string> debugGlobals;
