@@ -1,0 +1,132 @@
+// spec: an operator function of an enumeration, a free one or the enum's own, runs on the object its operand names, evaluated once, in constants as in the program, and what it returns by reference is that object: `(flags |= a) |= b`, an operator given an element or a call's result, a method that changes the enumeration it is called on ([over.match.oper] 2)
+// factorio: none; until 2026-12-22 what was changed was a copy, silently, or it was no constant
+enum class Mask : u16 { None = 0, A = 1, B = 2, C = 4, D = 8 };
+
+constexpr Mask operator|(Mask a, Mask b) { return Mask(u16(a) | u16(b)); }
+constexpr Mask operator~(Mask a) { return Mask(~u16(a) & 15); }
+
+constexpr Mask& operator|=(Mask& a, Mask b)
+{
+  a = Mask(u16(a) | u16(b));
+  return a;
+}
+
+constexpr Mask& operator<<(Mask& a, i32 by)
+{
+  a = Mask((u16(a) << by) & 1023);
+  return a;
+}
+
+enum class Step : u8
+{
+  { One, Two, Three }
+
+  constexpr Step& operator+=(i32 by)
+  {
+    this = Step((u8(this) + by) % 3);
+    return this;
+  }
+
+  constexpr void turn() { this = this == One ? Three : One; }
+  constexpr i32 number() const { return u8(this) + 1; }
+};
+
+struct Owner
+{
+  constexpr Mask& get()
+  {
+    ++this.asked;
+    return this.mask;
+  }
+
+  constexpr Step& next()
+  {
+    ++this.asked;
+    return this.step;
+  }
+
+  Mask mask = Mask::A;
+  Step step = Step::Two;
+  i32 asked = 0;
+};
+
+constexpr void clear(Mask& mask) { mask = Mask::None; }
+constexpr i32 bits(Mask mask) { return u16(mask); }
+
+constexpr i32 made(i32 way)
+{
+  Mask one = Mask::A;
+  Mask several[3] = {Mask::A, Mask::B, Mask::C};
+  Step step = Step::One;
+  Step steps[2] = {Step::Two, Step::Three};
+  Owner owner;
+  i32 at = 0;
+  i32 result = 0;
+  switch (way)
+  {
+    case 0:
+      (one |= Mask::B) |= Mask::D;
+      result = bits(one |= Mask::C);
+    case 1:
+      several[at++] |= Mask::D;
+      several[at++] |= several[2];
+      result = bits(~several[0]);
+    case 2:
+      owner.get() |= Mask::B;
+      (owner.get() |= Mask::C) = Mask::D;
+      result = bits(owner.get() | Mask::A);
+    case 3:
+      one << 1 << 2;
+      result = bits(owner.get() << 3);
+    case 4:
+      clear(several[1] |= Mask::A);
+      Mask& refers = several[2] |= Mask::A;
+      refers |= Mask::B;
+    case 5:
+      Mask* it = &several[0];
+      *it++ |= Mask::B;
+      *it++ |= Mask::D;
+      (way == 5 ? *it : one) |= Mask::A;
+    case 6:
+      (step += 1) += 1;
+      (steps[at++] += 1) = Step::One;
+      steps[at] += 2;
+      result = (step += 2).number();
+    case 7:
+      step.turn();
+      steps[++at].turn();
+      owner.next().turn();
+      result = owner.next().number();
+    case 8:
+      Step* it = &steps[0];
+      (it++)->turn();
+      (*it).turn();
+      (step += 1).turn();
+      result = (&step)->number();
+    default:
+      auto choose = [&]() -> Mask& { return one; };
+      choose() |= Mask::C;
+      result = bits(choose() |= Mask::D);
+  }
+  for (i32 number : {bits(one), bits(several[0]), bits(several[1]), bits(several[2]), bits(owner.mask), owner.asked, at})
+    result = (result * 17 + number) % 1000003;
+  for (i32 number : {step.number(), steps[0].number(), steps[1].number(), owner.step.number()})
+    result = (result * 17 + number) % 1000003;
+  return result;
+}
+
+template<i32 way>
+void show()
+{
+  constexpr i32 CONSTANT = made(way);
+  std::println(way, " ", CONSTANT, " ", made(way));
+}
+
+template<i32... ways>
+void showAll(std::IntegerSequence<i32, ways...>) { (show<ways>(), ...); }
+
+i32 main()
+{
+  showAll(std::MakeIntegerSequence<i32, 10>());
+  return 0;
+}

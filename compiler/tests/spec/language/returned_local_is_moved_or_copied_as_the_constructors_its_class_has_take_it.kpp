@@ -1,0 +1,168 @@
+// spec: a returned or thrown local that is not made in the result's place is given as an object that ends, a const one as a const object that ends, and where no constructor takes that as the lvalue it is ([class.copy.elision] 3, [expr.prim.id.unqual] 4): a class that is copied only from an object that is not const is returned by its `T(T&)`
+// factorio: none; until 2026-12-22 of `T(T&&)` and `T(const T&&)` the one written last took a local that is not const, and a const one was copied by `T(const T&)`, silently
+struct FromLvalue
+{
+  constexpr FromLvalue(i32 number) : number(number) {}
+  constexpr FromLvalue(FromLvalue& other) : number(other.number + 10) {}
+
+  i32 number = 0;
+};
+
+struct Both
+{
+  constexpr Both(i32 number) : number(number) {}
+  constexpr Both(Both& other) : number(other.number + 10) {}
+  constexpr Both(const Both& other) : number(other.number + 100) {}
+
+  i32 number = 0;
+};
+
+struct Every
+{
+  constexpr Every(i32 number) : number(number) {}
+  constexpr Every(Every& other) : number(other.number + 10) {}
+  constexpr Every(const Every& other) : number(other.number + 100) {}
+  constexpr Every(Every&& other) : number(other.number + 1000) {}
+  constexpr Every(const Every&& other) : number(other.number + 10000) {}
+
+  i32 number = 0;
+};
+
+struct Template
+{
+  constexpr Template(i32 number) : number(number) {}
+  constexpr Template(const Template& other) : number(other.number + 100) {}
+
+  template<typename U>
+    requires std::isSame<std::RemoveCvRef<U>, Template>
+  implicit constexpr Template(U&& other) : number(other.number + (std::isSame<U, Template> ? 1000 : 10000)) {}
+
+  i32 number = 0;
+};
+
+template<typename T>
+struct Around
+{
+  T held;
+};
+
+template<typename T>
+constexpr T either(bool first)
+{
+  T a(1);
+  T b(2);
+  if (first)
+    return a;
+  return b;
+}
+
+template<typename T>
+constexpr T eitherConst(bool first)
+{
+  const T a(1);
+  const T b(2);
+  if (first)
+    return a;
+  return b;
+}
+
+template<typename T>
+constexpr T parameter(T a) { return a; }
+
+template<typename T>
+constexpr T parameterConst(const T a) { return a; }
+
+template<typename T>
+constexpr T reference(T&& a) { return a; }
+
+template<typename T>
+constexpr Around<T> around(bool first)
+{
+  Around<T> a{T(1)};
+  Around<T> b{T(2)};
+  if (first)
+    return a;
+  return b;
+}
+
+template<typename T>
+constexpr i32 ofLambda()
+{
+  T a(1);
+  auto f = [a](T b) mutable
+  {
+    if (a.number > 1000000)
+      return b;
+    return a;
+  };
+  return f(T(3)).number;
+}
+
+template<typename T, bool constant>
+constexpr i32 returned(i32 way)
+{
+  if constexpr (constant)
+  {
+    if (way == 0)
+      return eitherConst<T>(true).number;
+    return way == 1 ? eitherConst<T>(false).number : parameterConst<T>(T(3)).number;
+  }
+  switch (way)
+  {
+    case 0:
+      return either<T>(true).number;
+    case 1:
+      return either<T>(false).number;
+    case 2:
+      return parameter<T>(T(3)).number;
+    case 3:
+      return reference<T>(T(4)).number;
+    case 4:
+      return around<T>(true).held.number;
+    default:
+      return ofLambda<T>();
+  }
+}
+
+template<typename T, bool constant>
+void show()
+{
+  constexpr i32 WAYS = constant ? 3 : 6;
+  constexpr std::Array<i32, WAYS> CONSTANTS = []
+  {
+    std::Array<i32, WAYS> all;
+    for (i32 way = 0; way < WAYS; ++way)
+      all[usize(way)] = returned<T, constant>(way);
+    return all;
+  }();
+  for (i32 way = 0; way < WAYS; ++way)
+    std::print(returned<T, constant>(way), " ", CONSTANTS[usize(way)], way + 1 < WAYS ? ", " : "");
+  std::println("");
+}
+
+template<typename T>
+i32 thrown()
+{
+  try
+  {
+    T a(1);
+    throw a;
+  }
+  catch (const T& caught)
+  {
+    return caught.number;
+  }
+}
+
+i32 main()
+{
+  show<FromLvalue, false>();
+  show<Both, false>();
+  show<Both, true>();
+  show<Every, false>();
+  show<Every, true>();
+  show<Template, false>();
+  show<Template, true>();
+  std::println(thrown<FromLvalue>(), " ", thrown<Both>(), " ", thrown<Every>(), " ", thrown<Template>());
+  return 0;
+}

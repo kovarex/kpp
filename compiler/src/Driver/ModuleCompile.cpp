@@ -1246,7 +1246,7 @@ void runCodegen(Build& build)
   // (2026-11-21, kovarex: "the <tests>.kpp is weird").
   std::string runner = std::string(testRunnerPath) + ":";
   for (const std::string& e : cg.errors)
-    if (!checkerErrors || e.compare(0, runner.size(), runner) != 0)
+    if (!checkerErrors || (e.compare(0, runner.size(), runner) != 0 && e.find(ambiguousConstruction) == std::string::npos))
       fprintf(stderr, "%s\n", global.withAliasNames(e).c_str());
   if (!cg.errors.empty())
     codegenExit = 1;

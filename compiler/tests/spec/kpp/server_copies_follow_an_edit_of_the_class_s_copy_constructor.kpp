@@ -1,0 +1,249 @@
+// spec: an edit of a class's copy constructor, one written, given a second parameter with a default, given another default, taken away, is followed by every copy a compile server's build holds: of variables, members, a class of many parts and what lambdas hold, in constants too
+// factorio: none
+//--- step: the program
+constexpr i32 closures()
+{
+  Held first(5);
+  auto inside = [first] { return first.value; };
+  auto again = inside;
+  return again();
+}
+
+i32 main()
+{
+  constexpr Held first(5);
+  constexpr Held second = first;
+  constexpr Pair pair{Held(7)};
+  constexpr Pair other = pair;
+  constexpr i32 again = closures();
+  std::println(second.value, " ", other.held.value, " ", again);
+  Held third(8);
+  Held fourth = third;
+  Pair last{Held(9)};
+  Pair copy = last;
+  std::println(fourth.value, " ", copy.held.value, " ", closures());
+  Many many;
+  Many same = many;
+  std::println(same.row[8].value);
+  return 0;
+}
+
+// expect: 5 7 5
+// expect: 8 9 5
+// expect: 9
+//--- file: held.kpp
+struct Held
+{
+  constexpr Held(i32 value) : value(value) {}
+
+  i32 value = 0;
+};
+
+struct Pair
+{
+  Held held;
+};
+
+struct Many
+{
+  Held row[9] = {Held(1), Held(2), Held(3), Held(4), Held(5), Held(6), Held(7), Held(8), Held(9)};
+};
+
+//--- step: a copy constructor written
+constexpr i32 closures()
+{
+  Held first(5);
+  auto inside = [first] { return first.value; };
+  auto again = inside;
+  return again();
+}
+
+i32 main()
+{
+  constexpr Held first(5);
+  constexpr Held second = first;
+  constexpr Pair pair{Held(7)};
+  constexpr Pair other = pair;
+  constexpr i32 again = closures();
+  std::println(second.value, " ", other.held.value, " ", again);
+  Held third(8);
+  Held fourth = third;
+  Pair last{Held(9)};
+  Pair copy = last;
+  std::println(fourth.value, " ", copy.held.value, " ", closures());
+  Many many;
+  Many same = many;
+  std::println(same.row[8].value);
+  return 0;
+}
+
+// expect: 105 107 205
+// expect: 108 109 205
+// expect: 109
+//--- file: held.kpp
+struct Held
+{
+  constexpr Held(i32 value) : value(value) {}
+  constexpr Held(const Held& other) : value(other.value + 100) {}
+
+  i32 value = 0;
+};
+
+struct Pair
+{
+  Held held;
+};
+
+struct Many
+{
+  Held row[9] = {Held(1), Held(2), Held(3), Held(4), Held(5), Held(6), Held(7), Held(8), Held(9)};
+};
+
+//--- step: with a second parameter
+constexpr i32 closures()
+{
+  Held first(5);
+  auto inside = [first] { return first.value; };
+  auto again = inside;
+  return again();
+}
+
+i32 main()
+{
+  constexpr Held first(5);
+  constexpr Held second = first;
+  constexpr Pair pair{Held(7)};
+  constexpr Pair other = pair;
+  constexpr i32 again = closures();
+  std::println(second.value, " ", other.held.value, " ", again);
+  Held third(8);
+  Held fourth = third;
+  Pair last{Held(9)};
+  Pair copy = last;
+  std::println(fourth.value, " ", copy.held.value, " ", closures());
+  Many many;
+  Many same = many;
+  std::println(same.row[8].value);
+  return 0;
+}
+
+// expect: 25 27 45
+// expect: 28 29 45
+// expect: 29
+//--- file: held.kpp
+struct Held
+{
+  constexpr Held(i32 value) : value(value) {}
+  constexpr Held(const Held& other, i32 add = 20) : value(other.value + add) {}
+
+  i32 value = 0;
+};
+
+struct Pair
+{
+  Held held;
+};
+
+struct Many
+{
+  Held row[9] = {Held(1), Held(2), Held(3), Held(4), Held(5), Held(6), Held(7), Held(8), Held(9)};
+};
+
+//--- step: with another default
+constexpr i32 closures()
+{
+  Held first(5);
+  auto inside = [first] { return first.value; };
+  auto again = inside;
+  return again();
+}
+
+i32 main()
+{
+  constexpr Held first(5);
+  constexpr Held second = first;
+  constexpr Pair pair{Held(7)};
+  constexpr Pair other = pair;
+  constexpr i32 again = closures();
+  std::println(second.value, " ", other.held.value, " ", again);
+  Held third(8);
+  Held fourth = third;
+  Pair last{Held(9)};
+  Pair copy = last;
+  std::println(fourth.value, " ", copy.held.value, " ", closures());
+  Many many;
+  Many same = many;
+  std::println(same.row[8].value);
+  return 0;
+}
+
+// expect: 35 37 65
+// expect: 38 39 65
+// expect: 39
+//--- file: held.kpp
+struct Held
+{
+  constexpr Held(i32 value) : value(value) {}
+  constexpr Held(const Held& other, i32 add = 30) : value(other.value + add) {}
+
+  i32 value = 0;
+};
+
+struct Pair
+{
+  Held held;
+};
+
+struct Many
+{
+  Held row[9] = {Held(1), Held(2), Held(3), Held(4), Held(5), Held(6), Held(7), Held(8), Held(9)};
+};
+
+//--- step: back to none
+constexpr i32 closures()
+{
+  Held first(5);
+  auto inside = [first] { return first.value; };
+  auto again = inside;
+  return again();
+}
+
+i32 main()
+{
+  constexpr Held first(5);
+  constexpr Held second = first;
+  constexpr Pair pair{Held(7)};
+  constexpr Pair other = pair;
+  constexpr i32 again = closures();
+  std::println(second.value, " ", other.held.value, " ", again);
+  Held third(8);
+  Held fourth = third;
+  Pair last{Held(9)};
+  Pair copy = last;
+  std::println(fourth.value, " ", copy.held.value, " ", closures());
+  Many many;
+  Many same = many;
+  std::println(same.row[8].value);
+  return 0;
+}
+
+// expect: 5 7 5
+// expect: 8 9 5
+// expect: 9
+//--- file: held.kpp
+struct Held
+{
+  constexpr Held(i32 value) : value(value) {}
+
+  i32 value = 0;
+};
+
+struct Pair
+{
+  Held held;
+};
+
+struct Many
+{
+  Held row[9] = {Held(1), Held(2), Held(3), Held(4), Held(5), Held(6), Held(7), Held(8), Held(9)};
+};

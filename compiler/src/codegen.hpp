@@ -46,6 +46,10 @@ struct DebugClass
   std::string name;
 };
 
+// A construction that two constructors take equally well, as codegen's error of one ends (Emitter::constructInto): the checker
+// reports it where it types the construction, so beside errors of the checker's it is not shown.
+inline constexpr std::string_view ambiguousConstruction = "is ambiguous: more than one constructor takes it as well";
+
 struct CodegenResult
 {
   // Whether codegen failed, its failures shown or not: a function a hidden one left out is left out

@@ -1,0 +1,9 @@
+plain true true true true
+in an anonymous struct false false false false
+plain in an anonymous struct true true true true
+copied from no const object, in an anonymous struct false true false false
+a protected copy constructor's class false false false false
+derived from it true true true true
+an array false false false false
+a member there false false false false
+a member not there true true true true

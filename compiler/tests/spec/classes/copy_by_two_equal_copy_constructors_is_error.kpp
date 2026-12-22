@@ -1,0 +1,59 @@
+// spec: a class may have several copy constructors ([class.copy.ctor] 1); a copy that two of them make equally well is ambiguous ([over.match.best])
+// factorio: none; until 2026-12-22 the one written last made it, silently
+// error: copy_by_two_equal_copy_constructors_is_error.kpp:25: error: copying Twice, which has two copy constructors, neither the better (in copyOf(const Twice&))
+// error: copy_by_two_equal_copy_constructors_is_error.kpp:29: error: copying Twice, which has two copy constructors, neither the better (in variable(const Twice&))
+// error: copy_by_two_equal_copy_constructors_is_error.kpp:35: error: moving Twice, which has two copy constructors, neither the better (in inBraces(Twice&))
+// error: copy_by_two_equal_copy_constructors_is_error.kpp:41: error: copying Both, whose implicit copy constructor is deleted: its member first of type Twice, which has two copy constructors, neither the better (in member(const Both&))
+// error: copy_by_two_equal_copy_constructors_is_error.kpp:47: error: copying Twice, which has two copy constructors, neither the better (in captured(const Twice&))
+// error: copy_by_two_equal_copy_constructors_is_error.kpp:56: error: copying Twice, which has two copy constructors, neither the better (in main())
+struct Twice
+{
+  Twice(i32 number) : number(number) {}
+  Twice(const Twice& other, i32 depth = 0) : number(other.number + depth + 10) {}
+  Twice(const Twice& other, bool deep = false) : number(other.number + i32(deep) + 20) {}
+
+  i32 number = 0;
+};
+
+struct Both
+{
+  Twice first;
+  Twice second;
+};
+
+i32 numberOf(Twice twice) { return twice.number; }
+Twice copyOf(const Twice& twice) { return twice; }
+
+i32 variable(const Twice& twice)
+{
+  Twice t = twice;
+  return t.number;
+}
+
+i32 inBraces(Twice& twice)
+{
+  Twice t{std::move(twice)};
+  return t.number;
+}
+
+i32 member(const Both& both)
+{
+  Both t = both;
+  return t.first.number;
+}
+
+i32 captured(const Twice& twice)
+{
+  return [twice] { return twice.number; }();
+}
+
+i32 main()
+{
+  Twice twice(1);
+  const Both both{Twice(2), Twice(3)};
+  const Twice deep(twice, 5);
+  const Twice flat(twice, true);
+  std::println(deep.number, flat.number, numberOf(twice), copyOf(twice).number, variable(twice), inBraces(twice));
+  std::println(member(both), captured(twice));
+  return 0;
+}

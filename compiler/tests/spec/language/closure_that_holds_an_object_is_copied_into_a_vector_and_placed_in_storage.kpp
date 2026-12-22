@@ -1,0 +1,40 @@
+// spec: a closure that holds an object of a class with a copy constructor is made of another one as any object is, by the copy or the move of what it holds: an element of a Vector, one that `new (at) F(f)` places, given by a forwarding function's pack too ([expr.prim.lambda.closure] 15, [expr.new])
+// factorio: none
+struct Part
+{
+  constexpr Part(i32 number) : number(number) {}
+  constexpr Part(const Part& other) : number(other.number + 100) {}
+  constexpr Part(Part&& other) : number(other.number + 1000) { other.number = 0; }
+
+  i32 number = 0;
+};
+
+template<typename F, typename... Args>
+F* forwarded(F* at, Args&&... args) { return new (at) F(std::forward<Args>(args)...); }
+template<typename F>
+F* copied(F* at, const F& other) { return new (at) F(other); }
+template<typename F>
+F* moved(F* at, F&& other) { return new (at) F(std::move(other)); }
+
+i32 main()
+{
+  auto f = [part = Part(1)] { return part.number; };
+  using F = decltype(f);
+  std::println(f());
+  std::Vector<F> list;
+  list.reserve(3);
+  list.push_back(f);
+  list.push_back(std::move(f));
+  list.emplace_back(list[0]);
+  std::println(list.size(), " ", f(), " ", list[0](), " ", list[1](), " ", list[2]());
+  auto g = [part = Part(2)] { return part.number; };
+  using G = decltype(g);
+  alignas(G) u8 bytes[sizeof(G)] = {};
+  G* at = reinterpret_cast<G*>(bytes);
+  std::println((*forwarded(at, g))());
+  std::println((*copied(at, g))());
+  std::println((*new (at) G(g))());
+  std::println((*moved(at, std::move(g)))());
+  std::println(g());
+  return 0;
+}
