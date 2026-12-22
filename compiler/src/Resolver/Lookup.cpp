@@ -2832,6 +2832,30 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
         if (qualifierNamesParam(n, c->templateParams) && !qualifiedNameForms(n, sctx, depth + 1))
           return false;
     }
+    // So must a constant they give a template or an array (`Has<T, VoidT<char[sizeof(T::field)]>>`, `Has<T, typename
+    // Voider<Helper<Data (*)(), &T::info>>::type>`): until 2026-12-22 one that did not form was looked at only where the
+    // pattern itself needed its value, so that such a specialization matched every T, silently.
+    if (std::any_of(part.templateArgs.begin(), part.templateArgs.end(), [](Node* a) { return writesConstant(a); }))
+    {
+      LocalStack own(c);
+      Subst names;
+      for (Decl* p : c->templateParams)
+      {
+        own.push(static_cast<TemplateParamDecl*>(p)->name, p);
+        names.pairs.push_back({p, nullptr});
+      }
+      TypeContext sctx = contextOf(c, own, &s);
+      Node* at = nullptr;
+      Formed formed = Formed::Yes;
+      for (Node* a : part.templateArgs)
+        if (formed != Formed::No)
+          formed = std::min(formed, constantsForm(a, &names, sctx, depth + 1, &at));
+      if (formed == Formed::Undecided)
+        reportCheckerError(c->file, at->token, "this constant of a partial specialization of " + debugName(part.symbol) + " cannot be evaluated for its arguments" +
+                                                 (constWhy().empty() ? std::string() : " (" + constWhy() + ")"));
+      if (formed != Formed::Yes)
+        return false;
+    }
   }
   return true;
 }

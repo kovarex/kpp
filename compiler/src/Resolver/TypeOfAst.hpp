@@ -113,6 +113,24 @@
   // `VoidT<T::type>*` holds T::type, `typename AlwaysVoid<T::type>::type` and `EnableIf<T::big>::type` too, `T::type*` none
   // (the type itself names it, and namesMissingMember sees it).
   static void qualifiedNamesInArguments(Node* n, std::vector<NamedType*>& out, bool inArguments = false, int depth = 0);
+  // Whether the constants form that type n writes as template arguments (`Helper<Data (*)(), &T::info>`, `Size<sizeof(T::field)>`,
+  // `Size<T::count>`) or as an array's length (`char (*)[sizeof(T::field)]`), anywhere in it, also where the type drops them
+  // (`VoidT<Size<T::count>>`), under ctx, which binds every parameter: a constant that has no type (`&T::info` where T has no
+  // info), whose type does not convert to its parameter's (an `i32 (*)()` is no `Data (*)()`) or whose value its parameter
+  // cannot hold is C++'s substitution failure ([temp.deduct] 8). Undecided: one has a type that converts and no value the
+  // compiler found, which tells nothing, so an error where the answer decides (at: that constant; constWhy: the reason).
+  // naming: only the constants that name one of its parameters; null: each.
+  enum class Formed : uint8_t { No, Undecided, Yes };
+  Formed constantsForm(Node* n, const Subst* naming, const TypeContext& ctx, int depth, Node** at = nullptr);
+  // The same of one constant: value, the argument index of part `part` of the name of; an array's length where of is null.
+  Formed constantForms(Node* value, NamedType* of, size_t part, size_t index, const TypeContext& ctx, int depth);
+  // The same of a constant written for a template's parameter param (null: not known here): made is what templateArgument
+  // makes of it, earlier the arguments before it. mismatch: "int32()* does not convert to Data()*", where that is why not.
+  Formed argumentForms(Node* value, const Ty* made, Decl* param, const Subst* earlier, const TypeContext& ctx, int depth, std::string* mismatch = nullptr);
+  // The same of an expression whose value is to be converted to target (null: not known here); known: it has a value.
+  Formed expressionForms(Node* value, const Ty* target, bool known, const TypeContext& ctx, int depth, std::string* mismatch = nullptr);
+  // Whether type n writes such a constant at all.
+  static bool writesConstant(Node* n);
 
   // The specialisation of a variable template a use with these arguments (one per parameter of
   // the primary) takes its value from, as C++ chooses it: the matching partial and full

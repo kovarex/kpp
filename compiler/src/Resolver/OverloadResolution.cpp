@@ -3216,6 +3216,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   accessContext(owner, context);
   InstanceCopier copier(instanceArena());
   bool dependent = false;
+  bool undecided = false; // (a `{ e } noexcept` whose e canThrow does not decide yet, a constant the compiler cannot evaluate)
   for (Type* t : r->typeRequirements)
   {
     Type* copy = copier.typeAlone(t);
@@ -3228,9 +3229,17 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
       dependent = true;
     else if (!namesOnlyAccessible(copy, fn, context, nullptr, probe.namingClasses, &operatorCalls))
       return false;
+    // A constant it gives a template or an array (`typename Helper<Data (*)(), &T::info>`, `typename Size<sizeof(T::field)>`):
+    // until 2026-12-22 one that does not form left the class an unknown argument, and the requirement held, silently.
+    else if (writesConstant(t))
+    {
+      Formed formed = constantsForm(t, nullptr, TypeContext{probe.scope, &probe.locals, &s, file->tokens, file->text}, 1);
+      if (formed == Formed::No)
+        return false;
+      undecided = undecided || formed == Formed::Undecided;
+    }
   }
   std::vector<const Ty*> resultTypes;
-  bool undecided = false; // (a `{ e } noexcept` whose e canThrow does not decide yet)
   for (size_t i = 0; i < r->requirements.size(); ++i)
   {
     Expr* copy = copier.expression(r->requirements[i]);
@@ -4540,6 +4549,53 @@ auto GlobalScope::Impl::writtenNameNotFormed(FunctionDecl* f, const Subst& s) ->
   return nullptr;
 }
 
+auto GlobalScope::Impl::signatureConstantsForm(FunctionDecl* f, const Subst& s, Node** at) -> Formed
+{
+  bool any = writesConstant(f->returnType) || writesConstant(f->trailingReturn);
+  for (Decl* p : f->params)
+    any = any || (p && p->kind == NodeKind::ParamDecl && writesConstant(static_cast<ParamDecl*>(p)->type));
+  if (!any)
+    return Formed::Yes;
+  Subst own;
+  for (Decl* p : f->templateParams)
+  {
+    if (const Ty* t = s.find(p); t && (types.isDependent(t) || mentionsUnknown(t)))
+      return Formed::Yes; // (a call in a template, given its parameter: nothing tells yet)
+    own.pairs.push_back({p, nullptr});
+  }
+  DeclContext dc;
+  declContextFor(f, dc);
+  TypeContext ctx{dc.scope, &dc.params, &s, f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
+  ctx.function = f; // (its parameters, which a trailing return type names)
+  Formed all = Formed::Yes;
+  auto look = [&](Type* t, const TypeContext& c) {
+    if (all != Formed::No)
+      all = std::min(all, constantsForm(t, &own, c, 1, at));
+  };
+  look(f->returnType, ctx);
+  look(f->trailingReturn, ctx);
+  for (Decl* p : f->params)
+    if (auto* param = p && p->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(p) : nullptr; param && writesConstant(param->type))
+    {
+      if (!param->isPack)
+        look(param->type, ctx);
+      else if (!forEachElement(param->type, ctx, [&](const TypeContext& c) { look(param->type, c); }))
+        return Formed::No;
+    }
+  return all;
+}
+
+auto GlobalScope::Impl::undecidedConstant(FunctionDecl* f, const Subst& s) -> std::string
+{
+  std::string with;
+  for (Decl* p : f->templateParams)
+    if (uint32_t name = static_cast<TemplateParamDecl*>(p)->name; const Ty* t = s.find(p))
+      with += (with.empty() ? "" : ", ") + std::string(name == UINT32_MAX ? "?" : symbols.name(name)) + " = " + types.toString(t, &symbols);
+  const std::string& why = constWhy();
+  return "this constant in the type of " + (f->name.empty() ? std::string("?") : debugName(f->name.last().symbol)) + " cannot be evaluated for " +
+         with + (why.empty() ? std::string() : " (" + why + ")") + ", so whether the call may take it is not known";
+}
+
 auto GlobalScope::Impl::aliasNamesTrait(Decl* alias, int depth) -> bool
 {
   if (!alias || alias->kind != NodeKind::UsingAliasDecl || alias->templateParams.empty() || depth > 8)
@@ -4786,6 +4842,8 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
       if (mentionsUnknown(typed) || namesMissingMember(typed))
         return "with " + with + ", its type does not form";
     }
+  if (signatureConstantsForm(f, deduced) == Formed::No)
+    return "with " + with + ", a constant in its type does not form";
   if (NamedType* n = writtenNameNotFormed(f, deduced))
   {
     std::string name;
@@ -5214,8 +5272,10 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       deduceCall(f, ft, argTypes, deduced);
       if (!deductionsAgree(f, ft, argTypes, deduced, givenCount))
         continue; // `f(1, 2.5)` of `f(T, T)`: T deduced as int and as double, no candidate
-      if (!fillDefaultTemplateArgs(f, deduced))
+      if (!fillDefaultTemplateArgs(f, deduced, &c.undecided))
         continue; // a default template argument that is no type: not a candidate
+      if (c.undecided)
+        c.undecidedWhy = undecidedConstant(f, deduced);
       if (argsConcrete)
       {
         bool complete = true;
@@ -5399,6 +5459,21 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     // was a candidate for a double, as the type was void whatever T was, and called where C++ calls another overload.
     if (ok && argsConcrete && !f->templateParams.empty() && writtenNameNotFormed(f, deduced))
       ok = false;
+    // So must a constant that it gives a template or an array: `Helper<Data (*)(), &T::info>*`, the older way to ask whether
+    // a class has such a member, `Size<sizeof(T::field)>*`, `Size<T::count + 1>*`. Until 2026-12-22 an argument that did not
+    // form left the parameter's type unknown, which took any argument, so that the template was a candidate whatever T was,
+    // and called where C++ calls the overload beside it (Unreal's GENERATE_MEMBER_FUNCTION_CHECK was always true).
+    if (ok && argsConcrete && !f->templateParams.empty())
+    {
+      Node* at = nullptr;
+      Formed formed = signatureConstantsForm(f, deduced, &at);
+      ok = formed != Formed::No;
+      if (formed == Formed::Undecided && !c.undecided)
+      {
+        c.undecided = at;
+        c.undecidedWhy = undecidedConstant(f, deduced);
+      }
+    }
     c.emptyText = textAt != SIZE_MAX && argTypes.size() <= textAt;
     if (ok)
       viable.push_back(std::move(c));
@@ -5557,6 +5632,10 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       return true;
     return someBetter;
   };
+  auto refuseUndecided = [&](const Candidate& c) {
+    if (c.undecided)
+      reportCheckerError(c.f->file, c.undecided->token, c.undecidedWhy);
+  };
   // beats[i * n + j]: whether viable[i] is better than viable[j], each pair compared once (a
   // comparison costs: moreSpecialized deduces), kept for the ties below.
   size_t n = viable.size();
@@ -5573,6 +5652,7 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     {
       if (chosenIndex)
         *chosenIndex = viable[i].index;
+      refuseUndecided(viable[i]);
       return viable[i].f;
     }
   }
@@ -5608,6 +5688,8 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     distinct.erase(std::remove_if(distinct.begin(), distinct.end(), zeroAsPointer), distinct.end());
   }
   ambiguous = distinct.size() > 1;
+  for (const Candidate* c : distinct)
+    refuseUndecided(*c);
   if (ambiguous && tiedOut)
     for (const Candidate* c : distinct)
       tiedOut->push_back(c->f);

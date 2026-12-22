@@ -1,0 +1,106 @@
+// spec: a constant template argument or an array's length that a type writes and that does not form for the template's arguments is a substitution failure ([temp.deduct] 8), as a type is: an expression that has no type, `&T::info` or `sizeof(T::field)` where T has no such member, one whose type does not convert to its parameter's, or a value that one cannot hold. In a function template's parameter types, result and default arguments, in the type of a constant parameter, in a requirement, in a class template's partial specialization and in a variable template's, where a type drops the argument too (std::VoidT)
+struct Data { i32 id = 1; };
+struct ByValue
+{
+  static Data info() { return Data(); }
+  i32 size() const { return 1; }
+  i32 field = 2;
+  enum { Big = 1 };
+  static constexpr i32 count = 3;
+};
+struct Other
+{
+  static i32 info() { return 3; }
+  i64 size() const { return 1; }
+  i64 field = 2;
+  enum { Big = 0 };
+  static constexpr i32 count = 0;
+};
+struct Members
+{
+  Data info() { return Data(); }
+  static i32 size() { return 1; }
+  static i32 field;
+  static constexpr i32 count = -1;
+};
+struct Derived : ByValue { };
+struct Overloaded
+{
+  static Data info() { return Data(); }
+  static Data info(i32) { return Data(); }
+};
+struct None { };
+struct Yes { u8 one = 0; };
+struct No { u8 many[2] = {}; };
+template<typename T, T> struct Helper;
+template<i32 N> struct Size;
+template<u32 N> struct Unsigned;
+template<bool B> struct Truth;
+template<> struct Truth<true> { using Type = i32; };
+template<typename U, i32 (U::*)() const> struct Check;
+template<typename A, typename B> struct Two;
+
+template<typename T> Yes parameter(Helper<Data (*)(), &T::info>*);
+template<typename T> No parameter(...);
+template<typename T> Yes member(Helper<i32 (T::*)() const, &T::size>*);
+template<typename T> No member(...);
+template<typename T> Yes field(Helper<i32 T::*, &T::field>*);
+template<typename T> No field(...);
+template<typename T> Helper<Data (*)(), &T::info>* result(i32);
+template<typename T> No result(...);
+template<typename T, typename = Helper<Data (*)(), &T::info>> Yes defaulted(i32);
+template<typename T> No defaulted(...);
+template<typename T, Helper<Data (*)(), &T::info>* = nullptr> Yes constant(i32);
+template<typename T> No constant(...);
+template<typename T> Yes sizeOfField(Size<sizeof(T::field)>*);
+template<typename T> No sizeOfField(...);
+template<typename T> Yes sizeOfCall(Size<sizeof(std::declval<T>().size())>*);
+template<typename T> No sizeOfCall(...);
+template<typename T> Yes length(u8 (*)[sizeof(&T::field)]);
+template<typename T> No length(...);
+template<typename T> Yes arithmetic(Size<T::count + 1>*);
+template<typename T> No arithmetic(...);
+template<typename T> Yes narrowed(Unsigned<T::count - 1>*);
+template<typename T> No narrowed(...);
+template<typename T> Yes earlier(Check<T, &T::size>*);
+template<typename T> No earlier(...);
+template<typename T> Yes nested(Two<i32, Helper<Data (*)(), &T::info>*>*);
+template<typename T> No nested(...);
+template<typename T> Yes dropped(std::VoidT<Helper<Data (*)(), &T::info>>*);
+template<typename T> No dropped(...);
+template<typename... Ts> Yes each(Two<Size<sizeof(Ts::field)>, Ts>*...);
+template<typename... Ts> No each(...);
+
+template<typename T> concept HasField = requires { typename Size<sizeof(T::field)>; };
+template<typename T> concept HasInfo = requires { typename Helper<Data (*)(), &T::info>; };
+template<typename T> concept HasCount = requires { typename Unsigned<T::count - 1>; };
+template<typename T, typename = void> struct InfoClass { static constexpr bool value = false; };
+template<typename T> struct InfoClass<T, std::VoidT<Helper<Data (*)(), &T::info>>> { static constexpr bool value = true; };
+template<typename T, typename = void> struct ArrayClass { static constexpr bool value = false; };
+template<typename T> struct ArrayClass<T, std::VoidT<u8[sizeof(T::field)]>> { static constexpr bool value = true; };
+template<typename T, typename = void> constexpr bool infoVariable = false;
+template<typename T> constexpr bool infoVariable<T, std::VoidT<Helper<Data (*)(), &T::info>>> = true;
+template<typename T, typename = void> constexpr bool fieldVariable = false;
+template<typename T> constexpr bool fieldVariable<T, std::VoidT<Size<sizeof(T::field)>>> = true;
+
+template<typename T> void show(const char* name)
+{
+  std::println(name, ": ", sizeof(parameter<T>(nullptr)) == 1, " ", sizeof(member<T>(nullptr)) == 1, " ", sizeof(field<T>(nullptr)) == 1, " ",
+               !std::isSame<decltype(result<T>(0)), No>, " ", sizeof(defaulted<T>(0)) == 1, " ", sizeof(constant<T>(0)) == 1);
+  std::println("  ", sizeof(sizeOfField<T>(nullptr)) == 1, " ", sizeof(sizeOfCall<T>(nullptr)) == 1, " ", sizeof(length<T>(nullptr)) == 1, " ",
+               sizeof(arithmetic<T>(nullptr)) == 1, " ", sizeof(narrowed<T>(nullptr)) == 1, " ", sizeof(earlier<T>(nullptr)) == 1, " ",
+               sizeof(nested<T>(nullptr)) == 1, " ", sizeof(dropped<T>(nullptr)) == 1, " ", sizeof(each<T, ByValue>(nullptr, nullptr)) == 1);
+  std::println("  ", HasField<T>, " ", HasInfo<T>, " ", HasCount<T>, " ", InfoClass<T>::value, " ", ArrayClass<T>::value, " ", infoVariable<T>, " ",
+               fieldVariable<T>);
+}
+
+i32 main()
+{
+  show<ByValue>("ByValue");
+  show<Other>("Other");
+  show<Members>("Members");
+  show<Derived>("Derived");
+  show<Overloaded>("Overloaded");
+  show<None>("None");
+  return 0;
+}
