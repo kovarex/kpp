@@ -1,0 +1,54 @@
+// cppinput: <random>'s Mersenne twisters and the uniform, normal and Bernoulli distributions are kpp's library's: std::Mt19937,
+// std::Mt19937_64, std::UniformRealDistribution, std::NormalDistribution, std::BernoulliDistribution. (Blender's uuid.cc and
+// rand.cc, ceres's random matrices, OpenImageIO's texturesys.cpp: until 2026-12-22 "'std::Mt19937' is not declared".)
+
+private u32 seed_of_a_run()
+{
+  std::RandomDevice rd;
+  std::Mt19937 e{rd()};
+  std::UniformIntDistribution<u32> dist;
+  return dist(e);
+}
+
+private u64 next_id()
+{
+  static std::Mt19937_64 rng = []() {
+    std::Mt19937_64 rng;
+    static_assert(std::Mt19937_64::min() == 0LL);
+    static_assert(std::Mt19937_64::max() == 0xffffffffffffffffLL);
+    rng.seed(42);
+    return rng;
+  }();
+  return rng();
+}
+
+private f64 filled(std::Vector<f64>& values, std::Mt19937& prng)
+{
+  std::UniformRealDistribution<f64> uniform01(0.0, 1.0);
+  std::NormalDistribution<f64> standard_normal;
+  std::BernoulliDistribution visible(0.5);
+  f64 sum = 0;
+  for (f64& value : values)
+  {
+    value = visible(prng) ? uniform01(prng) : standard_normal(prng);
+    sum += value;
+  }
+  return sum;
+}
+
+i32 main()
+{
+  std::Mt19937 first;
+  first.discard(9999);
+  std::Mt19937 a(3), b(3);
+  std::Vector<f64> x(100), y(100);
+  bool same = filled(x, a) == filled(y, b) && x == y;
+  std::Vector<i32> order = {1, 2, 3, 4, 5};
+  std::shuffle(order.begin(), order.end(), a);
+  std::shuffle(order.begin(), order.end(), std::DefaultRandomEngine(7));
+  std::sort(order.begin(), order.end());
+  std::UniformIntDistribution<> die{1, 6};
+  i32 thrown = die(a);
+  seed_of_a_run();
+  return first() == 4123659995u && next_id() == 13930160852258120406ull && same && order[0] == 1 && order[4] == 5 && thrown >= 1 && thrown <= 6 ? 0 : 1;
+}

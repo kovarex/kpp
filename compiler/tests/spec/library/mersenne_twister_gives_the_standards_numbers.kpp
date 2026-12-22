@@ -1,0 +1,44 @@
+// spec: Mt19937 and Mt19937_64 (std::mt19937, std::mt19937_64) give the numbers the C++ standard fixes: the 10000th of a default-constructed one is 4123659995 and 9981545732273789042 ([rand.predef]), and a seed's are those of every C++ library; discard(n) goes n numbers on, a copy goes on as the engine it copies, == says whether two go on alike; an engine is seeded by any integer, of which its word's bits count; the output is what libstdc++ prints for the same program
+// found by Blender's blenlib (uuid.cc, rand.cc), ceres, OpenColorIO and OpenImageIO, converted: std::mt19937 was not declared
+template<typename Engine>
+void show(const char* name, Engine engine)
+{
+  std::print(name, ":");
+  for (i32 i = 0; i < 3; ++i)
+    std::print(" ", engine());
+  std::println();
+}
+
+i32 main()
+{
+  std::Mt19937 narrow;
+  std::Mt19937_64 wide;
+  static_assert(std::Mt19937::min() == 0 && std::Mt19937::max() == 0xffffffffu && std::Mt19937_64::max() == 0xffffffffffffffffull);
+  show("default", narrow);
+  show("default 64", wide);
+  narrow.discard(9999);
+  for (i32 i = 0; i < 9999; ++i)
+    wide();
+  std::println(narrow(), " ", wide());
+
+  show("seed 42", std::Mt19937(42));
+  show("seed 42, 64", std::Mt19937_64(42));
+  show("seed -1", std::Mt19937(-1));
+  show("seed 2^32 + 42", std::Mt19937(4294967338ull));
+
+  std::Mt19937 a(7);
+  std::Mt19937 b(7);
+  std::println(a == b, " ", a == std::Mt19937(8));
+  a.discard(1300);
+  std::print(a == b, " ");
+  for (i32 i = 0; i < 1300; ++i)
+    b();
+  std::println(a == b);
+  std::Mt19937 copy = a;
+  std::println(copy() == a(), " ", copy == a);
+  a.seed(42);
+  show("seeded again", a);
+  a.seed();
+  std::println(a == std::Mt19937());
+  return 0;
+}

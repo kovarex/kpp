@@ -2918,8 +2918,10 @@
     {"ws", "std::ws"}, {"ends", "std::ends"}, {"flush", "std::flush"},
     // random
     {"default_random_engine", "std::DefaultRandomEngine"},
-    {"random_device", "std::RandomDevice"},
-    {"uniform_int_distribution", "std::UniformIntDistribution"},
+    {"random_device", "std::RandomDevice"}, {"mt19937", "std::Mt19937"}, {"mt19937_64", "std::Mt19937_64"},
+    {"mersenne_twister_engine", "std::MersenneTwisterEngine"}, {"generate_canonical", "std::generateCanonical"},
+    {"uniform_int_distribution", "std::UniformIntDistribution"}, {"uniform_real_distribution", "std::UniformRealDistribution"},
+    {"normal_distribution", "std::NormalDistribution"}, {"bernoulli_distribution", "std::BernoulliDistribution"},
     // concepts
     {"convertible_to", "std::ConvertibleTo"}, {"equality_comparable", "std::EqualityComparable"},
     {"same_as", "std::SameAs"}, {"derived_from", "std::DerivedFrom"}, {"integral", "std::Integral"},

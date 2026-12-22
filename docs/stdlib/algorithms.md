@@ -263,7 +263,7 @@ the exception passes on; the storage is then as before the call.
 ## Random order
 
 `g` is a uniform random bit generator (`g()`, `g.min()`, `g.max()`, of any width), such as the
-library's DefaultRandomEngine and RandomDevice; numbers are drawn from it with
+library's engines ([Random numbers](random.md)); numbers are drawn from it with
 `UniformIntDistribution<i64>`, so a given seed gives the same order on every target (not the order
 std's implementations give, which differ from each other).
 

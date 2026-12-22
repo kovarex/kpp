@@ -1,0 +1,54 @@
+// spec: UniformRealDistribution, NormalDistribution and BernoulliDistribution (std::uniform_real_distribution, normal_distribution, bernoulli_distribution) and generateCanonical<Real, bits>, whose numbers are C++'s formula of the engine's ([rand.util.canonical]), so that an engine of the standard gives the numbers it gives in C++: the output, each number's exact bits, is what libstdc++ prints for the same program; a uniform one is below b, a normal one makes two at once and keeps the second (reset() drops it)
+// found by ceres's random matrices and OpenImageIO's texturesys.cpp, converted: std::uniform_real_distribution, normal_distribution and bernoulli_distribution were not declared
+u64 bitsOf(f64 value) { return std::bitCast<u64>(value); }
+u64 bitsOf(f32 value) { return std::bitCast<u32>(value); }
+
+template<typename Distribution, typename Engine>
+void show(const char* name, Distribution distribution, Engine engine)
+{
+  std::print(name, ":");
+  for (i32 i = 0; i < 4; ++i)
+    std::print(" ", bitsOf(distribution(engine)));
+  std::println();
+}
+
+i32 main()
+{
+  show("uniform", std::UniformRealDistribution<>(), std::Mt19937(1));
+  show("uniform -2 to 5", std::UniformRealDistribution<f64>(-2.0, 5.0), std::Mt19937(2));
+  show("uniform f32", std::UniformRealDistribution<f32>(0.0f, 1.0f), std::Mt19937(3));
+  show("uniform of 64 bits", std::UniformRealDistribution<f64>(0.0, 1.0), std::Mt19937_64(4));
+  show("normal", std::NormalDistribution<f64>(), std::Mt19937(5));
+  show("normal 10 +- 3", std::NormalDistribution<f64>(10.0, 3.0), std::Mt19937_64(6));
+  show("normal f32", std::NormalDistribution<f32>(), std::Mt19937(7));
+
+  std::Mt19937 engine(8);
+  std::BernoulliDistribution coin(0.3);
+  i32 heads = 0;
+  for (i32 i = 0; i < 10000; ++i)
+    heads += coin(engine) ? 1 : 0;
+  std::println("bernoulli: ", heads);
+  std::println("ten bits: ", bitsOf(std::generateCanonical<f64, 10>(engine)));
+
+  std::NormalDistribution<f64> normal(1.0, 2.0);
+  normal(engine);
+  normal.reset();
+  std::println("after a reset: ", bitsOf(normal(engine)), " of ", normal.mean(), " and ", normal.stddev());
+
+  // (a million numbers of each: the uniform ones in [a, b), the mean and the deviation of the normal ones as asked)
+  std::UniformRealDistribution<f32> thin(1.0f, 1.0000002f);
+  bool inside = true;
+  f64 sum = 0;
+  f64 squares = 0;
+  for (i32 i = 0; i < 1000000; ++i)
+  {
+    f32 value = thin(engine);
+    inside = inside && value >= 1.0f && value < 1.0000002f;
+    f64 drawn = normal(engine);
+    sum += drawn;
+    squares += drawn * drawn;
+  }
+  f64 mean = sum / 1000000;
+  std::println(inside, " ", mean > 0.99 && mean < 1.01, " ", std::sqrt(squares / 1000000 - mean * mean) > 1.99 && std::sqrt(squares / 1000000 - mean * mean) < 2.01);
+  return 0;
+}
