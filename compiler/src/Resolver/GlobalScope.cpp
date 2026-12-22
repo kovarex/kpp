@@ -2341,10 +2341,36 @@ Decl* GlobalScope::definitionOf(Decl* d)
     auto* f = static_cast<FunctionDecl*>(d);
     if (f->body)
       return f;
+    // (an explicit specialization of a function template, `template<> i32 Kind::get<void>() { ... }`, defines neither the
+    // template nor a function of its name: definitionOf with the arguments finds it. Until 2026-12-22 one written before the
+    // template's own definition was taken for it, so that every instance ran the specialization, silently.)
+    const bool specialization = Impl::isFunctionSpecialization(f);
     Decl* cls = owningClass(f);
     if (cls && cls->ownScope)
     {
       uint32_t symbol = impl->functionSymbol(f->name);
+      // The declaration alone of a member's specialization for one instance, which nothing indexes (`template<>
+      // Registry<Tag>::Registry(i32 more);`, or `TagRegistry::Registry` through an alias): the definition of that specialization,
+      // itself where the program has none, never the template's own, which was taken for it until 2026-12-22.
+      if ((f->flags & DF_Specialization) && f->templateParams.empty() && f->name.parts.size() > 1 && !f->name.last().hasTemplateArgs &&
+          !Impl::effectiveParams(cls).empty())
+      {
+        Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
+        if (const Ty* instance = impl->specializedClassOf(f); instance && !instance->args.empty())
+        {
+          const Subst args = impl->substFor(instance);
+          const Ty* type = impl->declaredTypeOf(f, &args, 0);
+          for (FunctionDecl* candidate : cls->ownScope->outOfLineMembers)
+          {
+            if (!candidate->body || !Impl::isMemberSpecialization(candidate) || impl->functionSymbol(candidate->name) != symbol)
+              continue;
+            Impl::TokenScope candidateTokens(candidate->file ? candidate->file->tokens : nullptr, candidate->file ? candidate->file->text : std::string_view());
+            if (impl->specializedClassOf(candidate) == instance && impl->declaredTypeOf(candidate, &args, 0) == type)
+              return candidate;
+          }
+          return f;
+        }
+      }
       const Ty* ft = impl->matchedType(f);
       // A declaration returning `auto` against a definition whose type has its return deduced:
       // the parameters and the method's constness decide.
@@ -2364,7 +2390,8 @@ Decl* GlobalScope::definitionOf(Decl* d)
         return true;
       };
       for (FunctionDecl* candidate : cls->ownScope->outOfLineMembers)
-        if (impl->functionSymbol(candidate->name) == symbol && !Impl::isMemberSpecialization(candidate) && matches(candidate))
+        if (impl->functionSymbol(candidate->name) == symbol && !Impl::isMemberSpecialization(candidate) &&
+            Impl::isFunctionSpecialization(candidate) == specialization && matches(candidate))
         {
           // `static` and `virtual` are written on the declaration only; the definition is emitted
           // (with or without `this`) by what the declaration says.
@@ -2391,7 +2418,7 @@ Decl* GlobalScope::definitionOf(Decl* d)
       impl->forEachDeclarationOf(f, symbol, [&](Decl* d)
       {
         if ((bodies.empty() || !f->templateParams.empty()) && d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body &&
-            impl->typeAs(static_cast<FunctionDecl*>(d), f) == ft)
+            Impl::isFunctionSpecialization(static_cast<FunctionDecl*>(d)) == specialization && impl->typeAs(static_cast<FunctionDecl*>(d), f) == ft)
           bodies.push_back(static_cast<FunctionDecl*>(d));
       });
       if (bodies.size() == 1 && impl->definesDeclaration(bodies[0], f, nullptr))

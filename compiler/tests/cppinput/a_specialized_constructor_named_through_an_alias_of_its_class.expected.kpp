@@ -21,12 +21,6 @@ using FragmentRegistry = inner::Registry<Fragment>;
 using TagRegistry = inner::Registry<Tag>;
 namespace inner
 {
-  template<> FragmentRegistry::Registry();
-  template<>
-  TagRegistry::Registry();
-}
-namespace inner
-{
   template<>
   FragmentRegistry::Registry()
     : kind(Fragment::kind())
