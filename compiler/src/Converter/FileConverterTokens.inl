@@ -6312,11 +6312,12 @@
         {
           // What C++ finds by its argument and kpp's std would too only for a class: `begin(cells)` of an array,
           // `get<Component>(chunk)` with its template arguments, `make_error_code(errc)` (design.md 16). With an argument:
-          // a bare `begin()` is a member's.
+          // a bare `begin()` is a member's. And where the program has no function of the name that the call finds
+          // (nlohmann::json's `get<N>(std::declval<iteration_proxy_value<IteratorType>>())` calls detail::get).
           std::string name(spelling(i));
           bool call = toks[i + 1].is(P::LParen) && !toks[i + 2].is(P::RParen) && (name == "begin" || name == "end" || name == "make_error_code");
           bool getOf = name == "get" && toks[i + 1].is(P::Less);
-          if (call || getOf)
+          if ((call || getOf) && !programFunctionFoundAt(name, t.offset) && !argumentFoundFunction(name, i))
           {
             insert(t.offset, "std::");
             counts.add("bare calls of the library's functions found by their argument written std::");

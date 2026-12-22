@@ -150,9 +150,9 @@ isDefaultConstructible, isAggregate, isPod, isTrivial, isStandardLayout, isUnion
 isNothrowDestructible, hasVirtualDestructor, hasUniqueObjectRepresentations and isTriviallyConstructible are the
 compiler's (the last one is no constant, an error, for a class built member by member from given values), with
 isCompound, isScopedEnum, isBoundedArray, isUnboundedArray, isNothrowConvertible, isNothrowConstructible,
-isNothrowAssignable, isNothrowInvocable, isNothrowInvocableR, AddVolatile, CommonType (std::common_type_t, a program's
-specialization of std::common_type not consulted), conjunction, disjunction, addressOf and launder in core/. Not in the
-library: isTriviallyAssignable of two types.
+isNothrowAssignable, isNothrowInvocable, isNothrowInvocableR, AddVolatile, CommonType (std::common_type_t, with its class
+CommonTypeOf, which a program specializes as std::common_type), conjunction, disjunction, addressOf and launder in core/. Not
+in the library: isTriviallyAssignable of two types.
 
 IndexSequence (std::index_sequence, tuple.md) is a class of its own, of i32 constants, where C++'s index_sequence is
 an integer_sequence of size_t: a function template that takes an `IntegerSequence<T, I...>` deduces nothing from an

@@ -510,6 +510,7 @@
                 counts.add("classes named as their one object written unnamed");
               }
             }
+            nameTypeMemberAsLibrary(c);
             packClass(c);
             if (!c->isDefinition)
             {
@@ -3065,6 +3066,63 @@
         return UINT32_MAX;
       return k + 1;
     }
+    // The type that a program's specialization of std::common_type or std::tuple_element gives, `using type = ...;` or a
+    // typedef, is its Type, as the library's templates have it (CommonTypeOf, TupleElement), which CommonType and
+    // TupleElementType read: ceres's jet.h, `struct std::common_type<ceres::Jet<T, N>, U> { using type = ...; };`. And a
+    // tuple_element's `std::size_t N` is an i32, as TupleElement's.
+    void nameTypeMemberAsLibrary(ClassDecl* c)
+    {
+      if (!c->isDefinition || c->name.empty() || !c->name.last().hasTemplateArgs || c->name.last().symbol == UINT32_MAX)
+        return;
+      const std::string_view name = symbols.name(c->name.last().symbol);
+      if (name != "common_type" && name != "tuple_element")
+        return;
+      // (std's: `std::` before the name as it is written, or in the program's own namespace std)
+      uint32_t k = c->token;
+      while (k < c->endToken && k < toks.size() && !toks[k].is(P::LBrace) && !(toks[k].getKind() == TokenKind::Identifier && toks[k].id == c->name.last().symbol))
+        ++k;
+      if (k >= toks.size() || toks[k].getKind() != TokenKind::Identifier)
+        return;
+      const uint32_t at = toks[k].offset;
+      if (k > 1 && toks[k - 1].is(P::ColonColon)
+              ? spelling(k - 2) != "std" || (k > 3 && toks[k - 3].is(P::ColonColon) && toks[k - 4].getKind() == TokenKind::Identifier)
+              : std::none_of(ownStdBlocks.begin(), ownStdBlocks.end(), [&](const auto& b) { return b.first <= at && at < b.second; }))
+        return;
+      // (the library's elements have i32 numbers, `template<i32 I, typename E> struct TupleElement`: a specialization for
+      // `std::size_t N` is one for none of them, [temp.deduct.type] 20)
+      if (name == "tuple_element" && k + 2 < toks.size() && toks[k + 1].is(P::Less) && toks[k + 2].getKind() == TokenKind::Identifier)
+        for (Decl* p : c->templateParams)
+        {
+          uint32_t last = p->token;
+          while (last < k && (toks[last].is(P::ColonColon) || spelling(last) == "std"))
+            ++last;
+          if (last + 1 < k && spelling(last) == "size_t" && toks[last + 1].getKind() == TokenKind::Identifier && toks[last + 1].id == toks[k + 2].id)
+          {
+            // (with its name, so that the token pass's `usize` for the type is inside this replacement)
+            replace(toks[p->token].offset, endOffset(last + 1) - toks[p->token].offset, "i32 " + std::string(spelling(last + 1)));
+            counts.add("element numbers of the program's specializations of std::tuple_element made i32, as the library's");
+          }
+        }
+      for (Decl* m : c->members)
+      {
+        const bool alias = m->kind == NodeKind::UsingAliasDecl && symbols.name(static_cast<UsingAliasDecl*>(m)->name) == "type";
+        const bool typeDefinition = m->kind == NodeKind::VariableDecl && (m->flags & DF_Typedef) &&
+                                    static_cast<VariableDecl*>(m)->name.parts.size() == 1 &&
+                                    symbols.name(static_cast<VariableDecl*>(m)->name.last().symbol) == "type";
+        if (!alias && !typeDefinition)
+          continue;
+        // (the alias's name stands after `using`, the typedef's last)
+        uint32_t member = UINT32_MAX;
+        for (uint32_t i = m->token; i < m->endToken && i < toks.size(); ++i)
+          if (toks[i].getKind() == TokenKind::Identifier && spelling(i) == "type" && (typeDefinition || (i > 0 && toks[i - 1].is(Kw::using_))))
+            member = i;
+        if (member != UINT32_MAX)
+        {
+          replace(toks[member].offset, toks[member].length, "Type");
+          counts.add("types of the program's specializations of std::common_type and std::tuple_element named Type, as the library's");
+        }
+      }
+    }
     // The program's namespace std n (at file scope) when it holds only specializations of the library's class templates
     // and stand-ins for its functions: the block's braces gone, the stand-ins with them, each specialization's name
     // written as the library's (`template <> class std::Limits<half>`). kpp's std is the library's, which a program
@@ -3105,6 +3163,7 @@
         replace(toks[at].offset, toks[at].length, stdNames.at(std::string(spelling(at))));
         counts.add("specializations of the library's class templates in the program's namespace std written as the library's");
         // (the library's class templates its bases and body name bare are the token pass's: stdFoundAt, ownStdBlocks)
+        nameTypeMemberAsLibrary(static_cast<ClassDecl*>(m));
       }
       removeWholeLine(toks[n->token].offset, endOffset(open));
       // (the closing brace's line with a comment after it, `} // namespace std`)

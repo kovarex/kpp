@@ -2991,7 +2991,7 @@
     {"memory_order_acquire", "std::memory_order_acquire"}, {"memory_order_release", "std::memory_order_release"},
     {"memory_order_acq_rel", "std::memory_order_acq_rel"}, {"memory_order_seq_cst", "std::memory_order_seq_cst"},
     {"atomic_thread_fence", "std::atomicThreadFence"}, {"atomic_int", "std::Atomic<i32>"}, {"atomic_uint", "std::Atomic<u32>"},
-    {"is_constant_evaluated", "std::isConstantEvaluated"}, {"common_type_t", "std::CommonType"},
+    {"is_constant_evaluated", "std::isConstantEvaluated"}, {"common_type_t", "std::CommonType"}, {"common_type", "std::CommonTypeOf"},
     // Unreal Engine's Core (2026-11-29: TIsImplicitlyConstructible)
     {"is_aggregate_v", "std::isAggregate"},
     // the standard's names of the traits of Unreal's `__is_pod` (2026-11-30: TIsPODType)

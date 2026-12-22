@@ -305,30 +305,42 @@ struct Disjunction<B1> : B1 {};
 template<typename B1, typename... Bn>
 struct Disjunction<B1, Bn...> : Conditional<bool(B1::value), B1, Disjunction<Bn...>> {};
 
-// std::common_type_t: the type two values of the types have together, as `c ? a : b` gives it, decayed; of more types the
-// first two's with the next, and so on (a program's specialization of std::common_type is not consulted).
+// std::common_type_t ([meta.trans.other] 3): the type two values of the types have together, as `c ? a : b` gives it, decayed;
+// of more types the first two's with the next, and so on. CommonTypeOf (std::common_type) has it as Type, and none where the
+// types have no such type. A program specializes it for a class of its own, `struct std::CommonTypeOf<Angle, f64> { using
+// Type = Angle; };`, which then holds for every const and reference form of the two.
 template<typename... T>
-struct CommonTypeOf
-{
-};
+struct CommonTypeOf {};
 
-template<typename T>
-struct CommonTypeOf<T>
-{
-  using Type = Decay<T>;
-};
+template<typename A, typename B, typename = void>
+struct CommonTypeOfConditional {};
 
 template<typename A, typename B>
-struct CommonTypeOf<A, B>
+struct CommonTypeOfConditional<A, B, VoidT<decltype(false ? declval<A>() : declval<B>())>>
 {
   using Type = Decay<decltype(false ? declval<A>() : declval<B>())>;
 };
 
-template<typename A, typename B, typename C, typename... R>
-struct CommonTypeOf<A, B, C, R...>
-{
-  using Type = typename CommonTypeOf<typename CommonTypeOf<A, B>::Type, C, R...>::Type;
-};
+template<typename T>
+struct CommonTypeOf<T> : CommonTypeOf<T, T> {};
+
+template<typename A, typename B>
+struct CommonTypeOf<A, B> : Conditional<isSame<A, Decay<A>> && isSame<B, Decay<B>>, CommonTypeOfConditional<A, B>, CommonTypeOf<Decay<A>, Decay<B>>> {};
+
+template<typename First, typename... T>
+struct CommonTypeOfMore {};
+template<typename A, typename B, typename... T>
+struct CommonTypeOfMore<VoidT<typename CommonTypeOf<A, B>::Type>, A, B, T...> : CommonTypeOf<typename CommonTypeOf<A, B>::Type, T...> {};
+
+template<typename A, typename B, typename C, typename... T>
+struct CommonTypeOf<A, B, C, T...> : CommonTypeOfMore<void, A, B, C, T...> {};
+
+// (a String and a StringView convert to each other, which leaves their conditional without a type; C++'s string_view does not
+// convert to a string, so there the type is the view)
+template<> struct CommonTypeOf<String, StringView> { using Type = StringView; };
+template<> struct CommonTypeOf<StringView, String> { using Type = StringView; };
+template<> struct CommonTypeOf<WString, WStringView> { using Type = WStringView; };
+template<> struct CommonTypeOf<WStringView, WString> { using Type = WStringView; };
 
 template<typename... T>
 using CommonType = typename CommonTypeOf<T...>::Type;

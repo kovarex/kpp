@@ -5012,8 +5012,8 @@
     // argument's place takes that class (by value or reference, or a pointer to it where the argument is one; or a base of
     // it), or is a template parameter. An argument's class is what the declarations say: of a variable, parameter, member
     // or function result it is, of an `auto` local's initializer, of an array's element or a class template's indexed
-    // instance's type arguments, or what a cast or an operator of it gives, and through a using-declaration the class it
-    // names. Such a call is the program's in C++ even beside the library's function of the name, which would take the
+    // instance's type arguments, or what a cast or an operator of it gives, what std::declval names and std::move and
+    // std::forward pass on, and through a using-declaration the class it names. Such a call is the program's in C++ even beside the library's function of the name, which would take the
     // argument only through a conversion; written std:: it took the library's, silently, where the class converts to its
     // parameter (a class with `operator double()` and `exp(Angle)` beside it, `using std::swap; swap(a, b);` of a class
     // whose namespace declares its swap; Blender's sky, whose `exp(-result)` of a sky::float4 calls `sky::exp(float4)`).
@@ -5115,6 +5115,8 @@
         }
         else if (d->kind == NodeKind::ParamDecl)
           typeShapes(static_cast<ParamDecl*>(d)->type, element, 0, out);
+        else if (d->kind == NodeKind::EnumeratorDecl && !element && d->parent && d->parent->kind == NodeKind::EnumDecl)
+          out.push_back({canonical(d->parent), 0});
       };
       exprShapes = [&](const Expr* e, bool element, int depth, std::vector<Shape>& out)
       {
@@ -5135,6 +5137,16 @@
                                                              : nullptr;
             if (f && f->kind == NodeKind::FunctionDecl)
               typeShapes(static_cast<FunctionDecl*>(f)->returnType, element, 0, out);
+            else if (callee->kind == NodeKind::NameExpr && !static_cast<const NameExpr*>(callee)->name.empty())
+            {
+              // std's own: the value of the type that `std::declval<Item>()` names, and the argument itself
+              const NamePart& named = static_cast<const NameExpr*>(callee)->name.last();
+              const std::string_view function = named.symbol == UINT32_MAX ? std::string_view() : symbols.name(named.symbol);
+              if (function == "declval" && named.templateArgs.size() == 1 && named.templateArgs[0] && uint8_t(named.templateArgs[0]->kind) < uint8_t(NodeKind::NameExpr))
+                typeShapes(static_cast<Type*>(named.templateArgs[0]), element, 0, out);
+              else if ((function == "move" || function == "forward" || function == "as_const") && static_cast<const CallExpr*>(e)->args.size() == 1)
+                exprShapes(static_cast<const CallExpr*>(e)->args[0], element, depth + 1, out);
+            }
             return;
           }
           case NodeKind::UnaryExpr:

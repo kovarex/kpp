@@ -1,0 +1,50 @@
+// spec: std::CommonType (std::common_type_t, [meta.trans.other] 3) is the type that a program's specialization of std::CommonTypeOf (std::common_type) names for the types decayed, whatever const and reference form they are asked in; else the decayed type of `c ? a : b`; of one type, the decayed type; of more than two, the first two's with the next, and so on. Where the types have none there is no type, which a requirement and a template's substitution can ask
+// found by Blender's conversion: ceres' jet.h specializes std::common_type for its Jet<T, N>, and a comparison is enabled for types whose common type is a Jet; until 2026-12-22 the alias took the conditional's type alone, and a specialization of its class was not consulted
+template<typename T, i32 N>
+struct Jet
+{
+  T a = T();
+};
+
+template<typename T, i32 N, typename U>
+struct std::CommonTypeOf<T, Jet<U, N>> { using Type = Jet<std::CommonType<T, U>, N>; };
+template<typename T, i32 N, typename U>
+struct std::CommonTypeOf<Jet<T, N>, U> { using Type = Jet<std::CommonType<T, U>, N>; };
+template<typename T, typename U, i32 N>
+struct std::CommonTypeOf<Jet<T, N>, Jet<U, N>> { using Type = Jet<std::CommonType<T, U>, N>; };
+
+struct Meters { f64 value = 0; };
+struct Feet { f64 value = 0; };
+template<>
+struct std::CommonTypeOf<Meters, Feet> { using Type = Meters; };
+
+struct Empty {};
+struct Base {};
+struct Derived : Base {};
+
+template<typename... T>
+concept HaveCommonType = requires { typename std::CommonType<T...>; };
+
+using Jet3 = Jet<f64, 3>;
+
+static_assert(std::isSame<std::CommonType<f32, Jet3>, Jet3> && std::isSame<std::CommonType<Jet<f32, 3>, const f64&>, Jet3>);
+static_assert(std::isSame<std::CommonType<const Jet<f32, 3>&, Jet3&>, Jet3> && std::isSame<std::CommonType<Jet<f32, 3>, Jet3>, Jet3>);
+static_assert(std::isSame<std::CommonType<i32, f32, Jet3>, Jet3> && std::isSame<std::CommonType<Jet<i32, 3>, f32, const f64>, Jet3>);
+static_assert(std::isSame<std::CommonType<Meters&, const Feet>, Meters> && !HaveCommonType<Feet, Meters>); // (as it is specialized)
+static_assert(std::isSame<std::CommonType<i16, i32, i64>, i64> && std::isSame<std::CommonType<Base, Derived, const Base&>, Base>);
+static_assert(std::isSame<std::CommonType<const i32&>, i32> && std::isSame<std::CommonType<i32[3]>, i32*> && std::isSame<std::CommonType<void, void>, void>);
+static_assert(std::isSame<std::CommonType<i16, i16>, i16> && std::isSame<std::CommonType<i32*, nullptr_t>, i32*>);
+static_assert(!HaveCommonType<> && !HaveCommonType<i32, Empty> && !HaveCommonType<i32, Empty, Empty> && !HaveCommonType<i32, f64, Empty>);
+static_assert(HaveCommonType<i32, f64> && !HaveCommonType<Meters, i32>);
+static_assert(std::isSame<std::CommonType<std::String, std::StringView>, std::StringView> && std::isSame<std::CommonType<const std::StringView&, std::String>, std::StringView>);
+
+template<typename T, typename U> requires (std::isSame<std::CommonType<T, U>, Jet3>)
+i32 compared(const T&, const U&) { return 1; }
+template<typename T, typename U> requires (!HaveCommonType<T, U>)
+i32 compared(const T&, const U&) { return 2; }
+
+i32 main()
+{
+  std::println(compared(2.5, Jet<f32, 3>()), " ", compared(Jet3(), 1), " ", compared(Jet3(), Jet<f32, 3>()), " ", compared(1, Empty()));
+  return 0;
+}
