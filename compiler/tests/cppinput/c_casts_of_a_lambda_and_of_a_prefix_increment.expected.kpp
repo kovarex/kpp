@@ -1,0 +1,40 @@
+// cppinput: a C cast of a lambda to a type named without template arguments, `(Allocator)[](const Parameters&) { ... }`
+// (Unreal's PCGGraphExecutor.h), and one of a prefix increment, `(unsigned)++count` (SparseVolumeTextureData.cpp), are casts;
+// an element of a parenthesized array, called or with its result's member taken, stays one
+struct Parameters { i32 count; };
+struct Context { i32 made; };
+typedef Context* (*Allocator)(const Parameters&);
+using Step = std::Function<i32(i32)>;
+struct Elements
+{
+  Allocator allocator = (Allocator)[](const Parameters& parameters) { return new Context{parameters.count + 1}; };
+  Allocator other = (Allocator)[](const Parameters& parameters) -> Context* { return new Context{parameters.count + 2}; };
+};
+i32 twice(i32 x) { return 2 * x; }
+i32 thrice(i32 x) { return 3 * x; }
+Context kept{5};
+Context* keep(i32 more) { kept.made += more; return &kept; }
+i32 main()
+{
+  Elements elements;
+  Context* made = elements.allocator(Parameters{3});
+  Context* more = elements.other(Parameters{3});
+  i32 factor = 4;
+  Step scaled = (Step)[factor](i32 x) { return x * factor; };
+  Step shifted = (Step)[&](i32 x) -> i32 { return x + factor; };
+  Step none = (Step)[=](i32) mutable { return factor; };
+  i32 (*steps[])(i32) = {twice, thrice};
+  Context* (*keepers[])(i32) = {keep};
+  i32 i = 0;
+  i32 stepped = (steps)[i](4);
+  i32 member = (keepers)[i](2)->made;
+  u32 pages = 0;
+  long index = (long)++pages;
+  using Page = u32;
+  Page next = (Page)++pages;
+  i32 down = (i32)--i;
+  i32 total = made->made * 1000 + more->made * 100 + scaled(2) + shifted(3) + none(0) + stepped + member;
+  delete made;
+  delete more;
+  return total == 4000 + 500 + 8 + 7 + 4 + 8 + 7 && index == 1 && next == 2 && down == -1 ? 0 : 1;
+}

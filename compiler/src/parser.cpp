@@ -10594,11 +10594,14 @@ namespace
                at(P::Minus) || at(P::Plus) || at(P::Bang) || at(P::Tilde) || at(P::Star) || at(P::Amp) ||
                at(P::PlusPlus) || at(P::MinusMinus) || at(TokenKind::Keyword) || at(P::ColonColon) || at(P::LBracket);
       // (a type with template arguments that a lambda follows is cast too: `(TFunctionRef<R(R, R)>)[](R W, R H) -> R { ... }`,
-      // Unreal's FitOrientedBox2.h; a name alone could be an array whose element is called, `(handlers)[i](x)`)
+      // Unreal's FitOrientedBox2.h; a name alone, which could be an array whose element is called, `(handlers)[i](x)`, where
+      // nothing but a lambda is it, `(FContextAllocator)[](const FPCGInitializeElementParams&) { return new FPCGContext(); }`;
+      // and a name before a `++` or `--` that a name follows, `(uint32)++NumAllocatedPages`)
       return atIdent() || at(TokenKind::Number) || at(TokenKind::String) || at(TokenKind::Char) || at(P::Bang) ||
              at(P::Tilde) || at(Kw::this_) || at(Kw::sizeof_) || at(Kw::new_) || at(Kw::true_) || at(Kw::false_) ||
              at(Kw::nullptr_) || at(P::ColonColon) || at(Kw::static_cast_) || at(Kw::reinterpret_cast_) ||
-             at(Kw::const_cast_) || at(Kw::dynamic_cast_) || startsTypeOperand() || (hasTemplateArguments(t) && lambdaAhead());
+             at(Kw::const_cast_) || at(Kw::dynamic_cast_) || startsTypeOperand() || (hasTemplateArguments(t) ? lambdaAhead() : onlyLambdaAhead()) ||
+             ((at(P::PlusPlus) || at(P::MinusMinus)) && (atIdent(1) || at(P::ColonColon, 1) || at(Kw::this_, 1)));
     }
 
     static bool hasTemplateArguments(const Type* t)
@@ -10636,6 +10639,18 @@ namespace
       return at(P::LBrace, next) || at(P::Arrow, next) || at(Kw::mutable_, next) || at(Kw::constexpr_, next) ||
              at(Kw::consteval_, next) || at(Kw::noexcept_, next) || at(Kw::static_, next) || at(Kw::requires_, next) ||
              (at(P::LBracket, next) && at(P::LBracket, next + 1));
+    }
+
+    // Such an introducer that no subscript is, `[]`, `[=...]`, `[&]` or `[&, ...]`, or a lambda whose result is not what a `->`
+    // after a call of the element could be, `(handlers)[i](x)->y`.
+    bool onlyLambdaAhead() const
+    {
+      if (!lambdaAhead())
+        return false;
+      if (at(P::RBracket, 1) || at(P::Assign, 1) || (at(P::Amp, 1) && (at(P::RBracket, 2) || at(P::Comma, 2))))
+        return true;
+      int close = closingOf(0);
+      return !at(P::LParen, close + 1) || !at(P::Arrow, closingOf(close + 1) + 1);
     }
 
     // The token that closes the bracket, parenthesis or brace at `ahead` (any kind closes any: the caller checks it),

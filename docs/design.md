@@ -2908,7 +2908,10 @@ core language", "Grammar parseable without name lookup").
   with template arguments before a lambda casts the lambda, `(std::Function<i32(i32, i32)>)[](i32 w, i32 h) -> i32 {
   ... }`, as C++ does: there a `[` starts a lambda when its `]` is followed by the lambda's body, its template
   parameters, or its parameters and then its body, `->` or a specifier; otherwise it is a subscript,
-  `(Table<i32>::steps)[i](4)`, `(Table<i32>::limits)[i] < 5`.
+  `(Table<i32>::steps)[i](4)`, `(Table<i32>::limits)[i] < 5`. A name alone casts the lambda where that can be no
+  subscript, `(Allocator)[](i32 size) { ... }`: its brackets are `[]`, `[=...]`, `[&]` or `[&, ...]`, or no `->` follows
+  its parameters, as one could the call of an element, `(handlers)[i](x)->y`. A name alone before `++` or `--` casts the
+  increment's result when a name, `::` or `this` follows, `(Page)++count`, as nothing after a postfix increment is one.
 
 Default arguments add up over a function's declarations in one file, as in C++ ([dcl.fct.default] 4), with a
 difference that order independence makes: each declaration has them all, so a call before the declaration that adds

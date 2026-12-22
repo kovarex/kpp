@@ -1,0 +1,26 @@
+// spec: a C-style cast to a type named without template arguments casts the lambda that follows it where no subscript can stand: its introducer is `[]`, `[=]` or `[&]`, or its body follows its parameters (`(Step)[factor](i32 x) { ... }`); an element of a parenthesised array, called or with its result's member taken, stays a subscript (`(steps)[i](4)`, `(keepers)[i](2)->made`)
+// found 2026-12-22 converting Unreal's PCG: PCGGraphExecutor.h's `(FContextAllocator)[](const FPCGInitializeElementParams&) { return new FPCGContext(); }` was read as a subscript of the parenthesised name, then a call: "expected ')' after arguments"
+struct Context { i32 made; };
+using Allocator = Context (*)(i32);
+using Step = std::Function<i32(i32)>;
+
+i32 twice(i32 x) { return 2 * x; }
+i32 thrice(i32 x) { return 3 * x; }
+Context kept = Context{5};
+Context* keep(i32 more) { kept.made += more; return &kept; }
+
+i32 main()
+{
+  Allocator plain = (Allocator)[](i32 count) { return Context{count + 1}; };
+  Allocator typed = (Allocator)[](i32 count) -> Context { return Context{count + 2}; };
+  i32 factor = 4;
+  Step scaled = (Step)[factor](i32 x) { return x * factor; };
+  Step shifted = (Step)[&](i32 x) -> i32 { return x + factor; };
+  std::Array<i32 (*)(i32), 2> steps = {&twice, &thrice};
+  std::Array<Context* (*)(i32), 1> keepers = {&keep};
+  i32 i = 0;
+  i32 stepped = (steps)[i](4);
+  i32 member = (keepers)[i](2)->made;
+  std::println(plain(3).made, " ", typed(3).made, " ", scaled(2), " ", shifted(3), " ", stepped, " ", member);
+  return 0;
+}
