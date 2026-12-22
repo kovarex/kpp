@@ -4069,14 +4069,23 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       std::vector<size_t> later; // (the files read after it, kept where no translation unit reads one before it: below)
     };
     std::vector<StdReach> reaches;
-    for (size_t h = 0; h < inputs.size(); ++h)
+    auto isHeader = [&](size_t h)
     {
       std::string ext = inputs[h].path.extension().string();
-      if (!inputs[h].parsed || inputs[h].parsed->isImported || inputs[h].c || ext == ".cpp" || ext == ".cc" || ext == ".cxx")
+      return inputs[h].parsed && !inputs[h].parsed->isImported && !inputs[h].c && ext != ".cpp" && ext != ".cc" && ext != ".cxx";
+    };
+    std::vector<StdNamesFound> everyHeaders;
+    for (size_t h = 0; h < inputs.size(); ++h)
+      if (isHeader(h))
+        collectStdNamesFound(inputs[h].parsed->decls, "", symbols, everyHeaders);
+    const ScopeNames passedOn = passedOnStdNames(usingDeclarationTargets, everyHeaders, scopeNames);
+    for (size_t h = 0; h < inputs.size(); ++h)
+    {
+      if (!isHeader(h))
         continue;
       StdReach reach;
       reach.header = h;
-      collectStdNamesFound(inputs[h].parsed->decls, "", symbols, reach.found);
+      collectStdNamesFound(inputs[h].parsed->decls, "", symbols, reach.found, &passedOn);
       // (a directive whose names are found at the global namespace's level, Eigen's of quadriflow's headers, hides no
       // global name there: kpp finds both, and C++'s overload resolution or ambiguity is kpp's)
       if (auto own = headerDirectives.find(&inputs[h]); own != headerDirectives.end())

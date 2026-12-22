@@ -161,14 +161,15 @@
     }
 
     // The name a C++ source file's using-declaration at the global namespace's scope or in a named namespace's block
-    // declares, which the file keeps to itself (convertDecls): none for std's (the token pass removes them), an
-    // operator's or an enumeration's.
+    // declares, which the file keeps to itself (convertDecls): none for std's (the token pass removes them, and those of
+    // another namespace's `using std::NAME;`), an operator's or an enumeration's.
     std::string privateUsingName(const UsingNameDecl* u) const
     {
       const QualifiedName& name = u->name;
       size_t first = !name.parts.empty() && name.parts[0].symbol == UINT32_MAX ? 1 : 0; // (after a leading `::`)
       if (u->isEnum || u->isPack || name.parts.size() < first + 2 || name.parts[first].symbol == UINT32_MAX ||
-          symbols.name(name.parts[first].symbol) == "std" || name.last().special != 0 || name.last().symbol == UINT32_MAX)
+          symbols.name(name.parts[first].symbol) == "std" || name.last().special != 0 || name.last().symbol == UINT32_MAX ||
+          stdNameOfUsing(u->token) != UINT32_MAX)
         return {};
       return std::string(symbols.name(name.last().symbol));
     }

@@ -1,0 +1,13 @@
+namespace high
+{
+  namespace high_impl
+  {
+    // (a namespace that declares the name itself too: its function and std's, as the qualified name has them)
+    using low::low_impl::swap;
+    inline u32 bitsHere(f32 f) { return std::bitCast<u32>(f); }
+  }
+  inline u32 bitsAbove(f32 f) { return std::bitCast<u32>(f); }
+}
+namespace higher
+{
+}

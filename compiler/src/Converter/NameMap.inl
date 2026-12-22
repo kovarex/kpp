@@ -376,9 +376,10 @@
   }
 
   // A header's `using namespace std;` and `using std::NAME;` outside functions and classes, one StdNamesFound per
-  // namespace they are written in; visible is prefix without its inline namespaces.
+  // namespace they are written in, and with passedOn its using-declarations of another namespace's `using std::NAME;` too
+  // (passedOnStdNames); visible is prefix without its inline namespaces.
   void collectStdNamesFound(Span<Decl*> decls, const std::string& prefix, const SymbolTable& symbols, std::vector<StdNamesFound>& out,
-                            const std::string& visible = "")
+                            const ScopeNames* passedOn = nullptr, const std::string& visible = "")
   {
     auto in = [&]() -> StdNamesFound&
     {
@@ -393,7 +394,7 @@
       {
         auto* n = static_cast<NamespaceDecl*>(d);
         std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
-        collectStdNamesFound(n->decls, namespaceKey(prefix, name), symbols, out, n->isInline ? visible : namespaceKey(visible, name));
+        collectStdNamesFound(n->decls, namespaceKey(prefix, name), symbols, out, passedOn, n->isInline ? visible : namespaceKey(visible, name));
       }
       else if (d->kind == NodeKind::UsingDirectiveDecl)
       {
@@ -408,6 +409,10 @@
         if (name.parts.size() == first + 2 && name.parts[first].symbol != UINT32_MAX && symbols.name(name.parts[first].symbol) == "std" &&
             name.parts[first + 1].symbol != UINT32_MAX && name.parts[first + 1].special == 0)
           in().names.insert(std::string(symbols.name(name.parts[first + 1].symbol)));
+        else if (passedOn && !name.parts.empty() && name.last().special == 0 && name.last().symbol != UINT32_MAX)
+          if (auto here = passedOn->find(prefix.empty() ? "(global)" : prefix); here != passedOn->end())
+            if (std::string last(symbols.name(name.last().symbol)); here->second.count(last))
+              in().names.insert(std::move(last));
       }
   }
 
@@ -499,6 +504,57 @@
   // The program's, by the ScopeNames key of the namespace each declares its name in, as collectUsingDeclarationNames
   // has them, and the name.
   using UsingDeclarationTargets = std::map<std::string, std::multimap<std::string, UsingDeclarationTarget>>;
+  // The using-declarations of another namespace's name that is std's there, by a header's `using std::NAME;` (found: every
+  // header's) or by such a declaration in turn, by the ScopeNames key of the namespace each is written in: C++'s name is the
+  // library's through them ([namespace.udecl] 1). acl's bit_cast.impl.h has `using rtm::rtm_impl::bit_cast;` in
+  // acl::acl_impl, rtm's bit_cast.impl.h `using std::bit_cast;` in rtm::rtm_impl: until 2026-12-22 `acl_impl::bit_cast<T>(p)`
+  // and the bare name in acl stayed as C++ wrote them, "not declared" (33 errors of kpp's check of Unreal). Not one of a
+  // namespace that declares the name itself (scopeNames): its functions come with std's.
+  ScopeNames passedOnStdNames(const UsingDeclarationTargets& targets, const std::vector<StdNamesFound>& found, const ScopeNames& scopeNames)
+  {
+    ScopeNames known, out;
+    for (const StdNamesFound& f : found)
+    {
+      known[f.key].insert(f.names.begin(), f.names.end());
+      known[f.visible].insert(f.names.begin(), f.names.end());
+    }
+    for (bool more = !known.empty(); more;)
+    {
+      more = false;
+      for (const auto& [scope, names] : targets)
+        for (const auto& [name, target] : names)
+        {
+          if (target.qualifier[0] == "std" || (target.qualifier[0].empty() && target.qualifier.size() > 1 && target.qualifier[1] == "std"))
+            continue;
+          std::string key = scope == "(global)" ? std::string() : scope;
+          if (auto here = known.find(key); here != known.end() && here->second.count(name))
+            continue;
+          std::string qualifier;
+          for (const std::string& part : target.qualifier)
+            if (!part.empty())
+              qualifier += part + "::";
+          for (std::string around = target.qualifier[0].empty() || target.scope == "(global)" ? std::string() : target.scope;;)
+          {
+            if (auto there = known.find(around + qualifier); there != known.end() && there->second.count(name))
+            {
+              auto own = scopeNames.find((around + qualifier).empty() ? "(global)" : around + qualifier);
+              if (own == scopeNames.end() || !own->second.count(name))
+              {
+                known[key].insert(name);
+                out[scope].insert(name);
+                more = true;
+              }
+              break;
+            }
+            if (around.empty())
+              break;
+            size_t cut = around.size() < 3 ? std::string::npos : around.rfind("::", around.size() - 3);
+            around = cut == std::string::npos ? std::string() : around.substr(0, cut + 2);
+          }
+        }
+    }
+    return out;
+  }
   void collectUsingDeclarationTargets(Span<Decl*> decls, const std::string& prefix, const SymbolTable& symbols, const std::vector<Token>& toks,
                                       uint32_t file, UsingDeclarationTargets& out, const std::string& visible = "")
   {

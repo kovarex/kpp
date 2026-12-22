@@ -2490,6 +2490,16 @@
         return UINT32_MAX;
       return stdQualifierFinds(qualifier, std::string(spelling(i)), std::string(spelling(n)), toks[i].offset) ? n : UINT32_MAX;
     }
+    // The token of NAME in the using-declaration at token i, `using std::NAME;` or one of another namespace's `using
+    // std::NAME;` (`using detail::enable_if_t;`), which names the library's; UINT32_MAX for another.
+    uint32_t stdNameOfUsing(uint32_t i) const
+    {
+      if (!toks[i].is(Kw::using_) || i + 4 >= toks.size())
+        return UINT32_MAX;
+      uint32_t name = spelling(i + 1) == "std" && toks[i + 2].is(P::ColonColon) && toks[i + 3].getKind() == TokenKind::Identifier
+                        ? i + 3 : stdFoundQualified(i + 1);
+      return name != UINT32_MAX && name + 1 < toks.size() && toks[name + 1].is(P::Semi) ? name : UINT32_MAX;
+    }
     // Whether NAME qualified with qualifier (`cxx::`, `a::cxx::`; first is its first name), written at offset, is the
     // library's name as stdFoundQualified says, for a qualified name in code and in a macro's text alike.
     bool stdQualifierFinds(const std::string& qualifier, const std::string& first, const std::string& name, uint32_t offset) const
@@ -5091,7 +5101,12 @@
             declared += "private using namespace " + key.substr(0, key.size() - 2) + ";\n";
         if (fileScopeUsings)
           for (const std::string& text : *fileScopeUsings)
-            declared += "private using " + text + ";\n";
+          {
+            // (not one of another namespace's `using std::NAME;`: the library's name, written so where the file uses it)
+            size_t last = text.rfind("::");
+            if (last == std::string::npos || !stdQualifierFinds(text.substr(0, last + 2), text.substr(0, text.find("::")), text.substr(last + 2), 0))
+              declared += "private using " + text + ";\n";
+          }
         uint32_t lineStart = toks[0].offset; // (the first token's line, its indentation after what is written)
         while (lineStart > 0 && text[lineStart - 1] != '\n')
           --lineStart;
@@ -5853,15 +5868,14 @@
             continue;
           }
         }
-        if (t.is(Kw::using_) && i + 4 < toks.size() && spelling(i + 1) == "std" && toks[i + 2].is(P::ColonColon) &&
-            toks[i + 3].getKind() == TokenKind::Identifier && toks[i + 4].is(P::Semi))
+        if (uint32_t stdName = stdNameOfUsing(i); stdName != UINT32_MAX)
         {
           // `using std::ostream;`: the declaration goes and the name's later uses, to the end of the block it is in
           // (the file's end at file scope), are written as the library's (std::OutStream).
-          std::string name(spelling(i + 3));
+          std::string name(spelling(stdName));
           if (auto known = stdNames.find(name); known != stdNames.end())
           {
-            uint32_t end = i + 5;
+            uint32_t end = stdName + 2;
             for (int depth = 0; end < toks.size(); ++end)
               if (toks[end].is(P::LBrace))
                 ++depth;
@@ -5872,9 +5886,9 @@
             used.begin = std::min(used.begin, t.offset);
             used.last = t.offset;
             used.end = std::max(used.end, end);
-            removeWholeLine(t.offset, endOffset(i + 4));
+            removeWholeLine(t.offset, endOffset(stdName + 1));
             counts.add("using-declarations of std names removed");
-            i += 4;
+            i = stdName + 1;
             continue;
           }
           // One the converter has no kpp name for goes too, with its TODO, and its uses are written as `std::NAME` is: NAME,
@@ -5885,7 +5899,7 @@
           // using-declaration of nothing, which made setw count as declared in every file of the program and hid Imath's
           // 20 uses of it from the check, to fail at code generation.)
           todo(t.offset, "using std::" + name + ": a std name the converter has no kpp name for; the declaration is removed");
-          uint32_t end = i + 5;
+          uint32_t end = stdName + 2;
           for (int depth = 0; end < toks.size(); ++end)
             if (toks[end].is(P::LBrace))
               ++depth;
@@ -5897,9 +5911,9 @@
           used.begin = std::min(used.begin, t.offset);
           used.last = t.offset;
           used.end = std::max(used.end, end);
-          removeWholeLine(t.offset, endOffset(i + 4));
+          removeWholeLine(t.offset, endOffset(stdName + 1));
           counts.add("using-declarations of std names with no kpp name removed");
-          i += 4;
+          i = stdName + 1;
           continue;
         }
         if (i < chronoUsingEnd && t.getKind() == TokenKind::Identifier &&
