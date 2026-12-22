@@ -85,8 +85,8 @@ client then builds in its own process), the server stopped at the end. In a step
 lines are what its program prints (none: nothing), `// error: TEXT` lines what its build must say
 instead (it must fail), `// log: TEXT` lines what lines of the server's log for its build must contain
 (what the build did, where the program cannot tell: its objects taken from an earlier build's). The
-header above the first step applies to all (`kpp:`, `pending:`). Windows
-only (the server is). A step's `//--- file: NAME` lines start further files of its program, written into
+header above the first step applies to all (`kpp:`, `pending:`). Windows' and Linux's own runs build
+it, no other target's. A step's `//--- file: NAME` lines start further files of its program, written into
 a directory beside it (given as a source); each step has all of them, and its expectations come before
 its first file, written into the program's file as empty lines (a step that edits only another file
 leaves that one unchanged). `// stamps: kept` in a step: each of those files it writes takes back the
@@ -512,7 +512,7 @@ def build_and_run(path, area, name, work):
     if info["run"] is not None or info["test"] is not None:
         return finish(run_command(path, info, modules + libs, expected_path, result, work))
     if is_steps(path):
-        if TARGET:
+        if TARGET and not (TARGET == "linux" and NATIVE):
             result["status"] = "skip"; return result
         return finish(run_steps(path, info, work, modules + libs, result))
     companions = os.path.splitext(path)[0] + ".files"
@@ -687,7 +687,10 @@ def is_steps(path):
 def server_log_since(since, last):
     """The lines a compile server logged since a time (time.time()) for the builds whose last argument is `last` (the
     server's log names a build by it; other snippets' servers log to the same directory at the same time)."""
-    logs = os.path.join(os.environ.get("TEMP", ""), "kpp-server")
+    if HOST_WINDOWS:
+        logs = os.path.join(os.environ.get("TEMP", ""), "kpp-server")
+    else:
+        logs = os.path.join(next((os.environ[v] for v in ("TMPDIR", "TMP", "TEMP", "TEMPDIR") if os.environ.get(v)), "/tmp"), f"kpp-server-{os.getuid()}")
     lines = []
     try:
         names = [n for n in os.listdir(logs) if n.endswith(".log")]
