@@ -318,6 +318,9 @@
       std::string name, text;
     };
     std::vector<BraceUse> braceUses;
+    // C++: the names of braceMacros in the code of a file's own run where no macro of the run has the name: a header's, whose
+    // includers define it before they include the header (SourceConfiguration's braceMacrosAsIncluded).
+    std::set<std::string> undefinedBraceMacros;
   };
 
   // A macro that a C file has otherwise than the converter (Preprocessed::differing) that its conversion writes out at
@@ -1251,9 +1254,9 @@
                                                                       const FileSet&, const std::set<std::string>&)>;
   // `includedHere`: told of each #include of a converted header that C reads, not skipping it: the header as `included`
   // gives it, and C's preprocessing of it there where that reads otherwise (inContext's), null where C reads it as the
-  // converter did (SourceConfiguration's sites; not an include cycle's run, Preprocessed::atInclude, nor an #include C
-  // reads otherwise that inContext does not preprocess, an error).
-  using HeaderIncludedHere = std::function<void(const Preprocessed&, const Preprocessed*)>;
+  // converter did, and the macros there (SourceConfiguration's sites; not an include cycle's run, Preprocessed::atInclude,
+  // nor an #include C reads otherwise that inContext does not preprocess, an error).
+  using HeaderIncludedHere = std::function<void(const Preprocessed&, const Preprocessed*, const MacroTable&)>;
   Preprocessed preprocessText(std::string_view text, const IncludedHeader& included, const std::set<std::string>* known = nullptr,
                               const MacroTable* base = nullptr, bool c = false, const SystemHeaders* system = nullptr,
                               const std::set<std::string>* baseSystem = nullptr, const HeaderInContext& inContext = nullptr,
@@ -1660,7 +1663,10 @@
               return;
             auto t = table.find(name);
             if (t == table.end())
+            {
+              out.undefinedBraceMacros.insert(name);
               return;
+            }
             std::set<std::string> hidden = {name};
             // (an object-like one whose text is the name of a function-like one of them, that one's `(` after it on its
             // line, is a use of that one: Blender's `#define UNUSED_FUNCTION_NO_SLIM UNUSED_FUNCTION` before
@@ -2078,7 +2084,7 @@
                                                                    "`, the converter does not read to its end"});
             }
             if (includedHere && !header->atInclude && (here || otherwise.empty()))
-              (*includedHere)(*header, here.get());
+              (*includedHere)(*header, here.get(), table);
             const Preprocessed& applied = here ? *here : *header;
             // (a read of this file's includer's is this file's own read, from the header or from those it includes)
             Preprocessed::Origin self{header->guard, header->onceFile};

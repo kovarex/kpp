@@ -1400,12 +1400,45 @@ struct SourceConfiguration::Impl
     return once;
   }
 
+  // C++: a header whose code uses such macros that no file it includes defines (Preprocessed::undefinedBraceMacros), as its
+  // includers define them before they include it: preprocessed again with those of which every #include of C++'s translation
+  // units has the same definition (Site::braces; an #include in a header's own run, which has no includer's macros, says
+  // nothing of one it has not). Until 2026-12-22 their names stayed: Eigen's Memory.h, which Eigen/Core includes after
+  // Macros.h, uses `EIGEN_TRY {` and `EIGEN_CATCH(...) {`, and the parse, lost at them, took its namespace for closed.
+  void braceMacrosAsIncluded()
+  {
+    if (std::none_of(results.begin(), results.end(), [](const auto& r) { return r && !r->undefinedBraceMacros.empty(); }))
+      return;
+    const std::vector<char> unit = translationUnitRuns(), units = translationUnits();
+    std::map<size_t, std::map<std::string, std::optional<std::string>>> agreed; // (nullopt: more than one)
+    for (const Site& site : sites)
+      if (unit[site.run])
+        for (const auto& [name, there] : site.braces)
+          if (there || units[runs[site.run].root])
+            if (auto [at, first] = agreed[site.header].emplace(name, there); !first && at->second != there)
+              at->second.reset();
+    for (auto& [j, names] : agreed)
+    {
+      std::erase_if(names, [](const auto& name) { return !name.second; });
+      if (names.empty())
+        continue;
+      MacroTable& base = fileBases.try_emplace(j, programBase()).first->second;
+      for (const auto& [name, there] : names)
+        base[name] = *there;
+      resultFiles.erase(results[j].get());
+      results[j].reset();
+      state[j] = 0;
+      of(j);
+    }
+  }
+
   // C++: the uses of the macros that open or close braces (braceMacros), which C++ reads as code where they stand and the
   // conversion's parse cannot read as a name, written out in each file as C has them there (Preprocessed::braceUses), a
   // header's as its own run has them, as the rest of it (an includer where C++ reads one otherwise has an error at its
-  // #include: headerDifference), where C++ reads them as declarations at namespace scope (cppBraceMacrosWrittenOut), and
-  // the file preprocessed again so (editedTexts): the conversion converts the code they make. Until 2026-12-08 their
-  // names stood where they were used, and the parse lost the declarations after them: Blender's node_parser.h's `#define
+  // #include: headerDifference), with those that its includers define (braceMacrosAsIncluded), where C++ reads them as
+  // declarations at namespace scope (cppBraceMacrosWrittenOut), and the file preprocessed again so (editedTexts): the
+  // conversion converts the code they make. Until 2026-12-08 their names stood where they were used, and the parse lost
+  // the declarations after them: Blender's node_parser.h's `#define
   // NODE_SHADER_MATERIALX_BEGIN class MaterialXNodeParser ... {...}; materialx::NodeItem MaterialXNodeParser::compute() {
   // using NodeItem = materialx::NodeItem;`, whose uses in 67 shader nodes were 363 parse errors, and the 5 function and
   // geometry nodes built without WITH_MATERIALX, where node_shader_util.hh defines it as `bke::NodeMaterialXFunction
@@ -1414,6 +1447,7 @@ struct SourceConfiguration::Impl
   // (braceMacroText), 73 parse errors. A file of an include cycle keeps its uses.
   void writeOutBraceMacros()
   {
+    braceMacrosAsIncluded();
     std::set<size_t> cycled;
     for (const CycleRun& cycle : cycles)
     {
@@ -1523,15 +1557,31 @@ struct SourceConfiguration::Impl
     bool asConverted;
     std::vector<std::pair<std::string, std::optional<std::string>>> otherwise;
     std::vector<std::pair<uint32_t, uint32_t>> dropped;
+    // (the header's Preprocessed::undefinedBraceMacros, and the braceMacros that their texts name, with their definitions there)
+    std::map<std::string, std::optional<std::string>> braces;
   };
   std::vector<Site> sites;
   std::unordered_map<const Preprocessed*, size_t> resultFiles; // (results' files)
-  HeaderIncludedHere includedHere = [this](const Preprocessed& header, const Preprocessed* here)
+  HeaderIncludedHere includedHere = [this](const Preprocessed& header, const Preprocessed* here, const MacroTable& table)
   {
     auto file = resultFiles.find(&header);
     if (running.empty() || file == resultFiles.end())
       return;
-    Site site{running.back(), file->second, here == nullptr, {}, {}};
+    Site site{running.back(), file->second, here == nullptr, {}, {}, {}};
+    std::vector<std::string> named(header.undefinedBraceMacros.begin(), header.undefinedBraceMacros.end());
+    while (!named.empty())
+    {
+      std::string name = std::move(named.back());
+      named.pop_back();
+      auto t = table.find(name);
+      if (!site.braces.emplace(name, t == table.end() ? std::nullopt : std::optional<std::string>(t->second)).second || t == table.end())
+        continue;
+      identifiersIn(t->second, 0, t->second.size(), false, [&](const std::string& inner, size_t)
+      {
+        if (braceMacros.count(inner) && table.count(inner))
+          named.push_back(inner);
+      });
+    }
     if (here)
     {
       auto fileBase = fileBases.find(site.header);
@@ -1556,10 +1606,25 @@ struct SourceConfiguration::Impl
   std::set<size_t> givenIncludersMacros;
   int filesPreprocessedAgain = 0, includerPasses = 0;
 
-  // C++: the runs of C++'s translation units (sites): the `of` run of a file of a source's extension, or of one that
-  // no #include includes; the `of` run of a header that an #include in such a run reads as the converter did; and the
-  // runs made where an #include in such a run includes a header (headerInContext's, atInclude's). (Not a header's
-  // `of` run that its #include lines all read otherwise: C++ includes it so nowhere.)
+  // C++: by file, whether it is a translation unit's: a file of a source's extension, or one that no #include includes.
+  std::vector<char> translationUnits() const
+  {
+    std::vector<char> included(paths.size(), 0), unit(paths.size(), 0);
+    for (const std::set<size_t>& files : reaches)
+      for (size_t j : files)
+        included[j] = 1;
+    for (size_t i = 0; i < paths.size(); ++i)
+    {
+      std::string ext = paths[i].extension().string();
+      unit[i] = !included[i] || ext == ".c" || ext == ".cc" || ext == ".cpp" || ext == ".cxx" || ext == ".c++" || ext == ".C" || ext == ".m" || ext == ".mm";
+    }
+    return unit;
+  }
+
+  // C++: the runs of C++'s translation units (sites): the `of` run of a file of one (translationUnits); the `of` run of a
+  // header that an #include in such a run reads as the converter did; and the runs made where an #include in such a run
+  // includes a header (headerInContext's, atInclude's). (Not a header's `of` run that its #include lines all read
+  // otherwise: C++ includes it so nowhere.)
   std::vector<char> translationUnitRuns() const
   {
     std::vector<std::vector<size_t>> reached(runs.size());
@@ -1569,22 +1634,15 @@ struct SourceConfiguration::Impl
     for (const Site& site : sites)
       if (site.asConverted && ofRun[site.header] != SIZE_MAX)
         reached[site.run].push_back(ofRun[site.header]);
-    std::vector<char> included(paths.size(), 0);
-    for (const std::set<size_t>& files : reaches)
-      for (size_t j : files)
-        included[j] = 1;
+    const std::vector<char> units = translationUnits();
     std::vector<char> unit(runs.size(), 0);
     std::vector<size_t> work;
     for (size_t i = 0; i < paths.size(); ++i)
-    {
-      std::string ext = paths[i].extension().string();
-      bool source = ext == ".c" || ext == ".cc" || ext == ".cpp" || ext == ".cxx" || ext == ".c++" || ext == ".C" || ext == ".m" || ext == ".mm";
-      if (ofRun[i] != SIZE_MAX && (source || !included[i]))
+      if (ofRun[i] != SIZE_MAX && units[i])
       {
         unit[ofRun[i]] = 1;
         work.push_back(ofRun[i]);
       }
-    }
     while (!work.empty())
     {
       size_t r = work.back();

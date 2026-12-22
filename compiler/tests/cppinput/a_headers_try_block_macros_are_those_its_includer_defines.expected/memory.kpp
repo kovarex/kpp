@@ -1,0 +1,36 @@
+// The macros are core.h's, which includes macros.h before this header (Eigen's Core and its Memory.h).
+
+namespace lib {
+template <typename T>
+void destroyAll(T* ptr, i32 size)
+{
+  while (size)
+    ptr[--size].~T();
+}
+
+template <typename T>
+T* copyAll(T* ptr, const T* src, i32 size)
+{
+  i32 i = 0;
+  try {
+    for (i = 0; i < size; ++i)
+      ::new (ptr + i) T(*(src + i));
+  }
+  catch (...) {
+    destroyAll(ptr, i);
+    throw;
+  }
+  return ptr;
+}
+
+inline i32 checked(i32 x)
+{
+  if constexpr (sizeof(i32) == 4) {
+    if (x < 0)
+      throw x;
+  }
+  return x + 1;
+}
+
+inline i32 after() { return 7; }
+}
