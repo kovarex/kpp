@@ -11174,8 +11174,20 @@ auto GlobalScope::Impl::Walker::spelledParameterType(ParamDecl* p, const Ty* to)
           bool relative = !named->name.global && named->name.parts.size() > 1 && (first == "super" || first == "This");
           if (relative)
             return kppSpelling(to ? types.unqualified(types.stripRef(to)) : nullptr);
-          if (named->name.parts.size() > 1 || named->name.global)
+          if (named->name.global)
             return text;
+          if (named->name.parts.size() > 1)
+          {
+            // (`Request::Params` of a function in the namespace that declares Request, or of a class's member: a call that
+            // finds no such name, or another of the name, gets it qualified, `online::Request::Params`)
+            uint32_t symbol = named->name.parts[0].symbol;
+            Decl* outer = impl.lookupUnqualified(symbol, dc.scope, &dc.params, 0, true).decl;
+            if (!outer || outer == impl.lookupUnqualified(symbol, scope, &locals, 0, true).decl)
+              return text;
+            if (std::optional<std::string> path = scopePath(outer->parent))
+              return *path + text;
+            return kppSpelling(to ? types.unqualified(types.stripRef(to)) : nullptr);
+          }
           Decl* found = impl.lookupQualified(named->name, dc.scope, &dc.params, 0).decl;
           if (!found)
             return text;
