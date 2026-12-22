@@ -1,0 +1,24 @@
+// cppinput: a default argument that a function's declaration gives, written at the definition, has its macros written out
+// there, as in code: Blender's `int safety = BORDERPADDING`, `#define BORDERPADDING (U.border_width * UI_SCALE_FAC + 3.0f *
+// UI_SCALE_FAC)`, was "'BORDERPADDING' is not declared". A macro that becomes a constant keeps its name.
+
+struct Settings
+{
+  i32 border = 3;
+  i32 scale = 2;
+};
+private Settings settings;
+
+// macro written out at its uses: SCALE
+// macro written out at its uses: PADDING
+private const auto LIMIT = 100;
+
+i32 main()
+{
+  settings.border = 5;
+  std::print(padded(1), " ", doubled(1), "\n");
+  return padded(1) == 19 && padded(1, 2) == 3 && doubled(1) == 11 && doubled(99, 2) == 100 ? 0 : 1;
+}
+
+private i32 padded(i32 value, i32 padding = (settings.border * settings.scale + 4 * settings.scale)) { return value + padding; }
+private i32 doubled(i32 value, i32 by = ((settings.border) * 2), i32 limit = LIMIT) { return value + by < limit ? value + by : limit; }

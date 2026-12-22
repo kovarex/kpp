@@ -746,7 +746,7 @@
                   if (index < f->params.size())
                     if (uint32_t end = parameterEndIn(toks, f->params[index]->token); end != UINT32_MAX)
                     {
-                      insert(toks[end].offset, " = " + value);
+                      insert(toks[end].offset, " = " + carriedDefault(value, toks[end].offset));
                       counts.add("default arguments carried from declarations");
                     }
             if (definitionDefaults)
@@ -2843,6 +2843,21 @@
           return UINT32_MAX;
       }
       return UINT32_MAX;
+    }
+
+    // The text of a default argument that a declaration gives, written at its definition, at offset: its macros written out
+    // there, as the token pass writes them in code (Blender's `int safety = BORDERPADDING`, `#define BORDERPADDING
+    // (U.border_width * UI_SCALE_FAC + 3.0f * UI_SCALE_FAC)`, stayed that name, "'BORDERPADDING' is not declared").
+    std::string carriedDefault(const std::string& value, uint32_t offset)
+    {
+      if (in.c)
+        return value;
+      bool macros = false;
+      identifiersIn(value, 0, value.size(), false, [&](const std::string& name, size_t)
+      {
+        macros = macros || (objectMacroUseAt(name, offset) && !cNamedConstant(name)) || localMacroAt(name, offset);
+      });
+      return macros ? fileRenamesIn(cppWrittenOutObject(value, offset, {}), offset) : value;
     }
 
     // A default template argument that a declaration that goes gives, written at its definition's parameter (the
