@@ -5518,7 +5518,7 @@
             std::string written = fileRenamesIn(expanded, t.offset);
             written = qualifyScopedNames(withFileAndLine(written, t.offset));
             // (labels, where it is used as a label: joined into one, joinedMacroLabels)
-            if (i + 1 < toks.size() && toks[i + 1].is(P::Colon) && startsWithLabel(*own))
+            if (labelsWrittenBy(*own, i, i))
             {
               written = joinedMacroLabels(written);
               counts.add("label macros written out at their uses as labels");
@@ -5580,7 +5580,7 @@
             else if (!readsMember && !callsMacro && !afterMember && !afterQualifier)
               written = qualifyDirectiveNames(scopedQualified(written), t.offset);
             // (labels, where it is used as a label: joined into one, joinedMacroLabels)
-            bool labels = i + 1 < toks.size() && toks[i + 1].is(P::Colon) && startsWithLabel(*body);
+            bool labels = labelsWrittenBy(*body, i, i);
             if (labels)
               written = joinedMacroLabels(written);
             // (C++'s fallthrough attribute, the statement kpp writes `fallthrough;`: re2's `FALLTHROUGH_INTENDED;`, which

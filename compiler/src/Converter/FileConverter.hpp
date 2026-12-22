@@ -3294,6 +3294,14 @@
                 // breaks are read, which are a loop's there)
                 std::vector<uint32_t> jumpsAt;
                 expansion = rewriteNestedCaseLabels(expansion, use.begin, &jumpsAt);
+                // (labels, where the use is a label or a label's value: joined into one, joinedMacroLabels)
+                auto tokenAt = [&](uint32_t at)
+                { return size_t(std::lower_bound(toks.begin(), toks.end(), at, [](const Token& t, uint32_t o) { return t.offset < o; }) - toks.begin()); };
+                if (size_t after = tokenAt(end); after > 0 && labelsWrittenBy(expansion, tokenAt(use.begin), after - 1))
+                {
+                  expansion = joinedMacroLabels(expansion);
+                  counts.add("label macros written out at their uses as labels");
+                }
                 bool endsCase = false, takesSemicolon = false;
                 size_t next = text.find_first_not_of(" \t\r\n", end);
                 bool semicolonAfter = end == use.end && next != std::string_view::npos && text[next] == ';';

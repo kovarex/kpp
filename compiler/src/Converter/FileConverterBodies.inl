@@ -240,18 +240,28 @@
       return first == "case" || first == "default";
     }
 
+    // Whether a macro's text at its use, whose first token is `first` and whose last is `last`, is labels that
+    // joinedMacroLabels joins into one: the use is a label (`IDP_ANY_STRUCT_TYPE_CASE: {`), or the value of one, from which
+    // the macro's text goes on (`case EXPRESSION_TOKENS:`, its text `Ampersand: case BitwiseNot: case Colon`).
+    bool labelsWrittenBy(const std::string& body, size_t first, size_t last) const
+    {
+      if (last + 1 >= toks.size() || !toks[last + 1].is(P::Colon))
+        return false;
+      return startsWithLabel(body) || (first > 0 && toks[first - 1].is(Kw::case_) && continuesCaseLabel(body));
+    }
+
     // An object-like macro's labels written out where it is used as a label (`IDP_ANY_STRUCT_TYPE_CASE: {`, its text
     // `case IDP_CURVE_MAPPING: case IDP_COLOR_BAND: case IDP_CURVE_PROFILE`), side by side, which in C++ share the
     // statements after the last: one label listing their values, `case IDP_CURVE_MAPPING, IDP_COLOR_BAND,
     // IDP_CURVE_PROFILE`, as walkSwitchBody joins a run of the file's own; beside a `default`, the label before it gets
     // `fallthrough;` (kpp's labels side by side share no statements, and a label kpp never jumps to would leave the values
-    // to the switch's default).
+    // to the switch's default). So is a macro's text that goes on from the `case` before its use (labelsWrittenBy).
     std::string joinedMacroLabels(const std::string& e) const
     {
       std::vector<TextToken> ts = textTokens(e);
       std::string out;
       uint32_t copied = 0;
-      bool caseLabel = false; // the label whose `:` comes next
+      bool caseLabel = true; // the label whose `:` comes next (at first the one the use is the value of)
       for (size_t k = 0, depth = 0, questions = 0; k < ts.size(); ++k)
       {
         const TextToken& t = ts[k];

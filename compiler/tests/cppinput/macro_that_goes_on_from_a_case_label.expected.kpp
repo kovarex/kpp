@@ -1,0 +1,81 @@
+// A macro of a label's value and more labels, as Blender's DNA_object_types.h defines OB_DATA_SUPPORT_ID_CASE for the
+// types of an object's data, used after a `case`: `case OB_DATA_SUPPORT_ID_CASE: {`.
+
+enum IdType { ID_MESH = 7, ID_CURVE = 9, ID_LAMP = 12, ID_SCENE = 20, ID_IMAGE = 21 };
+
+// macro written out at its uses: OBJECT_DATA_CASE
+
+// A macro whose text goes on from the `case` before its use, the label's value and more labels (Blender's shader tool,
+// `#define EXPRESSION_TOKENS Ampersand: case BitwiseNot: case Colon`, used as `case EXPRESSION_TOKENS:`): written out at
+// the use, one label listing their values, as the switch's own labels side by side are. Until 2026-12-22 the macro was
+// left with a TODO, its name not declared; and a function-like macro's labels stood side by side, of which kpp's first
+// ones run nothing, silently.
+
+enum TokenType { Word, Number, Ampersand, BitwiseNot, Colon, Semicolon, ParOpen };
+
+// macro written out at its uses: EXPRESSION_TOKENS
+
+// (a function-like one's first value is its argument)
+
+// The macro's labels alone, and a default.
+private i32 precedence(TokenType type)
+{
+  switch (type) {
+    case Ampersand, BitwiseNot, Colon:
+      return 2;
+    case Semicolon: /* Ends the expression. */
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+// Labels beside the macro's, before and after it.
+private bool endsStatement(TokenType type)
+{
+  bool ends = false;
+  switch (type) {
+    case ParOpen, Ampersand, BitwiseNot, Colon, Word:
+    case Number, Semicolon:
+      ends = true;
+  }
+  return ends;
+}
+
+// A function-like macro's.
+private i32 kind(TokenType type)
+{
+  switch (type) {
+    case Word, Number:
+      return 5;
+    default:
+      return 6;
+  }
+}
+
+// A header's macro.
+private bool isObjectData(IdType type)
+{
+  switch (type) {
+    case ID_MESH, ID_CURVE, ID_LAMP: {
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
+i32 main()
+{
+  if (precedence(Ampersand) != 2 || precedence(BitwiseNot) != 2 || precedence(Colon) != 2 || precedence(Semicolon) != 1 ||
+      precedence(Word) != 0)
+    return 1;
+  if (endsStatement(ParOpen) || endsStatement(Ampersand) || endsStatement(Colon) || endsStatement(Word) || !endsStatement(Number) ||
+      !endsStatement(Semicolon))
+    return 2;
+  if (kind(Word) != 5 || kind(Number) != 5 || kind(ParOpen) != 6)
+    return 3;
+  if (!isObjectData(ID_MESH) || !isObjectData(ID_CURVE) || !isObjectData(ID_LAMP) || isObjectData(ID_SCENE) || isObjectData(ID_IMAGE))
+    return 4;
+  return 0;
+}

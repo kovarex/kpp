@@ -238,6 +238,41 @@
     return out;
   }
 
+  // Whether an object-like macro's text is a label's value and more labels after it, which its use begins as a `case`'s
+  // value (Blender's shader tool: `#define EXPRESSION_TOKENS Ampersand: case BitwiseNot: case Colon`, used as `case
+  // EXPRESSION_TOKENS:`): a `case` after a `:` outside brackets, no conditional's. Not one with a `default` among them,
+  // which no list of values holds.
+  bool continuesCaseLabel(const std::string& body)
+  {
+    bool continues = false;
+    int depth = 0, questions = 0;
+    for (size_t i = 0; i < body.size(); ++i)
+      if (char c = body[i]; c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+        for (++i; i < body.size() && body[i] != c; ++i)
+          i += body[i] == '\\';
+      else if (c == '(' || c == '[' || c == '{')
+        ++depth;
+      else if (c == ')' || c == ']' || c == '}')
+        --depth;
+      else if (depth == 0 && c == '?')
+        ++questions;
+      else if (c == ':' && i + 1 < body.size() && body[i + 1] == ':')
+        ++i;
+      else if (depth == 0 && c == ':' && questions > 0)
+        --questions;
+      else if (depth == 0 && c == ':')
+      {
+        size_t next = body.find_first_not_of(" \t\r\n\\", i + 1);
+        size_t end = next;
+        while (end < body.size() && isIdentChar(body[end]))
+          ++end;
+        if (next == std::string::npos || body.compare(next, end - next, "case") != 0)
+          return false;
+        continues = true;
+      }
+    return continues;
+  }
+
   // Whether an object-like macro's body is no value but text C++ splices in where the name stands:
   // nothing (`#define LUAI_DDEF /* empty */`), declarations (lobject.h's `#define CommonHeader
   // GCObject *next; lu_byte tt; lu_byte marked`, used as `CommonHeader;` among a struct's members),
@@ -262,6 +297,9 @@
         ++e;
       std::string_view first = std::string_view(body).substr(a, e - a);
       if ((first == "case" || first == "default") && (e == body.size() || !isIdentChar(body[e])))
+        return true;
+      // (and a label's value with more labels after it, `case EXPRESSION_TOKENS:`: until 2026-12-22 a TODO, "not declared")
+      if (continuesCaseLabel(body))
         return true;
     }
     {

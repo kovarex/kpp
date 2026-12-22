@@ -2349,7 +2349,8 @@ by one, again at every upstream update.
   `ANY_STRUCT_CASE: {` among a switch's labels) is written out at its uses, in C++ and in C: where a use is a label, its
   labels side by side are one label listing their values (`case CURVE, BAND, PROFILE:`), as a switch's own are, and a
   label beside them that shares their statements gets `fallthrough;`. Left as a label of its name, no case would jump
-  to it: its values would run the switch's default, or nothing.
+  to it: its values would run the switch's default, or nothing. So is one whose text goes on from a label (`#define
+  TOKENS Ampersand: case Not: case Colon`, used as `case TOKENS:`): `case Ampersand, Not, Colon:`.
 - C++: a macro that one of its definitions at least gives statements (`#define CHECK_TYPE static const Policy& checked
   = *(T*)1; (void)checked;`, nothing in another build), a statement's head (`#define IF_GPU if (onGpu)`, `if
   constexpr`, or a function-like one's `if constexpr ((mask & (FEATURE_##f)) != 0U)`) or initializer items that carry
