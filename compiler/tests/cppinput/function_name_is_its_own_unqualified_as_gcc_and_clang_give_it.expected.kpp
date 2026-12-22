@@ -1,8 +1,8 @@
 // cppinput: __func__ is the function's own name, unqualified, and GCC's and Clang's __FUNCTION__ is the same: `run` in
-// `void blender::run()`, `show` in the member Box::show, `Box` in its constructor, `operator==`, a template's without
-// its arguments, and `operator()` in a lambda's body. The conversion wrote MSVC's __FUNCTION__ for both on every
-// platform, the qualified name of the function around the use (a lambda's too: "blender::run"), so Blender's 1,040
-// files with __func__ printed other texts than its C++ build in their reports and logs, silently.
+// `void blender::run()`, `show` in the member Box::show, `Box` in its constructor, `operator==`, `operator int`, a
+// template's without its arguments, and `operator()` in a lambda's body. The conversion wrote MSVC's __FUNCTION__ for
+// both on every platform, the qualified name of the function around the use (a lambda's too: "blender::run"), so
+// Blender's 1,040 files with __func__ printed other texts than its C++ build in their reports and logs, silently.
 namespace blender {
 bool same(const char *a, const char *b)
 {
@@ -18,6 +18,12 @@ struct Box
 	Box() : made("Box") {}
 	const char *show() const { return "show"; }
 	bool operator==(const Box &) const { return same("operator==", "operator=="); }
+	implicit operator i32() const { return same("operator int", "operator int") ? 5 : 0; }
+	operator const u32  *() const
+	{
+		static const u32 length = sizeof("operator const unsigned *");
+		return &length;
+	}
 };
 
 const char *run() { return "run"; }
@@ -37,6 +43,7 @@ i32 main()
 	using namespace blender;
 	Box box;
 	bool all = same(box.made, "Box") && same(box.show(), "show") && box == box && same(run(), "run") && same(gnu(), "gnu") &&
-	           same(inLambda(), "operator()") && same(tmpl(1), "tmpl") && same("main", "main");
+	           same(inLambda(), "operator()") && same(tmpl(1), "tmpl") && same("main", "main") && box + 1 == 6 &&
+	           *static_cast<const u32 *>(box) >= sizeof("operator const unsigned*");
 	return all ? 0 : 1;
 }

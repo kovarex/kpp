@@ -1275,7 +1275,7 @@
           // it, and the `abs(result, a)` in it std::abs)
           std::string name = definedOutOfItsBlock(f, around) ? global.qualifiedName(f) : prefix + nameText(f->name, symbols);
           functionRanges.push_back({toks[d->token].offset, end, std::move(name), body});
-          functionRanges.back().own = ownFunctionName(f->name);
+          functionRanges.back().own = ownFunctionName(f);
           functionRanges.back().classTemplate = classTemplate || namesTemplateArguments(f->name, f->name.parts.size() - 1);
           // (C: the name's token, the first of its name before a parenthesis, which a macro may write otherwise)
           if (in.c && f->name.parts.size() == 1)
@@ -2326,12 +2326,12 @@
     // The text of __func__ or __FUNCTION__ (macro) at offset, in a function: C++'s __func__ is the function's own
     // name, unqualified (C++ 9.5.1 [dcl.fct.def.general] leaves it to the implementation; Clang, GCC and MSVC give
     // `run` in `void blender::run()`, `show` in a member Box::show, `Box` in its constructor, `operator==`, a template's
-    // without its arguments), and so is GCC's and Clang's __FUNCTION__, where MSVC's is qualified
+    // without its arguments; a conversion function's is `operator` and its type as the code writes it here, `operator const
+    // int*`, whose words and spaces they spell in ways of their own), and so is GCC's and Clang's __FUNCTION__, where MSVC's is qualified
     // (`FramebufferOpenGL::generateFramebufferObject`). In a lambda's body Clang and GCC give `operator()`. A text the
     // conversion does not know is an error, and the macro stays: MSVC's in a lambda's body (its own name for the lambda's
-    // call operator, `run::<lambda_1>::operator ()`) and in an operator function (its spelling, `operator ()`), MSVC's
-    // __FUNCTION__ in a class template's member (the instance's arguments), and a conversion function's own (its type
-    // as the compiler spells it). None outside a function.
+    // call operator, `run::<lambda_1>::operator ()`) and in an operator function (its spelling, `operator ()`), and MSVC's
+    // __FUNCTION__ in a class template's member (the instance's arguments). None outside a function.
     std::optional<std::string> functionNameText(const std::string& macro, uint32_t offset)
     {
       const FunctionRange* around = functionRangeAt(offset);
@@ -2367,11 +2367,12 @@
       return owner.size() > 2 ? owner.substr(0, owner.size() - 2) + "'s conversion function" : "a conversion function";
     }
     // The function's own name as __func__ gives it: the last part of its name, a destructor's with its `~`, an operator
-    // function's `operator` and its operator's characters (`operator==`, `operator()`), a template's without its
-    // arguments. None for a conversion function, an allocation function's or a literal operator's, whose texts the
-    // compilers spell differently.
-    std::optional<std::string> ownFunctionName(const QualifiedName& name) const
+    // function's `operator` and its operator's characters (`operator==`, `operator()`), a conversion function's `operator`
+    // and its type as written, a template's without its arguments. None for an allocation function's or a literal
+    // operator's, whose texts the compilers spell differently.
+    std::optional<std::string> ownFunctionName(const FunctionDecl* f) const
     {
+      const QualifiedName& name = f->name;
       if (name.parts.size() == 0)
         return std::nullopt;
       const NamePart& p = name.parts[name.parts.size() - 1];
@@ -2382,6 +2383,21 @@
         if (p.opToken == uint32_t(P::LParen) || p.opToken == uint32_t(P::LBracket))
           return std::string(p.opToken == uint32_t(P::LParen) ? "operator()" : "operator[]");
         return p.opToken ? std::optional<std::string>("operator" + std::string(punctuatorSpelling(P(p.opToken)))) : std::nullopt;
+      }
+      if (p.special == 3 && p.convType)
+      {
+        // (from the type's first token to the empty parentheses of the function's parameters)
+        uint32_t k = p.convType->token;
+        while (k > f->token && k < toks.size() && !toks[k - 1].is(Kw::operator_)) // (a type's own token is its name's: `const int`)
+          --k;
+        for (uint32_t end = k; end + 1 < toks.size() && end < f->body->token; ++end)
+          if (toks[end].is(P::LParen) && (toks[end + 1].is(P::RParen) || (toks[end + 1].is(Kw::void_) && end + 2 < toks.size() && toks[end + 2].is(P::RParen))))
+          {
+            std::string type(text.substr(toks[k].offset, endOffset(end - 1) - toks[k].offset));
+            std::replace_if(type.begin(), type.end(), [](char c) { return c == '\r' || c == '\n'; }, ' ');
+            return "operator " + collapsedSpaces(type);
+          }
+        return std::nullopt;
       }
       if (p.special != 0 || p.symbol == UINT32_MAX)
         return std::nullopt;
