@@ -573,7 +573,8 @@
 
   // A partial specialisation's patterns (`<T, T, R...>`) as types, its own parameters standing for
   // themselves; a pack expansion is its pack parameter. False when one does not convert.
-  // valueDependent, when given, takes the positions of values the parameters decide (no type holds them yet).
+  // valueDependent, when given, takes the positions of those that hold a value the parameters decide, which no type has yet:
+  // `EnableIfT<(sizeof(T) > 2)>`, `Num<sizeof(T)>`, `i8[sizeof(T)]`.
   bool specializationPatterns(ClassDecl* c, Decl* primary, std::vector<const Ty*>& out, int depth, std::vector<size_t>* valueDependent = nullptr);
 
   // A specialisation written with fewer arguments than its primary has parameters
@@ -585,6 +586,10 @@
   void appendDefaultPatterns(Decl* primary, std::vector<const Ty*>& out, int depth, const Subst* enclosing = nullptr,
                              TemplateParamDecl** undecided = nullptr);
 
+  // Deduces parameters from arg, one argument of a specialization matched with the one it writes, into s: false where arg
+  // is no such type, or gives a parameter another type than s has.
+  bool deducesFrom(const Ty* pattern, const Ty* arg, Subst& s);
+
   // Deduces partial specialisation c's parameters from the arguments: `<T, T, R...>` against
   // <B, B, C> makes T = B and R = {C}, against <C, A, B> it does not match. A pack expansion
   // among the patterns (the last one, as C++ requires) takes the rest of the arguments. An
@@ -593,6 +598,10 @@
   // (enclosing: a member template's enclosing instance's arguments, bound to its parameters before c's own are deduced)
   bool matchPatterns(ClassDecl* c, Decl* primary, const std::vector<const Ty*>& args, std::vector<const Ty*>& deduced, int depth,
                      const Subst* enclosing = nullptr);
+
+  // t, argument `argument` of a partial specialization, for the ordering of two ([temp.func.order] 3): each value in it that
+  // the specialization's parameters decide (`Num<sizeof(T)>`) is a type of its own there, as the parameters are.
+  const Ty* undecidedAsOwn(const Ty* t, Decl* specialization, Decl* primary, size_t argument);
 
   // Whether partial specialisation a is at least as specialised as b: b's patterns match a's,
   // a's parameters standing for unique types (`<T, T, R...>` is, `<T, F, R...>` is not, either way).

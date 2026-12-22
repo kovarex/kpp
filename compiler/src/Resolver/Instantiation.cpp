@@ -3758,7 +3758,9 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
             !(ctx.subst && ctx.subst->find(l.decl)))
           return types.dependentArray(element, l.decl);
       }
-      return types.array(element, n && *n > 0 ? uint32_t(*n) : 0, n && *n == 0); // (`T[0]`: a type of its own)
+      // (`T[0]`: a type of its own. A bound written and not known, `i8[sizeof(T)]` in the template itself, is no `i8[]`:
+      // until 2026-12-22 it was, so that `P<T, i8[sizeof(T)]>` matched `P<i32, i8[]>` and not `P<i32, i8[4]>`, silently.)
+      return !n && a->size ? types.undecidedArray(element) : types.array(element, n && *n > 0 ? uint32_t(*n) : 0, n && *n == 0);
     }
     case NodeKind::FunctionType:
     {
@@ -4821,7 +4823,7 @@ auto GlobalScope::Impl::mentionsUnknown(const Ty* t, int depth) -> bool
 {
   if (!t || depth > 16)
     return false;
-  if (!t->isKnown() || (t->kind == TyKind::Class && t->decl && (t->decl->attributes & ATTR_Draft)))
+  if (!t->isKnown() || t->isUndecidedArray() || (t->kind == TyKind::Class && t->decl && (t->decl->attributes & ATTR_Draft)))
     return true;
   if (mentionsUnknown(t->inner, depth + 1))
     return true;
@@ -5590,7 +5592,7 @@ auto GlobalScope::Impl::patternFits(const Ty* pattern, const Ty* arg, bool exact
     case TyKind::Array:
       if (!exact && arg->kind == TyKind::Pointer)
         return patternFits(pattern->inner, arg->inner, false, depth + 1);
-      return arg->kind == TyKind::Array && (pattern->decl || arg->decl || !exact || (pattern->count == arg->count && pattern->value == arg->value)) &&
+      return arg->kind == TyKind::Array && (pattern->decl || arg->decl || !exact || pattern->isUndecidedArray() || (pattern->count == arg->count && pattern->value == arg->value)) &&
              patternFits(pattern->inner, arg->inner, exact, depth + 1);
     case TyKind::MemberPointer:
       return arg->kind == TyKind::MemberPointer;
@@ -6948,16 +6950,54 @@ auto GlobalScope::Impl::primaryArgumentsOf(const Ty* t, Decl* primary, int depth
   if (!specializes(c, primary))
     return std::nullopt;
   std::vector<const Ty*> patterns;
-  if (!specializationPatterns(c, primary, patterns, depth))
+  std::vector<size_t> valueDependent;
+  if (!specializationPatterns(c, primary, patterns, depth, &valueDependent))
     return std::nullopt;
   std::vector<const Ty*> out;
   Subst s = substFor(t);
   // (A member template's specialization: the enclosing instance's arguments first, as the primary's instances have them.)
-  for (size_t i = 0; i < enclosingParamCount(c) && i < t->args.size(); ++i)
+  const size_t outer = std::min<size_t>(enclosingParamCount(c), t->args.size());
+  for (size_t i = 0; i < outer; ++i)
     out.push_back(t->args[i]);
-  for (const Ty* p : patterns)
-    if (const Ty* sub = substitute(p, s, depth + 1); !spliceIfPack(sub, out))
+  LocalStack own(c);
+  for (Decl* p : c->templateParams)
+    own.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  TypeContext sctx = contextOf(c, own, &s);
+  const NamePart& part = c->name.last();
+  for (size_t i = 0; i < patterns.size(); ++i)
+  {
+    const Ty* sub = substitute(patterns[i], s, depth + 1);
+    // A value the parameters decide (`Sized<T, Num<sizeof(T)>>`): the written argument converted anew under the instance's
+    // arguments, as matchPatterns has it, a default of the primary's under those before it. In the template itself it stays
+    // not known. Until 2026-12-22 it did for every instance, whose arguments none was then deduced from.
+    if (std::find(valueDependent.begin(), valueDependent.end(), i) != valueDependent.end() && !types.isDependent(t))
+    {
+      if (i >= part.templateArgs.size())
+      {
+        std::vector<const Ty*> full(out.begin() + outer, out.end());
+        appendDefaultPatterns(primary, full, depth + 1);
+        if (full.size() < patterns.size())
+          return std::nullopt;
+        out.insert(out.end(), full.begin() + (out.size() - outer), full.end());
+        break;
+      }
+      EarlierArguments earlier = EarlierArguments::of(primary->templateParams, Span<const Ty* const>{out.data() + outer, uint32_t(out.size() - outer)});
+      auto convert = [&](Node* a, const TypeContext& ctx) { return templateArgument(a, parameterFor(primary, i), ctx, depth + 1, earlier.get()); };
+      Node* a = part.templateArgs[i];
+      if (a && a->kind == NodeKind::PackType)
+      {
+        auto element = [&](const TypeContext& ectx) { out.push_back(convert(static_cast<PackType*>(a)->pattern, ectx)); };
+        if (!forEachElement(static_cast<PackType*>(a)->pattern, sctx, element))
+          return std::nullopt;
+        continue;
+      }
+      sub = convert(a, sctx);
+    }
+    if (!sub || !sub->isKnown())
+      return std::nullopt;
+    if (!spliceIfPack(sub, out))
       out.push_back(sub);
+  }
   return out;
 }
 

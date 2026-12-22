@@ -4296,19 +4296,6 @@ auto GlobalScope::Impl::namesDeducedParam(const Ty* t, Span<Decl*> params, const
   return false;
 }
 
-auto GlobalScope::Impl::computesLength(const Decl* p, const Ty* t) -> bool
-{
-  const Ty* a = types.unqualified(types.stripRef(t));
-  if (!a || a->kind != TyKind::Array || a->decl || a->count != 0 || !p || p->kind != NodeKind::ParamDecl)
-    return false;
-  const Type* written = static_cast<const ParamDecl*>(p)->type;
-  while (written && (written->kind == NodeKind::LRefType || written->kind == NodeKind::RRefType || written->kind == NodeKind::ConstType))
-    written = written->kind == NodeKind::LRefType   ? static_cast<const LRefType*>(written)->referenced
-              : written->kind == NodeKind::RRefType ? static_cast<const RRefType*>(written)->referenced
-                                                    : static_cast<const ConstType*>(written)->inner;
-  return written && written->kind == NodeKind::ArrayType && static_cast<const ArrayType*>(written)->size;
-}
-
 auto GlobalScope::Impl::deducedClassFits(const Ty* written, const Ty* substituted, const Ty* arg, FunctionDecl* f, const Subst& s, size_t given) -> bool
 {
   const Ty* w = types.unqualified(types.stripRef(written));
@@ -4811,10 +4798,17 @@ auto GlobalScope::Impl::writtenNameNotFormed(FunctionDecl* f, const Subst& s) ->
   for (Decl* p : f->templateParams)
     own.push(static_cast<TemplateParamDecl*>(p)->name, p);
   TypeContext ctx = contextOf(f, own, &s);
-  for (NamedType* n : names)
-    if (!qualifiedNameForms(n, ctx, 1))
-      return n;
-  return nullptr;
+  NamedType* none = nameNotFormed(f->returnType, f->templateParams, ctx);
+  none = none ? none : nameNotFormed(f->trailingReturn, f->templateParams, ctx);
+  for (Decl* d : f->params)
+    if (auto* p = d && d->kind == NodeKind::ParamDecl && !none ? static_cast<ParamDecl*>(d) : nullptr)
+    {
+      if (!p->isPack)
+        none = nameNotFormed(p->type, f->templateParams, ctx);
+      else
+        forEachElement(p->type, ctx, [&](const TypeContext& c) { none = none ? none : nameNotFormed(p->type, f->templateParams, c); });
+    }
+  return none;
 }
 
 auto GlobalScope::Impl::signatureForms(FunctionDecl* f, const Subst& s, FormingNote* note) -> Formed
@@ -5602,7 +5596,7 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
         // none: no candidate, "a call that did not resolve yet" (Unreal's array growth helpers; spec
         // templates/decltype_parameter_type_after_deduction). So with an array of a length that the arguments compute,
         // `T (&)[Traits<T>::size]`, which is one of no known length until then: until 2026-12-22 no candidate.
-        if (argsConcrete && (mentionsUnknown(pt) || computesLength(f->params[i], pt)))
+        if (argsConcrete && mentionsUnknown(pt))
         {
           if (!retyped)
             retyped = declaredTypeOf(f, &deduced, 0);

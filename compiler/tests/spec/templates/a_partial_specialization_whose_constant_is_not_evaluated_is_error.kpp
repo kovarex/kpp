@@ -1,0 +1,16 @@
+// spec: [temp.class.spec.match] 2: a partial specialization whose constant forms for the arguments and cannot be evaluated by the compiler (a `typeid` in a constexpr function) is an error, for whether it matches is not known; inside another type, as the length of an array and given to the template itself
+// error: a_partial_specialization_whose_constant_is_not_evaluated_is_error.kpp:8: error: this constant of a partial specialization of P cannot be evaluated for its arguments
+// error: a_partial_specialization_whose_constant_is_not_evaluated_is_error.kpp:10: error: this constant of a partial specialization of Q cannot be evaluated for its arguments
+// error: a_partial_specialization_whose_constant_is_not_evaluated_is_error.kpp:12: error: this constant of a partial specialization of R cannot be evaluated for its arguments
+template<i32 N> struct Num { };
+constexpr i32 typed(i32 x) { return typeid(x) == typeid(i32) ? x : 0; }
+template<typename T, typename U> struct P { static constexpr i32 value = 0; };
+template<typename T> struct P<T, Num<typed(sizeof(T))>> { static constexpr i32 value = 1; };
+template<typename T, typename U> struct Q { static constexpr i32 value = 0; };
+template<typename T> struct Q<T, i8[typed(sizeof(T))]> { static constexpr i32 value = 1; };
+template<typename T, i32 N> struct R { static constexpr i32 value = 0; };
+template<typename T> struct R<T, typed(sizeof(T))> { static constexpr i32 value = 1; };
+i32 main()
+{
+  std::println(P<i32, Num<4>>::value, Q<i32, i8[4]>::value, R<i32, 4>::value);
+}

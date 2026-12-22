@@ -171,6 +171,10 @@
   Formed expressionTypesForm(Node* e, Decl* code, const Subst* naming, const TypeContext& ctx, int depth, FormingNote* note);
   // The same of one constant: value, the argument index of part `part` of the name of; an array's length where of is null.
   Formed constantForms(Node* value, Decl* code, NamedType* of, size_t part, size_t index, const TypeContext& ctx, int depth, FormingNote* note);
+  // Whether the arguments [first, last) of those that partial specialization c of primary writes (a class's or a variable's) form
+  // for the parameters deduced, ctx's ([temp.deduct] 8); args are the ones it is matched with. A constant of them that forms
+  // and that the compiler cannot evaluate is an error: whether the specialization matches is not known then.
+  bool specializationForms(Decl* c, Decl* primary, size_t first, size_t last, Span<const Ty* const> args, const TypeContext& ctx, int depth);
   // The same of alias template u's type, which the parts of named up to `part` name.
   Formed aliasForms(NamedType* named, size_t part, UsingAliasDecl* u, const TypeContext& ctx, int depth, FormingNote* note);
   // The alias template that the parts of name up to `part`, which has template arguments, name under ctx, also as the argument
