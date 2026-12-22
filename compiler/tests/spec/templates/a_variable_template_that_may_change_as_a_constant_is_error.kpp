@@ -1,0 +1,20 @@
+// spec: [expr.const] 5.9, 12: a variable template that is neither constexpr nor const is no constant: an array's length, a constexpr variable and a static_assert that read one are errors, where a const one of an integer type is a constant; found 2026-12-22 by comparing small programs with clang: the value of its initializer was taken, silently
+// error: a_variable_template_that_may_change_as_a_constant_is_error.kpp:13: error: the bound of the array a is no constant
+// error: a_variable_template_that_may_change_as_a_constant_is_error.kpp:15: error: the constexpr variable c is no constant: the compiler cannot evaluate `notConstant<i32> + 1` (a_variable_template_that_may_change_as_a_constant_is_error.kpp:15)
+// error: a_variable_template_that_may_change_as_a_constant_is_error.kpp:16: error: the constexpr variable d is no constant: the compiler cannot evaluate `S::member<i32>` (a_variable_template_that_may_change_as_a_constant_is_error.kpp:16)
+// error: a_variable_template_that_may_change_as_a_constant_is_error.kpp:17: error: static assertion whose condition the compiler cannot evaluate yet
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename T> i32 notConstant = 5;
+template<typename T> const i32 constant = 6;
+struct S { template<typename T> static inline i32 member = 7; };
+i32 main()
+{
+  notConstant<i32> = 9;
+  i8 a[notConstant<i32>];
+  i8 b[constant<i32>];
+  constexpr i32 c = notConstant<i32> + 1;
+  constexpr i32 d = S::member<i32>;
+  static_assert(notConstant<i32> == 5);
+  static_assert(constant<i32> == 6);
+  std::println(sizeof(a), sizeof(b), c, d, Num<constant<i32>>::value);
+}
