@@ -1343,6 +1343,11 @@ jobs:
       - name: a debug build's link
         run: python3 compiler/tests/elf_link.py
 
+      # When a project's build links (tests/project_links.py): only where an object, a library or the link itself changed
+      # since the program's last link, whichever build changed it.
+      - name: a project's links
+        run: python3 compiler/tests/project_links.py
+
       # A compile server's builds of a small program edited at random (tests/random_edits.py): each prints what it should,
       # and its fold of equal instances is as one from scratch (docs/design.md 37).
       - name: builds after edits made at random

@@ -967,6 +967,7 @@ void runCodegen(Build& build)
       ++cached;
       return true;
     }
+    build.objectsChanged = true; // (until a link takes them: a build that stops at an error leaves them to the next one's)
     // Its object is replaced now (fetched from the shared cache or compiled): its hash file goes first, and the new one is
     // written once the new object is whole, so that a build cut short in between (Ctrl+C, a crash, a compile server that
     // died) leaves no object under another text's hash. Until 2026-12-02 the old hash stayed beside the new object, and
@@ -1414,6 +1415,8 @@ void runCodegen(Build& build)
     std::string natvis = makeNatvis(files, global, symbols, cg.debugClasses ? *cg.debugClasses : std::vector<DebugClass>(), problems);
     for (const std::string& problem : problems)
       fprintf(stderr, "warning: natvis: %s\n", problem.c_str());
+    if (readWholeFile(natvisPath(options)) != natvis)
+      build.objectsChanged = true; // (the link takes it as it does an object)
     if (!writeFile(natvisPath(options), natvis))
       fprintf(stderr, "error: cannot write %s\n", natvisPath(options).c_str());
     // The program's own .natvis files, one path a line, for what cannot read them out of the PDB: Visual
@@ -1895,7 +1898,21 @@ void runCodegen(Build& build)
   {
     if (asmFromLink)
       asmLink(asmLinkCommand);
-    deferLinkCommand(options, link);
+    // A program whose objects and link are the last link's (a comment, a type that nothing uses yet) is as that link left it.
+    std::string asked = link + "\n" + lines.objects + lines.flags + environmentBlock();
+    for (const std::string& argument : elfLinkAsk.arguments)
+      asked += argument + "\n";
+    std::error_code ec;
+    auto written = [&] { return std::filesystem::last_write_time(options.exe + ".link.command", ec); };
+    if (build.objectsChanged || build.lastLink != asked || build.lastLinkWritten != written() || options.keepGoing)
+    {
+      deferLinkCommand(options, link);
+      build.objectsChanged = false;
+      build.lastLink = std::move(asked);
+      build.lastLinkWritten = written();
+    }
+    else
+      logBuildNote("the link's objects and arguments are the last link's: none to do");
     report("clang:   %.3f s (%s, %zu modules on %u threads, %d unchanged%s) + link deferred\n", compileTime, level, cg.modules.size(),
            options.threads, cached.load(), during.c_str());
     return;

@@ -557,7 +557,8 @@ namespace projects
     fs::path pdb = fs::path(exe).replace_extension(".pdb");
     bool linked = fs::exists(exe, ec) && !(p.debugInfo && exe.extension() == ".exe" && !fs::exists(pdb, ec));
     // And when a file the link takes besides kpp's objects changed: the program's .natvis files and
-    // the libraries it names by path (linkFile, a prebuilt .lib). kpp's replay of an unchanged build
+    // the libraries it names by path (linkFile, a prebuilt .lib, its C libraries': one that another executable's build
+    // made, or a build of this one that failed). kpp's replay of an unchanged build
     // does not look at them, so a .natvis edit alone left the PDB with the old rules (2026-11-05,
     // F's Executable::natvis). Each by size and time, kept in <exe>.link.inputs after a link.
     fs::path inputsFile = exe.string() + ".link.inputs";
@@ -566,9 +567,9 @@ namespace projects
       std::vector<fs::path> files;
       for (const std::string& n : p.natvis)
         files.push_back(rooted(root, n));
-      for (const std::string& l : p.libraries)
-        if (!l.empty() && l[0] != '-')
-          files.push_back(rooted(root, l));
+      for (size_t i = 0; i + 1 < args.size(); ++i)
+        if (args[i] == "--lib" && !args[i + 1].empty() && args[i + 1][0] != '-')
+          files.push_back(args[++i]);
       for (const fs::path& f : files)
       {
         std::error_code missing;

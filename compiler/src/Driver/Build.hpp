@@ -95,6 +95,12 @@
     // gives each a program piece of its own (runCodegen's serverEditPieces).
     std::vector<std::string> editedFiles;
     size_t firstEditPiece = size_t(-1); // the output module of the first edit piece (runCodegen)
+    // The last link that this program's builds left to the project's build (--defer-link): its command, arguments and
+    // environment, and the time EXE.link.command was written, which another build of the same outputs writes too. And whether
+    // an object changed since. A build that changes none of it leaves no link to do (runCodegen).
+    std::string lastLink;
+    std::filesystem::file_time_type lastLinkWritten;
+    std::atomic<bool> objectsChanged{true};
     // The build generated no code (parse errors, a clash; reportResolve): codegen's kept session has
     // not seen what it changed, which the next build that generates code emits too (incrementalBuild).
     bool codegenBehind = false;

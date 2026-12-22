@@ -659,8 +659,9 @@ void build(Project& project)
   Visual Studio finds it with the program (debugging.md, "Values in Visual Studio"). A missing file
   fails the link. Tested by `tests/natvis.ps1` (natvis\project). A change of the file alone links
   again: kpp keeps the stamps (size and time) of the link's inputs besides kpp's objects, the
-  .natvis files and the libraries named by path (`linkFile`), in `<exe>.link.inputs`, and links when
-  one differs, also where the compile server replays an unchanged build (project.ps1's linkinputs part).
+  .natvis files and the libraries, those named by path (`linkFile`) and its C libraries', in
+  `<exe>.link.inputs`, and links when one differs, also where the compile server replays an unchanged
+  build (project.ps1's linkinputs part).
 - **Files to open from Visual Studio:** `project.solutionFile("data/changelog.txt")`, a file relative to the project,
   is listed in the generated solution's folder *Solution Items* (a solution folder: it builds nothing, and Go To File
   finds it). A file that is not there makes `--generate-visual-studio-files` an error. VS Code's files need nothing:
@@ -1338,7 +1339,9 @@ A program's build is its C libraries and kpp's work at once, then the link:
   prints how many files the copies compiled.
 - kpp leaves the link to the project build (`--defer-link`): it writes the link command to `EXE.link.command`, and
   `EXE.link.pending` when its objects are new. The project build links once both are done, also when only a C
-  library changed (a compile server replays an unchanged program's build, which does not link).
+  library changed since the program's last link (in a build of another program too, or in one that failed). A compile
+  server's build after an edit that changes no object, a comment or a type that nothing uses yet, does not link: the
+  executable is as the last link left it (tests/project_links.py).
 - kpp's line gives the toolchain the build took, the whole build's time and its split, `kpp: built ...\game.exe
   (debug, msvc toolchain, total 21.2 s: C libraries 18.8 s alongside kpp 18.3 s, link 2.4 s)`, and a command that
   builds several programs ends with `kpp: built 2 programs, total N s`.
