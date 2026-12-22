@@ -3349,6 +3349,18 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       if (!last && subst && step.decl && step.decl->kind == NodeKind::TemplateParamDecl)
       {
         const Ty* sub = elementOf(step.decl, subst->find(step.decl), own); // (`Ts::value` in a pattern: the element's)
+        // `L<Ts...>::name` with L a template template parameter: the class its template makes of these arguments, the
+        // specialization they pick among them, as the type `L<Ts...>` is. Until 2026-12-22 the template itself, so that the
+        // name was the primary's member, silently (spec templates/member_of_a_template_template_parameters_instance).
+        if (sub && part.hasTemplateArgs)
+        {
+          NamedType written{};
+          written.kind = NodeKind::NamedType;
+          written.name = name;
+          written.name.parts.count = uint32_t(i + 1);
+          const Ty* applied = convertType(&written, own, depth + 1);
+          sub = applied ? types.unqualified(types.stripRef(applied)) : nullptr;
+        }
         if (sub && sub->kind == TyKind::Class && sub->decl)
           if (Scope* inside = classScopeOf(sub))
           {
