@@ -27,7 +27,7 @@ auto codegen::Emitter::retypedPerElement(FunctionDecl* f) -> bool
     for (Decl* tp : p->templateParams)
       if (tp->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(tp)->isPack)
         return true;
-  if (!f->body)
+  if (!f->body || (f->body->kind == NodeKind::BlockStmt && static_cast<BlockStmt*>(f->body)->noForConstexpr))
     return false;
   // In a lambda's body too for an instantiation's copy, which other threads read (a lambda's `for
   // constexpr` retypes the function it is written in); a plain function's own nodes are retyped in
@@ -55,6 +55,8 @@ auto codegen::Emitter::containsForConstexpr(Node* n, bool intoLambdas, int depth
   {
     case NodeKind::ForConstexprStmt: return true;
     case NodeKind::BlockStmt:
+      if (static_cast<BlockStmt*>(n)->noForConstexpr)
+        return false;
       for (Stmt* inner : static_cast<BlockStmt*>(n)->stmts)
         if (in(inner))
           return true;

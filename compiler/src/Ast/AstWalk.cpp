@@ -1,13 +1,89 @@
 #include "AstWalk.hpp"
 #include <algorithm>
-#include <unordered_set>
+#include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace
 {
+  // The nodes a walk has visited: pointers in a table of a power of two of slots, probed linearly and at most half full. A
+  // thread keeps its tables from one walk to the next (one per walk under way: a walk's callback may walk too), so a walk of
+  // a body allocates nothing: with a std::unordered_set, a node of the set for each node visited, the walks' sets were 2.3%
+  // of the CPU of the game's debug build.
+  class VisitedNodes
+  {
+  public:
+    VisitedNodes()
+    {
+      if (!spare.empty())
+      {
+        table = std::move(spare.back());
+        spare.pop_back();
+      }
+    }
+    ~VisitedNodes()
+    {
+      if (table.slots.size() > largestKept)
+        return;
+      for (uint32_t at : table.taken)
+        table.slots[at] = nullptr;
+      table.taken.clear();
+      spare.push_back(std::move(table));
+    }
+    VisitedNodes(const VisitedNodes&) = delete;
+    VisitedNodes& operator=(const VisitedNodes&) = delete;
+
+    // Whether n is new.
+    bool insert(const Node* n)
+    {
+      if ((table.taken.size() + 1) * 2 > table.slots.size())
+        grow();
+      size_t at = place(n);
+      if (table.slots[at])
+        return false;
+      table.slots[at] = n;
+      table.taken.push_back(uint32_t(at));
+      return true;
+    }
+
+  private:
+    static constexpr size_t largestKept = size_t(1) << 16; // (a whole file's walk: its table goes with it)
+    struct Table
+    {
+      std::vector<const Node*> slots;
+      std::vector<uint32_t> taken; // the slots that hold a node
+    };
+
+    // n's slot, or the empty one it would take.
+    size_t place(const Node* n) const
+    {
+      const size_t last = table.slots.size() - 1;
+      size_t at = size_t((uint64_t(reinterpret_cast<uintptr_t>(n)) * 0x9E3779B97F4A7C15ull) >> 32) & last;
+      while (table.slots[at] && table.slots[at] != n)
+        at = (at + 1) & last;
+      return at;
+    }
+
+    void grow()
+    {
+      std::vector<const Node*> old(std::max<size_t>(256, table.slots.size() * 2), nullptr);
+      old.swap(table.slots);
+      for (uint32_t& at : table.taken)
+      {
+        const Node* n = old[at];
+        at = uint32_t(place(n));
+        table.slots[at] = n;
+      }
+    }
+
+    static thread_local std::vector<Table> spare;
+    Table table;
+  };
+  thread_local std::vector<VisitedNodes::Table> VisitedNodes::spare;
+
   struct Walk
   {
-    bool first(Node* n) { return n && seen.insert(n).second; }
+    bool first(Node* n) { return n && seen.insert(n); }
 
     void name(const QualifiedName& q)
     {
@@ -412,7 +488,7 @@ namespace
     }
 
     const std::function<void(Node*)>& each;
-    std::unordered_set<const Node*> seen; // a node reached twice (an init-capture's expression) is visited once
+    VisitedNodes seen; // a node reached twice (an init-capture's expression) is visited once
     const std::function<bool(Node*)>* prune = nullptr;
   };
 }

@@ -8253,7 +8253,9 @@ namespace
       bool savedInTest = inTest;
       if (!testBodies.empty() && testBodies.erase(pos) > 0)
         inTest = true;
+      const uint32_t before = forConstexprs;
       Stmt* block = parseBlockAfter(b);
+      b->noForConstexpr = forConstexprs == before;
       inTest = savedInTest;
       return block;
     }
@@ -9335,6 +9337,7 @@ namespace
     Stmt* parseForConstexpr(uint32_t start)
     {
       ForConstexprStmt* s = node<ForConstexprStmt>(start);
+      ++forConstexprs;
       if (!expect(P::LParen, "expected '(' after for constexpr"))
         return s;
       TemplateParamDecl* v = decl<TemplateParamDecl>(pos);
@@ -11508,6 +11511,7 @@ namespace
   public:
     uint32_t kwTest, kwCheck, kwRequire, kwMain, kwCBool, kwGnuThread, kwTestSuite, kwFile, kwLibrary, kwPackage, kwDepends, kwTags, kwKppText, kwTextSlot, kwGenerate, kwFail, kwRequireThrows, kwCheckThrows;
     bool inTest = false;      // In a test's body: check(...) and require(...) are statements.
+    uint32_t forConstexprs = 0; // The `for constexpr` loops made so far (BlockStmt::noForConstexpr).
     bool inDefaultArgument = false; // In a parameter's default argument: `caller.line()` is the call site's.
     ParamDecl* defaultArgumentOf = nullptr; // The parameter whose default argument is being parsed.
     // The functions of the lambdas outside any function in default arguments (LambdaExpr::ownFunction), each with its

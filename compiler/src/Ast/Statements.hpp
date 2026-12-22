@@ -12,6 +12,8 @@ struct BlockStmt : Stmt
   // An implicit else (design.md 7.4): the statements after an `if constexpr` whose branch always leaves, which the
   // parser made into the branch that does not; endToken is then the enclosing block's `}` or the next case label.
   bool implicitElse = false;
+  // The parser made no `for constexpr` in it, at any depth: codegen need not look for one (Emitter::containsForConstexpr).
+  bool noForConstexpr = false;
 };
 struct ExprStmt : Stmt { Expr* expr; };
 struct DeclStmt : Stmt { Span<Decl*> decls; };

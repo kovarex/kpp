@@ -9,9 +9,10 @@ using codegen::append; // (functions outside namespace codegen)
 
 auto codegen::Emitter::debugId(uint32_t local) -> std::string
 {
-  char digits[16];
-  snprintf(digits, sizeof digits, "!%010u", local);
-  return digits;
+  char text[11] = {'!'}; // (`!` and ten digits, for every node and every use of one: with snprintf 0.6% of the game's debug build's CPU)
+  for (int i = 10; i > 0; --i, local /= 10)
+    text[i] = char('0' + local % 10);
+  return std::string(text, sizeof text);
 }
 
 auto codegen::Emitter::programPathOf(const ParsedFile* file) -> const std::string&
