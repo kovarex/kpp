@@ -3322,10 +3322,10 @@ The converter writes `std::` for what the library declares, the built-in traits 
 alone declares stays `::malloc`; `std::remove` is the algorithm. A bare call that C++ resolves to the program's
 function by an argument stays bare, where kpp finds it by the argument too: `exp(angle)` beside the angle's namespace's
 `exp(Angle)`, `using std::swap; swap(a, b);` of a class whose namespace declares its swap, never the library's
-function of the name, which would take the argument only through a conversion. C's `NAN`, `INFINITY` and `HUGE_VAL`
-are in clib/, global as C has them, and C's `isnan`, `isinf`, `isfinite` and `signbit`, macros C writes bare, are
-written `std::isnan`. In a C source (`--c-sources`) C's math functions stay C's, bare, with each float argument
-converted to double as C converts it: `std::sqrt` is C++'s overloads, a float for a float.
+function of the name, which would take the argument only through a conversion. C's `NAN`, `INFINITY`, `HUGE_VAL`,
+`HUGE_VALF` and `HUGE_VALL` are in clib/, global as C has them, and C's `isnan`, `isinf`, `isfinite` and `signbit`,
+macros C writes bare, are written `std::isnan`. In a C source (`--c-sources`) C's math functions stay C's, bare, with
+each float argument converted to double as C converts it: `std::sqrt` is C++'s overloads, a float for a float.
 
 A name of std or of the C library that a namespace of the program has by a using-declaration (`namespace lib { using
 ::std::int64_t; using std::sqrt; }`), a source file's own namespaces too, is the library's where the program names it
