@@ -530,7 +530,7 @@ Container::value_type first(const Container& container) { return container[0]; }
 - **Why:** kpp's meaning does not change with the target.
 - **See:** [Targets and hosts][dtargets]; specs `interop/c_long_double_function_off_windows_is_error`,
   `interop/c_long_double_function_declared_in_kpp_off_windows_is_error`, `library/strtold_on_every_target`,
-  `language/char_sign_warnings_mode`.
+  `language/char_sign_warnings_mode`, `kpp/char_sign_warnings_of_a_check`.
 
 ### `void` is a value (built)
 

@@ -5793,6 +5793,11 @@ auto GlobalScope::Impl::Walker::charSignOf(Expr* e, int depth) -> Expr*
   }
 }
 
+auto GlobalScope::Impl::Walker::charSignsSaid() const -> bool
+{
+  return charSignWarningsOn() && file && !file->isImported && !file->isLibrary && file->path != testRunnerPath && !probing;
+}
+
 auto GlobalScope::Impl::Walker::noteCharSign(const Expr* origin, const std::string& how) -> void
 {
   noteCharSignWarning(Impl::locationOf(file, origin->token) + ": warning: this char's value of 128 to 255 is negative in kpp, whose char "
@@ -5802,7 +5807,7 @@ auto GlobalScope::Impl::Walker::noteCharSign(const Expr* origin, const std::stri
 
 auto GlobalScope::Impl::Walker::noteCharSignConversion(Expr* e, const Ty* target) -> void
 {
-  if (!charSignWarningsOn() || !e || !file || file->isImported || file->isLibrary || probing || !target || !target->isKnown())
+  if (!e || !charSignsSaid() || !target || !target->isKnown())
     return;
   const Ty* t = types.unqualified(types.stripRef(target));
   if (types.isDependent(t) || !(((t->kind == TyKind::Int || t->kind == TyKind::Char) && t->bits > 8) || t->kind == TyKind::Float))
@@ -15412,7 +15417,7 @@ auto GlobalScope::Impl::Walker::pointerAgainstNumber(const Ty* lc, Expr* le, con
 
 auto GlobalScope::Impl::Walker::checkTestComparison(const AssertStmt* a) -> void
 {
-  if (!a->compares || !file || file->isImported || probing || activeSubst || inGenericTemplate())
+  if (!a->compares || !file)
     return;
   // cond: `__kppEqual(x, y)`, or `__kppEqual(x, y) || __kppMessage(...)`.
   Expr* compare = a->cond;
@@ -15422,6 +15427,20 @@ auto GlobalScope::Impl::Walker::checkTestComparison(const AssertStmt* a) -> void
     return;
   Expr* le = static_cast<CallExpr*>(compare)->args[0];
   Expr* re = static_cast<CallExpr*>(compare)->args[1];
+  if (charSignsSaid())
+  {
+    // (`check(c == 0xff)`: the comparison is the runner's, its operands the check's; an instance's checks too)
+    BinaryExpr said = {};
+    said.kind = NodeKind::BinaryExpr;
+    said.token = compare->token;
+    said.op = a->compareOp;
+    said.lhs = le;
+    said.rhs = re;
+    noteCharSignUses(&said);
+    flushCharCompares(); // (none stays pending: said ends here)
+  }
+  if (file->isImported || probing || activeSubst || inGenericTemplate())
+    return;
   auto plain = [&](const Ty* t) { return t && t->isKnown() && !types.isDependent(t) && !Impl::mentionsUnknown(t); };
   if (!plain(le->ty) || !plain(re->ty))
     return;
@@ -21056,7 +21075,7 @@ auto GlobalScope::Impl::Walker::walkExpr(Expr* e) -> const Ty*
   const Ty* t = walkExprDispatch(e);
   if (e && plainEnumWarningsOn() && file && !file->isImported && !probing)
     notePlainEnumUses(e); // (after: its operands' names are resolved)
-  if (e && charSignWarningsOn() && file && !file->isImported && !file->isLibrary && !probing)
+  if (e && charSignsSaid())
   {
     noteCharSignUses(e); // (after: its operands are typed)
     if (!current) // (a full expression: its comparisons no && or || paired, flushCharCompares)
