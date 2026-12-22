@@ -1,0 +1,62 @@
+// spec: the type of a call of a function template whose result is written with fewer arguments than its class template has parameters (`Mat<T, N>` of `template<typename T, i32 N, i32 Align = N == 4 ? 16 : 4> struct Mat`) has the default argument computed from the deduced ones ([temp.arg] 8): an assignment, an overload, a further deduction and sizeof take it; the output is clang's
+// found by Blender's conversion (2026-12-22, `mat.view<3, 3>() = math::normalize(mat.view<3, 3>())`): the type was Mat<f32, 3, <unknown>>, so the assignment was called the implicit one, deleted
+template<typename T, i32 N, i32 Align = N == 4 ? 16 : 4> struct Mat;
+
+template<typename T, i32 N, i32 Src>
+struct View
+{
+  const Mat<T, Src>& mat;
+  implicit View(const Mat<T, Src>& m) : mat(m) {}
+};
+
+template<typename T, i32 N, i32 Src>
+struct MutableView : View<T, N, Src>
+{
+  using MatT = Mat<T, N>;
+  implicit MutableView(Mat<T, Src>& m) : View<T, N, Src>(const_cast<const Mat<T, Src>&>(m)) {}
+  template<i32 Other>
+  MutableView& operator=(const View<T, N, Other>& other)
+  {
+    for (i32 i = 0; i < N; ++i)
+      const_cast<Mat<T, Src>&>(this.mat).v[i] = other.mat.v[i];
+    return this;
+  }
+  MutableView& operator=(const MatT& other)
+  {
+    this = other.whole();
+    return this;
+  }
+};
+
+template<typename T, i32 N, i32 Align>
+struct alignas(Align) Mat
+{
+  T v[N];
+  static constexpr i32 aligned = Align;
+  View<T, N, N> whole() const { return View<T, N, N>(this); }
+  template<i32 M> MutableView<T, M, N> view() { return MutableView<T, M, N>(this); }
+};
+
+template<typename T, i32 N, i32 Src>
+Mat<T, N> twice(const View<T, N, Src>& a) { Mat<T, N> r; for (i32 i = 0; i < N; ++i) r.v[i] = a.mat.v[i] * 2; return r; }
+template<typename T, i32 N>
+Mat<T, N> twice(const Mat<T, N>& a) { Mat<T, N> r; for (i32 i = 0; i < N; ++i) r.v[i] = a.v[i] * 2; return r; }
+template<typename T, i32 N> Mat<T, N> zeros() { Mat<T, N> r; for (T& x : r.v) x = T(0); return r; }
+template<typename T, i32 N> const Mat<T, N>& same(const Mat<T, N>& a) { return a; }
+template<typename T, i32 N> T sum(const Mat<T, N>& a) { T r = T(0); for (T x : a.v) r += x; return r; }
+i32 kind(const Mat<f32, 3>&) { return 3; }
+i32 kind(const Mat<f32, 4>&) { return 4; }
+
+int main()
+{
+  Mat<f32, 4> m{{1, 2, 3, 4}};
+  Mat<f32, 3> r{{5, 6, 7}};
+  m.view<3>() = twice(m.view<3>());
+  std::println(sum(m), " ", sum(twice(m)), " ", sum(twice(twice(r))), " ", sum(same(r)));
+  std::println(sizeof(twice(r)), " ", alignof(decltype(twice(r))), " ", sizeof(twice(m)), " ", alignof(decltype(twice(m))), " ", twice(m).aligned, " ", zeros<f32, 3>().aligned);
+  std::println(kind(twice(r)), " ", kind(twice(m)), " ", kind(zeros<f32, 4>()), " ", kind(same(r)));
+  auto t = twice(r);
+  r = twice(t);
+  std::println(r.v[0], " ", r.v[1], " ", r.v[2]);
+  return 0;
+}

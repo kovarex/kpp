@@ -7944,11 +7944,14 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
     Type* written = f->trailingReturn ? f->trailingReturn : f->returnType;
     LocalStack own(f);
     Impl::pushEnclosingTemplateParams(f, own);
-    if ((f->trailingReturn && Impl::astMentionsDecltype(f->trailingReturn)) || impl.astNeedsArguments(written, impl.lexicalScopeOf(f), &own))
+    if ((f->trailingReturn && Impl::astMentionsDecltype(f->trailingReturn)) || Impl::mentionsUnknown(result) ||
+        impl.astNeedsArguments(written, impl.lexicalScopeOf(f), &own))
     {
       // `-> Future<decltype(callable())>`, `typename Conditional<(sizeof(A) < sizeof(B)), B,
       // A>::Type`: typed again with the deduced arguments, since the generic type substituted
       // keeps neither what calling the closure gives nor which specialisation the condition picks.
+      // Nor a default argument computed from the parameters: `Mat<T, N>` of `template<typename T, i32 N, i32 Align = N == 4 ?
+      // 16 : 4> struct Mat` (until 2026-12-22 the call's type was Mat<f32, 3, <unknown>>, which nothing took).
       Subst all = subst;
       if (forType)
         for (const Subst::Pair& p : forType->pairs)
