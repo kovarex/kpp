@@ -81,7 +81,7 @@
 
     // Whether the declarations of requests are recorded (Shared::requestDeclarations): a debug
     // build's modules, until level 0's barrier.
-    bool recordingRequests() const { return !sh.barrierTaken && sh.moduleCount > 1 && sh.importableModules == 0; }
+    bool recordingRequests() const { return !sh.barrierTaken && sh.moduleCount > 1 && !sh.release(); }
 
     void recordRequestDeclaration(const std::string& name, std::string declaration);
 

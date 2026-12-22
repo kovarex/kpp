@@ -1016,6 +1016,7 @@ auto codegen::Emitter::addDefinition(const std::string& name, const std::string&
     Shared::outlineText(definition, sh.fullDebugInfo);
   definition.name = name;
   definition.owner = ownItself || owner.empty() ? name : owner;
+  definition.program = ownerIsProgram && name == owner && !ownItself; // (no global's constructor that it is the first to use)
   definition.counted = counted;
   bool onDemand = !onDemandNow.name.empty() && name == onDemandNow.name;
   // (a call operator a constant made, emitOwnCallOperator: no function's emission makes it again, so it has no record of one;
@@ -1382,12 +1383,54 @@ static bool reachableUnit(std::string_view unit)
   return unit.starts_with("@") && unit.find(" = ") != std::string_view::npos && !unit.starts_with("@llvm.") && !unit.starts_with("@\"llvm.");
 }
 
+// text's definitions of globals and functions marked dso_local, those another object could replace (ELF's rule, which the
+// program's own never need).
+static void markLocal(std::string& text)
+{
+  std::string out;
+  out.reserve(text.size() + text.size() / 16);
+  for (size_t at = 0; at < text.size();)
+  {
+    size_t end = text.find('\n', at);
+    end = end == std::string::npos ? text.size() : end + 1;
+    std::string_view line = std::string_view(text).substr(at, end - at);
+    at = end;
+    size_t words = std::string_view::npos;
+    if (line.starts_with("define "))
+      words = 7;
+    else if (line[0] == '@' && !line.starts_with("@llvm."))
+    {
+      size_t name = line.size() > 1 && line[1] == '"' ? line.find('"', 2) : 0;
+      size_t equals = line.find(" = ", name == std::string_view::npos ? 0 : name);
+      words = equals == std::string_view::npos ? equals : equals + 3;
+    }
+    if (words != std::string_view::npos)
+    {
+      size_t after = words;
+      for (std::string_view word : {"linkonce_odr ", "weak_odr "})
+        if (line.substr(after).starts_with(word))
+          after += word.size();
+      std::string_view rest = line.substr(after);
+      bool plain = !rest.starts_with("dso_local ") && !rest.starts_with("internal ") && !rest.starts_with("private ") && !rest.starts_with("external ") &&
+                   !rest.starts_with("extern_weak ") && !rest.starts_with("appending ") && !rest.starts_with("available_externally ") &&
+                   !rest.starts_with("weak ") && !rest.starts_with("linkonce ") && !rest.starts_with("common ") && !rest.starts_with("alias ");
+      if (plain)
+      {
+        out.append(line.substr(0, after)).append("dso_local ").append(rest);
+        continue;
+      }
+    }
+    out.append(line);
+  }
+  text = std::move(out);
+}
+
 auto codegen::Emitter::prepareModuleTexts() -> void
 {
   // A debug build's homed globals (Shared::homeGlobals), with debug info too: its line tables
   // (DICompileUnit's LineTablesOnly) put no metadata on a global's line. (A release build's ThinLTO
   // imports constants into the modules that read them: not changed here.)
-  sh.homeGlobals = moduleCount > 1 && sh.importableModules == 0;
+  sh.homeGlobals = moduleCount > 1 && !sh.release();
   // (Again after a server's layout edit rewrote type lines in decls: the views below are into it.)
   sh.homedGlobals.clear();
   sh.homedComdats.clear();
@@ -1501,7 +1544,7 @@ auto codegen::Emitter::prepareModuleTexts() -> void
     }));
   // A release build's shared units by the names that define them and the names they use (Shared::reachShared), and the
   // names the lines every module keeps use.
-  sh.reachShared = moduleCount > 1 && sh.importableModules != 0;
+  sh.reachShared = moduleCount > 1 && sh.release();
   sh.reachUnitNames.clear();
   sh.reachUnitAt.clear();
   sh.reachUnitsDefining.clear();
@@ -1746,7 +1789,10 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
   sh.placedIn.clear();
   sh.placedAway.clear();
   unsigned importable = sh.importableModules;
-  if (!importable)
+  // (Without ThinLTO: an instance is defined in the first module that calls it, whatever its size, a function that the program
+  // writes with its file.)
+  const bool copying = sh.copiedLines != 0;
+  if (!importable && !copying)
     return;
   // The instances folding left out (Shared::folded, folded before they are placed) are in no module: none is placed or
   // calls, and a call of one is a call of the one kept, whose module defines it as an alias of that one (moduleText).
@@ -1876,7 +1922,7 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
       if (!gone[i])
       {
         sizes[i] = codeLines(defs[i].text);
-        if (definedName[k][i].empty() || sizes[i] > shortLines)
+        if (definedName[k][i].empty() || (copying ? defs[i].program : sizes[i] > shortLines))
           stays[find(uint32_t(i))] = 1;
       }
     // What each definition names from the module's declarations, and what those name in turn:
@@ -2037,15 +2083,23 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
   }
   propagate();
   // A unit nothing calls (a virtual function, one whose address is taken) stays where it was
-  // emitted, and calls from there.
-  for (uint32_t u = 0; u < units.size(); ++u)
-    if (std::all_of(&callers[u * words], &callers[u * words] + words, [](uint64_t w) { return w == 0; }))
-    {
-      callers[u * words + units[u].module / 64] |= uint64_t(1) << (units[u].module % 64);
-      work.push_back(u);
-      queued[u] = 1;
-    }
-  propagate();
+  // emitted, and calls from there. (Without ThinLTO, one that only such units call goes with them.)
+  std::vector<char> calledByUnit(units.size(), 0);
+  if (copying)
+    for (const std::vector<uint32_t>& c : callees)
+      for (uint32_t u : c)
+        calledByUnit[u] = 1;
+  for (bool rest : {false, true})
+  {
+    for (uint32_t u = 0; u < units.size(); ++u)
+      if ((rest || !calledByUnit[u]) && std::all_of(&callers[u * words], &callers[u * words] + words, [](uint64_t w) { return w == 0; }))
+      {
+        callers[u * words + units[u].module / 64] |= uint64_t(1) << (units[u].module % 64);
+        work.push_back(u);
+        queued[u] = 1;
+      }
+    propagate();
+  }
   // The importable module of each unit that several modules call. The units are in the order of the modules that call them,
   // each its list of them, so that those the same modules call, and what they call in turn, are together, and the order is
   // cut into the importable modules by size. It is cut between groups (the units whose lists begin alike, of as many modules
@@ -2053,6 +2107,7 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
   // Those that the same modules call, more than a small group (what every module calls), are in the order of a hash of what
   // their names have in common (Shared::homeKey), whose first digits go on with their lists.
   std::vector<unsigned> importableOf(units.size(), 0);
+  if (importable)
   {
     constexpr size_t listed = 8, digits = 3;
     std::vector<std::array<unsigned, listed + digits>> list(units.size()); // the first modules that call each, from 1 (0: no more)
@@ -2124,13 +2179,13 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
   {
     const uint64_t* bits = &callers[(&u - units.data()) * words];
     unsigned count = 0, only = 0;
-    for (size_t w = 0; w < words; ++w)
+    for (size_t w = words; w-- > 0;)
     {
       count += unsigned(std::popcount(bits[w]));
       if (bits[w])
-        only = unsigned(w * 64 + std::countr_zero(bits[w]));
+        only = unsigned(w * 64 + std::countr_zero(bits[w])); // (the first)
     }
-    unsigned to = count == 0 ? u.module : count == 1 ? only : importableOf[size_t(&u - units.data())];
+    unsigned to = count == 0 ? u.module : count == 1 || copying ? only : importableOf[size_t(&u - units.data())];
     if (to == u.module)
       continue;
     bool clash = false; // (a local name the module it would go to has a line of its own for)
@@ -2265,10 +2320,42 @@ auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool 
       definitions.push_back(&emitted[i]);
   const size_t emittedHere = definitions.size();
   definitions.insert(definitions.end(), sh.placedHere[k].begin(), sh.placedHere[k].end());
+  const size_t definedHere = definitions.size();
+  for (const Shared::Copy& copy : sh.copiedHere[k])
+  {
+    definitions.push_back(copy.definition);
+    marks[copy.number] |= Already;
+  }
   std::vector<uint32_t> nameNumbers; // (each definition's names' in turn)
-  for (const Shared::Definition* d : definitions)
-    for (auto [at, length] : d->names)
-      nameNumbers.push_back(numbers.numberOf(sh, std::string_view(d->text).substr(at, length)));
+  std::vector<ModulePieces::Renamed> renamed; // (those it has as others: of instances left out that are called as the one kept)
+  std::vector<uint32_t> renamedCount(sh.copiedLines ? definitions.size() : 0, 0);
+  std::vector<std::string> keptNames;
+  std::unordered_map<uint32_t, uint32_t> keptNameOf;
+  auto keptFor = [&](uint32_t n) { return !sh.copiedLines || n == none ? none : numbers.kept[n]; };
+  for (size_t i = 0; i < definitions.size(); ++i)
+  {
+    std::string_view text = definitions[i]->text;
+    bool callsOthers = false;
+    for (auto [at, length] : definitions[i]->names)
+    {
+      uint32_t n = numbers.numberOf(sh, text.substr(at, length));
+      uint32_t kept = keptFor(n);
+      callsOthers |= kept != none;
+      nameNumbers.push_back(kept != none ? kept : n);
+    }
+    if (callsOthers) // (Definition::names has each name once: here every place it is at)
+      irNamesIn(text.substr(0, pieces::bodyEnd(text)), [&](size_t at, size_t length)
+      {
+        uint32_t kept = keptFor(numbers.numberOf(sh, text.substr(at, length)));
+        if (kept == none)
+          return;
+        auto [name, added] = keptNameOf.emplace(kept, uint32_t(keptNames.size()));
+        if (added)
+          keptNames.push_back(std::string(numbers.nameOf(sh, kept)));
+        renamed.push_back({uint32_t(at), uint32_t(length), name->second});
+        ++renamedCount[i];
+      });
+  }
   // An instance piece: only the module's own declarations its texts reach (its definitions, the
   // shared definitions and declarations it carries, the startup list), closed over what those name;
   // the program piece has copies of those its own definitions name. Each unit (a line, a thunk's
@@ -2362,6 +2449,8 @@ auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool 
   };
   forEachDeclared(ownDecls, already);
   forEachDeclared(sh.placedDecls[k], already);
+  forEachDeclared(sh.copiedDecls[k], already);
+  const bool local = sh.copiedLines && !sh.target.windows() && !sh.target.mac(); // (ELF: what another object could replace is reached through the GOT)
   std::string declares;
   auto declare = [&](uint32_t n)
   {
@@ -2370,7 +2459,10 @@ auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool 
       trace->declarations.push_back({std::string(numbers.nameOf(sh, n)), line ? takenTextHash(*line) : 0});
     if (line)
     {
-      declares += *line;
+      if (local && line->starts_with("declare "))
+        append(declares, "declare dso_local ", std::string_view(*line).substr(8));
+      else
+        declares += *line;
       declares += '\n';
     }
   };
@@ -2424,16 +2516,20 @@ auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool 
   };
   std::string aliases; // (each instance left out whose code one of these definitions is, an alias of it)
   if (!sh.foldedInto.empty())
-    for (const Shared::Definition* d : definitions)
-      if (auto it = sh.foldedInto.find(d->name); it != sh.foldedInto.end())
+    for (size_t i = 0; i < definedHere; ++i)
+      if (auto it = sh.foldedInto.find(definitions[i]->name); it != sh.foldedInto.end())
         for (const std::string& name : it->second)
         {
-          if (uint32_t n = numbers.numberOf(sh, name); n != none)
+          uint32_t n = numbers.numberOf(sh, name);
+          if (sh.copiedLines && (n == none || !(numbers.facts[n].flags & HeadNames::Aliased)))
+            continue;
+          if (n != none)
             marks[n] |= Aliased;
-          append(aliases, name, " = alias i8, ptr ", d->name, "\n");
+          append(aliases, name, " = ", local ? "dso_local " : "", "alias i8, ptr ", definitions[i]->name, "\n");
         }
   scan(ownDecls);
   scan(sh.placedDecls[k]);
+  scan(sh.copiedDecls[k]);
   for (size_t i = 0, j = 0; i < definitions.size(); ++i)
     for (auto [at, length] : definitions[i]->names)
       consider(std::string_view(definitions[i]->text).substr(at, length), nameNumbers[j++], HeadNames::unknown);
@@ -2447,6 +2543,7 @@ auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool 
     auto add = [&](std::string_view text) { irNamesIn(text, [&](size_t at, size_t length) { names.push_back(text.substr(at + 1, length - 1)); }); };
     add(ownDecls);
     add(sh.placedDecls[k]);
+    add(sh.copiedDecls[k]);
     add(ctors);
     for (const Shared::Definition* d : definitions)
       for (auto [at, length] : d->names)
@@ -2503,6 +2600,7 @@ auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool 
   };
   typeNamesIn(ownDecls, markName);
   typeNamesIn(sh.placedDecls[k], markName);
+  typeNamesIn(sh.copiedDecls[k], markName);
   for (const Shared::Definition* d : definitions)
     for (auto [at, length] : d->types)
       markName(std::string_view(d->text).substr(at, length));
@@ -2526,7 +2624,7 @@ auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool 
       if (trace)
         trace->types.push_back({uint32_t(t), takenTypeLineHash(sh, t)});
     }
-  size_t size = prefix.size() + types.size() + decls.size() + ownDecls.size() + sh.placedDecls[k].size() + ctors.size() + 1 +
+  size_t size = prefix.size() + types.size() + decls.size() + ownDecls.size() + sh.placedDecls[k].size() + sh.copiedDecls[k].size() + ctors.size() + 1 +
                 sharedText.size() + declares.size() + 1 + aliases.size();
   for (const Shared::Definition* d : definitions)
     size += d->text.size();
@@ -2537,20 +2635,54 @@ auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool 
   out += decls;
   out += ownDecls;
   out += sh.placedDecls[k];
+  out += sh.copiedDecls[k];
   out += ctors;
   out += '\n';
   out += sharedText;
   out += declares;
   out += '\n';
+  if (local)
+    markLocal(out);
   std::vector<KeptText> texts;
   texts.reserve(definitions.size());
-  for (const Shared::Definition* d : definitions)
-    if (sh.debugInfo && !sh.foldedInto.empty() && sh.foldedInto.count(d->name))
+  for (size_t i = 0; const Shared::Definition* d : definitions)
+    if (i++ < definedHere && sh.debugInfo && !sh.foldedInto.empty() && sh.foldedInto.count(d->name))
       texts.push_back(KeptText(foldedDebugText(d->text, d->name, !sh.target.windows()))); // (an instance kept, whose code its aliases share: named as none of them)
     else
       texts.push_back(d->text);
-  return modulePiecesOf(sh, std::move(out), std::move(texts), std::move(aliases),
-                        sh.fullDebugInfo && (!sh.splitPieces || instancePiece) && k < sh.debugHomes.size() ? &sh.debugHomes[k] : nullptr, trace);
+  ModulePieces made = modulePiecesOf(sh, std::move(out), std::move(texts), std::move(aliases),
+                                     sh.fullDebugInfo && (!sh.splitPieces || instancePiece) && k < sh.debugHomes.size() ? &sh.debugHomes[k] : nullptr, trace);
+  if (sh.copiedLines)
+  {
+    made.local = local;
+    made.renamed = std::move(renamed);
+    made.names = std::move(keptNames);
+    uint32_t first = 0;
+    for (size_t i = 0; i < made.definitions.size(); ++i)
+    {
+      made.definitions[i].firstRenamed = first;
+      made.definitions[i].renamedCount = renamedCount[i];
+      first += renamedCount[i];
+      std::string_view text = made.definitions[i].text;
+      size_t define = text.starts_with("define ") ? 0 : text.find("\ndefine ");
+      if (define == std::string_view::npos)
+        continue;
+      if (i >= definedHere)
+      {
+        made.definitions[i].linkage = ModulePieces::Linkage::Copy;
+        continue;
+      }
+      std::string_view header = text.substr(define == 0 ? 0 : define + 1);
+      header = header.substr(0, header.find('\n'));
+      if (localLine(header))
+        continue;
+      std::string_view name = definedBy(header);
+      uint32_t n = name.empty() ? none : numbers.numberOf(sh, std::string_view(name.data() - 1, name.size() + 1));
+      if (n != none && (numbers.facts[n].flags & HeadNames::Internal))
+        made.definitions[i].linkage = ModulePieces::Linkage::Internal;
+    }
+  }
+  return made;
 }
 
 auto codegen::Emitter::stderrStream() -> std::string

@@ -8,17 +8,17 @@ continuous integration.
 
 **One command builds a program.** `kpp [options] <file-or-dir>...` compiles the whole program in one process: every
 `.kpp` under the given roots, and the standard library (`stdlib/` next to kpp, or `--std DIR`, or none with
-`--no-std`). It runs the front end and code generation on all threads, splits the IR into modules (two per thread by
-default, `--modules N`), compiles each module whose IR changed (the `.N.hash` and `.N.o` files next to the executable
-are the object cache) and links. A module compiled again loses its hash file first and gets the new one once its new
-object is whole, so that a build cut short (Ctrl+C, a crash, a compile server that died) leaves no object under
-another text's hash (CI's linux_host "an interrupted build"; a module TPDE compiles from its pieces is hashed by their
-identity, [compile-speed.md](compile-speed.md), "The back end"). The object a module's new text replaces is kept, under
-its text's hash, in `EXE.versions` beside the executable, so that an edit taken back, or made again, takes its
-modules' objects from there instead of compiling them (each module keeps its last four, all of them together no more
-than the build's own objects take; CI's linux_host "an edit taken back takes its earlier objects"). A debug build for
-Windows (windows or windows-gnu) or Linux compiles its modules with LLVM's back end inside kpp, when kpp was built
-with it; every other build runs the bundled clang per module on its `.N.ll` file
+`--no-std`). It runs the front end and code generation on all threads, splits the IR into modules (`--modules N`, else
+as many as [compile-speed.md](compile-speed.md) says), compiles each module whose IR changed (the `.N.hash` and `.N.o`
+files next to the executable are the object cache) and links. A module compiled again loses its hash file first and
+gets the new one once its new object is whole, so that a build cut short (Ctrl+C, a crash, a compile server that died)
+leaves no object under another text's hash (CI's linux_host "an interrupted build"; a module compiled from its pieces
+is hashed by their identity, [compile-speed.md](compile-speed.md), "The back end"). The object a module's new text
+replaces is kept, under its text's hash, in `EXE.versions` beside the executable, so that an edit taken back, or made
+again, takes its modules' objects from there instead of compiling them (each module keeps its last four, all of them
+together no more than the build's own objects take; CI's linux_host "an edit taken back takes its earlier objects"). A
+debug build for Windows (windows or windows-gnu) or Linux compiles its modules with LLVM's back end inside kpp, when
+kpp was built with it; every other build runs the bundled clang per module on its `.N.ll` file
 ([compile-speed.md](compile-speed.md), "The back end"). Either way every module is checked first: by LLVM's verifier
 (clang with `-fverify-intermediate-code`, which a release clang leaves off; tests\verifier.ps1), or by kir's check of
 the same rules where TPDE compiles it from kpp's own reading of its text. There are no headers, no per-file compile
@@ -32,8 +32,8 @@ steps and nothing like make: a build of kpp code is only the choice of kpp's arg
 | `--exe F` | the executable; the object cache sits next to it |
 | `--config N=V` | a constant `config::N` (bool, integer, enumerator, string) the code reads with `if constexpr` |
 | `--release` | the same as `--config debug=false` |
-| `--optimize`, `--no-optimize` | clang `-O2` (ThinLTO, a whole link) or `-O0`, whatever `config::debug` is; unset, `-O2` when `config::debug` is false |
-| `--lto thin\|full` | an optimized build's optimization across modules, in lld's link: ThinLTO (the default) or full LTO, one optimization over the whole program ("Whole-program optimization" below) |
+| `--optimize`, `--no-optimize` | clang `-O2` (a whole link) or `-O0`, whatever `config::debug` is; unset, `-O2` when `config::debug` is false |
+| `--lto none\|thin\|full` | how an optimized build optimizes across its modules: with copies of the short functions they call (`none`, the default for Linux and FreeBSD), with ThinLTO in lld's link (`thin`, the default for Windows and macOS), or as one program there (`full`; "Whole-program optimization" below) |
 | `--lto-partitions N` | full LTO's code generated in N partitions (the default: one per thread); 1 when C libraries built with `-flto` join it |
 | `--opt-level N` | clang's `-O` for an optimized build's modules and its link: 2 (the default) or 3 |
 | `--lib F` | passed to the link: a `.lib`, `-lname`, `-Wl,/OPT`, a `.res` |
@@ -57,25 +57,32 @@ unless `--optimize` or `--no-optimize` says otherwise (build.kpp's fastdebug is 
 | | `config::debug` true (default) | false (`--release`) |
 |---|---|---|
 | `assert` | compiled in | compiles to nothing (`release_assert` stays) |
-| clang (`--optimize` decides) | `-O0` | `-O2`, ThinLTO when there are several modules (lld runs the back ends) |
+| clang (`--optimize` decides) | `-O0` | `-O2`, across modules as `--lto` says |
 | link (`--optimize` decides) | link.exe, `--incremental-link` allowed | lld, whole program; `--incremental-link` is an error |
 | debug info | only with `--debug-info` (CodeView line tables, a PDB) | the same |
 | kpp inlining of trivial functions | on | on |
 
-**Whole-program optimization.** `--lto full` makes the modules bitcode for full LTO (`-flto`, not `-flto=thin`), and
-lld merges them, with the C libraries a configuration builds with `-flto` (build.kpp's `cFlag`), into one module,
-optimizes it once, and generates its code in one partition per thread (`/opt:lldltopartitions`, as `/LTCG`'s
-`/CGTHREADS`; lld's MinGW driver has no such option, so windows-gnu generates it in one). C libraries built with
-`-flto` join it only with one partition (`--lto-partitions 1`): to generate the partitions in parallel, LLVM's module
-splitting makes every static that two partitions share external under its own name, which can collide with a system
-library's symbol of that name (SDL's hidapi with SETUPAPI.lib's and uuid.lib's). ThinLTO, the release default,
-optimizes each module with what it imports from the others, in parallel, and keeps the unchanged modules' results in
-a cache. `--opt-level 3` makes the modules' and the link's optimization `-O3` (lld's `/opt:lldlto=3`, `--lto-O3`).
-Either way the C runtime is the static one (`/MT`: clang links libcmt, and the executable imports no VCRUNTIME or
-api-ms-win-crt DLL), and lld's LTO puts every function and datum in a section of its own, as `/Gy` and `/Gw` do, for
-`/OPT:REF`. kpp compiles every C library without stack cookies (`/GS-`, clang's `-fno-stack-protector`).
-tests\lto.ps1 builds a program both ways for Windows and windows-gnu; tests\project.ps1 builds a configuration with
-`--lto full` and C flags of its own.
+**Whole-program optimization.** `--lto` says how an optimized build of several modules optimizes across them:
+- `none`, the default for Linux and FreeBSD: kpp gives each module copies of the short functions of the others that it
+  calls ([compile-speed.md](compile-speed.md), "Release builds"), clang compiles each module by itself, and the link
+  only links. How many modules there are follows from the length of the source, not from the machine's threads, so the
+  executable is the same on every machine. Not with `--via-cpp`, whose C++ has nothing like such a copy.
+- `thin`, the default for Windows and macOS: ThinLTO. The modules are bitcode, and the link optimizes each with what it
+  imports from the others, in parallel, and keeps the unchanged modules' results in a cache.
+- `full`: the modules are bitcode for full LTO (`-flto`, not `-flto=thin`), and lld merges them, with the C libraries a
+  configuration builds with `-flto` (build.kpp's `cFlag`), into one module, optimizes it once, and generates its code in
+  one partition per thread (`/opt:lldltopartitions`, as `/LTCG`'s `/CGTHREADS`; lld's MinGW driver has no such option,
+  so windows-gnu generates it in one). C libraries built with `-flto` join it only with one partition
+  (`--lto-partitions 1`): to generate the partitions in parallel, LLVM's module splitting makes every static that two
+  partitions share external under its own name, which can collide with a system library's symbol of that name (SDL's
+  hidapi with SETUPAPI.lib's and uuid.lib's).
+
+`--opt-level 3` makes the modules' and the link's optimization `-O3` (lld's `/opt:lldlto=3`, `--lto-O3`).
+However it is built, the C runtime is the static one (`/MT`: clang links libcmt, and the executable imports no VCRUNTIME
+or api-ms-win-crt DLL), and every function and datum is in a section of its own, as `/Gy` and `/Gw` do, for `/OPT:REF`.
+kpp compiles every C library without stack cookies (`/GS-`, clang's `-fno-stack-protector`).
+tests\lto.ps1 builds a program each way for Windows and windows-gnu, tests/lto_none.py without LTO on Linux;
+tests\project.ps1 builds a configuration with `--lto full` and C flags of its own.
 
 **The compile server.** `--server` anywhere on the line makes kpp a client. The server is keyed by kpp's version,
 commit and path, the working directory and the argument list, so every distinct argument list has its own server,
@@ -105,12 +112,12 @@ server's log line, and builds with `--no-server` and finds no server.
 from into F, one file, each module's under a `# NAME` line; in a project's directory `kpp TARGET CONFIGURATION
 --emit-asm F` writes that cell's (one target and one configuration: more cells are an error), F relative to where
 the command was run. The build is the one without the option, and the assembly is made beside it:
-- a build whose modules are compiled to objects (a debug build, an optimized one of a single module) compiles each
-  module's text once more with clang's `-S` and the flags of its object;
-- a build whose code the link generates (an optimized build's ThinLTO, `--lto full`) links once more with lld writing
+- a build whose modules are compiled to objects (a debug build, an optimized one of a single module or with `--lto
+  none`) compiles each module's text once more with clang's `-S` and the flags of its object;
+- a build whose code the link generates (`--lto thin`, `--lto full`) links once more with lld writing
   each LTO module's assembly in place of the executable (lld-link's `/lldemit:asm`, ld.lld's `--lto-emit-asm`),
   without ThinLTO's cache, so the assembly is the link's own optimization across modules, the C libraries built
-  with `-flto` among them. An optimized build for macOS has none (neither ld64.lld nor Apple's linker writes
+  with `-flto` among them. Such a build for macOS has none (neither ld64.lld nor Apple's linker writes
   assembly): an error.
 
 It builds without the compile server (a server's build after an edit holds no text of the modules it kept), which a
@@ -1252,7 +1259,7 @@ void configure(Cell& cell)
   settings come first, then its own, resolved after build() (a change to debug later in build()
   reaches fastdebug too). A configuration holds:
   - `config(NAME, VALUE)`: a `config::` constant (bool, integer or string);
-  - `optimize`: clang -O2 and ThinLTO and a whole link (kpp `--optimize`), or -O0 and an
+  - `optimize`: clang -O2 across the modules and a whole link (kpp `--optimize`), or -O0 and an
     incremental link;
   - `debugInfo`: line tables and a PDB (Linux and FreeBSD: DWARF; an optimized build's in NAME.debug beside the
     executable, which keeps a .gnu_debuglink to it);
@@ -1270,7 +1277,7 @@ void configure(Cell& cell)
   | | debug | release |
   |---|---|---|
   | `config::debug`, so `assert` | true: asserts in | false: `assert` compiles to nothing, `release_assert` stays |
-  | `optimize` | false: `-O0`, incremental link | true: `-O2` + ThinLTO, lld, a whole link |
+  | `optimize` | false: `-O0`, incremental link | true: `-O2` across the modules (`--lto`), lld, a whole link |
   | `debugInfo` | true | true: line tables in a file beside the executable, the PDB (Linux, FreeBSD: NAME.debug), which it names without its directory; its code unchanged |
   | kpp trivial-function inlining | on | on |
   | its C libraries | unoptimized: `/Od` (`-O0` for clang's GNU driver) after kpp's `/O2`, in `build\clib\flags-HASH`: a debug build is debug throughout | `/O2`, in `build\clib` |

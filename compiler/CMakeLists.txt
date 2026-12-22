@@ -81,6 +81,7 @@ add_executable(kpp
   src/Codegen/EmitterNames.cpp
   src/Codegen/Exceptions.cpp
   src/Codegen/Expressions.cpp
+  src/Codegen/CopyFunctions.cpp
   src/Codegen/FoldInstances.cpp
   src/Codegen/FunctionDefinitions.cpp
   src/Codegen/Functions.cpp

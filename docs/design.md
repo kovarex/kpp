@@ -78,7 +78,7 @@ Clang's model, one file at a time with every name declared before its use, canno
   statement ends with `;` whatever follows it.
 - **Inlining across modules.** The program is compiled as several modules in parallel, and a function's body is in
   one of them: kpp inlines trivial functions itself where it emits IR ([compile-speed.md](compile-speed.md),
-  "Inlining trivial functions"), and a release build's ThinLTO inlines across modules. `--modules 1` puts the whole
+  "Inlining trivial functions"), and a release build inlines across modules (`--lto`). `--modules 1` puts the whole
   program in one module.
 - **Floating point is strict IEEE:** kpp emits no fast-math flags and no `contract`, and the back end (clang, or
   LLVM's in kpp) compiles the modules with `-ffp-contract=off` for the baseline x86-64 target (no FMA), so no
@@ -3822,10 +3822,11 @@ modules, and a release build, compile each such set once.
   build is what one from scratch gives (`--verify-incremental`; `KPP_CHECK_FOLD=1` in the server's environment folds
   each build from scratch too and reports a difference; `compiler/tests/random_edits.py` checks both after edits made at
   random).
-- **In a release build** ThinLTO optimizes the code a set shares once. Its definitions are placed after the fold
+- **In a release build** the code a set shares is optimized once. Its definitions are placed after the fold
   (compile-speed.md, "Release builds"): an instance left out is placed nowhere, a call of it counts as a call of the
-  kept one, and the aliases are defined where the kept one is placed. A module that calls an instance left out imports
-  the kept one's code under that name, as it imports any short function, so inlining sees through the alias.
+  kept one, and the aliases are defined where the kept one is placed. With ThinLTO a module that calls an instance left
+  out imports the kept one's code under that name, as it imports any short function, so inlining sees through the alias;
+  without it (`--lto none`) the call names the kept one, whose copy the module has.
 - **In the debugger** the code a set shares is named as none of its instances: the template's name with its arguments
   elided and the mark `[folded]` (`std::invokeMember<...> [folded]`, `Box<...>::get [folded]`), a function of no
   class whose type has no parameters, so that a stack stopped in it names no other instance. Its parameters and locals

@@ -67,11 +67,19 @@
     bool showImportErrors = false; // --errors given: list parse errors in imported headers too
     ConfigValues configValues;     // --config name=value, --release; becomes the `config` namespace
     bool debug = true;             // config::debug
-    int optimize = -1;             // --optimize 1, --no-optimize 0, unset -1: clang -O2 (ThinLTO, a whole link) when !debug
-    bool fullLTO = false;          // --lto full: an optimized build is one optimization over the whole program (--lto thin: ThinLTO)
+    int optimize = -1;             // --optimize 1, --no-optimize 0, unset -1: clang -O2 (a whole link) when !debug
+    // --lto: how an optimized build of several modules optimizes across them.
+    enum class LTO
+    {
+      Default, // the target's (Compile.cpp)
+      None,    // kpp gives each module copies of the short functions of the others that it calls, and the link only links
+      Thin,    // ThinLTO, in the link
+      Full     // one optimization over the whole program, in the link
+    };
+    LTO lto = LTO::Default;
     unsigned ltoPartitions = 0;    // --lto-partitions N: full LTO's code generated in N partitions (0: one per thread)
     int optLevel = 2;              // --opt-level 2|3: clang's -O for an optimized build's modules and its link
-    unsigned modules = 0;          // --modules N: IR modules compiled in parallel (0: 2 per thread, 1: one module)
+    unsigned modules = 0;          // --modules N: IR modules compiled in parallel (0: as many as runCodegen says, 1: one module)
     unsigned codegenThreads = 0;   // --codegen-threads N: threads emitting IR (0: --threads)
     std::string convertDir;        // --convert DIR: write the inputs as kpp sources there
     const SourceConfiguration* configuration = nullptr; // converting: the #if branches the front end and the converter keep

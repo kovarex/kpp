@@ -135,8 +135,9 @@ once, the scans of the shared declarations and of the constants homed in one mod
 the classes' debug definitions, and the debugger's names of the classes and the classes that have a `debugValue` are
 worked out on every thread, each from its class alone.
 
-The program is split into modules that the back end compiles in parallel: four per thread in a debug build, two
-in a release build (`--modules N`). Each definition has one home, decided by the definition alone:
+The program is split into modules that the back end compiles in parallel: four per thread in a debug build, one for
+128 KB of source in a release build ("Release builds" below; two per thread with LTO), or `--modules N`. Each definition
+has one home, decided by the definition alone:
 - a function the program writes goes to its file's module, and its lambdas' call operators with it. A module takes files
   that follow one another by path: those of a directory name one another's functions and types most;
 - a template's instance, a generic lambda's call operator and a lambda's function-pointer thunk go to the module that
@@ -638,8 +639,24 @@ of the same name, and its `read` is made by its first use.
 
 ## Release builds
 
-A release build (`--release`, -O2) compiles its modules to ThinLTO bitcode, and lld optimizes across them in the
-link on every thread, keeping each module's result in a cache beside the executable (`EXE.ltocache`). The cache
+A release build (`--release`, -O2) for Linux or FreeBSD compiles each module by itself, with copies of the short
+functions of the others that it calls (codegen::copyShortFunctions), and its link only links (`--lto none`,
+[build.md](build.md)). A copy (`available_externally` in the module's IR) is there to be inlined: no object has it, and
+a call that is not inlined calls the one definition. What a module gets are the functions its own call that are up to
+100 lines of IR long, what those call, up to 70 lines, and so on, 0.7 times as many a level, as ThinLTO imports
+functions; none that is `[[noinline]]` or names what its module has for itself (a static variable), and a
+`[[forceinline]]` one however long it is. A function that the program writes is defined in the module of its file, an
+instance in the first module that calls it, and one that no other module names is internal to its module, where the
+optimizer drops it once each call of it is inlined.
+
+An edit of a function's body compiles again the module that defines it and those with a copy of it. The program has a
+module for 128 KB of source, from 8 to 256 (a power of two, so that an edit seldom changes their number): with more of
+them an edit compiles less again, and a build from scratch more, since more of them have a copy of the same function.
+The files follow one another by path in the modules, and each module is compiled when its text changed, the largest
+first.
+
+With `--lto thin` (the default for Windows and macOS) the modules are ThinLTO bitcode, and lld optimizes across them in
+the link on every thread, keeping each module's result in a cache beside the executable (`EXE.ltocache`). The cache
 keeps a module's result while the module and every module it imports from are unchanged, so each short function
 (under 300 lines of IR) goes where its callers are, as ThinLTO would import it (Emitter::placeShortDefinitions):
 called from one module, into that module; from several, into one of the first quarter of the modules, which are kept
@@ -649,6 +666,6 @@ optimizes what it imports in every module it imports it into. Long functions kee
 files that follow one another by path, which call the same functions most. An edit of a long function, or of a short one
 called from one module, optimizes that module again; an edit of a short function called from many modules optimizes those
 that import from its module again.
-The instances whose code is the same are folded before they are placed (design.md 37), so ThinLTO optimizes each
-set's code once. clang verifies each module as it compiles it ([build.md](build.md)), so the link verifies none again.
-`--lto full` (a final build) optimizes the program as one module.
+The instances whose code is the same are folded before they are placed (design.md 37), so each set's code is optimized
+once, or once a copy. clang verifies each module as it compiles it ([build.md](build.md)), so the link verifies none
+again. `--lto full` (a final build) optimizes the program as one module.

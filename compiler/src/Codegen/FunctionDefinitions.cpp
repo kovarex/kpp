@@ -955,12 +955,16 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
     ~OwnerScope()
     {
       if (outermost)
+      {
         owner.clear();
+        ownerIsProgram = false;
+      }
     }
 
     std::string& owner;
+    bool& ownerIsProgram;
     bool outermost;
-  } ownerScope{owner, owner.empty()};
+  } ownerScope{owner, ownerIsProgram, owner.empty()};
   if (ownerScope.outermost)
   {
     owner = currentFunctionName;
@@ -969,10 +973,11 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
     inlinedNow.clear();
     positionsNow.clear();
     layoutsNow.clear();
-    // One of the program's own functions (a level-0 item): what it owns goes in its module's
-    // program piece (Shared::splitPieces).
-    if (sh.splitPieces && currentDepth == 0 && currentRequestedBy.empty() && args.empty() && !classTy && nameOverride.empty() &&
-        isProgramFunction(original))
+    // One of the program's own functions (a level-0 item): it stays in its file's module (Definition::program), and what it
+    // owns goes in its module's program piece (Shared::splitPieces).
+    ownerIsProgram = (sh.splitPieces || sh.copiedLines) && currentDepth == 0 && currentRequestedBy.empty() && args.empty() && !classTy &&
+                     nameOverride.empty() && isProgramFunction(original);
+    if (sh.splitPieces && ownerIsProgram)
     {
       programFunctionsNow.push_back(currentFunctionName);
       programFunctionFilesNow.push_back(original->file);

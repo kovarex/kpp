@@ -157,7 +157,7 @@ struct CodegenOptions
   // that exists (kovarex, 2026-11-22); empty: their names as they are.
   std::string generatedSources;
   const Target* target = nullptr; // the platform the IR is for (--target; null: Windows x64)
-  bool optimize = false; // --optimize: the modules are optimized (ThinLTO), and not split (codegenOutputModules)
+  bool optimize = false; // --optimize: the modules are optimized, and not split (codegenOutputModules)
   // false: a build that writes nothing (--check, the language server's): the functions are emitted, for their
   // errors, and no module's text is assembled; a kept session leaves them to the first build that writes them, as
   // a build with errors does (kovarex, 2026-11-18: an edit's check re-assembled two modules of 7 MB, 0.38 s).
@@ -171,6 +171,11 @@ struct CodegenOptions
   // A debug build of several modules: each set of instances whose code is the same compiled once (Shared::foldInstances),
   // the others aliases of it (CodegenResult::folded); false (--no-fold) compiles each.
   bool foldInstances = false;
+  // An optimized build of several modules without ThinLTO: each module has copies of the short functions of the others that
+  // it calls (codegen::copyShortFunctions), of up to copiedLines lines, a call further down of copiedDecay times as many; 0:
+  // the link imports them.
+  unsigned copiedLines = 0;
+  double copiedDecay = 0.7;
   ModuleForm form = ModuleForm::Text; // (each module's text, its pieces or both: ModuleForm)
 };
 
@@ -183,7 +188,7 @@ CodegenResult generateLLVM(std::vector<std::unique_ptr<ParsedFile>>& files, Glob
 // How many modules a build of moduleCount modules writes (CodegenResult::modules): a debug build of
 // several, not optimized, has each in two, its program piece (what the functions the program writes
 // own) and its instance piece (the rest), the program pieces first (docs/compile-speed.md, "Codegen").
-// (The pieces are for kpp's -O0 back end; an optimized build's is ThinLTO's link, where twice the
+// (The pieces are for kpp's -O0 back end; an optimized build's is clang, for which twice the
 // modules only cost.)
 unsigned codegenOutputModules(unsigned moduleCount, bool debug, bool optimize);
 

@@ -213,6 +213,7 @@
     // The function whose emission is running (set by emitFunction at the outermost level): what its
     // emission adds (its definition, its lambdas' call operators) belongs to it.
     std::string owner;
+    bool ownerIsProgram = false; // one of the program's own functions, no instance
     Instantiation emittingNow{}; // how that function is emitted (what rebuildLLVM emits again)
     std::string emittingName;    // its IR name (the owner while it is emitted)
     std::vector<const Decl*> inlinedNow; // the bodies its emission inlined so far, and the constants' initializers it read

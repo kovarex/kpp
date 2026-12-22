@@ -22,7 +22,7 @@ struct Configuration
 {
   std::String name;
   std::String base;               // the configuration it is based on; "": none
-  std::Optional<bool> optimize;   // clang -O2, ThinLTO and a whole link (kpp --optimize); else -O0, an incremental link
+  std::Optional<bool> optimize;   // clang -O2 and a whole link (kpp --optimize); else -O0, an incremental link
   std::Optional<bool> debugInfo;  // line tables, in a PDB (Linux, FreeBSD: DWARF, a release build's in NAME.debug) (kpp --debug-info)
   std::Vector<std::String> configs;    // config:: constants, NAME=VALUE (kppConfig)
   std::Vector<std::String> clangFlags; // kpp's --clang-flags, joined by blanks

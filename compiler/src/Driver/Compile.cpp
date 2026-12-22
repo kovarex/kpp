@@ -242,12 +242,12 @@ int compile(int argc, char** argv)
     else if (arg == "--lto" && i + 1 < argc)
     {
       std::string mode = argv[++i];
-      if (mode != "thin" && mode != "full")
+      if (mode != "none" && mode != "thin" && mode != "full")
       {
-        fprintf(stderr, "--lto %s: thin or full\n", mode.c_str());
+        fprintf(stderr, "--lto %s: none, thin or full\n", mode.c_str());
         return 2;
       }
-      options.fullLTO = mode == "full";
+      options.lto = mode == "none" ? Options::LTO::None : mode == "thin" ? Options::LTO::Thin : Options::LTO::Full;
     }
     else if (arg == "--lto-partitions" && i + 1 < argc)
     {
@@ -770,9 +770,17 @@ int compile(int argc, char** argv)
     options.debug = options.configValues["debug"].number != 0;
     if (options.optimize < 0)
       options.optimize = !options.debug;
+    // (C++, --via-cpp's, has nothing like a copy of a function that no object has)
+    if (options.lto == Options::LTO::None && options.viaCpp)
+    {
+      fprintf(stderr, "--lto none is for modules of LLVM's IR: --via-cpp has thin and full\n");
+      return 2;
+    }
+    if (options.lto == Options::LTO::Default)
+      options.lto = options.target.windows() || options.target.mac() || options.viaCpp ? Options::LTO::Thin : Options::LTO::None;
     if (options.incrementalLink && options.optimize)
     {
-      fprintf(stderr, "--incremental-link is for an unoptimized build: an optimized build links whole (ThinLTO)\n");
+      fprintf(stderr, "--incremental-link is for an unoptimized build: an optimized build links whole\n");
       return 2;
     }
     if (options.incrementalLink && !options.target.windows())

@@ -1631,7 +1631,7 @@ static std::optional<PieceSources> prepareAssembly(Shared& sh, unsigned threads,
   for (const auto& [name, module] : sh.placedIn)
     if (!sh.definedIn.count(name))
       names.extra.emplace(std::string_view(name), uint32_t(names.defined + names.extra.size()));
-  if (modules * 2 > sh.moduleCount)
+  if (modules * 2 > sh.moduleCount || sh.copiedLines)
   {
     std::vector<HeadNames::Facts> facts(names.count());
     constexpr size_t chunk = 4096;
@@ -1677,6 +1677,8 @@ static std::optional<PieceSources> prepareAssembly(Shared& sh, unsigned threads,
   for (size_t k = 0; k < sh.homeNames.size(); ++k)
     functionsOf(sh.homeNames[k], names.homeReferences[k]);
   names.made = true;
+  if (sh.copiedLines)
+    copyShortFunctions(sh, threads);
   return sources;
 }
 
@@ -2019,11 +2021,16 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   sh.fullDebugInfo = debugInfo && !optimize; // (an optimized build keeps its line tables alone)
   sh.setModules(moduleCount);
   // A release build (ThinLTO) puts its short definitions in modules of their own (Emitter::placeShortDefinitions).
-  if (!debug && sh.moduleCount >= 2)
+  if (options.copiedLines && sh.moduleCount >= 2)
+  {
+    sh.copiedLines = options.copiedLines;
+    sh.copiedDecay = options.copiedDecay;
+  }
+  else if (!debug && sh.moduleCount >= 2)
     sh.importableModules = std::max(1u, sh.moduleCount / 4);
   // (a release build's placement reads whole texts: placeShortDefinitions)
-  sh.definitionTexts = options.assemble || !keep || sh.moduleCount <= 1 || sh.importableModules != 0;
-  sh.patchableLines = !optimize && sh.target.windows() && !sh.importableModules;
+  sh.definitionTexts = options.assemble || !keep || sh.moduleCount <= 1 || sh.release();
+  sh.patchableLines = !optimize && sh.target.windows() && !sh.release();
   // A debug build of several modules, not optimized, has each in two pieces (Shared::splitPieces).
   sh.splitPieces = codegenOutputModules(sh.moduleCount, debug, optimize) != sh.moduleCount;
   // (KPP_CHECK_REBUILD compares the texts it assembles again with the build's: a build in pieces has both under it)
@@ -2228,7 +2235,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
       onThreads(head + level.size() < 64 ? 1 : threads, work);
       emitted += level.size();
       nextLevel();
-      if (!sh.barrierTaken && sh.moduleCount > 1 && sh.importableModules == 0 && !outOfMemory)
+      if (!sh.barrierTaken && sh.moduleCount > 1 && !sh.release() && !outOfMemory)
       {
         // Level 0's barrier (Shared::requestDeclarations): what is defined at it, by name and per
         // module (the definitions are only appended to until the end sorts them).
@@ -2773,7 +2780,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   std::atomic<unsigned> nextModule{0};
   // (A module's definitions may be placed in another (placeShortDefinitions): they are freed once
   // every module is assembled; its own declarations as soon as it is, both its pieces with it.)
-  bool placed = sh.importableModules != 0;
+  bool placed = sh.release();
   std::vector<char> asStreamed(e.moduleCount); // (step 4's P2: a program piece's text is the one the stream has)
   // (a compile server's debug build in pieces: what each piece takes by name or key, kept with its inputs below)
   const bool tracing = keep && keepTexts && sh.splitPieces && !sh.importableModules && !sh.reachShared;
@@ -7446,6 +7453,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         linesOnly[k] = false;
     std::sort(which.begin(), which.end());
     which.erase(std::unique(which.begin(), which.end()), which.end());
+  }
+  if (sh.copiedLines) // (a copy anywhere, or a name's last use elsewhere, may have changed: each is assembled again, and its hash says)
+  {
+    e.placeShortDefinitions(session.threads);
+    for (unsigned k = 0; k < sh.moduleCount; ++k)
+      which.push_back(k);
   }
   std::sort(which.begin(), which.end());
   which.erase(std::unique(which.begin(), which.end()), which.end());

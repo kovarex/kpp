@@ -337,6 +337,7 @@ namespace codegen
       std::vector<std::pair<uint32_t, uint32_t>> names; // the `@names` in the text (offset, length), in order, as moduleText scans them
       std::vector<std::pair<uint32_t, uint32_t>> types; // the `%struct...`/`%closure...` it names
       bool counted = false; // one of the build's functions (result.functions): not a catch filter, nor a global's constructor
+      bool program = false; // one of the program's own functions, no instance nor lambda (a build in pieces or one that copies)
       // The definitions (as written: an instance's template's) of the trivial callees whose bodies
       // this function's emission holds, its lambdas' included (Emitter::noteInlined), and the constants
       // whose values its folds read: an edit of one of those bodies or initializers changes this
@@ -496,6 +497,8 @@ namespace codegen
       keptModuleEntries.resize(moduleCount);
       placedHere.resize(moduleCount);
       placedDecls.resize(moduleCount);
+      copiedHere.resize(moduleCount);
+      copiedDecls.resize(moduleCount);
       movedOut.resize(moduleCount);
       latePieces.resize(moduleCount);
     }
@@ -798,6 +801,19 @@ namespace codegen
     // A release build's modules [0, importableModules) hold the short definitions emitted in the
     // others (Emitter::placeShortDefinitions); 0 in a debug build, whose modules are as emitted.
     unsigned importableModules = 0;
+    // A release build without ThinLTO (CodegenOptions::copiedLines): kpp copies the short functions into the modules that call
+    // them (copyShortFunctions, for each assembly).
+    unsigned copiedLines = 0;
+    double copiedDecay = 0;
+    struct Copy
+    {
+      const Definition* definition = nullptr;
+      uint32_t number = 0; // its name's (HeadNames)
+    };
+    std::vector<std::vector<Copy>> copiedHere; // per module: the definitions of others it has a copy of
+    std::vector<std::string> copiedDecls;      // per module: what they name from where they were emitted
+    // A release build of several modules: its shared units carried by reach, no pieces.
+    bool release() const { return importableModules != 0 || copiedLines != 0; }
     bool homeGlobals = false;
     NameViewKeyMap<HomedGlobal> homedGlobals; // by `@name`, a view into decls
     NameViewKeyMap<unsigned> homedComdats;     // `$name` -> its global's home
@@ -847,7 +863,10 @@ namespace codegen
       enum : uint8_t
       {
         SharedDeclared = 1,
-        Folded = 2
+        Folded = 2,
+        // (copyShortFunctions')
+        Internal = 4, // no other module than its own names it
+        Aliased = 8   // an instance left out that a declaration names: the others are called as the one kept
       };
       struct Use
       {
@@ -867,6 +886,7 @@ namespace codegen
       size_t defined = 0; // (definedIn's entries when made)
       NameViewKeyMap<uint32_t> extra;
       std::vector<Facts> facts; // (per number, or empty: each asked as it comes)
+      std::vector<uint32_t> kept; // (copyShortFunctions': the number of the instance an instance left out is called as, or none)
       std::vector<Use> sharedUses;
       std::vector<std::pair<std::string_view, uint32_t>> namedByShared;
       std::vector<uint32_t> sharedReferences;
@@ -1539,6 +1559,10 @@ namespace codegen
     d.text = KeptText(std::move(out));
     d.outline = true;
   }
+
+  // A release build without ThinLTO (Shared::copiedLines): the copies each module gets, and the functions that no module but
+  // their own names (Codegen/CopyFunctions.cpp).
+  void copyShortFunctions(Shared& sh, unsigned threads);
 
   // Folding (Shared::foldInstances, Codegen/FoldInstances.cpp): takes the shape of each definition that has none, keys the
   // candidates bottom-up through their calls (from Shared::foldState: those that changed since the last fold), and sets

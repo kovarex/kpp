@@ -581,16 +581,36 @@ static std::vector<std::string>& serverEditPieces()
 }
 constexpr size_t maxEditPieces = 64;
 
+// The longest functions an optimized build without LTO copies into the modules that call them, in lines of IR. Most of up to
+// 20 lines are inlined where they are called, of 50 to 100 a third.
+constexpr unsigned copiedFunctionLines = 100;
+
+// The modules of an optimized build without LTO: one for 128 KB of source, from 8 to 256, a power of two, so that an edit
+// seldom changes how many they are, and the program is the same whatever the machine's threads.
+static size_t modulesFor(const std::vector<std::unique_ptr<ParsedFile>>& parsed)
+{
+  size_t bytes = 0, modules = 8;
+  for (const std::unique_ptr<ParsedFile>& file : parsed)
+    bytes += file->text.size();
+  while (modules < 256 && bytes > modules * (size_t(128) << 10))
+    modules *= 2;
+  return modules;
+}
+
 // How codegen hands a build's modules to the back end (ModuleForm): as pieces where TPDE compiles them from kir (tpde: a
 // debug build for x86-64 Linux, or Windows where KPP_BACKEND=tpde asks, in a kpp with TPDE, below), whose reader reads
-// them where they are; both under
-// KPP_KIR=check, which compiles each way and compares (backend.cpp); as texts everywhere else (KPP_KIR=off, --emit-asm,
-// which compiles each module's text again, a check that writes nothing).
+// them where they are, and where clang compiles an optimized build's (the text of a module that changed is written out of
+// its pieces); both under KPP_KIR=check, which compiles each way and compares (backend.cpp); as texts everywhere else
+// (KPP_KIR=off, --via-cpp, --emit-asm, which compiles each module's text again, a check that writes nothing).
 static ModuleForm moduleFormFor(const Options& options, bool tpde)
 {
   const char* kir = getenv("KPP_KIR");
   std::string_view choice = kir ? kir : "";
-  if (!tpde || choice == "off" || !options.emitAsm.empty() || !options.emitLLVM.empty() || options.check)
+  if (choice == "off" || !options.emitAsm.empty() || !options.emitLLVM.empty() || options.check)
+    return ModuleForm::Text;
+  if (options.optimize && !options.viaCpp) // (clang's: compileEnd writes the text of a module that changed)
+    return ModuleForm::Pieces;
+  if (!tpde)
     return ModuleForm::Text;
   return choice == "check" ? ModuleForm::Both : ModuleForm::Pieces;
 }
@@ -638,10 +658,11 @@ void runCodegen(Build& build)
   // compiled in parallel (one per group of files), unless --modules 1. A debug build has four per
   // thread: an edit compiles its module again, and the game's leaf edit through the server took
   // 1.60 to 1.91 s with 64 modules, 1.39 to 1.51 with 128, 1.28 to 1.41 with 256 (its clean build
-  // 11.6, 11.4 and 14.5 s). A release build has two
-  // (more made its ThinLTO link slower).
-  unsigned perThread = options.optimize ? 2 : 4;
-  unsigned modules = options.modules ? options.modules : unsigned(std::min<size_t>(parsed.size(), perThread * std::max(1u, options.threads)));
+  // 11.6, 11.4 and 14.5 s). A ThinLTO build has two (more made its link slower), and an optimized
+  // one without LTO as many as its source asks for, whatever the machine (modulesFor).
+  const bool copying = options.optimize && options.lto == Options::LTO::None;
+  const size_t most = copying ? modulesFor(parsed) : (options.optimize ? 2 : 4) * std::max(1u, options.threads);
+  unsigned modules = options.modules ? options.modules : unsigned(std::min(parsed.size(), most));
   if (!options.emitLLVM.empty())
     modules = 1;
   auto slashes = [](std::string path) // clang reads a backslash in a response file as an escape
@@ -663,7 +684,7 @@ void runCodegen(Build& build)
     }
     return lines;
   };
-  // An unoptimized program's link on Linux runs ld.lld directly (askElfLink). clang's driver is asked for ld.lld's arguments
+  // A link on Linux that is no LTO's runs ld.lld directly (askElfLink). clang's driver is asked for ld.lld's arguments
   // now, on a thread of its own beside codegen and the back end, with the lines the link will have after its objects' (it
   // goes through clang where they are others then).
   struct ElfLinkAsk
@@ -678,7 +699,7 @@ void runCodegen(Build& build)
     std::string flags;
     std::vector<std::string> arguments; // (the thread's, read once it is joined)
   } elfLinkAsk;
-  if (options.target.os == Target::Os::Linux && std::string_view(host::platformName()) == "linux" && !options.optimize && !options.viaCpp &&
+  if (options.target.os == Target::Os::Linux && std::string_view(host::platformName()) == "linux" && (!options.optimize || copying) && !options.viaCpp &&
       !options.check && !options.exe.empty() && modules > 1)
   {
     elfLinkAsk.flags = "-o \"" + slashes(options.exe) + "\"\n" + linkFlagLines();
@@ -737,14 +758,14 @@ void runCodegen(Build& build)
   const unsigned outputModules = pieceModules + unsigned(editPieces ? edits.size() : 0);
   // The objects, EXE.k.o for output module k, and what compiles them: declared before codegen, as
   // step 4's P2 compiles a debug build's program pieces while codegen emits the instances.
-  // A release build of several modules is a ThinLTO build: the modules become bitcode, and the
-  // link optimises them in parallel with what each needs from the others imported, so that calls
-  // into another module's instantiations inline as they do in one module (optimised separately,
-  // the library benchmarks in compiler/bench/stdlib ran up to 20 times slower). --lto full makes
-  // them (one module too) bitcode for one optimization over the whole program in the link, with
+  // The modules of an optimized build have copies of the short functions of the others that they call
+  // (codegen::copyShortFunctions), so that calls into another module's instantiations inline as they do in one module
+  // (optimised separately, the library benchmarks in compiler/bench/stdlib ran up to 20 times slower). --lto thin
+  // makes the modules bitcode, and the link optimises them in parallel with what each needs from the others imported.
+  // --lto full makes them (one module too) bitcode for one optimization over the whole program in the link, with
   // the C libraries' bitcode (build.kpp's final configuration builds them with -flto).
-  bool fullLTO = options.optimize && options.fullLTO;
-  bool thinLTO = options.optimize && modules > 1 && !fullLTO;
+  bool fullLTO = options.optimize && options.lto == Options::LTO::Full;
+  bool thinLTO = options.optimize && modules > 1 && options.lto == Options::LTO::Thin;
   const std::string optLevel = "-O" + std::to_string(options.optLevel);
   const std::string levelText = !options.optimize ? "-O0" : fullLTO ? optLevel + " -flto" : thinLTO ? optLevel + " -flto=thin" : optLevel;
   const char* level = levelText.c_str();
@@ -808,7 +829,7 @@ void runCodegen(Build& build)
   // debug build's module for Windows (windows or windows-gnu, with --debug-info too) or Linux compiled from its text
   // in memory, no IR file written, no clang started. Its objects are clang's, Windows' apart from what names the
   // compiler (CodeView's S_COMPILE3 back-end version and LF_BUILDINFO's tool and command line, which kpp leaves
-  // empty). A release build (ThinLTO, lld), the other targets and --clang-flags (their objects not compared with
+  // empty). An optimized build, the other targets and --clang-flags (their objects not compared with
   // clang's) stay clang's; so does any build with KPP_BACKEND=clang (the comparison).
   const char* backendChoice = getenv("KPP_BACKEND");
   if (backendChoice && *backendChoice && std::string(backendChoice) != "clang" && std::string(backendChoice) != "llvm" &&
@@ -1184,6 +1205,7 @@ void runCodegen(Build& build)
                                   .assemble = !options.check, // (a check writes nothing: no module text, CodegenOptions::assemble)
                                   .editPieces = editPieces ? edits : std::vector<std::string>(),
                                   .foldInstances = !options.noFold && !options.viaCpp, // (C++'s compiler gets each instance)
+                                  .copiedLines = copying ? copiedFunctionLines : 0,
                                   .form = moduleFormFor(options, tpde)};
     global.forgetEmitted(); // (a compile server's earlier builds': what this generation emits counts)
     // qualifiednameof's alias table, made beside the emission's start, where its first asker made it while the other emitters
@@ -1289,7 +1311,7 @@ void runCodegen(Build& build)
   if (xcodeToolchain())
   {
     const char* problem = !options.target.mac() ? "builds for macOS (--target macos, macos-x64), not for"
-                          : fullLTO            ? "does not build with --lto full yet (--lto thin, the default, does): not"
+                          : fullLTO            ? "does not build with --lto full yet (--lto thin, the default, and none do): not"
                           : options.viaCpp     ? "does not build through C++ yet (--via-cpp): not"
                                                : nullptr;
     if (problem)
@@ -1569,6 +1591,8 @@ void runCodegen(Build& build)
     }
     else if (fullLTO)
       response += "-fuse-ld=lld\n-flto\n" + optLevel + "\n";
+    else if (copying && options.target.msvc())
+      response += "-fuse-ld=lld\n";
     for (const std::string& flag : splitFlags(ltoLinkFlags(options)))
       response += flag + "\n";
     placeSanitizerRuntime(options);
@@ -1579,7 +1603,7 @@ void runCodegen(Build& build)
   // a thread of its own beside the back end: the answer kept beside the executable is gone in a clean build, and
   // clang's driver took 0.07 to 0.09 s of the game's after the back end to give it again, with nothing else
   // running. (Not under --keep-going, whose link leaves out the object of a module clang rejects: asked then.)
-  const bool directLink = options.target.msvc() && !thinLTO && !fullLTO && !bundledToolchain();
+  const bool directLink = options.target.msvc() && !thinLTO && !fullLTO && !copying && !bundledToolchain();
   struct LinkAsk
   {
     ~LinkAsk() { wait(); }
@@ -1694,7 +1718,8 @@ void runCodegen(Build& build)
       return;
     }
     std::string llPath = options.exe + "." + std::to_string(k) + ".ll";
-    if (!writeFile(llPath, cg.modules[k]))
+    std::string rendered = cg.modules[k].empty() && pieces ? wholeTextOf(*pieces, options) : std::string();
+    if (!writeFile(llPath, rendered.empty() ? cg.modules[k] : rendered))
     {
       ++failures;
       return;
@@ -1772,7 +1797,11 @@ void runCodegen(Build& build)
   else
   {
     writeNatvis();
-    parallelFor(cg.modules.size(), options.threads, compileEnd);
+    std::vector<size_t> order; // (the largest first: the build waits for the one that ends last)
+    for (size_t k = 0; k < cg.modules.size(); ++k)
+      order.push_back(k);
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return build.moduleBytes[a] > build.moduleBytes[b]; });
+    parallelFor(order.size(), options.threads, [&](size_t i) { compileEnd(order[i]); });
   }
   double compileTime = seconds(Clock::now() - start);
   // --via-cpp: what the writing itself took, apart from the C++ compiler (both are in the clang line's time).

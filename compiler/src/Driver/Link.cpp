@@ -294,13 +294,14 @@ std::string splitDebugInfoCommand(const Options& options)
 std::string ltoLinkFlags(const Options& options)
 {
   std::string flags;
-  if (!options.optimize || xcodeToolchain()) // (--toolchain xcode: these are lld's options, and the link is Apple's linker's)
+  // (--toolchain xcode: these are lld's options, and the link is Apple's linker's)
+  if (!options.optimize || options.lto == Options::LTO::None || xcodeToolchain())
     return flags;
   bool msvc = options.target.msvc();
   std::string partitions = std::to_string(options.ltoPartitions ? options.ltoPartitions : std::max(1u, options.threads));
   std::string level = std::to_string(options.optLevel);
   // (ld64.lld has no LTO partitions: a full LTO link for macOS is one)
-  if (options.fullLTO && !options.target.gnu && !options.target.mac())
+  if (options.lto == Options::LTO::Full && !options.target.gnu && !options.target.mac())
     flags += msvc ? " -Wl,/opt:lldltopartitions=" + partitions : " -Wl,--lto-partitions=" + partitions;
   if (options.optLevel != 2)
     flags += msvc ? " -Wl,/opt:lldlto=" + level : " -Wl,--lto-O" + level;

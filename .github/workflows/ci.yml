@@ -873,7 +873,7 @@ jobs:
           path: compiler/build/kpp
           if-no-files-found: error
 
-  # The spec on a Linux host, in debug and in release (ThinLTO, lld's back ends, and code the optimizer
+  # The spec on a Linux host, in debug and in release (copies of other modules' functions, and code the optimizer
   # sees through: no other job ran it, and 12 snippets failed there on 2026-11-07, 10 noexcept snippets
   # caught where they must terminate; I's fix, found by hand): debug in 2 shards, release in 4 (each
   # took 4-6.5 min of spec in 1 and 3 shards on 2026-11-08, after linux_build's 2.7).
@@ -1349,9 +1349,14 @@ jobs:
         run: python3 compiler/tests/project_links.py
 
       # A compile server's builds of a small program edited at random (tests/random_edits.py): each prints what it should,
-      # and its fold of equal instances is as one from scratch (docs/design.md 37).
+      # and its fold of equal instances is as one from scratch (docs/design.md 37); then release builds.
       - name: builds after edits made at random
-        run: python3 compiler/tests/random_edits.py
+        run: python3 compiler/tests/random_edits.py && python3 compiler/tests/random_edits.py compiler/build/kpp 40 2 --release
+
+      # An optimized build without LTO (tests/lto_none.py, docs/compile-speed.md "Release builds"): which functions a module
+      # has copies of, what an edit compiles again, and the same program with any number of threads.
+      - name: an optimized build without LTO
+        run: python3 compiler/tests/lto_none.py
 
       # A compile server that has ended and that nobody waits for, as in a container (tests/server_ends.py): stopping it, and a
       # build that it leaves unfinished, wait for no more than its end.

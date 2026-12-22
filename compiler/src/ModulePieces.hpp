@@ -261,16 +261,35 @@ private:
 
 struct ModulePieces
 {
+  // How the module has a definition (a release build's whose copies kpp makes; else as its text says).
+  enum class Linkage : uint8_t
+  {
+    AsWritten,
+    Internal, // named in no other module
+    Copy      // of another module's, to be inlined
+  };
+  // A name in a definition's body that the module has as another: an instance that folding left out, called as the one kept
+  // (a release build's whose copies kpp makes: a copy has the kept one's name).
+  struct Renamed
+  {
+    uint32_t at, length; // in the definition's text
+    uint32_t name;       // in names
+  };
   struct Definition
   {
     KeptText text;
     uint32_t base = 0; // its own metadata ids' first in the module (numbered)
+    Linkage linkage = Linkage::AsWritten;
+    uint32_t firstRenamed = 0, renamedCount = 0; // (its part of renamed)
   };
 
   std::string head;     // the target, the types, the declarations, the shared definitions
   std::string metadata; // --debug-info: the debug globals and types the definitions name, their lists and the module's tail
   std::vector<Definition> definitions;
-  std::string tail;     // the aliases
+  std::vector<Renamed> renamed;
+  std::vector<std::string> names; // (each once)
+  std::string tail;               // the aliases
+  bool local = false;        // the definitions are dso_local: no other object replaces them (a release build's for ELF whose copies kpp makes)
   bool numbered = false;     // --debug-info: the definitions' metadata ids are their own, from their bases
   bool placeholders = false; // with variables: the definitions name debug types and globals by placeholder (types, globals)
   std::vector<std::pair<uint64_t, uint32_t>> types, globals; // a placeholder's key -> its node's id, sorted by key
@@ -292,7 +311,7 @@ struct ModulePieces
     std::vector<uint64_t> parts;
     parts.reserve(8 + 3 * definitions.size() + 2 * (types.size() + globals.size()));
     parts.push_back(0x6b70707069656365ull); // ("kpppiece")
-    parts.push_back((numbered ? 1 : 0) | (placeholders ? 2 : 0));
+    parts.push_back((numbered ? 1 : 0) | (placeholders ? 2 : 0) | (local ? 4 : 0));
     parts.push_back(NameHash::hash(head.data(), head.size()));
     parts.push_back(NameHash::hash(metadata.data(), metadata.size()));
     parts.push_back(NameHash::hash(tail.data(), tail.size()));
@@ -301,8 +320,13 @@ struct ModulePieces
     {
       parts.push_back(d.text.hash());
       parts.push_back(d.text.size());
-      parts.push_back(d.base);
+      parts.push_back(d.base + (uint64_t(d.linkage) << 32));
     }
+    std::vector<uint64_t> hashes;
+    for (const std::string& name : names)
+      hashes.push_back(NameHash::hash(name.data(), name.size()));
+    for (const Renamed& r : renamed)
+      parts.push_back(hashes[r.name]); // (which of a definition's names are others follows from them all)
     for (const auto* table : {&types, &globals})
     {
       parts.push_back(table->size());
@@ -319,6 +343,17 @@ struct ModulePieces
   // placeholders resolved.
   void appendDefinition(std::string& out, const Definition& d) const
   {
+    if (local || d.linkage != Linkage::AsWritten || d.renamedCount != 0)
+    {
+      size_t at = out.size();
+      std::string_view text = d.text;
+      size_t end = pieces::bodyEnd(text);
+      out += text.substr(end);
+      appendLinked(out, text.substr(0, end), d);
+      if (numbered)
+        pieces::renumber(out.data() + at, out.size() - at, d.base);
+      return;
+    }
     if (!numbered)
     {
       out += d.text.str();
@@ -353,6 +388,67 @@ struct ModulePieces
   }
 
 private:
+  // A definition's body with the linkage its module gives it, and the names it has there.
+  void appendLinked(std::string& out, std::string_view body, const Definition& d) const
+  {
+    size_t from = local || d.linkage != Linkage::AsWritten ? appendHeader(out, body, d.linkage) : 0;
+    for (uint32_t i = d.firstRenamed; i < d.firstRenamed + d.renamedCount; ++i)
+    {
+      out += body.substr(from, renamed[i].at - from);
+      out += names[renamed[i].name];
+      from = renamed[i].at + renamed[i].length;
+    }
+    out += body.substr(from);
+  }
+
+  // Its first line with that linkage, and what precedes it; returns where the rest begins.
+  size_t appendHeader(std::string& out, std::string_view body, Linkage linkage) const
+  {
+    size_t define = body.starts_with("define ") ? 0 : body.find("\ndefine ");
+    if (define == std::string_view::npos)
+      return 0;
+    define += define ? 1 : 0;
+    size_t end = body.find('\n', define);
+    std::string_view head = body.substr(define + 7, end - define - 7);
+    if (linkage == Linkage::AsWritten && (head.starts_with("internal ") || head.starts_with("private ")))
+      return 0;
+    std::string_view words = head;
+    for (std::string_view word : {"linkonce_odr ", "weak_odr ", "dso_local "})
+      if (words.starts_with(word))
+        words.remove_prefix(word.size());
+    if (linkage == Linkage::AsWritten)
+    {
+      out += body.substr(0, define);
+      out += "define ";
+      out += head.substr(0, head.size() - words.size());
+      out += "dso_local ";
+      out += words;
+    }
+    else
+    {
+      // (its comdat is its own object's: neither its line nor its mark)
+      out += linkage == Linkage::Internal ? "define internal " : local ? "define available_externally dso_local " : "define available_externally ";
+      size_t name = words.find('@');
+      size_t at = name + 1 < words.size() && words[name + 1] == '"' ? words.find('"', name + 2) : name;
+      at = words.find('(', at);
+      for (int depth = 0; at < words.size(); ++at)
+        if (words[at] == '(')
+          ++depth;
+        else if (words[at] == ')' && --depth == 0)
+          break;
+      size_t comdat = words.find(" comdat", at);
+      out += words.substr(0, comdat);
+      if (comdat != std::string_view::npos)
+      {
+        size_t after = comdat + 7;
+        if (after < words.size() && words[after] == '(')
+          after = words.find(')', after) + 1;
+        out += words.substr(after);
+      }
+    }
+    return end;
+  }
+
   std::string rest(std::string out) const
   {
     out += metadata;

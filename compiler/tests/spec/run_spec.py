@@ -72,7 +72,7 @@ Each snippet is built in a directory of its own, build\\spec\\<area>.<name>\\ (a
 cut to 32 and a hash, as Windows' tools open no path of 260 characters or more: work_name), its program
 program.exe, deleted as soon as the snippet passes: what a run leaves is the failing and pending
 snippets' builds (and the FreeBSD bundle). A snippet is built with --modules 4 unless its `kpp:` line
-says --modules: cross-module code and a release build's ThinLTO are still exercised, in about 12 files of objects and IR where kpp's default
+says --modules: cross-module code and a release build's optimization across modules are still exercised, in about 12 files of objects and IR where kpp's default
 (4 modules per thread) made about 385. Every build of a whole run kept in the worktree, 380 to 600 files a
 snippet, came to 2.6 million files in one worktree, and the kernel kept a record of each in its pool
 (2026-11-03).
@@ -230,7 +230,7 @@ def find_dwarfdump():
 
 def dwarf_error(exe):
     """The first error llvm-dwarfdump --verify finds in a build's objects (EXE.N.o) and its program, or None. (An object
-    of a --release build is LLVM's bitcode, for the link's ThinLTO: no DWARF yet, and not read.)"""
+    of a build with --lto thin or full is LLVM's bitcode: no DWARF yet, and not read.)"""
     for path in sorted(glob.glob(glob.escape(exe) + ".*.o")) + [exe]:
         with open(path, "rb") as f:
             if f.read(4) != b"\x7fELF":
