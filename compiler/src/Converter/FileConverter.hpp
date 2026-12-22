@@ -4297,6 +4297,7 @@
     const OverrideKeys* overrides = nullptr; // definitions a hand-written file replaces
     std::map<std::string, MemberOverride>* memberOverrides = nullptr; // members a hand-written file adds to classes
     const CarriedDefaults* carriedDefaults = nullptr;
+    const DefinitionDefaults* definitionDefaults = nullptr;
     const CarriedTemplateDefaults* carriedTemplateDefaults = nullptr;
     const ScopeNames* scopeNames = nullptr;
     const ScopeNames* scopeTypeNames = nullptr; // each scope's names of namespaces and types (collectScopeNames' types)

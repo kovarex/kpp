@@ -3988,6 +3988,27 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // The functions of the source files that no other file declares, their file's own (FileConverter::ownFunctions).
   std::set<const Decl*> ownFunctions =
     collectOwnFunctions(inputs, includedInputs, namespaceFunctionDecls, outOfTheirBlocks, namespaceNameFiles, globalFunctionFiles, scopeNames, symbols);
+  DefinitionDefaults definitionDefaults;
+  collectDefinitionDefaults(namespaceFunctionDecls, global, definitionDefaults);
+  for (const DefinitionDefaults::Clash& clash : definitionDefaults.clashes)
+  {
+    auto lineOf = [](const Decl* d)
+    {
+      uint32_t offset = (*d->file->tokens)[d->token].offset;
+      return unsigned(1 + std::count(d->file->text.begin(), d->file->text.begin() + std::min<size_t>(offset, d->file->text.size()), '\n'));
+    };
+    const FunctionDecl* f = clash.definition;
+    const std::vector<Token>& toks = *f->file->tokens;
+    auto [assign, end] = writtenDefaultIn(toks, f->params[clash.parameter]);
+    uint32_t name = static_cast<const ParamDecl*>(f->params[clash.parameter])->name;
+    std::string function = nameText(f->name, symbols), place;
+    if (clash.other->file && clash.other->file->tokens)
+      place = " (" + relativeTo(clash.other->file->path, rootKeys) + ":" + std::to_string(lineOf(clash.other)) + ")";
+    fprintf(stderr, "%s:%u: error: %s's parameter %s defaults to `%s` at the definition alone: a C++ call in another file that leaves it out is of the name's other function%s, and kpp's one function has its default arguments in every file\n",
+            f->file->path.c_str(), lineOf(f), function.c_str(), name != UINT32_MAX ? std::string(symbols.name(name)).c_str() : std::to_string(clash.parameter + 1).c_str(),
+            std::string(f->file->text.substr(toks[assign + 1].offset, toks[end - 1].offset + toks[end - 1].length - toks[assign + 1].offset)).c_str(), place.c_str());
+    ++convertErrors;
+  }
   addInheritedNames(scopeNames, classBases);
   addInheritedNames(scopeTypeNames, classBases);
   resolveInPlaceAliases(variants);
@@ -5453,6 +5474,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     }
     fc.variants = &variants;
     fc.carriedDefaults = &carriedDefaults;
+    fc.definitionDefaults = &definitionDefaults;
     fc.carriedTemplateDefaults = &carriedTemplateDefaults;
     if (OverrideFile* ov = overrideFor(key))
     {
