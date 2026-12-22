@@ -1,0 +1,39 @@
+// spec: a member function of a class template specialized for one instance (`template<> i32 Composed<f32>::kind() const {...}`) is no template's: a bare name of a type, a nested class or an enumerator is that of the instance's bases, which a template's never finds, before a global of the name: a base through the arguments, its specialization, a base that is an argument, and in a class nested in the instance too. Every line is clang's and g++'s output of the C++ twin
+// found by the Lyra thread (2026-12-22): the global's was taken, silently (Unreal's `template<> TArray<FSampleTrackBase::ETrackType> FComposedSampleTrack<FTransform3f>::GetChildTrackTypes() const { return {ETrackType_Vector3f, ...}; }`, which has no global of the name: "not declared")
+struct Item { i64 a = 1; i64 b = 2; };
+enum Global { Fast = 77 };
+struct Note { i64 text = 500; i64 more = 1; };
+struct Kinds
+{
+  enum Kind { Slow = 3, Fast = 4 };
+  struct Note { i16 text = 5; };
+};
+template<typename T> struct Track : Kinds { using Item = T; };
+template<> struct Track<i8>
+{
+  using Item = i16;
+  enum Kind { Fast = 8 };
+  struct Note { i8 text = 9; };
+};
+template<typename T> struct Composed : Track<T>
+{
+  i32 kind() const;
+  i32 ofTemplate() const { return i32(sizeof(Item)) + i32(Fast) * 100; }
+  struct Inner : Track<T> { i32 kind() const; };
+};
+template<typename T> struct Over : T { i32 kind() const; };
+struct Own { using Item = u8; };
+template<> i32 Composed<f32>::kind() const { return i32(sizeof(Item)) * 1000 + i32(Fast) * 100 + i32(Note().text) * 10 + i32(sizeof(Note)); }
+template<> i32 Composed<i8>::kind() const
+{
+  auto inLambda = [] { return i32(sizeof(Item)) * 1000 + i32(Fast) * 100; };
+  return inLambda() + i32(Note().text) * 10 + i32(sizeof(Note));
+}
+template<> i32 Composed<f64>::Inner::kind() const { return i32(sizeof(Item)) * 1000 + i32(Slow); }
+template<> i32 Over<Own>::kind() const { return i32(sizeof(Item)); }
+i32 main()
+{
+  std::println(Composed<f32>().kind(), " ", Composed<i8>().kind(), " ", Composed<f64>::Inner().kind(), " ", Over<Own>().kind());
+  std::println(Composed<f32>().ofTemplate(), " ", Composed<i8>().ofTemplate());
+  return 0;
+}

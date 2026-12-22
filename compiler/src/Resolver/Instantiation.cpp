@@ -813,9 +813,10 @@ auto GlobalScope::Impl::namedThroughUsings(const QualifiedName& name, const Look
   return out;
 }
 
-auto GlobalScope::Impl::baseInstanceAround(Scope* in, Scope* scope, const Subst* own, uint32_t symbol, int depth) -> const Ty*
+auto GlobalScope::Impl::baseInstanceAround(Scope* in, const TypeContext& ctx, const Subst* own, uint32_t symbol, int depth) -> const Ty*
 {
-  for (Scope* cls = scope; cls; cls = cls->parent)
+  const bool specialized = ctx.locals && specializedMemberAround(ctx.locals->code); // (its bases depend on nothing: lookupInClassAround)
+  for (Scope* cls = ctx.scope; cls; cls = cls->parent)
   {
     if (cls->kind != ScopeKind::Class)
       continue;
@@ -837,7 +838,7 @@ auto GlobalScope::Impl::baseInstanceAround(Scope* in, Scope* scope, const Subst*
       const Ty* base = namedScope ? instantiationOfBase(named, namedScope, in, depth + 1) : nullptr;
       return base != self ? base : nullptr;
     }
-    if (const Ty* base = instantiationOfBase(self, cls, in, depth + 1, true))
+    if (const Ty* base = instantiationOfBase(self, cls, in, depth + 1, !specialized))
       return base != self ? base : nullptr;
   }
   return nullptr;
@@ -848,7 +849,7 @@ auto GlobalScope::Impl::baseSubstForUnqualified(const Lookup& l, const TypeConte
   if (l.found != Found::Member || !l.foundIn || l.foundIn->kind != ScopeKind::Class || !l.decl || depth > maxNestedLevels)
     return {};
   uint32_t symbol = l.decl->kind == NodeKind::EnumeratorDecl ? static_cast<EnumeratorDecl*>(l.decl)->name : absentName(l.decl);
-  const Ty* base = baseInstanceAround(l.foundIn, ctx.scope, ctx.subst, symbol, depth);
+  const Ty* base = baseInstanceAround(l.foundIn, ctx, ctx.subst, symbol, depth);
   if (!base || types.isDependent(base))
     return {};
   return substFor(base);
@@ -2530,7 +2531,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         // `using super = TargeterWithOwner;` in a class deriving from TargeterWithOwner<Entity,
         // Robot, 7>, or in a class nested in one: the base's injected class name, found in the
         // base, names that instance.
-        if (const Ty* base = baseInstanceAround(l.foundIn, ctx.scope, own, lastPart.symbol, depth))
+        if (const Ty* base = baseInstanceAround(l.foundIn, ctx, own, lastPart.symbol, depth))
           return base;
       }
       // A class template declared in a class template (`IteratorBase<ValueType>` in a member of
@@ -2612,7 +2613,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         {
           if (effectiveParams(l.injectedOf->owner).empty())
             return selfType(l.injectedOf->owner);
-          if (const Ty* base = baseInstanceAround(l.injectedOf, ctx.scope, own, lastPart.symbol, depth))
+          if (const Ty* base = baseInstanceAround(l.injectedOf, ctx, own, lastPart.symbol, depth))
             return base;
         }
         // In a specialization of the template its name, unwritten arguments, is that specialization's
