@@ -400,7 +400,9 @@
   // run yet, what the same lookup finds in ctx, the parameters of ctx's function among the locals (its signature names
   // them: a trailing return type, a later parameter's type). So a declaration another file's code asks the type of before
   // its own walk (a call's instance of a function template, a global's or a member's array bound) has the type it has
-  // after it. of: the arguments of the class whose member a class's using-declaration names, for the member's type.
+  // after it. of: the arguments that a member's type is taken under where they are not ctx's own: those of the class that the
+  // name's qualifier names it in (`sizeof(Held<T>::value)`), or a class's using-declaration; or ctx's with the packs of the class
+  // around the code whole (withPacksWhole).
   Decl* sizeofOperandDecl(NamedType* n, const TypeContext& ctx, int depth, Subst* of = nullptr);
 
   // Context in which a declaration's own type is written: its lexical scope plus the template
