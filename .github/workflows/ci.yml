@@ -1255,6 +1255,11 @@ jobs:
       - name: code queries
         run: python3 compiler/tests/query/run_query.py
 
+      # What a debug build's objects hold for the linker beside their code (tests/object_symbols.py, docs/compile-speed.md):
+      # no undefined symbol without a use, no COMDAT group of data alone.
+      - name: a debug build's symbols and sections
+        run: python3 compiler/tests/object_symbols.py
+
       - name: a project with C libraries
         run: |
           cp -r compiler/tests/targets/clibrary /tmp/clibrary

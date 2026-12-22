@@ -1185,6 +1185,16 @@ KirCompilerBase<Adaptor, Derived, Config>::SecRef
     llvm::StringRef sec_name = go->getSection();
     const kir::Comdat *comdat = go->getComdat();
 
+    // kpp: a weak variable that is its comdat's key needs no section and group
+    // of its own where the link keeps every section (no function_sections):
+    // its symbol alone makes its copies in other objects one.
+    if (comdat && !this->function_sections &&
+        llvm::isa<kir::GlobalVariable>(go) && go->isWeakForLinker() &&
+        comdat->getSelectionKind() == kir::Comdat::Any &&
+        comdat->getName() == go->getName()) {
+      comdat = nullptr;
+    }
+
     // If the section name is empty, use the default section.
     if (!retain && !comdat && sec_name.empty() &&
         !this->function_sections) [[likely]] { // kpp: function_sections

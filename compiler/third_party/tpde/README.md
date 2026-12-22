@@ -35,7 +35,8 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
     `DebugFunction::references`), which CodeView names as the variable itself.
   - `LLVMCompiler::failed_functions`: the functions compile_to_elf could not compile, which kpp gives to LLVM.
   - `LLVMCompiler::function_sections`: a section of its own for each function and global variable, as clang's
-    -ffunction-sections -fdata-sections, so that the linker drops those nothing uses.
+    -ffunction-sections -fdata-sections, so that the linker drops those nothing uses. Without them an ELF weak variable
+    that is its comdat's key has no section and group either: its symbol alone makes its copies one.
   - Exceptions: `catch (...)`'s type, `ptr null`, is the type table's null entry (it was taken for a global); a type
     info no landing pad compiled before names gets its entry in the table (tpde/src/FunctionWriter.cpp: an assert).
   - Global constructors and destructors of one priority run in their list's order, as LLVM's (a stable sort).

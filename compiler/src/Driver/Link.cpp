@@ -199,10 +199,12 @@ std::string linkFlags(const Options& options, bool wideEntry)
   // drops them in an optimized build, the C library's math and threads (libm and pthreads are
   // libraries of their own there), --lib files. An unoptimized build keeps its unused sections: lld's
   // search for them is serial, 0.15 s of the game's 0.72 s debug link, which every edit build ran
-  // (2026-12-12; the executable 6 MB larger, of 172).
+  // (2026-12-12; the executable 6 MB larger, of 172). Its link takes 8 of lld's threads at most: lld takes 16 where the
+  // machine has them, and the time they spend starting and waiting for one another is more than they save.
   if (!options.target.windows())
   {
-    std::string flags = targetFlags(options).substr(1) + " -fuse-ld=lld" + std::string(linkKeepsEverySection(options) ? "" : " -Wl,--gc-sections") +
+    std::string flags = targetFlags(options).substr(1) + " -fuse-ld=lld" +
+                        (linkKeepsEverySection(options) ? " -Wl,--threads=" + std::to_string(std::clamp(options.threads, 1u, 8u)) : " -Wl,--gc-sections") +
                         " -lm -pthread";
     // FreeBSD links statically: kpp.net's programs then need none of the host's shared libraries,
     // and keep running when NearlyFreeSpeech.NET upgrades its realm (design.md, "Targets and
