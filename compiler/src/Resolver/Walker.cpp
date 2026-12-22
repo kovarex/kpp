@@ -405,7 +405,7 @@ auto GlobalScope::Impl::Walker::alternativeNamed(ClassDecl* u, Expr* index) -> E
   if (!index || index->kind != NodeKind::NameExpr || !u->tagEnum)
     return nullptr;
   auto* n = static_cast<NameExpr*>(index);
-  if (n->name.parts.size() != 1 || n->name.parts[0].hasTemplateArgs)
+  if (!n->name.alone() || n->name.parts[0].hasTemplateArgs)
     return nullptr;
   for (Decl* d : static_cast<EnumDecl*>(u->tagEnum)->enumerators)
     if (d->kind == NodeKind::EnumeratorDecl && static_cast<EnumeratorDecl*>(d)->name == n->name.parts[0].symbol)
@@ -4376,7 +4376,7 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
       // `const_iterator(*this)` in a member of ParticleSurface : InfiniteRectangle<ParticleChunk*>:
       // the base's nested class with the base's arguments.
       Subst bs;
-      if (e && e->kind == NodeKind::NameExpr && static_cast<NameExpr*>(e)->name.parts.size() == 1)
+      if (e && e->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(e)->name.qualified())
         bs = impl.baseSubstForUnqualified(l, c, 0);
       if (!bs.empty())
       {
@@ -8408,7 +8408,7 @@ auto GlobalScope::Impl::Walker::bindOperatorOperands(FunctionDecl* callee, bool 
 
 auto GlobalScope::Impl::Walker::setHasFunctionOf(const OverloadSetArgument& set, const Ty* target) -> bool
 {
-  Subst qs = set.name->name.parts.size() > 1 ? impl.qualifierSubst(set.name->name, ctx(), 0, set.set.foundIn) : Subst{};
+  Subst qs = set.name->name.qualified() ? impl.qualifierSubst(set.name->name, ctx(), 0, set.set.foundIn) : Subst{};
   for (const Entry& e : *set.set.overloads)
     if (e.decl && e.decl->kind == NodeKind::FunctionDecl && e.decl->templateParams.empty())
       if (const Ty* t = impl.namedFunctionType(e.decl, impl.declaredTypeOf(e.decl, qs.empty() ? activeSubst : &qs, 0), qs.empty() ? activeSubst : &qs);
@@ -8784,7 +8784,7 @@ auto GlobalScope::Impl::Walker::bindOverloadSet(const OverloadSetArgument& s, co
   const Ty* target = pt && (pt->kind == TyKind::Pointer || pt->kind == TyKind::MemberPointer) ? pt->inner : pt;
   if (!target || target->kind != TyKind::Function || types.isDependent(target))
     return;
-  Subst qs = s.name->name.parts.size() > 1 ? impl.qualifierSubst(s.name->name, ctx(), 0, s.set.foundIn) : Subst{};
+  Subst qs = s.name->name.qualified() ? impl.qualifierSubst(s.name->name, ctx(), 0, s.set.foundIn) : Subst{};
   FunctionDecl* chosen = nullptr;
   const Ty* chosenTy = nullptr;
   bool several = false;
@@ -13118,17 +13118,13 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         l = target;
       }
     }
-    if ((!l.decl || l.decl->kind != NodeKind::FunctionDecl) && l.found != Found::Dependent && n->name.parts.size() > 1 &&
+    if ((!l.decl || l.decl->kind != NodeKind::FunctionDecl) && l.found != Found::Dependent && n->name.qualified() &&
         n->name.last().special == 2 && P(n->name.last().opToken) == P::Assign && c->args.size() == 1 && thisType)
     {
       // `super::operator=(other)` of a class declaring none: its implicit assignment, of the
       // class the name is qualified with, on this object, as `this->super::operator=(other)`.
       NamedType written{};
-      written.kind = NodeKind::NamedType;
-      written.token = n->token;
-      written.name = n->name;
-      written.name.parts.count -= 1;
-      if (const Ty* q = typeOf(&written); q && q->isKnown() && types.unqualified(types.stripRef(q))->kind == TyKind::Class)
+      if (const Ty* q = typeOf(writtenQualifier(n->name, n->token, written)); q && q->isKnown() && types.unqualified(types.stripRef(q))->kind == TyKind::Class)
       {
         const Ty* target = types.unqualified(types.stripRef(q));
         n->resolved = nullptr;
@@ -13138,18 +13134,14 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       }
     }
     MemberResult viaInstance; // keeps a merged overload set alive
-    if (l.found == Found::No && n->name.parts.size() > 1)
+    if (l.found == Found::No && n->name.qualified())
     {
       // `super::paintBackgroundGlow(...)` with super a DragPaneWidget<agui::VerticalFlow, 1>
       // deriving from its parameter: the member of the instance, found in the base its
       // arguments make, which the class template's own scope does not have; a member template
       // with its arguments too (`super::staticInitGenericOnOffControlBehaviorMembers<T>()`).
       NamedType written{};
-      written.kind = NodeKind::NamedType;
-      written.token = n->token;
-      written.name = n->name;
-      written.name.parts.count -= 1;
-      const Ty* q = typeOf(&written);
+      const Ty* q = typeOf(writtenQualifier(n->name, n->token, written));
       q = q && q->isKnown() && !types.isDependent(q) ? types.unqualified(types.stripRef(q)) : nullptr;
       if (q && q->kind == TyKind::Class)
       {
@@ -13258,7 +13250,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     // `save(t)` in a member of a class with `using Vector2::save;` beside its own save overloads.
     Subst usingArgs;
     std::shared_ptr<std::vector<Entry>> usingMerged;
-    if (n->name.parts.size() == 1 && l.found == Found::Member && l.foundIn && l.foundIn->kind == ScopeKind::Class)
+    if (!n->name.qualified() && l.found == Found::Member && l.foundIn && l.foundIn->kind == ScopeKind::Class)
     {
       const Ty* self = thisType && thisType->kind == TyKind::Pointer ? types.unqualified(thisType->inner) : classAroundCode(); // (a static member function's)
       if ((usingMerged = withUsingOverloads(l, self, self ? impl.classScopeOf(self) : nullptr, usingArgs, &callInstances)))
@@ -13267,16 +13259,12 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         l.overloads = usingMerged.get();
       }
     }
-    else if (n->name.parts.size() > 1 && l.foundIn && l.foundIn->kind == ScopeKind::Class)
+    else if (n->name.qualified() && l.foundIn && l.foundIn->kind == ScopeKind::Class)
     {
       // `super::transfer(move(data))` with RollingStock's `using Vehicle::transfer;` beside its
       // own transfer(Fluid&): both sets, of the class the qualifier names.
       NamedType written{};
-      written.kind = NodeKind::NamedType;
-      written.token = n->token;
-      written.name = n->name;
-      written.name.parts.count -= 1;
-      const Ty* q = typeOf(&written);
+      const Ty* q = typeOf(writtenQualifier(n->name, n->token, written));
       q = q && q->isKnown() && !types.isDependent(q) ? types.unqualified(types.stripRef(q)) : nullptr;
       if ((usingMerged = withUsingOverloads(l, q, q ? impl.classScopeOf(q) : nullptr, usingArgs, &callInstances)))
       {
@@ -13292,8 +13280,10 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       Subst qualifier = usingArgs;
       for (const Subst::Pair& p : friendArgs.pairs)
         qualifier.pairs.push_back(p); // a friend defined in an instance's class: that instance's arguments
-      // (an enumeration's, too: `DragBuild::fromBool(b)` with `using DragBuild = NamedBool<DragBuildTag>`)
-      if (n->name.parts.size() > 1 && l.foundIn && (l.foundIn->kind == ScopeKind::Class || l.foundIn->kind == ScopeKind::Enum))
+      // (an enumeration's, too: `DragBuild::fromBool(b)` with `using DragBuild = NamedBool<DragBuildTag>`; and one of
+      // `decltype(other)::make()`: until 2026-12-22 the instance's the call is written in, i64 for a Box<i16>'s make()
+      // named in a member of Box<i64>, silently)
+      if (n->name.qualified() && l.foundIn && (l.foundIn->kind == ScopeKind::Class || l.foundIn->kind == ScopeKind::Enum))
       {
         qualifier = impl.qualifierSubst(n->name, ctx(), 0, l.foundIn);
         for (const Subst::Pair& p : usingArgs.pairs)
@@ -13480,7 +13470,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       // (named through a class's using-declaration, `Inner()` with `using typename Base<T>::Inner;` in a class template: the
       // type as the type path reads it, in the instance the specialization its qualifier's arguments pick; until 2026-12-14
       // the static lookup's, the primary's Inner, silently)
-      if ((n->name.parts.size() > 1 || classUsing) &&
+      if ((n->name.qualified() || classUsing) &&
           (d->kind == NodeKind::UsingAliasDecl || d->kind == NodeKind::VariableDecl ||
            ((d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl) &&
             (d->templateParams.empty() ? !impl.effectiveParams(d).empty() : impl.enclosingParamCount(d) > 0))))
@@ -17611,7 +17601,7 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
           if (object && object->kind == TyKind::Class)
             withCall = impl.memberSubst(object, fd->parent->ownScope, 0);
         }
-        else if (auto* named = static_cast<NameExpr*>(c->callee); named->name.parts.size() > 1)
+        else if (auto* named = static_cast<NameExpr*>(c->callee); named->name.qualified())
           withCall = impl.qualifierSubst(named->name, TypeContext{scope, &locals, activeSubst}, 0, impl.lexicalScopeOf(fd));
       }
       if (activeSubst)

@@ -662,15 +662,11 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         const Ty* classTy = nullptr;
         if (global.owningClass(f))
         {
-          if (n->name.parts.size() > 1)
+          if (n->name.qualified())
           {
-            NamedType qualifier;
-            qualifier.kind = NodeKind::NamedType;
-            qualifier.token = n->token;
-            qualifier.name = n->name;
-            qualifier.name.parts.count -= 1;
-            TemplateArgs none;
-            const Ty* q = global.typeOfAstIn(&qualifier, typingContext(), currentArgs ? *currentArgs : none);
+            // (`&decltype(other)::make` too: until 2026-12-22 this instance's own function, silently)
+            const Ty* q = qualifierOf(n);
+            q = q ? types.unqualified(types.stripRef(q)) : nullptr;
             if (q && isClass(q))
               classTy = canonicalClass(q, e);
           }
@@ -2516,19 +2512,14 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     // (`&Proto::read` in a member of the class template: this instance's class, not the
     // template's own parameters the shared expression was typed with.)
     const Ty* cls = mp->args.empty() ? nullptr : withCurrentArgs(mp->args[0]);
-    if (cls && types.isDependent(cls) && n->name.parts.size() > 1)
+    if (cls && types.isDependent(cls) && n->name.qualified())
     {
       // `&T::luaNewIndex` in LuaBinder<T>: typed with the declaring template's own parameters
       // (LuaPrototypeTemplate<TemplateType, ...>), which this instance does not bind; the
       // qualifier under this instance's arguments names the class.
-      QualifiedName qualifier = n->name;
-      qualifier.parts.count -= 1;
-      NamedType tmp{};
-      tmp.kind = NodeKind::NamedType;
-      tmp.token = n->token;
-      tmp.name = qualifier;
-      TemplateArgs none;
-      if (const Ty* q = global.typeOfAstIn(&tmp, typingContext(), currentArgs ? *currentArgs : none); q && isClass(q) && !types.isDependent(q))
+      const Ty* q = qualifierOf(n);
+      q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+      if (q && isClass(q) && !types.isDependent(q))
         cls = q;
     }
     if (const Ty* closure = cls ? types.unqualified(types.stripRef(cls)) : nullptr;

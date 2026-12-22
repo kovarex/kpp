@@ -814,7 +814,7 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
     if (d && d->kind == NodeKind::FunctionDecl)
       if (int which = global.intrinsicOf(static_cast<FunctionDecl*>(d)))
         return enumIntrinsic(which, c);
-    if (!d && n->name.parts.size() > 1 && n->name.last().special == 2 && P(n->name.last().opToken) == P::Assign && c->args.size() == 1)
+    if (!d && n->name.qualified() && n->name.last().special == 2 && P(n->name.last().opToken) == P::Assign && c->args.size() == 1)
     {
       // `super::operator=(other)` of a class declaring none: its implicit assignment, as the
       // walker typed it, on this object (`this->super::operator=(other)`).
@@ -876,7 +876,7 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
         }
       }
       std::string indirect;
-      if (classTy && isClass(classTy) && n->name.parts.size() == 1 && !thisArg.empty())
+      if (classTy && isClass(classTy) && !n->name.qualified() && !thisArg.empty()) // (a qualified call is no virtual one: [class.virtual] 16)
         if (int slot = slotOf(classTy, f, c); slot >= 0)
           indirect = virtualCallee(thisArg, classTy, slot, c);
       if (!classTy && (f->flags & DF_Static) && !(f->flags & DF_Friend) && n->name.parts.size() == 1 && !n->name.typeQualifier && currentClassTy && isClass(currentClassTy))

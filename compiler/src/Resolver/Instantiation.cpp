@@ -734,6 +734,8 @@ auto GlobalScope::Impl::qualifierSubst(const QualifiedName& name, const TypeCont
     // `decltype(this->inventories)::mapped_type`: under the arguments of the class decltype gives.
     const Ty* q = convertType(name.typeQualifier, ctx, depth + 1);
     q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+    if (qualifierOut)
+      *qualifierOut = q;
     if (q && q->kind == TyKind::Enum && !types.isDependent(q))
       return substFor(q);
     return q && q->kind == TyKind::Class && !types.isDependent(q) ? memberSubst(q, foundIn, depth) : s;

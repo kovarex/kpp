@@ -84,6 +84,8 @@ struct QualifiedName
 {
   bool empty() const { return parts.empty(); }
   const NamePart& last() const { return parts[parts.size() - 1]; }
+  bool qualified() const { return parts.size() > 1 || typeQualifier; } // `A::b`, `decltype(x)::b`
+  bool alone() const { return parts.size() == 1 && !typeQualifier && !global; } // `b`, which a local may be
 
   Span<NamePart> parts;
   bool global = false; // Leading `::`.

@@ -1591,7 +1591,7 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       {
         // `sizeof(S<char>::a)`: a member of the instance the name goes through (its bound is that instance's).
         Subst qualifier;
-        if (s->type && s->type->kind == NodeKind::NamedType && static_cast<NamedType*>(s->type)->name.parts.size() > 1 && named->parent)
+        if (s->type && s->type->kind == NodeKind::NamedType && static_cast<NamedType*>(s->type)->name.qualified() && named->parent)
           qualifier = qualifierSubst(static_cast<NamedType*>(s->type)->name, ctx, depth + 1, named->parent->ownScope);
         // `sizeof(buffer<5>)`: a variable template's for these arguments.
         if (named->kind == NodeKind::VariableDecl && !named->templateParams.empty() && s->type && s->type->kind == NodeKind::NamedType &&
@@ -1973,7 +1973,7 @@ auto GlobalScope::Impl::constOfUsingDeclaredMember(const QualifiedName& name, co
   // condition the compiler cannot evaluate yet", 16 of Blender's Eigen), and the primary's value where it does not, also
   // where the arguments pick a partial specialization with another (`using DenseBase<D>::Rows;` of P<i8*> 3, not 9, silently).
   bool unqualified = name.parts.size() == 1 && !name.typeQualifier && !name.global;
-  if ((name.parts.size() < 2 && !unqualified) || !l.decl || !l.foundIn || l.foundIn->kind != ScopeKind::Class || !l.foundIn->owner)
+  if ((!name.qualified() && !unqualified) || !l.decl || !l.foundIn || l.foundIn->kind != ScopeKind::Class || !l.foundIn->owner)
     return false;
   UsingNameDecl* u = l.decl->kind == NodeKind::UsingNameDecl ? static_cast<UsingNameDecl*>(l.decl) : usingDeclarationOf(l.foundIn, name.last().symbol);
   if (!u || u->isEnum)
@@ -2066,7 +2066,7 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
       return constRead(*hidden);
     return std::nullopt; // `int` read as a name (`v < int > ...`): no part to look up
   }
-  if (ctx.env && n->name.parts.size() == 1 && !n->name.global)
+  if (ctx.env && n->name.alone()) // (not `decltype(h)::value` where a local is called value: its value until 2026-12-22, silently)
     for (size_t i = ctx.env->size(); i-- > 0;)
       if ((*ctx.env)[i].symbol == n->name.parts[0].symbol)
       {
@@ -2143,12 +2143,6 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
         outer = *ctx.subst;
       return variableTemplateValue(primary, n->name.last(), ctx, 1, outer.pairs.empty() ? nullptr : &outer);
     }
-  // `decltype(check<T>(nullptr))::value`: a static member of the class the decltype names (or of
-  // its base), under that instance's arguments.
-  if (n->name.parts.size() == 1 && n->name.typeQualifier && l.decl && l.decl->kind == NodeKind::VariableDecl && l.foundIn)
-    if (const Ty* q = convertType(n->name.typeQualifier, ctx, 1); q && types.unqualified(types.stripRef(q))->kind == TyKind::Class)
-      if (Subst qs = memberSubst(types.unqualified(types.stripRef(q)), l.foundIn, 1); !qs.pairs.empty())
-        return memberConstant(l.decl, ctx, qs);
   {
     std::optional<ConstValue> member;
     if (constOfUsingDeclaredMember(n->name, l, ctx, 1, member))
@@ -2171,8 +2165,9 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
         return memberConstant(m.decl, ctx, qs);
   }
   // `Bits<uint64_t>::count`: a static member of a class template, under that instantiation's
-  // arguments.
-  if (n->name.parts.size() > 1 && l.decl && (l.decl->kind == NodeKind::VariableDecl || l.decl->kind == NodeKind::EnumeratorDecl))
+  // arguments; `decltype(check<T>(nullptr))::value` one of the class the decltype names (or of its base), as an enumerator
+  // is (until 2026-12-22 `decltype(other)::Count` was that of the instance it is written in, silently).
+  if (n->name.qualified() && l.decl && (l.decl->kind == NodeKind::VariableDecl || l.decl->kind == NodeKind::EnumeratorDecl))
   {
     const Ty* qualifier = nullptr;
     Subst qs = qualifierSubst(n->name, ctx, 1, l.foundIn, &qualifier);
@@ -2187,7 +2182,7 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
       return std::nullopt;
   }
   // `S<3>::V`, `S<3>::E::A`: an enumerator of a class template's, under that instance's arguments.
-  if (n->name.parts.size() > 1 && l.decl && l.decl->kind == NodeKind::EnumeratorDecl)
+  if (n->name.qualified() && l.decl && l.decl->kind == NodeKind::EnumeratorDecl)
     if (Subst qs = qualifierSubst(n->name, ctx, 1, l.foundIn); !qs.pairs.empty())
       return constValueOfDecl(l.decl, ctx, 0, &qs);
   // `SIZE_TO_POOL_INDEX_NUM` alone in a class derived from an instance of a class template: the base's static member under
@@ -2239,7 +2234,7 @@ auto GlobalScope::Impl::constNamesIn(Node* n, std::vector<uint32_t>& out, int de
   switch (n->kind)
   {
     case NodeKind::NameExpr:
-      if (auto* x = static_cast<NameExpr*>(n); x->name.parts.size() == 1 && !x->name.global)
+      if (auto* x = static_cast<NameExpr*>(n); x->name.alone())
         out.push_back(x->name.parts[0].symbol);
       return;
     case NodeKind::ParenExpr: constNamesIn(static_cast<ParenExpr*>(n)->inner, out, depth + 1); return;
@@ -2675,7 +2670,7 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
     auto boundWithoutDecl = [&](Expr* a) {
       while (a && a->kind == NodeKind::ParenExpr)
         a = static_cast<ParenExpr*>(a)->inner;
-      if (!a || a->kind != NodeKind::NameExpr || static_cast<NameExpr*>(a)->name.parts.size() != 1 || !ctx.env)
+      if (!a || a->kind != NodeKind::NameExpr || !static_cast<NameExpr*>(a)->name.alone() || !ctx.env)
         return false;
       uint32_t symbol = static_cast<NameExpr*>(a)->name.parts[0].symbol;
       for (size_t i = ctx.env->size(); i-- > 0;)
@@ -2922,7 +2917,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
       std::any_of(c->args.begin(), c->args.end(), [&](Expr* a) { return a && mentionsBound(a, *ctx.subst); }))
   {
     Lookup l = lookupQualified(callee->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
-    if (callee->name.parts.size() > 1 && (!l.foundIn || l.foundIn->kind != ScopeKind::Namespace))
+    if (callee->name.qualified() && (!l.foundIn || l.foundIn->kind != ScopeKind::Namespace))
       l.overloads = nullptr;
     // (the file's private functions beside the global ones of their name, as the walk has them: privateBesideGlobals)
     const std::vector<Entry>* privateOnly = nullptr;
@@ -3021,7 +3016,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   }
   // `Name<T>::n()` in a variable template's initializer, walked once: the primary's member, where the
   // arguments may pick a specialization, whose member it is (`v<int*>` was no constant).
-  bool ofThePrimary = d && d->kind == NodeKind::FunctionDecl && callee->name.parts.size() > 1 && ctx.subst && d->parent && (d->parent->attributes & ATTR_Specialized);
+  bool ofThePrimary = d && d->kind == NodeKind::FunctionDecl && callee->name.qualified() && ctx.subst && d->parent && (d->parent->attributes & ATTR_Specialized);
   if (!d || d->kind == NodeKind::TemplateParamDecl || ofThePrimary)
   {
     Lookup l = lookupQualified(callee->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
@@ -3351,7 +3346,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   const Ty* instance = c->calleeClass && !types.isDependent(c->calleeClass) ? c->calleeClass : nullptr;
   if (instance && f->parent)
     bound = memberSubst(instance, f->parent->ownScope, depth + 1);
-  else if (callee->name.parts.size() > 1)
+  else if (callee->name.qualified()) // (`decltype(x)::size()` too: until 2026-12-22 under the caller's arguments, silently)
     bound = qualifierSubst(callee->name, ctx, depth + 1, lexicalScopeOf(f));
   else if (f->flags & DF_Friend)
   {
@@ -3386,7 +3381,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
                                                                                                                                       : std::nullopt;
   // `A::f()`, `super::update()` (named with its class): that function, run on the object's part of
   // its class, no virtual call ([class.virtual] 16).
-  bool qualified = callee->name.parts.size() > 1;
+  bool qualified = callee->name.qualified();
   if (!self)
     return qualified || constRunsOnUnknown(f) ? constRun(f, values, fctx, depth, nullptr, &places, &categories, nullptr, returnPlace) : std::nullopt;
   std::optional<ConstValue> object = constRead(*self);
@@ -3788,13 +3783,10 @@ auto GlobalScope::Impl::constBasePath(const Ty* from, const Ty* to, int depth) -
 
 auto GlobalScope::Impl::constQualifierPath(const Ty*& objectType, const QualifiedName& name, const TypeContext& ctx, int depth) -> ConstPath
 {
-  if (name.parts.size() < 2)
+  if (!name.qualified())
     return {};
   NamedType written{};
-  written.kind = NodeKind::NamedType;
-  written.name = name;
-  written.name.parts.count -= 1;
-  const Ty* q = convertType(&written, ctx, depth + 1);
+  const Ty* q = convertType(writtenQualifier(name, 0, written), ctx, depth + 1);
   q = q ? types.unqualified(types.stripRef(q)) : nullptr;
   if (!q || q->kind != TyKind::Class)
     return {};
@@ -7178,7 +7170,7 @@ auto GlobalScope::Impl::constInstanceOf(Decl* d, const QualifiedName& name, cons
   Span<Decl*> params = cls ? effectiveParams(cls) : Span<Decl*>{};
   if (params.empty())
     return nullptr;
-  Subst s = name.parts.size() > 1 ? qualifierSubst(name, ctx, depth + 1, lexicalScopeOf(d)) : ctx.subst ? *ctx.subst : Subst{};
+  Subst s = name.qualified() ? qualifierSubst(name, ctx, depth + 1, lexicalScopeOf(d)) : ctx.subst ? *ctx.subst : Subst{};
   for (Decl* p : params)
     if (!s.find(p))
       return nullptr;
@@ -7548,7 +7540,7 @@ auto GlobalScope::Impl::constFunctionAddress(FunctionDecl* f, const QualifiedNam
     }
   if (member)
   {
-    if (name.parts.size() < 2)
+    if (!name.qualified())
       return std::nullopt;
     target.owner = constInstanceOf(f, name, ctx, depth);
     if (!target.owner && effectiveParams(f->parent).empty())
@@ -7736,7 +7728,7 @@ auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, in
     }
     if (d && d->kind == NodeKind::VariableDecl && d->parent && d->parent->kind == NodeKind::ClassDecl && !(d->flags & (DF_Static | DF_Typedef)))
     {
-      if (n->name.parts.size() < 2)
+      if (!n->name.qualified())
       {
         // `&items` in a member function: a part of the object it runs on, as `&this->items`.
         std::optional<ConstPlace> self = constThisPlace(ctx);
@@ -10574,7 +10566,7 @@ auto GlobalScope::Impl::constLocal(Expr* e, const TypeContext& ctx) -> std::opti
       }
     return std::nullopt;
   }
-  if (n->name.parts.size() != 1 || n->name.global || n->name.parts[0].hasTemplateArgs)
+  if (!n->name.alone() || n->name.parts[0].hasTemplateArgs)
     return std::nullopt;
   for (size_t i = ctx.env->size(); i-- > 0;)
     if ((*ctx.env)[i].symbol == n->name.parts[0].symbol)
@@ -10594,7 +10586,7 @@ auto GlobalScope::Impl::constOwnLocal(Expr* e, const TypeContext& ctx) -> bool
   if (!e || e->kind != NodeKind::NameExpr || !ctx.env)
     return false;
   auto* n = static_cast<NameExpr*>(e);
-  if (n->name.parts.size() != 1 || n->name.global || n->name.parts[0].hasTemplateArgs)
+  if (!n->name.alone() || n->name.parts[0].hasTemplateArgs)
     return false;
   for (size_t i = ctx.env->size(); i-- > 0;)
     if ((*ctx.env)[i].symbol == n->name.parts[0].symbol)
@@ -10655,7 +10647,7 @@ auto GlobalScope::Impl::constRvalueReferenceLocal(Expr* e, const TypeContext& ct
   if (!e || e->kind != NodeKind::NameExpr || !ctx.env)
     return nullptr;
   auto* n = static_cast<NameExpr*>(e);
-  if (n->name.parts.size() != 1 || n->name.global || n->name.parts[0].hasTemplateArgs)
+  if (!n->name.alone() || n->name.parts[0].hasTemplateArgs)
     return nullptr;
   // (by the declaration: a parameter bound to a temporary holds the temporary's value, typed as it)
   Decl* d = n->resolved;
@@ -10707,7 +10699,7 @@ auto GlobalScope::Impl::constFieldNamed(Decl* resolved, const QualifiedName& nam
     };
     return declaredIn(objectType, 0);
   }
-  if (name.parts.size() != 1 || name.global || name.parts[0].hasTemplateArgs)
+  if (!name.alone() || name.parts[0].hasTemplateArgs)
     return nullptr;
   Scope* s = objectType ? classScopeOf(objectType) : nullptr;
   Lookup l;

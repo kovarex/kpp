@@ -1,0 +1,82 @@
+// spec: a name behind `decltype(other)::` in a member of a class template is of the instance the decltype names, not of the one whose member it is written in: Box<i16>'s functions, constants, overloads and address in Box<i64>::show<i16>, as `Box<U>::` names them, run, in constant expressions and in types. Every line is clang's and g++'s output of the C++ twin
+template<typename T>
+struct Named
+{
+  static constexpr i32 first(T) { return i32(sizeof(T)) + 1000; }
+};
+template<typename T>
+struct Box : Named<T>
+{
+  using Value = T;
+  static T make() { return T(sizeof(T)); }
+  static constexpr T makeConstant() { return T(sizeof(T)); }
+  static constexpr i32 size() { return i32(sizeof(T)); }
+  static i32 sizeAt(i32 plus) { return i32(sizeof(T)) + plus; }
+  static i32 over(i32 plus) { return i32(sizeof(T)) + plus; }
+  static i32 over(const char*) { return i32(sizeof(T)) + 500; }
+  static i32 quiet() noexcept(sizeof(T) == 2) { return 1; }
+  template<typename U> static i32 both() { return i32(sizeof(T)) * 100 + i32(sizeof(U)); }
+  template<typename U> static constexpr i32 bothConstant() { return i32(sizeof(T)) * 100 + i32(sizeof(U)); }
+  using Named<T>::first;
+  static constexpr i32 first(const char*) { return i32(sizeof(T)) + 2000; }
+  static constexpr T value = T(sizeof(T));
+  static inline T variable = T(sizeof(T));
+  template<typename U> static constexpr i32 pair = i32(sizeof(T)) * 10 + i32(sizeof(U));
+  enum { Count = sizeof(T) * 3 };
+  T field = 5;
+  template<typename U> void show() const;
+};
+template<typename T> struct Mixin : T {};
+template<typename T> constexpr Box<T> boxOf(T);
+template<typename F> i32 call(F f) { return f(1); }
+template<i32 N> struct Number { static constexpr i32 value = N; };
+
+template<typename T>
+template<typename U>
+void Box<T>::show() const
+{
+  Box<U> other;
+  Mixin<Box<U>> mixed;
+  auto made = decltype(other)::make();
+  constexpr auto constant = decltype(other)::makeConstant();
+  std::println("make ", sizeof(made), " ", made, " ", sizeof(constant), " ", constant);
+  auto address = &decltype(other)::sizeAt;
+  std::println("address ", address(1), " ", call(decltype(other)::sizeAt), " ", call(&decltype(other)::sizeAt));
+  i32 (*chosen)(const char*) = &decltype(other)::over;
+  i32 (*chosenInt)(i32) = decltype(other)::over;
+  std::println("overloads ", chosen(""), " ", chosenInt(7), " ", decltype(other)::over(3), " ", decltype(other)::over("a"));
+  std::println("both ", decltype(other)::template both<u8>(), " ", decltype(boxOf(U()))::template bothConstant<u8>());
+  constexpr i32 both = decltype(other)::template bothConstant<u8>();
+  std::println("both constant ", both, " ", decltype(other)::template pair<u8>);
+  constexpr i32 first = decltype(other)::first(U(1)) + decltype(other)::first("a");
+  std::println("using ", first, " ", decltype(other)::first(U(1)), " ", decltype(other)::first("a"));
+  constexpr i32 ofMixed = decltype(mixed)::size();
+  std::println("base ", ofMixed, " ", sizeof(decltype(mixed)::make()), " ", decltype(mixed)::sizeAt(2));
+  std::println("value ", decltype(other)::value, " ", decltype(other)::variable, " ", i32(decltype(other)::Count), " ", sizeof(decltype(other)::value),
+               " ", sizeof(decltype(other)::field));
+  using Other = typename decltype(other)::Value;
+  std::println("type ", sizeof(Other(65)), " ", Other(65));
+  std::println("noexcept ", noexcept(decltype(other)::quiet()), " ", noexcept(Box<U>::quiet()));
+  std::println("argument ", Number<decltype(other)::size()>::value, " ", Number<decltype(boxOf(U()))::Count>::value);
+  i32 array[decltype(other)::size()] = {};
+  std::println("array ", std::size(array));
+  static_assert(decltype(other)::size() == sizeof(U));
+  if constexpr (decltype(other)::size() == 2)
+    std::println("two");
+  else
+    std::println("not two");
+  static constexpr i32 (*pointer)() = &decltype(other)::size;
+  std::println("pointer ", pointer());
+  auto field = &decltype(other)::field;
+  std::println("field ", other.*field, " ", sizeof(other.*field));
+  auto lambda = [](auto any) { return decltype(any)::size(); };
+  std::println("lambda ", lambda(other));
+}
+
+i32 main()
+{
+  Box<i64>().show<i16>();
+  Box<i16>().show<i64>();
+  static_assert(decltype(boxOf(1))::size() == 4 && decltype(boxOf(1))::template bothConstant<i16>() == 402);
+  return 0;
+}
