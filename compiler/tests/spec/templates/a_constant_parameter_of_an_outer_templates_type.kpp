@@ -1,0 +1,36 @@
+// spec: design.md 3 ([temp.param] 4): in `template<typename E> struct Bits { template<E mask> struct Id; };` mask is a constant of the type that E is, not a type constrained by E: in a member class, function, alias and variable template, a pack of them, a definition outside the class that names E otherwise, a lambda, and beside parameters that are types
+// found 2026-12-22 by the Lyra thread (Unreal's FBitManip::FRepMask): "a template argument for Id's mask, a type parameter, is a value"
+enum class Flag : u16 { none, first, second };
+template<typename T> concept Small = sizeof(T) <= 2;
+template<typename E> struct Bits
+{
+  template<E mask> struct Id
+  {
+    static constexpr E value = mask;
+    static constexpr usize size = sizeof(mask);
+  };
+  template<E mask, u32 step> struct Shifted { static constexpr E value = E(mask << step); };
+  template<typename T, E mask> struct Both { static constexpr usize size = sizeof(T) * 10 + sizeof(mask); };
+  template<Small T, E mask> struct Limited { static constexpr usize size = sizeof(T) * 10 + sizeof(mask); };
+  template<E... masks> struct Many { static constexpr usize size = (sizeof(masks) + ... + 0), count = sizeof...(masks); };
+  template<E mask> using Twice = Shifted<mask, 1>;
+  template<E mask> static constexpr E same = mask;
+  template<E mask> static usize width() { return sizeof(mask); }
+  template<E mask> i32 outside(i32 more) const;
+  template<E mask> static E deduced(Id<mask>) { return mask; }
+  static usize inLambda() { return []<E mask>(Id<mask>) { return sizeof(mask) + usize(mask); }(Id<E(2)>{}); }
+};
+
+template<typename Other> template<Other given> i32 Bits<Other>::outside(i32 more) const { return i32(given) * 100 + more + i32(sizeof(given)); }
+
+struct Plain { static constexpr u32 bit = 4; };
+
+i32 main()
+{
+  std::println(Bits<u8>::Id<5>::size, Bits<u32>::Id<5>::size, Bits<i64>::Id<5>::size, " ", Bits<i64>::Id<-5>::value);
+  std::println(Bits<u32>::Shifted<Plain::bit, 2>::value, " ", Bits<u16>::Twice<9>::value);
+  std::println(Bits<u8>::Both<i32, 1>::size, " ", Bits<u64>::Limited<i16, 1>::size, " ", Bits<u8>::Many<1, 2, 3>::size, Bits<u32>::Many<>::count);
+  std::println(Bits<u32>::same<7>, " ", sizeof(Bits<u8>::same<7>), " ", Bits<u8>::width<1>(), Bits<u64>::width<1>());
+  std::println(Bits<u16>{}.outside<3>(5), " ", i32(Bits<Flag>::Id<Flag::second>::value), " ", Bits<Flag>{}.outside<Flag::first>(5));
+  std::println(Bits<i64>::deduced(Bits<i64>::Id<9>{}), " ", Bits<u8>::inLambda(), " ", Bits<i32>::inLambda());
+}
