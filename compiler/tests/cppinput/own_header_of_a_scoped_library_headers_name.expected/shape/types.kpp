@@ -1,0 +1,4 @@
+struct Size
+{
+  i32 sides;
+};

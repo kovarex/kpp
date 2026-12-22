@@ -1,0 +1,1 @@
+extern "C" int rects_area(rects_rect* rect, int height) { return rect->w * height; }

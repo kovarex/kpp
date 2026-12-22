@@ -147,12 +147,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // The scoped libraries the program uses (--convert-library): their names, by library.
   std::map<std::string, std::string> scopedLibraryNames;
   std::set<std::string> scopedLibraries;
-  std::set<std::string> scopedHeaders; // their interface headers' names
-  std::map<std::string, std::string> scopedHeaderLibrary; // an interface header's name -> its library
-  // What an include of a scoped library's header still imports, by the header's name and by the
-  // library's: its library's C imports (its c-imports.kpp's). A user took C's headers through the
-  // library's header (Lua's override_printf.h included trio.h, and with it limits.h's UCHAR_MAX), and
-  // keeps them when the header itself is the library's.
+  std::map<std::string, std::string> scopedHeaders; // their interface headers, as their users include them -> their library
+  // What an include of a scoped library's header still imports, by the library: its C imports (its
+  // c-imports.kpp's). A user took C's headers through the library's header (Lua's override_printf.h
+  // included trio.h, and with it limits.h's UCHAR_MAX), and keeps them when the header itself is the
+  // library's.
   std::map<std::string, std::vector<std::string>> scopedHeaderImports;
   for (const auto& [library, dir] : convertLibraries)
   {
@@ -160,9 +159,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     std::set<std::string> headers;
     for (const std::string& name : scopedNamesOf(dir, headers))
       scopedLibraryNames.emplace(name, library);
-    scopedHeaders.insert(headers.begin(), headers.end());
     for (const std::string& header : headers)
-      scopedHeaderLibrary.emplace(header, library);
+      scopedHeaders.emplace(header, library);
     std::vector<std::string> imports;
     if (std::string text; readFile(dir / "c-imports.kpp", text))
       for (size_t at = text.find("import \""); at != std::string::npos; at = text.find("import \"", at + 1))
@@ -172,8 +170,6 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           imports.push_back(text.substr(start, end - start));
       }
     scopedHeaderImports[library] = imports;
-    for (const std::string& header : headers)
-      scopedHeaderImports[header] = imports;
   }
   // (a name the program or its C imports declare is theirs, as a bare name resolves: Windows' BYTE,
   // which zstd's mem.h declares too; the library's is reached qualified only)
@@ -189,13 +185,13 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     std::set<std::string> libraries;
     if (auto placed = convertInPlaceHeaders.find(pathKeyOf(in.path)); placed != convertInPlaceHeaders.end())
       for (const std::string& header : placed->second)
-        if (auto library = scopedHeaderLibrary.find(header); library != scopedHeaderLibrary.end())
-          libraries.insert(library->second);
+        if (const std::string* library = scopedLibraryOfHeader(scopedHeaders, header))
+          libraries.insert(*library);
     return libraries;
   };
   if (!scopedLibraryNames.empty())
     for (const ConvertInput& in : inputs)
-      if (in.parsed && !scopedHeaders.count(in.path.filename().string()))
+      if (in.parsed && !scopedLibraryOfHeader(scopedHeaders, in.path.generic_string()))
       {
         std::set<std::string> own = ownCopiesOf(in);
         auto erase = [&](const std::string& name)
@@ -756,7 +752,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         // with its implementation there)
         for (const Preprocessed::IncluderError& error : p->includerErrors)
         {
-          if (scopedHeaders.count(std::filesystem::path(error.header).filename().string()))
+          if (scopedLibraryOfHeader(scopedHeaders, std::filesystem::path(error.header).generic_string()))
             continue;
           size_t offset = std::min<size_t>(error.at, inputs[k].text.size());
           long long lineNumber = 1 + std::count(inputs[k].text.begin(), inputs[k].text.begin() + offset, '\n');
@@ -5249,7 +5245,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     // macros, which its includers see as they do in C++: imgui_draw.cpp's `#include "stb_rect_pack.h"` defines
     // STB_RECT_PACK_VERSION, so that the stb_truetype.h after it (in-place-includes.txt) packs with
     // stb_rect_pack (stb_rect_pack::stbrp_pack_rects), not its own fallback packer.
-    if (!in.c && scopedHeaders.count(in.path.filename().string()))
+    if (!in.c && scopedLibraryOfHeader(scopedHeaders, in.path.generic_string()))
     {
       total.add("a scoped library's interface headers left to the library");
       continue;

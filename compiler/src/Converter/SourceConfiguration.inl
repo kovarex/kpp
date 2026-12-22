@@ -1798,7 +1798,7 @@ struct SourceConfiguration::Impl
         why = " (its #if lines read " + name + ", which is " + shownMacro(value) + " where " + paths[runs[d.first->run].file].filename().string() +
               " includes it, and " + shownMacro(read == p.reads.end() ? std::nullopt : read->second.value) + " where the converter preprocessed it)";
       }
-      p.includerErrors.push_back({uint32_t(at), paths[j].filename().string(),
+      p.includerErrors.push_back({uint32_t(at), paths[j].generic_string(),
                                   "C++ drops this line at every #include of the header, each reading it otherwise than the converter, which converts "
                                   "a header once and reads the line" + why + ", with no one value of what they read otherwise, which the converter "
                                   "would preprocess the header with: the conversion would make code that C++ compiles in none of the program's "

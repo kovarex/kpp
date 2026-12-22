@@ -4679,8 +4679,8 @@
     // (zstd/zstd.h) imports nothing.
     const std::map<std::string, std::string>* scopedLibraryNames = nullptr; // name -> its library
     const std::set<std::string>* scopedLibraries = nullptr;
-    const std::set<std::string>* scopedHeaders = nullptr; // their interface headers' names (zlib.h), included as "zlib.h" too
-    const std::map<std::string, std::vector<std::string>>* scopedHeaderImports = nullptr; // what an include of one still imports
+    const std::map<std::string, std::string>* scopedHeaders = nullptr; // their interface headers, by scopedLibraryOfHeader
+    const std::map<std::string, std::vector<std::string>>* scopedHeaderImports = nullptr; // what their includes import, by library
     // The std names this file brought in with a using-declaration (XmlTestReporter.cpp's `using
     // std::ostream;`), by their kpp names, where the first is written (an offset) and the `}` that ends the block it is in
     // (the file's end at file scope; the farthest, when there are several): the name's unqualified uses between are the

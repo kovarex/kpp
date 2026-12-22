@@ -3377,7 +3377,7 @@ static const char* const scopeFunctionsLine = "// Its functions, defined in the 
 // declarations of its interface files under dir (scopeInterfaceLine: what C's users include, zstd.h,
 // not its internal mem.h's BYTE, which Windows' headers declare too) that are not private
 // (functions, classes, enumerations and their enumerators, aliases, variables and constants),
-// parsed as kpp parses them.
+// parsed as kpp parses them. And its C headers, each as the library's users include it (`headers`).
 static std::set<std::string> scopedNamesOf(const std::filesystem::path& dir, std::set<std::string>& headers)
 {
   std::set<std::string> names;
@@ -3390,9 +3390,23 @@ static std::set<std::string> scopedNamesOf(const std::filesystem::path& dir, std
     std::string text;
     if (!readFile(entry.path(), text) || text.find(scopeInterfaceLine) == std::string::npos)
       continue;
-    // (its C header's name: zlib.kpp is zlib.h's, stb_image.kpp stb_image.hpp's)
-    headers.insert(entry.path().stem().string() + ".h");
-    headers.insert(entry.path().stem().string() + ".hpp");
+    // (its C header's name: zlib.kpp is zlib.h's, stb_image.kpp stb_image.hpp's. Of a header in a directory of the library's
+    // include directory its path there, include/openssl/types.kpp openssl/types.h: the program has a types.h of its own,
+    // and C a sys/types.h)
+    std::filesystem::path header;
+    bool belowInclude = false;
+    for (const std::filesystem::path& part : entry.path().lexically_relative(dir))
+      if (part == "include")
+      {
+        header.clear();
+        belowInclude = true;
+      }
+      else
+        header /= part;
+    if (!belowInclude)
+      header = header.filename();
+    headers.insert(header.replace_extension(".h").generic_string());
+    headers.insert(header.replace_extension(".hpp").generic_string());
     if (size_t list = text.find(scopeFunctionsLine); list != std::string::npos)
     {
       size_t at = list + strlen(scopeFunctionsLine);

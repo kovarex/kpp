@@ -1324,13 +1324,13 @@
           // A scoped library's interface header (`zstd/zstd.h`, --convert-library): nothing to import, its
           // names are the library's, written qualified (convertTokens). Another header of its directory
           // (stb_image's stb_dxt.h, which is no interface of it) stays a C import.
-          if (scopedLibraries && scopedHeaders && scopedHeaders->count(base))
+          if (const std::string* library = scopedHeaders ? scopedLibraryOfHeader(*scopedHeaders, header) : nullptr)
           {
             // (the C headers the library's header gave its includer stay imported: its library's C
             // imports, scopedHeaderImports)
             if (scopedHeaderImports)
             {
-              auto imports = scopedHeaderImports->find(base);
+              auto imports = scopedHeaderImports->find(*library);
               if (imports != scopedHeaderImports->end())
                 for (const std::string& imported : imports->second)
                   importC(imported);
