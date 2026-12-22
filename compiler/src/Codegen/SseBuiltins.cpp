@@ -2116,6 +2116,37 @@ auto codegen::Emitter::avx(const std::string& name, CallExpr* c) -> std::optiona
     return Value{"", types.voidType(), false};
   }
 
+  if (name == "_mm256_lddqu_si256")
+  {
+    // The load at any address by its own instruction, as _mm_lddqu_si128
+    need(1);
+    requireX86(7, name, c);
+    std::string p = rvalue(c->args[0]).text;
+    return result(sseCall(sseIntrinsic("llvm.x86.avx.ldu.dq.256", ll(v32i8), "ptr"), ll(v32i8), "ptr " + p), v32i8);
+  }
+  if (name == "_mm256_stream_si256" || name == "_mm256_stream_load_si256")
+  {
+    // The store and AVX2's load past the caches, at an address aligned to 32
+    bool loads = name == "_mm256_stream_load_si256";
+    need(loads ? 1 : 2);
+    requireX86(loads ? 8 : 7, name, c);
+    std::string p = rvalue(c->args[0]).text, v = loads ? newTemp() : arg(1, v8i32);
+    if (loads)
+    {
+      append(fn, "  ", v, " = load ", ll(v8i32), ", ptr ", p, ", align 32, !nontemporal !{i32 1}\n");
+      return sseResult(v, v8i32, c);
+    }
+    append(fn, "  store ", ll(v8i32), " ", v, ", ptr ", p, ", align 32, !nontemporal !{i32 1}\n");
+    return Value{"", types.voidType(), false};
+  }
+  if (name == "_mm256_zeroupper" || name == "_mm256_zeroall")
+  {
+    // The registers' upper halves, or the whole of them, made zero: before SSE code, which they would slow down
+    requireX86(7, name, c);
+    append(fn, "  call void ", sseIntrinsic(name == "_mm256_zeroall" ? "llvm.x86.avx.vzeroall" : "llvm.x86.avx.vzeroupper", "void", ""), "()\n");
+    return Value{"", types.voidType(), false};
+  }
+
   // --- AVX2's: the bitwise ones, sums and differences of lanes, products, packs, the byte shuffle and the unpacks, each
   //     within its 128-bit halves as the instructions are ---
   if (name == "_mm256_and_si256" || name == "_mm256_or_si256" || name == "_mm256_xor_si256" || name == "_mm256_andnot_si256")

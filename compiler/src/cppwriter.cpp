@@ -1198,7 +1198,7 @@ template<class T> static inline T kpp_load_bytes(const void* p, unsigned n) { T 
           {"ssse3.pmul.hr.sw.128", "pmulhrsw128"},
           {"ssse3.pshuf.b.128", "pshufb128"}, {"ssse3.pmadd.ub.sw.128", "pmaddubsw128"}, {"avx2.pshuf.b", "pshufb256"},
           {"avx2.pmulh.w", "pmulhw256"}, {"avx2.pmulhu.w", "pmulhuw256"}, {"avx2.pmadd.ub.sw", "pmaddubsw256"},
-          {"avx2.packuswb", "packuswb256"}, {"avx2.packsswb", "packsswb256"},
+          {"avx2.packuswb", "packuswb256"}, {"avx2.packsswb", "packsswb256"}, {"avx.vzeroupper", "vzeroupper"}, {"avx.vzeroall", "vzeroall"},
           {"sse41.round.ps", "roundps"}, {"sse41.round.pd", "roundpd"}, {"sse41.round.ss", "roundss"}, {"sse41.round.sd", "roundsd"},
           {"sse41.pblendvb", "pblendvb128"}, {"sse41.blendvps", "blendvps"}, {"sse41.blendvpd", "blendvpd"},
           {"sse41.dpps", "dpps"}, {"sse41.dppd", "dppd"}, {"sse41.mpsadbw", "mpsadbw128"}, {"sse41.phminposuw", "phminposuw128"},
@@ -1225,12 +1225,16 @@ template<class T> static inline T kpp_load_bytes(const void* p, unsigned n) { T 
           text = "__builtin_ia32_ldmxcsr(*(u32_a*)" + argument(0) + ");";
           return true;
         }
-        if (instruction == "sse3.ldu.dq" || instruction == "sse2.maskmov.dqu")
+        // (the addresses of these three are a char's)
+        if (instruction == "sse3.ldu.dq" || instruction == "avx.ldu.dq.256")
         {
-          // (their addresses are a char's)
-          std::string bytes = "(" + vectorType(c.getArgOperand(0)->getType()->isVectorTy() ? c.getArgOperand(0)->getType() : type, true) + ")";
-          text = instruction == "sse3.ldu.dq" ? result + "(" + ty(type) + ")__builtin_ia32_lddqu((const char*)" + argument(0) + ");"
-                                              : "__builtin_ia32_maskmovdqu(" + bytes + argument(0) + ", " + bytes + argument(1) + ", (char*)" + argument(2) + ");";
+          text = result + "(" + ty(type) + ")__builtin_ia32_lddqu" + (instruction == "avx.ldu.dq.256" ? "256" : "") + "((const char*)" + argument(0) + ");";
+          return true;
+        }
+        if (instruction == "sse2.maskmov.dqu")
+        {
+          std::string bytes = "(" + vectorType(c.getArgOperand(0)->getType(), true) + ")";
+          text = "__builtin_ia32_maskmovdqu(" + bytes + argument(0) + ", " + bytes + argument(1) + ", (char*)" + argument(2) + ");";
           return true;
         }
         auto found = builtins.find(instruction);

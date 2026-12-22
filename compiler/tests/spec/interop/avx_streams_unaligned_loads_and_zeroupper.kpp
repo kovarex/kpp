@@ -1,0 +1,35 @@
+// spec: AVX's load at any address by its own instruction (_mm256_lddqu_si256), its store past the caches at an address aligned to 32 (_mm256_stream_si256), AVX2's such load (_mm256_stream_load_si256), and the registers' upper halves or the whole of them made zero (_mm256_zeroupper, _mm256_zeroall), each in a function that [[gnu::target("avx")]] or "avx2" gives the instruction set; the expected output is clang's for the same program in C++
+// found converting Blender: blenlib's structure_of_array_conversion.cc ends its loops of 256 bits with _mm256_zeroupper before those of 128, abseil's non_temporal_memcpy.h copies cache lines with _mm256_lddqu_si256 and _mm256_stream_si256 ("codegen does not support the AVX operation _mm256_zeroupper yet")
+// arch: x86_64 (x86's AVX: intrin.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+
+[[gnu::target("avx")]] void copyLines(void* to, const void* from, int registers)
+{
+  __m256i* d = (__m256i*)to;
+  const __m256i* s = (const __m256i*)from;
+  for (int i = 0; i < registers; ++i)
+    _mm256_stream_si256(d + i, _mm256_lddqu_si256(s + i));
+  _mm256_zeroupper();
+  _mm_sfence();
+}
+
+[[gnu::target("avx2")]] int ends(const int* aligned)
+{
+  int lanes[8] = {};
+  _mm256_storeu_si256((__m256i*)lanes, _mm256_add_epi32(_mm256_stream_load_si256((const __m256i*)aligned), _mm256_set1_epi32(1000)));
+  _mm256_zeroall();
+  return lanes[0] + lanes[7];
+}
+
+int main()
+{
+  int source[17] = {};
+  for (int i = 0; i < 17; ++i)
+    source[i] = i * i;
+  alignas(32) int copy[16] = {};
+  copyLines(copy, source + 1, 2);
+  for (int i = 0; i < 16; ++i)
+    std::print(copy[i], " ");
+  std::println(ends(copy + 8));
+  return 0;
+}
