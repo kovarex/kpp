@@ -685,6 +685,134 @@ auto GlobalScope::Impl::usingQualifierOf(UsingNameDecl* u, const Ty* self, Scope
   return q && q->kind == TyKind::Class && q->decl ? q : nullptr;
 }
 
+auto GlobalScope::Impl::usingDeclaredMember(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth, const Ty*& named) -> Lookup
+{
+  named = nullptr;
+  const bool unqualified = name.parts.size() == 1 && !name.typeQualifier && !name.global;
+  if ((!name.qualified() && !unqualified) || !l.decl || !l.foundIn || l.foundIn->kind != ScopeKind::Class || !l.foundIn->owner)
+    return {};
+  const uint32_t symbol = functionSymbol(name);
+  UsingNameDecl* u = l.decl->kind == NodeKind::UsingNameDecl ? static_cast<UsingNameDecl*>(l.decl) : usingDeclarationOf(l.foundIn, symbol);
+  if (!u || u->isEnum)
+    return {};
+  const Ty* self = nullptr;
+  if (unqualified)
+  {
+    if (l.found != Found::Member)
+      return {};
+    // The innermost class around the code that is l.foundIn's class or derives from it, under the context's arguments.
+    for (Scope* cls = ctx.scope; cls && !self; cls = cls->parent)
+    {
+      if (cls->kind != ScopeKind::Class || !cls->owner)
+        continue;
+      const Ty* around = selfType(cls->owner);
+      if (around && ctx.subst && !ctx.subst->pairs.empty())
+        around = substitute(around, *ctx.subst);
+      if (!around || around->kind != TyKind::Class || types.isDependent(around))
+        return {};
+      self = instantiationOfBase(around, cls, l.foundIn, depth);
+    }
+  }
+  else
+  {
+    const Ty* qualifier = nullptr;
+    qualifierSubst(name, ctx, depth, nullptr, &qualifier);
+    Scope* qualifierScope = qualifier && qualifier->kind == TyKind::Class && !types.isDependent(qualifier) ? classScopeOf(qualifier) : nullptr;
+    self = !qualifierScope ? nullptr : qualifierScope == l.foundIn ? qualifier : instantiationOfBase(qualifier, qualifierScope, l.foundIn, depth);
+  }
+  const Ty* of = self && self->kind == TyKind::Class && !types.isDependent(self) ? usingQualifierOf(u, self, l.foundIn, depth) : nullptr;
+  if (!of || types.isDependent(of))
+    return {};
+  // The member of the class the qualifier names under these arguments, a specialization's where they pick one:
+  // `using Base<T>::Value;` of Holder<i32[4]>, with a partial specialization Base<T[N]>, is that one's Value, and none
+  // where it declares none. (Until 2026-12-14 the using-declaration's target without the arguments, the primary's Value
+  // under the specialization's arguments: 7 where the specialization's is 9, silently.)
+  // A member the named class has by a using-declaration of its own (Eigen's Matrix, `using Base::RowsAtCompileTime;` of
+  // PlainObjectBase, which has it by `using Base::RowsAtCompileTime;` of DenseBase) is the one that using-declaration names
+  // under the named class's arguments, as far as the chain goes.
+  for (int hops = 0;; ++hops)
+  {
+    Lookup member;
+    Scope* namedScope = of->kind == TyKind::Class ? classScopeOf(of) : nullptr;
+    if (namedScope)
+    {
+      lookupInScopeOrPrivate(namedScope, ctx.scope, symbol, member, depth, ctx.locals);
+      lookupThroughBaseInstances(of, symbol, member, depth);
+    }
+    UsingNameDecl* next = namedScope && member.decl && member.foundIn && member.foundIn->kind == ScopeKind::Class && member.foundIn->owner
+                            ? usingDeclarationOf(member.foundIn, symbol) : nullptr;
+    if (!next || next->isEnum)
+    {
+      named = of;
+      return member;
+    }
+    const Ty* holder = member.foundIn == namedScope ? of : instantiationOfBase(of, namedScope, member.foundIn, depth);
+    const Ty* further = holder && holder->kind == TyKind::Class && !types.isDependent(holder) ? usingQualifierOf(next, holder, member.foundIn, depth) : nullptr;
+    if (!further || types.isDependent(further) || further == of || hops >= 64)
+      return {};
+    of = further;
+  }
+}
+
+auto GlobalScope::Impl::namedThroughUsings(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth, std::vector<Entry>& functions)
+  -> Lookup
+{
+  auto isUsing = [](const Decl* d) { return d && d->kind == NodeKind::UsingNameDecl && !static_cast<const UsingNameDecl*>(d)->isEnum; };
+  if (!l.foundIn || (!isUsing(l.decl) && (!l.overloads || std::none_of(l.overloads->begin(), l.overloads->end(), [&](const Entry& e) { return isUsing(e.decl); }))))
+    return l;
+  if (l.foundIn->kind != ScopeKind::Class)
+    return withNamespaceUsings(l, depth);
+  std::vector<Entry> alone{Entry{l.decl, nullptr}};
+  const std::vector<Entry>& entries = l.overloads ? *l.overloads : alone;
+  for (const Entry& e : entries)
+    if (e.decl && e.decl->kind == NodeKind::FunctionDecl)
+      functions.push_back(e);
+  const size_t own = functions.size();
+  // The class's own function hides a base's of its parameters and qualifiers ([namespace.udecl] 14).
+  auto hidden = [&](Decl* base)
+  {
+    const Ty* bt = declaredTypeOf(base, nullptr, depth + 1);
+    const uint32_t quals = DF_Const | DF_Volatile | DF_RefQual | DF_Static;
+    for (size_t i = 0; i < own; ++i)
+      if (const Ty* ot = declaredTypeOf(functions[i].decl, nullptr, depth + 1);
+          bt && ot && bt->kind == TyKind::Function && ot->kind == TyKind::Function && (functions[i].decl->flags & quals) == (base->flags & quals) &&
+          ot->args.size() == bt->args.size() && std::equal(ot->args.begin(), ot->args.end(), bt->args.begin()))
+        return true;
+    return false;
+  };
+  Lookup out = l;
+  for (const Entry& e : entries)
+  {
+    if (!isUsing(e.decl))
+      continue;
+    Lookup one = l;
+    one.decl = e.decl;
+    one.overloads = nullptr;
+    const Ty* named = nullptr;
+    const Lookup member = usingDeclaredMember(name, one, ctx, depth, named);
+    if (!named || !member.decl)
+      return l;
+    if (member.decl->kind != NodeKind::FunctionDecl)
+      return own == 0 && entries.size() == 1 && member.decl->kind == NodeKind::VariableDecl && !(member.decl->flags & DF_Typedef) ? member : l;
+    // (functions of the class and of a class template's instance: each its own arguments, which no one overload set has)
+    if (own && member.decl->parent && !effectiveParams(member.decl->parent).empty())
+      return l;
+    if (!member.overloads)
+      functions.push_back(Entry{member.decl, nullptr});
+    else
+      for (const Entry& m : *member.overloads)
+        if (m.decl && m.decl->kind == NodeKind::FunctionDecl && !hidden(m.decl))
+          functions.push_back(m);
+    if (!own)
+      out.foundIn = member.foundIn;
+  }
+  if (functions.empty())
+    return l;
+  out.decl = functions.front().decl;
+  out.overloads = &functions;
+  return out;
+}
+
 auto GlobalScope::Impl::baseInstanceAround(Scope* in, Scope* scope, const Subst* own, uint32_t symbol, int depth) -> const Ty*
 {
   for (Scope* cls = scope; cls; cls = cls->parent)
@@ -1050,8 +1178,9 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
       if (Decl* r = static_cast<NamedType*>(arg)->resolved; r && r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef) && r->parent &&
                                                             r->parent->kind == NodeKind::FunctionDecl)
         l = Lookup{Found::Local, r};
-    if (l.decl && l.decl->kind == NodeKind::FunctionDecl) // `BinaryOperation<Add, Functions::add>`
-      return functionArgument(l, param, depth, earlier, earlierNames, staticMemberInstance(l, an, ctx, depth + 1));
+    std::vector<Entry> throughUsings;
+    if (Lookup f = l.decl ? namedThroughUsings(an, l, ctx, depth + 1, throughUsings) : l; f.decl && f.decl->kind == NodeKind::FunctionDecl)
+      return functionArgument(f, param, depth, earlier, earlierNames, staticMemberInstance(f, an, ctx, depth + 1)); // `BinaryOperation<Add, Functions::add>`
     bool constant = l.decl && ((l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef)) || l.decl->kind == NodeKind::EnumeratorDecl ||
                                (l.decl->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(l.decl)->isType));
     if (constant && l.decl->kind == NodeKind::TemplateParamDecl && ctx.subst)
@@ -1144,6 +1273,10 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
   {
     // `BinaryOperation<Mul, &Functions::mul>`: the address of a function.
     Lookup l = lookupQualified(static_cast<NameExpr*>(static_cast<UnaryExpr*>(arg)->operand)->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+    // (`&T::info` of a class whose `using Base::info;` names its base's: until 2026-12-22 no argument, so that a member
+    // detection by it missed the member, silently)
+    std::vector<Entry> throughUsings;
+    l = namedThroughUsings(static_cast<NameExpr*>(static_cast<UnaryExpr*>(arg)->operand)->name, l, ctx, depth + 1, throughUsings);
     // The class a member's qualifier names, of a class template's member: the declaration is every
     // instance's. Null when the member's class is no template, unknown when it says none.
     auto instanceNamed = [&]() -> const Ty*
@@ -2798,8 +2931,10 @@ auto GlobalScope::Impl::sizeofOperandDecl(NamedType* n, const TypeContext& ctx, 
   // specialization, may declare it with another type or not at all; until 2026-12-14 the size was the primary's member's,
   // silently: a class template's `u8 data[sizeof(Holder<T>::Value)]` took 4 bytes where the partial specialization's i64
   // makes 8, and a static_assert of it passed for one without the member)
+  // (and one that finds a class's using-declaration, `sizeof(T::field)` of `class Opened : Base { public: using Base::field; }`:
+  // what that names; until 2026-12-22 no variable, so that a member detection by it missed the member, silently)
   bool qualifiedUnder = ctx.subst && !ctx.subst->pairs.empty() && (n->name.parts.size() > 1 || n->name.typeQualifier);
-  if (Decl* r = n->resolved; r && !qualifiedUnder)
+  if (Decl* r = n->resolved; r && !qualifiedUnder && r->kind != NodeKind::UsingNameDecl)
     return r;
   if (n->name.empty())
     return nullptr;
@@ -2811,7 +2946,10 @@ auto GlobalScope::Impl::sizeofOperandDecl(NamedType* n, const TypeContext& ctx, 
     locals = &*withParams;
   }
   Lookup l = lookupTypeName(n, ctx.scope, locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
-  return l.ambiguousWith ? nullptr : l.decl;
+  if (l.ambiguousWith || !l.decl || l.decl->kind != NodeKind::UsingNameDecl)
+    return l.ambiguousWith ? nullptr : l.decl;
+  std::vector<Entry> functions;
+  return namedThroughUsings(n->name, l, ctx, depth + 1, functions).decl;
 }
 
 // The depth steps where a name leads to another declaration's text, never for a written type's own
