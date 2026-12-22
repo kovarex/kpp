@@ -14369,6 +14369,12 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
   }
   // (A requirement's probe: none, as no operator takes a const object by a non-const member; `requires(const T& t, U u)
   // { t = u; }` was met by T::operator=(U).)
+  if (constViolation && !probing && tie && tie->keepsNotConst)
+  {
+    tie->notConst = constViolation;
+    tie->notConstSubst = violationSubst;
+    return nullptr;
+  }
   if (constViolation && !probing)
   {
     // (no other operator takes it: the error, and the operator for the walk to go on with)
@@ -14534,6 +14540,7 @@ auto GlobalScope::Impl::Walker::rewrittenBeats(P op, FunctionDecl* f, const Subs
     Subst forward;
     bool forwardMember = false;
     OperatorTie forwardTie;
+    forwardTie.keepsNotConst = true;
     std::vector<const Ty*> params;
     if (FunctionDecl* g = operatorFunction(with, lhs, rhs, token, 2, forward, forwardMember, nullptr, &forwardTie))
       if (std::vector<int> theirs = impl.binaryOperatorRanks(g, forward, forwardMember, lhs, rhs, &params); beats(g, theirs, params, false))
@@ -14545,6 +14552,7 @@ auto GlobalScope::Impl::Walker::rewrittenBeats(P op, FunctionDecl* f, const Subs
   Subst reversed;
   bool reversedMember = false;
   OperatorTie reversedTie;
+  reversedTie.keepsNotConst = true;
   std::vector<const Ty*> params;
   if (FunctionDecl* g = operatorFunction(with, rhs, lhs, token, 2, reversed, reversedMember, nullptr, &reversedTie))
     if (std::vector<int> theirs = impl.binaryOperatorRanks(g, reversed, reversedMember, rhs, lhs, &params); beats(g, theirs, params, true))
@@ -14576,6 +14584,7 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
   // (a comparison's tie among the operators that take the operands, said once its rewritten candidates are ranked:
   // `id == n` with Id's operator==s tied on n's conversions calls Number's reversed, and nothing is ambiguous)
   OperatorTie tie;
+  tie.keepsNotConst = comparison;
   if (FunctionDecl* f = operatorFunction(op, lhsOperand ? lhsOperand : lhs, rhs, token, arity, subst, isMember, prvalue, comparison ? &tie : nullptr))
   {
     // `one < 1.5` with a member operator<(const Box&), which converts 1.5 by a constructor, and an
@@ -14648,6 +14657,8 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
     };
     FunctionDecl* g = nullptr;
     bool gMember = false;
+    OperatorTie forwardTie; // (the forward rewritten candidate's, of `a == b` for `a != b` and of `a <=> b` for `a < b`)
+    forwardTie.keepsNotConst = true;
     switch (op)
     {
       case P::NotEq:
@@ -14657,7 +14668,6 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
         // by its conversions and tie. Until 2026-12-03 the forward one wherever there was one (Id's first, silently, then the
         // error for the tie; classes/reversed_equality_beats_operators_tied_by_conversions). Codegen and the interpreter
         // read which on the node (BinaryExpr::rewrittenReversed).
-        OperatorTie forwardTie;
         if ((g = operatorFunction(P::EqEq, lhs, rhs, token, 2, subst, isMember, nullptr, &forwardTie)))
         {
           if (rewrittenBeats(P::EqEq, g, subst, isMember, lhs, rhs, token))
@@ -14691,7 +14701,6 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
         // candidate, `0 < (scale <=> minimum)`; and where both take the operands, the better one, as for `!=` above
         // (`m < two` with Meters' operator<=>(const Meters&), taking two by its conversion, and Length's
         // operator<=>(const Meters&): `0 < (two <=> m)`; classes/reversed_comparison_beats_forward_one_needing_a_conversion).
-        OperatorTie forwardTie;
         if ((g = operatorFunction(P::Spaceship, lhs, rhs, token, 2, subst, isMember, nullptr, &forwardTie)))
         {
           if (rewrittenBeats(P::Spaceship, g, subst, isMember, lhs, rhs, token))
@@ -14725,6 +14734,19 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
       }
       default:
         break;
+    }
+    // A const left operand whose class's operator is not const, and nothing else takes the operands: the error, and the
+    // operator for the walk to go on with.
+    if (const OperatorTie& refused = tie.notConst ? tie : forwardTie; refused.notConst)
+    {
+      checkConstObjectCall(refused.notConst, lhs, token);
+      if (&refused == &forwardTie)
+        return rewritten(refused.notConst, true, false);
+      operatorChosen = refused.notConst;
+      operatorIsMember = true;
+      operatorCall = OperatorCall::Function;
+      std::vector<const Ty*> operands{rhs};
+      return returnTypeOfCall(refused.notConst, &refused.notConstSubst, none, nullptr, nullptr, &operands);
     }
   }
   // Operators every class has or that always yield bool.

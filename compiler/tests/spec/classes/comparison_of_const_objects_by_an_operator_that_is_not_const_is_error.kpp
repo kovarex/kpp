@@ -1,0 +1,37 @@
+// spec: a comparison of two const objects whose class's operator== or operator<=> is not const is an error: no candidate takes a const object, neither as written nor reversed ([over.match.oper] 3.4); nor does one take a const object and a value of a type that converts to no operand
+// found writing comparison_by_an_operator_that_is_not_const (2026-12-22)
+// error: comparison_of_const_objects_by_an_operator_that_is_not_const_is_error.kpp:29: error: the member function operator== is not const, and its object is a const Walk
+// error: comparison_of_const_objects_by_an_operator_that_is_not_const_is_error.kpp:30: error: the member function operator== is not const, and its object is a const Walk
+// error: comparison_of_const_objects_by_an_operator_that_is_not_const_is_error.kpp:31: error: the member function operator== is not const, and its object is a const Walk
+// error: comparison_of_const_objects_by_an_operator_that_is_not_const_is_error.kpp:34: error: the member function operator<=> is not const, and its object is a const Length
+// error: comparison_of_const_objects_by_an_operator_that_is_not_const_is_error.kpp:35: error: the member function operator<=> is not const, and its object is a const Length
+class Walk
+{
+public:
+  Walk() {}
+  implicit Walk(i32 at) : at(at) {}
+  bool operator==(const Walk& other) { return this.at == other.at; }
+  i32 at = 0;
+};
+
+struct Length
+{
+  i32 value;
+  std::StrongOrdering operator<=>(const Length& other) { return this.value <=> other.value; }
+};
+
+i32 main()
+{
+  Walk it;
+  const Walk a;
+  const Walk b;
+  bool same = it == a && a == it && it != 5;
+  same = a == b;
+  same = a != b;
+  same = a == 5;
+  const Length c{1};
+  const Length d{2};
+  bool less = c < d;
+  std::StrongOrdering order = c <=> d;
+  return same && less && order == 0 ? 0 : 1;
+}

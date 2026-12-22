@@ -940,6 +940,12 @@
       std::vector<FunctionDecl*> tied;
       Subst classSubst;
       bool hasClassSubst = false;
+      // The class's own operator that takes the operands but not its object, which is const: no candidate in C++. A
+      // comparison (keepsNotConst) tries its other candidates first, `const end; it != end` the reversed `end == it` among
+      // them, and says it only where none takes the operands.
+      bool keepsNotConst = false;
+      FunctionDecl* notConst = nullptr;
+      Subst notConstSubst;
     };
     void sayOperatorTie(const OperatorTie& tie);
     // The operator function C++ calls for an enumeration's operator (enumOperator, enumUnaryOperator), of f and the
