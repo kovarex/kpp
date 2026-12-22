@@ -1,5 +1,5 @@
 // spec: an enumerator a class template brings in by a using-declaration whose qualifier is a base only the instance's arguments pick (`typedef dense_xpr_base<Derived>::type Base; using Base::Rows;`), named alone in a member function's body, is the enumerator of that base under the instance's arguments; clang's output
-// pending: the instance's body types the name through the using-declaration, which finds no member in the template itself: "codegen does not support taking the address of Rows yet" (a static_assert or a static member's initializer reads it: templates/an_enumerator_through_a_using_declaration_of_a_base_only_the_arguments_pick_is_the_instances)
+// found by Eigen's PlainObjectBase in Blender (`using Base::RowsAtCompileTime;` read by its member functions: "codegen does not support taking the address of RowsAtCompileTime yet")
 template <typename T>
 struct traits;
 

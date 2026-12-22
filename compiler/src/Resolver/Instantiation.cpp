@@ -3036,7 +3036,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
 // sizeof 0), `u8 doubled[sizeof(sizes) / sizeof(sizes[0]) * 2]` asked for from above was `u8[0]`, and a member's
 // `u8 copy[sizeof(values) / sizeof(values[0])]` was "no constant" (Unreal's UE_ARRAY_COUNT on Linux: thirteen of its
 // static_asserts failed, by the order of the files, and a loop to it ran to SIZE_MAX).
-auto GlobalScope::Impl::sizeofOperandDecl(NamedType* n, const TypeContext& ctx, int depth) -> Decl*
+auto GlobalScope::Impl::sizeofOperandDecl(NamedType* n, const TypeContext& ctx, int depth, Subst* of) -> Decl*
 {
   if (!n)
     return nullptr;
@@ -3047,9 +3047,28 @@ auto GlobalScope::Impl::sizeofOperandDecl(NamedType* n, const TypeContext& ctx, 
   // makes 8, and a static_assert of it passed for one without the member)
   // (and one that finds a class's using-declaration, `sizeof(T::field)` of `class Opened : Base { public: using Base::field; }`:
   // what that names; until 2026-12-22 no variable, so that a member detection by it missed the member, silently)
-  bool qualifiedUnder = ctx.subst && !ctx.subst->pairs.empty() && (n->name.parts.size() > 1 || n->name.typeQualifier);
+  // (and a name alone that one brings in, `sizeof(Size)` with Eigen's `using Base::Size;`: the member, an enumerator too, of
+  // the class that the arguments make, not the one that the walk of the template's own text found in the primary)
+  const bool under = ctx.subst && !ctx.subst->pairs.empty();
+  const bool qualifiedUnder = under && (n->name.parts.size() > 1 || n->name.typeQualifier);
+  auto declaredByUsing = [&](const Lookup& l) -> Decl*
+  {
+    const Ty* named = nullptr;
+    const Lookup member = l.ambiguousWith ? Lookup{} : usingDeclaredMember(n->name, l, ctx, depth + 1, named);
+    if (!named || !member.decl || !member.foundIn || (member.decl->flags & DF_Typedef) ||
+        (member.decl->kind != NodeKind::VariableDecl && member.decl->kind != NodeKind::EnumeratorDecl))
+      return nullptr;
+    if (of)
+      *of = memberSubst(named, member.foundIn, depth + 1);
+    return member.decl;
+  };
   if (Decl* r = n->resolved; r && !qualifiedUnder && !(r->kind == NodeKind::UsingNameDecl && r->parent && r->parent->kind == NodeKind::ClassDecl))
+  {
+    if (under && (r->kind == NodeKind::EnumeratorDecl || (r->kind == NodeKind::VariableDecl && r->parent && r->parent->kind == NodeKind::ClassDecl)))
+      if (Decl* member = declaredByUsing(lookupTypeName(n, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex)))
+        return member;
     return throughUsing(r, 0);
+  }
   if (n->name.empty())
     return nullptr;
   const LocalStack* locals = ctx.locals;
@@ -3062,6 +3081,8 @@ auto GlobalScope::Impl::sizeofOperandDecl(NamedType* n, const TypeContext& ctx, 
   Lookup l = lookupTypeName(n, ctx.scope, locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
   if (l.ambiguousWith || !l.decl || l.decl->kind != NodeKind::UsingNameDecl || !l.foundIn || l.foundIn->kind != ScopeKind::Class)
     return l.ambiguousWith ? nullptr : throughUsing(l.decl, 0);
+  if (Decl* member = declaredByUsing(l))
+    return member;
   std::vector<Entry> functions;
   return namedThroughUsings(n->name, l, ctx, depth + 1, functions).decl;
 }
@@ -3136,9 +3157,10 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       // name is no type (the walk's error), and `resolved` is what the walk of the name's own declaration
       // wrote, which another thread asks for before or after it (a base clause's `CHAINABLE_OBJ`, a `const
       // auto` of a class: until 2026-11-29 the class or no base, OpenTTD's Squirrel by the thread count).
-      if (Decl* r = n->sizeofOperand ? sizeofOperandDecl(n, ctx, depth) : nullptr;
+      Subst of;
+      if (Decl* r = n->sizeofOperand ? sizeofOperandDecl(n, ctx, depth, &of) : nullptr;
           r && (r->kind == NodeKind::ParamDecl || (r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef))))
-        if (const Ty* vt = declaredTypeOf(r, ctx.subst, depth + 1); vt && vt->isKnown() && !containsAuto(vt))
+        if (const Ty* vt = declaredTypeOf(r, of.pairs.empty() ? ctx.subst : &of, depth + 1); vt && vt->isKnown() && !containsAuto(vt))
           return vt;
       if (const NamePart* part = typeTraitPart(n->name, ctx.scope, ctx.locals, depth))
         if (const Ty* trait = typeTrait(*part, ctx, depth))
@@ -3468,7 +3490,8 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         for (; inner && inner->kind == NodeKind::ArrayType && levels < 8; ++levels)
           inner = static_cast<ArrayType*>(inner)->element;
         auto* named = inner && inner->kind == NodeKind::NamedType ? static_cast<NamedType*>(inner) : nullptr;
-        Decl* r = named && named->sizeofOperand ? sizeofOperandDecl(named, ctx, depth) : nullptr; // (as above: an operand of sizeof alone)
+        Subst of;
+        Decl* r = named && named->sizeofOperand ? sizeofOperandDecl(named, ctx, depth, &of) : nullptr; // (as above: an operand of sizeof alone)
         if (r && (r->kind == NodeKind::ParamDecl || (r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef))))
         {
           // `sizeof(channels[0])` of a class object: what its operator[] returns for that index (as `channels[0]` written
@@ -3488,7 +3511,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
               return types.unknown();
             return types.stripRef(ft->inner);
           };
-          const Ty* e = declaredTypeOf(r, ctx.subst, depth + 1);
+          const Ty* e = declaredTypeOf(r, of.pairs.empty() ? ctx.subst : &of, depth + 1);
           // (the subscripts in the order written: the outermost array type is the first, parseArraySuffixes)
           for (Type* level = a; levels > 0 && e && e->isKnown(); --levels, level = static_cast<ArrayType*>(level)->element)
           {

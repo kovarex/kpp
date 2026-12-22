@@ -1,0 +1,67 @@
+// spec: templates/a_name_alone_through_a_using_declaration_is_the_instances_member -- an enumerator or a constant that a class template brings in by a using-declaration, named alone in its member functions, is the member of the class that the instance's arguments make, a partial specialization's where they pick one: its value, its type, the overload it calls
+// found by Eigen's PlainObjectBase in Blender; clang's and g++'s output
+template<typename T> struct Base
+{
+  enum Kind { First = 1, Second = 2 };
+  enum { Size = i32(sizeof(T)) };
+  static i32 number(Kind kind) { return i32(kind) * 10; }
+  static i32 number(i32 value) { return value * 1000; }
+};
+template<typename T, i32 N> struct Base<T[N]>
+{
+  enum Kind { Second = 7, First = 9 };
+  static constexpr u8 Size = u8(N);
+  static i32 number(Kind kind) { return i32(kind) * 100; }
+  static i32 number(i32 value) { return value * 2000; }
+};
+template<typename T> struct Pick { using Of = Base<T>; };
+
+template<typename T> struct Holder : Pick<T>::Of
+{
+  using From = typename Pick<T>::Of;
+  using From::First;
+  using From::Second;
+  using From::Size;
+
+  i32 first() const { return First; }
+  i32 numbered() const { return From::number(First) + From::number(Second); }
+  usize sizeOfSize() const { return sizeof(Size); }
+  bool isKind() const { return std::isSame<decltype(First), typename From::Kind>; }
+  i32 both() const
+  {
+    auto kind = Second;
+    return kind == Second ? Size : -1;
+  }
+  i32 chosen(i32 value) const
+  {
+    switch (value)
+    {
+      case First: return 1;
+      case Second: return 2;
+      default: return 3;
+    }
+  }
+  i32 inALambda() const { return [] { return First + Size; }(); }
+};
+template<typename T> struct Further : Holder<T>
+{
+  using Up = Holder<T>;
+  using Up::First;
+  i32 again() const { return First * 2; }
+};
+
+i32 main()
+{
+  Holder<i16> plain;
+  Holder<i16[5]> array;
+  std::println(plain.first(), " ", array.first());
+  std::println(plain.numbered(), " ", array.numbered());
+  std::println(array.sizeOfSize());
+  std::println(plain.isKind(), " ", array.isKind());
+  std::println(plain.both(), " ", array.both());
+  std::println(plain.chosen(1), plain.chosen(2), plain.chosen(7), plain.chosen(9), " ",
+               array.chosen(1), array.chosen(2), array.chosen(7), array.chosen(9));
+  std::println(plain.inALambda(), " ", array.inALambda());
+  std::println(Further<i16>{}.again(), " ", Further<i16[5]>{}.again());
+  return 0;
+}

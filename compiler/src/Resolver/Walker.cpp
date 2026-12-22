@@ -4752,6 +4752,23 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
     else if (noneInInstance || (target.found == Found::No && l.foundIn->kind == ScopeKind::Namespace))
       l = Lookup{}; // (a namespace's that names nothing, its own error, checkUsingNamesSomething, declares nothing here either)
   }
+  // A name alone in the code of a class template's instance that a using-declaration brings in (`return Rows;` with Eigen's
+  // `using Base::Rows;`): the enumerator or data member that it names under the instance's arguments, of the class they make,
+  // as its value is read (constOfUsingDeclaredMember). Until 2026-12-22 the one it names without them: none where only they
+  // pick the class (`typedef typename dense_xpr_base<Derived>::type Base;`, "codegen does not support taking the address of
+  // Rows yet"), the primary's where they pick a partial specialization, and an enumerator of the deriving class's arguments.
+  const Ty* usingNames = nullptr;
+  if (activeSubst && l.decl && !l.ambiguousWith && l.found == Found::Member && l.foundIn && l.foundIn->kind == ScopeKind::Class &&
+      e->name.parts.size() == 1 && !e->name.typeQualifier && !e->name.last().hasTemplateArgs &&
+      (l.decl->kind == NodeKind::UsingNameDecl || l.decl->kind == NodeKind::EnumeratorDecl || l.decl->kind == NodeKind::VariableDecl))
+  {
+    const Ty* named = nullptr;
+    if (const Lookup member = impl.usingDeclaredMember(e->name, l, ctx(), 0, named); declaringClass(member.decl) && member.foundIn)
+    {
+      l = member;
+      usingNames = named;
+    }
+  }
   // A name of several functions without template arguments is typed as its first plain function, not as a template declared
   // before it, whose type no argument deduces here: an operator's candidates are chosen by its operands' types, so `out << hex`
   // beside a `template<typename T> DigitsText hex(T, i32)` found no operator<< taking a pointer to hex(Ios&), and the name was
@@ -4891,6 +4908,9 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
       if (Subst s = impl.substFor(q); !s.pairs.empty())
         return impl.declaredTypeOf(l.decl, &s, 0);
   }
+  if (usingNames)
+    if (Subst s = impl.memberSubst(usingNames, l.foundIn, 0); !s.pairs.empty())
+      return memberThroughThis(l, impl.declaredTypeOf(l.decl, &s, 0));
   return memberThroughThis(l, typeOfResolvedName(l, e->name.last(), e));
 }
 

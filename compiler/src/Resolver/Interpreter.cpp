@@ -1646,7 +1646,8 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       // enumeration's int's). The name is what the walk found, or where it has not run yet what its lookup
       // finds (sizeofOperandDecl): a function parameter in a trailing requires clause (`requires (sizeof(v) <= 4)`,
       // pushFunctionParams) or in a trailing return type.
-      Decl* named = s->type && s->type->kind == NodeKind::NamedType ? sizeofOperandDecl(static_cast<NamedType*>(s->type), ctx, depth) : nullptr;
+      Subst qualifier; // (the arguments of the class that a using-declaration's member is of)
+      Decl* named = s->type && s->type->kind == NodeKind::NamedType ? sizeofOperandDecl(static_cast<NamedType*>(s->type), ctx, depth, &qualifier) : nullptr;
       // `sizeof(copy)` in a class template's member, copy one of several `when` data members of the name (design.md 19):
       // the instance's own, whose condition holds under its arguments (none or two: no constant).
       if (named && named->kind == NodeKind::VariableDecl && named->when && named->whenKnown < 0 && ctx.subst && named->parent &&
@@ -1668,8 +1669,7 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
                     named->kind == NodeKind::EnumeratorDecl))
       {
         // `sizeof(S<char>::a)`: a member of the instance the name goes through (its bound is that instance's).
-        Subst qualifier;
-        if (s->type && s->type->kind == NodeKind::NamedType && static_cast<NamedType*>(s->type)->name.qualified() && named->parent)
+        if (qualifier.pairs.empty() && s->type && s->type->kind == NodeKind::NamedType && static_cast<NamedType*>(s->type)->name.qualified() && named->parent)
           qualifier = qualifierSubst(static_cast<NamedType*>(s->type)->name, ctx, depth + 1, named->parent->ownScope);
         // `sizeof(buffer<5>)`: a variable template's for these arguments.
         if (named->kind == NodeKind::VariableDecl && !named->templateParams.empty() && s->type && s->type->kind == NodeKind::NamedType &&
