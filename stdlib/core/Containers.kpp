@@ -221,6 +221,10 @@ template<typename It>
 constexpr bool spanNamesRange<Subrange<It>> = true;
 template<typename T>
 constexpr bool spanNamesRange<InitializerList<T>> = true;
+template<typename T>
+constexpr bool spanInitializerList = false;
+template<typename T>
+constexpr bool spanInitializerList<InitializerList<T>> = true;
 template<typename T, ContainerSize Extent>
 constexpr bool spanNamesRange<Span<T, Extent>> = true;
 
@@ -375,8 +379,10 @@ template<typename T>
 Span(Vector<T>& values) -> Span<T>;
 template<typename T>
 Span(const Vector<T>& values) -> Span<const T>;
-template<typename T>
-Span(const InitializerList<T>& values) -> Span<const T>;
+// (not of an InitializerList<T>, which would take the list in braces itself: `Span view{array}` views the array, as
+// std::span, none of whose guides names an initializer_list)
+template<typename L> requires (spanInitializerList<L>)
+Span(const L& values) -> Span<RemovePointer<decltype(declval<const L&>().begin())>>;
 // (a String's a Span<char>, a const String's and a StringView's a Span<const char>, as std::span's guide of a range:
 // saveload.h's `std::span span{collection};` of a std::string)
 Span(String& text) -> Span<char>;

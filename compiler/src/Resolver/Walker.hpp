@@ -733,6 +733,10 @@
     // (A tuple-like binding names a variable of its own: tupleBindings.)
     const Ty* bindingType(VariableDecl* v, uint32_t symbol);
 
+    // The class whose arguments an expression's initializer gives (`Box(x)`, `new Box{x, y}`; list: the braces' type), an error
+    // at token where two deductions of it are alike, and that error's text (tied: deduceClassArgs').
+    const Ty* deducedClass(const Ty* t, const std::vector<const Ty*>& argTypes, const Ty* list, uint32_t token);
+    std::string classDeductionTie(const Ty* t, const std::vector<const Ty*>& argTypes, const std::string& tied);
     // (enclosing: the arguments of the class instance a qualifier names, for its member variable template)
     const Ty* typeOfResolvedName(const Lookup& l, const NamePart& lastPart, Expr* e, const Subst* enclosing = nullptr);
 

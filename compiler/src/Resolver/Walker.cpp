@@ -4354,6 +4354,27 @@ auto GlobalScope::Impl::Walker::bindingType(VariableDecl* v, uint32_t symbol) ->
   return unknown(Why::Unsupported);
 }
 
+auto GlobalScope::Impl::Walker::deducedClass(const Ty* t, const std::vector<const Ty*>& argTypes, const Ty* list, uint32_t token) -> const Ty*
+{
+  std::string tied;
+  const Ty* deduced = impl.deduceClassArgs(t, argTypes, false, list, &tied);
+  if (!tied.empty() && !inGenericTemplate())
+    reportHere(token, classDeductionTie(t, argTypes, tied));
+  return deduced;
+}
+
+auto GlobalScope::Impl::Walker::classDeductionTie(const Ty* t, const std::vector<const Ty*>& argTypes, const std::string& tied) -> std::string
+{
+  std::string from;
+  for (const Ty* a : argTypes)
+    from += (from.empty() ? "" : ", ") + types.toString(a, &symbols);
+  std::string name = types.toString(t, &symbols);
+  if (Scope* cs = impl.classScopeOf(t); cs && cs->owner && cs->owner->kind == NodeKind::ClassDecl)
+    if (const QualifiedName& n = static_cast<ClassDecl*>(cs->owner)->name; !n.empty() && n.last().symbol != UINT32_MAX)
+      name = std::string(symbols.name(n.last().symbol)); // (Box, not Box<T>)
+  return "the arguments of " + name + " deduced from (" + from + ") are ambiguous between " + tied + " ([over.match.class.deduct]): write them";
+}
+
 auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePart& lastPart, Expr* e, const Subst* enclosing) -> const Ty*
 {
   Decl* d = l.decl;
@@ -13722,7 +13743,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
           t = asType;
       }
       if (impl.isUndeducedClassTemplate(t) && Impl::deducesClassArgs(l, n->name.last()))
-        if (const Ty* deduced = impl.deduceClassArgs(t, argTypesOf(c->args)))
+        if (const Ty* deduced = deducedClass(t, argTypesOf(c->args), nullptr, n->token))
         {
           record(n, deduced);
           return deduced; // `Pair(a, b)`, `Span(p, n)`: the class's arguments from a constructor (CTAD)
@@ -19233,12 +19254,16 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         std::vector<const Ty*> argTypes = copyInit ? std::vector<const Ty*>{argumentType(v->init, initTy, types)} : argTypesOf(args);
         // `T x = ...` and `T x = {...}` copy-initialise: an explicit deduction guide is none for them.
         bool direct = !v->init || (v->init->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(v->init)->type == v->type) || v->bracedInit;
-        const Ty* deduced = impl.deduceClassArgs(declared, argTypes, !direct);
-        if (!deduced && v->init && v->init->kind == NodeKind::BraceInitExpr)
+        const Ty* list = v->init && v->init->kind == NodeKind::BraceInitExpr ? braceListType(v->init, impl.braceListDecl(), types) : nullptr;
+        std::string tied;
+        const Ty* deduced = impl.deduceClassArgs(declared, argTypes, !direct, list, &tied);
+        if (!deduced && tied.empty() && v->init && v->init->kind == NodeKind::BraceInitExpr)
           deduced = impl.deduceAggregateArgs(declared, argTypes);
+        if (!tied.empty() && !inGenericTemplate())
+          reportHere(v->token, classDeductionTie(declared, argTypes, tied));
         // `Box b = 7;` where only `Box b(7)` deduces: an explicit constructor's guide is none for a copy
         // ([over.match.class.deduct] 3), and an unmarked one's too (rule 5).
-        if (!deduced && !direct && !inGenericTemplate() && impl.deduceClassArgs(declared, argTypes, false))
+        else if (!deduced && !direct && !inGenericTemplate() && impl.deduceClassArgs(declared, argTypes, false, list))
         {
           std::string from;
           for (const Ty* a : argTypes)
@@ -21344,10 +21369,14 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         // `new DeleteHelper(old.release())`: the class's arguments from a constructor (CTAD); `new Pair{a, b}`:
         // from what the braces hold, or an aggregate's members.
         Span<Expr*> args = n->args;
+        const Ty* list = nullptr;
         if (n->braced && args.size() == 1 && args[0]->kind == NodeKind::BraceInitExpr)
+        {
+          list = argTypesOf(args)[0];
           args = static_cast<BraceInitExpr*>(args[0])->args;
+        }
         std::vector<const Ty*> argTypes = argTypesOf(args);
-        if (const Ty* deduced = impl.deduceClassArgs(t, argTypes))
+        if (const Ty* deduced = deducedClass(t, argTypes, list, n->token))
           t = deduced;
         else if (const Ty* aggregate = n->braced ? impl.deduceAggregateArgs(t, argTypes) : nullptr)
           t = aggregate;
@@ -21709,10 +21738,14 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         // `Pair(a, b)`, `Span(p, n)`, `Pair{a, b}` in an expression: the class's arguments from a
         // constructor, or from an aggregate's members (CTAD).
         Span<Expr*> args = c->args;
+        const Ty* list = nullptr;
         if (c->braced && args.size() == 1 && args[0]->kind == NodeKind::BraceInitExpr)
+        {
+          list = argTypesOf(args)[0];
           args = static_cast<BraceInitExpr*>(args[0])->args;
+        }
         std::vector<const Ty*> argTypes = argTypesOf(args);
-        if (const Ty* deduced = impl.deduceClassArgs(t, argTypes))
+        if (const Ty* deduced = deducedClass(t, argTypes, list, c->token))
           t = deduced;
         else if (const Ty* aggregate = c->braced ? impl.deduceAggregateArgs(t, argTypes) : nullptr)
           t = aggregate;
