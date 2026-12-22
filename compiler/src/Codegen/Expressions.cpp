@@ -3579,8 +3579,13 @@ auto codegen::Emitter::orderOfObjects(const std::string& a, const std::string& b
     append(fn, "  ", order, " = select i1 ", equal.text, ", i8 0, i8 ", ordered, "\n");
     return {order, types.intType(8)};
   }
-  if (op->flags & DF_Default)
-    return memberwiseOrder(a, b, t, at);
+  if (op->flags & DF_Default) // (one that t inherits: the base's parts alone, as objectsEqual's)
+  {
+    std::string l = a, r = b;
+    if (foundIn && canonicalClass(t, at) != foundIn && !(baseAddress(t, foundIn, a, l, at) && baseAddress(t, foundIn, b, r, at)))
+      unsupported(at, "a defaulted comparison of a class that has its base twice");
+    return memberwiseOrder(l, r, foundIn ? foundIn : t, at);
+  }
   TemplateArgs args = global.classArgsOf(foundIn);
   Signature s;
   {

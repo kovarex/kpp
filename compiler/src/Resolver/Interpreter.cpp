@@ -4204,14 +4204,33 @@ auto GlobalScope::Impl::constObjectOf(Expr* e, const ConstValue& v, const std::o
   return lvalue ? types.lref(object) : types.rref(object);
 }
 
+auto GlobalScope::Impl::constComparedAs(FunctionDecl* f, const Subst& subst, ConstValue& a, ConstValue& b, int depth) -> bool
+{
+  const Ty* cls = f->parent && f->parent->kind == NodeKind::ClassDecl ? substitute(selfType(f->parent), subst) : nullptr;
+  if (!cls || !cls->isKnown() || types.isDependent(cls))
+    return false;
+  for (ConstValue* v : {&a, &b})
+  {
+    std::optional<ConstValue> taken = constConvertTo(*v, types.lref(cls), depth + 1);
+    if (!taken || !taken->isObject())
+      return false;
+    *v = *taken;
+  }
+  return true;
+}
+
 auto GlobalScope::Impl::constMemberwiseEqual(const ConstValue& l, const ConstValue& r, const TypeContext& ctx, int depth) -> std::optional<bool>
 {
   if (!l.isObject() || !r.isObject() || l.parts->size() != r.parts->size() || depth > maxNestedLevels)
     return std::nullopt;
   for (size_t i = 0; i < l.parts->size(); ++i)
   {
-    std::optional<ConstValue> same = constBinaryValues(P::EqEq, constPartAt(l, i), constPartAt(r, i), ctx, depth + 1);
-    std::optional<bool> b = same ? constTruth(*same, depth + 1) : std::nullopt;
+    const ConstValue lp = constPartAt(l, i), rp = constPartAt(r, i);
+    std::optional<bool> b;
+    if (lp.isObject() && lp.type && types.unqualified(lp.type)->kind == TyKind::Array)
+      b = constMemberwiseEqual(lp, rp, ctx, depth + 1); // (its elements in order; until 2026-12-22 no constant)
+    else if (std::optional<ConstValue> same = constBinaryValues(P::EqEq, lp, rp, ctx, depth + 1))
+      b = constTruth(*same, depth + 1);
     if (!b)
       return std::nullopt;
     if (!*b)
@@ -4235,8 +4254,9 @@ auto GlobalScope::Impl::constMemberwiseOrder(const ConstValue& l, const ConstVal
     return std::nullopt;
   if (l.isScalar() && r.isScalar())
     return constScalarOrder(l, r);
-  if (!l.isObject() || !r.isObject() || l.parts->size() != r.parts->size())
+  if (!l.isObject())
     return std::nullopt;
+  ConstValue a = l, b = r; // (what the defaulted <=> takes, below)
   if (l.type && types.unqualified(l.type)->kind == TyKind::Class)
   {
     Subst subst;
@@ -4253,12 +4273,14 @@ auto GlobalScope::Impl::constMemberwiseOrder(const ConstValue& l, const ConstVal
         return std::nullopt;
       return *e ? 0 : *s ? -1 : 1;
     }
-    if (!constDefaulted(spaceship))
+    if (!constDefaulted(spaceship) || !constComparedAs(spaceship, subst, a, b, depth))
       return std::nullopt;
   }
-  for (size_t i = 0; i < l.parts->size(); ++i)
+  if (!b.isObject() || a.parts->size() != b.parts->size())
+    return std::nullopt;
+  for (size_t i = 0; i < a.parts->size(); ++i)
   {
-    std::optional<int> o = constMemberwiseOrder(constPartAt(l, i), constPartAt(r, i), ctx, depth + 1);
+    std::optional<int> o = constMemberwiseOrder(constPartAt(a, i), constPartAt(b, i), ctx, depth + 1);
     if (!o || *o != 0)
       return o;
   }
@@ -4591,7 +4613,8 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
         {
           if (o == P::EqEq || o == P::NotEq)
           {
-            std::optional<bool> same = constMemberwiseEqual(a, b, ctx, depth + 1);
+            ConstValue x = a, y = b;
+            std::optional<bool> same = constComparedAs(f, subst, x, y, depth) ? constMemberwiseEqual(x, y, ctx, depth + 1) : std::nullopt;
             return same ? std::optional<ConstValue>(boolean(o == P::EqEq ? *same : !*same)) : std::optional<ConstValue>();
           }
           // A defaulted <=> as a value: the member-by-member order as the library's ordering, made by its constructor as
@@ -4668,6 +4691,13 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
   // (the operands the other way round first where the checker chose that: `m < two` as `0 < (two <=> m)`, two's
   // operator<=> taking them better than m's own, Walker::overloadedOperator; `id != n` as `!(n == id)` below)
   int firstOrder = node && node->call == OperatorCall::Rewritten && node->rewrittenReversed ? 1 : 0;
+  // A defaulted <=>'s order of the operands: the right one's class's, turned, where the checker chose that or the left one is
+  // of no class (`3 < level`).
+  auto defaultedOrder = [&]() -> std::optional<int> {
+    const bool turned = firstOrder == 1 || !classObject(l);
+    std::optional<int> order = turned ? constMemberwiseOrder(r, l, ctx, depth + 1) : constMemberwiseOrder(l, r, ctx, depth + 1);
+    return order && turned && *order != 2 ? std::optional<int>(-*order) : order;
+  };
   if (relation && node && node->call == OperatorCall::Rewritten && !verifyInterpreterDecisions())
   {
     const ConstValue zero = ConstValue::integer(0, types.intType(32));
@@ -4749,7 +4779,7 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
       return constBinaryValues(reversed ? mirrored : op, *ordering, zero, ctx, depth + 1);
     }
     // (a defaulted <=>: the member-by-member order, as below; never the class's own operator<)
-    std::optional<int> order = constMemberwiseOrder(l, r, ctx, depth + 1);
+    std::optional<int> order = defaultedOrder();
     if (!order)
       return std::nullopt;
     return boolean(*order != 2 && (op == P::Less ? *order < 0 : op == P::Greater ? *order > 0 : op == P::LessEq ? *order <= 0 : *order >= 0));
@@ -4810,10 +4840,12 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
       if (a.isObject() && a.type && types.unqualified(a.type)->kind == TyKind::Class)
       {
         Subst subst;
-        if (constDefaulted(constClassOperator(a.type, P::Spaceship, {constTypeOfValue(b)}, subst, depth)) ||
-            (b.isObject() && b.type && types.unqualified(b.type) == types.unqualified(a.type) && hasImplicitEquality(a.type))) // design.md 31
+        FunctionDecl* order = constClassOperator(a.type, P::Spaceship, {constTypeOfValue(b)}, subst, depth);
+        const bool implied = constDefaulted(order);
+        if (implied || (b.isObject() && b.type && types.unqualified(b.type) == types.unqualified(a.type) && hasImplicitEquality(a.type))) // design.md 31
         {
-          std::optional<bool> same = constMemberwiseEqual(a, b, ctx, depth + 1);
+          ConstValue x = a, y = b;
+          std::optional<bool> same = !implied || constComparedAs(order, subst, x, y, depth) ? constMemberwiseEqual(x, y, ctx, depth + 1) : std::nullopt;
           return same ? std::optional<ConstValue>(boolean(op == P::EqEq ? *same : !*same)) : std::nullopt;
         }
       }
@@ -4822,7 +4854,7 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
   }
   if (comparison)
   {
-    std::optional<int> order = constMemberwiseOrder(l, r, ctx, depth + 1); // a defaulted `<=>`
+    std::optional<int> order = defaultedOrder(); // a defaulted `<=>`
     if (!order)
       return std::nullopt;
     // (unordered, 2: no relation holds)
