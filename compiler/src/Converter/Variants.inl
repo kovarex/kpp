@@ -667,6 +667,11 @@
         unionName = std::string(symbols.name(static_cast<VariableDecl*>(d)->name.last().symbol));
         unionName[0] = (char)toupper((unsigned char)unionName[0]);
         unionName += "Variant";
+        // (not the name of a class around it, which would be the union's inside that class: Blender's `struct ElemVariant {
+        // std::variant<BoolElem, ...> elem;`, whose own functions named the union where they mean the struct)
+        std::string base = unionName;
+        for (int n = 2; ("::" + prefix).find("::" + unionName + "::") != std::string::npos; ++n)
+          unionName = base + std::to_string(n);
       }
       if (!type || d->endToken <= d->token)
         continue;

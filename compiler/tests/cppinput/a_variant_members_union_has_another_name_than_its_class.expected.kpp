@@ -1,0 +1,126 @@
+// cppinput: the union of a std::Variant member is named after the member, `shape`'s ShapeVariant (design.md 13). A class
+// around it of that name keeps it, and the union is ShapeVariant2: Blender's `struct ElemVariant { std::Variant<BoolElem,
+// FloatElem, ...> elem; ... };`. Until 2026-12-22 both had the name, and what the struct's own functions, and those that
+// name its union, meant by ElemVariant was the union: "an ElemVariant does not convert to const ElemVariant&".
+
+namespace shapes
+{
+struct Circle
+{
+  i32 radius = 1;
+  implicit operator bool() const { return this->radius != 0; }
+};
+struct Square
+{
+  i32 side = 2;
+  implicit operator bool() const { return this->side != 0; }
+};
+
+struct ShapeVariant
+{
+  union enum ShapeVariant2
+  {
+    { {Circle, ::shapes::Circle}, {Square, ::shapes::Square} }
+    template<typename Other> requires (std::isSame<Other, ShapeVariant2>)
+    bool operator==(const Other& other) const
+    {
+      for constexpr (auto a : alternatives(ShapeVariant2))
+        if (*this == a.tag)
+          return other == a.tag && (*this)[a] == other[a];
+      return false;
+    }
+    template<typename T>
+    T& get() { for constexpr (auto a : alternatives(ShapeVariant2)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+    template<typename T>
+    const T& get() const { for constexpr (auto a : alternatives(ShapeVariant2)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+    template<typename T>
+    bool holds() const { for constexpr (auto a : alternatives(ShapeVariant2)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+    template<typename T>
+    T* getIf() { for constexpr (auto a : alternatives(ShapeVariant2)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+    template<typename T>
+    const T* getIf() const { for constexpr (auto a : alternatives(ShapeVariant2)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+    template<typename T, typename... Args>
+    T& emplace(Args&&... args) { for constexpr (auto a : alternatives(ShapeVariant2)) if constexpr (std::isSame<a.type, T>) { this->~ShapeVariant2(); new (this) ShapeVariant2(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+    usize index() const { return usize(this->tag()); }
+    static constexpr i32 size = 2;
+    template<i32 I>
+    std::VariantAlternative<I, ShapeVariant2>& get() & { for constexpr (auto a : alternatives(ShapeVariant2)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+    template<i32 I>
+    const std::VariantAlternative<I, ShapeVariant2>& get() const& { for constexpr (auto a : alternatives(ShapeVariant2)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+    template<i32 I>
+    std::VariantAlternative<I, ShapeVariant2>&& get() && { for constexpr (auto a : alternatives(ShapeVariant2)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+  };
+  ShapeVariant2 shape;
+
+  implicit operator bool() const
+  {
+    return [](auto&& visitor, auto&& value) -> decltype(auto) { switch (value) { case ::shapes::ShapeVariant::ShapeVariant2::Circle: return visitor(value[::shapes::ShapeVariant::ShapeVariant2::Circle]); case ::shapes::ShapeVariant::ShapeVariant2::Square: return visitor(value[::shapes::ShapeVariant::ShapeVariant2::Square]); } }([](const auto& value) { return bool(value); }, this->shape);
+  }
+  void grow(const ShapeVariant& other)
+  {
+    if (((other.shape) == ::shapes::ShapeVariant::ShapeVariant2::Circle))
+      ++(this->shape)[::shapes::ShapeVariant::ShapeVariant2::Circle].radius;
+  }
+  static ShapeVariant circle(i32 radius) { return ShapeVariant{Circle{radius}}; }
+};
+
+// (one whose member is named otherwise has the member's name as before)
+struct Holder
+{
+  union enum HeldVariant
+  {
+    { {Circle, ::shapes::Circle}, {Square, ::shapes::Square} }
+    template<typename Other> requires (std::isSame<Other, HeldVariant>)
+    bool operator==(const Other& other) const
+    {
+      for constexpr (auto a : alternatives(HeldVariant))
+        if (*this == a.tag)
+          return other == a.tag && (*this)[a] == other[a];
+      return false;
+    }
+    template<typename T>
+    T& get() { for constexpr (auto a : alternatives(HeldVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+    template<typename T>
+    const T& get() const { for constexpr (auto a : alternatives(HeldVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+    template<typename T>
+    bool holds() const { for constexpr (auto a : alternatives(HeldVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+    template<typename T>
+    T* getIf() { for constexpr (auto a : alternatives(HeldVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+    template<typename T>
+    const T* getIf() const { for constexpr (auto a : alternatives(HeldVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+    template<typename T, typename... Args>
+    T& emplace(Args&&... args) { for constexpr (auto a : alternatives(HeldVariant)) if constexpr (std::isSame<a.type, T>) { this->~HeldVariant(); new (this) HeldVariant(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+    usize index() const { return usize(this->tag()); }
+    static constexpr i32 size = 2;
+    template<i32 I>
+    std::VariantAlternative<I, HeldVariant>& get() & { for constexpr (auto a : alternatives(HeldVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+    template<i32 I>
+    const std::VariantAlternative<I, HeldVariant>& get() const& { for constexpr (auto a : alternatives(HeldVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+    template<i32 I>
+    std::VariantAlternative<I, HeldVariant>&& get() && { for constexpr (auto a : alternatives(HeldVariant)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+  };
+  HeldVariant held;
+};
+
+std::Optional<ShapeVariant> square(i32 side)
+{
+  if (side < 0)
+    return std::nullopt;
+  return ShapeVariant{Square{side}};
+}
+}
+
+i32 main()
+{
+  shapes::ShapeVariant a = shapes::ShapeVariant::circle(4);
+  a.grow(shapes::ShapeVariant{shapes::Circle{1}});
+  if (!a || (a.shape)[::shapes::ShapeVariant::ShapeVariant2::Circle].radius != 5)
+    return 1;
+  std::Optional<shapes::ShapeVariant> b = shapes::square(3);
+  if (!b || !std::holdsAlternative<shapes::Square>(b->shape) || std::get<shapes::Square>(b->shape).side != 3)
+    return 2;
+  if (shapes::square(-1))
+    return 3;
+  shapes::Holder holder{shapes::Square{0}};
+  return (holder.held)[::shapes::Holder::HeldVariant::Square] ? 4 : 0;
+}
