@@ -1635,6 +1635,14 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       enumType = types.enumType(e);
       instance = nullptr;
     }
+    // Named in the values of its own enumeration: a number, of the type it has there.
+    if (const Ty* among = typeAmongItsOwn(d, ctx, instance, depth + 1))
+    {
+      TypeContext outside = ctx;
+      outside.locals = nullptr;
+      std::optional<ConstValue> v = constValueOfDecl(d, outside, depth + 1, classSubst);
+      return v && among->isKnown() && !types.isDependent(among) ? constConverted(v, among) : v;
+    }
     LocalStack enumParams(e);
     for (Decl* p : effectiveParams(e))
       if (p->kind == NodeKind::TemplateParamDecl)
