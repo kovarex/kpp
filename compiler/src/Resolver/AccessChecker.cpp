@@ -959,6 +959,18 @@ auto GlobalScope::Impl::checkAccessIn(Decl* d, const NamingClasses& through, con
   {
     return discarded.count(n) || (n != top && n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->isClosure);
   };
+  // A member named through a class of the template's parameters (`Set<W> s; s.storage`) is the primary template's in the walk of
+  // the template itself. Where the class has specialisations, theirs is another one, of its own access, so the walk of each
+  // instance checks the one it names ([temp.dep], as C++, which checks no dependent name before). Until 2026-12-22 the
+  // primary's private member was an error although no instance named it: Unreal's `TPropertyCombinationSet<BitWidth> Set;
+  // Set.Storage = 0;` in a test that the specialisations alone befriend.
+  auto ofSpecialized = [&](Decl* used)
+  {
+    for (Decl* c = owningClassOf(used->kind == NodeKind::EnumeratorDecl ? used->parent : used); c && c->kind == NodeKind::ClassDecl; c = c->parent)
+      if ((c->attributes & ATTR_Specialized) || (c->flags & DF_Specialization))
+        return true;
+    return false;
+  };
   forEachNodeExcept(top, [&](Node* n)
   {
     if (skipped(n))
@@ -975,7 +987,7 @@ auto GlobalScope::Impl::checkAccessIn(Decl* d, const NamingClasses& through, con
       }
     Scope* naming;
     const Ty* namingType;
-    if (Decl* used = usedAt(n, naming, through, self, nullptr, &namingType))
+    if (Decl* used = usedAt(n, naming, through, self, nullptr, &namingType); used && !(namingType && types.isDependent(namingType) && ofSpecialized(used)))
       if (std::string denied = checkAccessUse(used, n, d, fn, context, naming, self, namingType); !denied.empty() && accessErrors)
         reportCheckerError(d->file, n->token, denied); // (the walk's unit's: a walk again takes it back)
   }, skipped);

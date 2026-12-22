@@ -1,0 +1,45 @@
+// spec: design.md 3 ([temp.dep], [class.access]): a member that a template names through a class template of its own parameters (`Set<Width> s; s.storage`) has the access of the class each instance picks: where the class has specializations, a private member of the primary template is no error in the template itself, only in an instance that names it (a_private_member_of_the_primary_template_named_in_an_instance_is_error)
+// found 2026-12-22 compiling Unreal's Lyra: 9 errors in PropertyCombinationSetTest.cpp, whose `TPropertyCombinationSet<BitWidth> Set; Set.Storage = 0;` names the member of the specializations, which befriend the test ("Storage is private in TPropertyCombinationSet")
+template<u32 Width> u32 first();
+template<u32 Width> class Set
+{
+public:
+  u32 count() const { return Width; }
+private:
+  [[maybe_unused]] u32 storage = 1;
+  static u32 made() { return 1; }
+  enum { Size = 1 };
+};
+template<> class Set<32>
+{
+public:
+  u32 count() const { return 32; }
+private:
+  u32 storage = 300;
+  static u32 made() { return 3000; }
+  enum { Size = 30000 };
+  template<u32 Width> friend u32 first();
+};
+template<> class Set<64>
+{
+public:
+  u32 count() const { return 64; }
+  u32 storage = 600;
+  static u32 made() { return 6000; }
+  enum { Size = 60000 };
+};
+template<typename T> class Set2 { [[maybe_unused]] u32 storage = 1; };
+template<typename T> class Set2<T*> { public: u32 storage = sizeof(T); };
+
+template<u32 Width> u32 first()
+{
+  Set<Width> s;
+  s.storage += 100;
+  return s.storage + s.count() + Set<Width>::made() + Set<Width>::Size;
+}
+template<typename T> u32 second() { return Set2<T*>().storage; }
+
+i32 main()
+{
+  std::println(first<32>(), " ", first<64>(), " ", second<f64>());
+}

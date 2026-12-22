@@ -1,0 +1,22 @@
+// spec: design.md 3 ([temp.dep], [class.access]): a private member that a template names through a class template of its own parameters is an error in the instance that picks the class it is private in, the primary template's where the class has specializations too; where it has none, in the template itself
+// error: a_private_member_of_the_primary_template_named_in_an_instance_is_error.kpp:17: error: Set::storage is private, named in the function first
+// error: a_private_member_of_the_primary_template_named_in_an_instance_is_error.kpp:18: error: Alone::storage is private, named in the function second
+template<u32 Width> class Set
+{
+  [[maybe_unused]] u32 storage = 1;
+};
+template<> class Set<32>
+{
+public:
+  u32 storage = 32;
+};
+template<u32 Width> class Alone
+{
+  [[maybe_unused]] u32 storage = 1;
+};
+template<u32 Width> u32 first() { Set<Width> s; return s.storage; }
+template<u32 Width> u32 second() { Alone<Width> s; return s.storage; }
+i32 main()
+{
+  return i32(first<16>() + first<32>() + second<8>());
+}
