@@ -1,0 +1,82 @@
+// spec: [temp.variadic] 5: an expansion, a fold or a `sizeof...` inside a pattern expands its own packs, also of another length, for each element of the pattern's; and an init-capture's pack, `[...kept = v]`, `[...kept = Box{v}]`, a captured and a generic lambda's, in patterns of their own (the inner pack's elements were counted, or one argument was passed on for all, silently); clang's output
+struct Box
+{
+  i32 v = 0;
+
+  constexpr Box() {}
+  constexpr implicit Box(i32 v) : v(v) {}
+};
+
+constexpr i32 code(i32 x) { return x; }
+constexpr i32 code(f64 x) { return i32(x * 4) + 200; }
+constexpr i32 code(bool x) { return 100 + i32(x); }
+constexpr i32 code(Box x) { return 1000 + x.v; }
+
+template <typename... T>
+constexpr i32 sum(T... v) { return (code(v) + ... + 0) * 10 + i32(sizeof...(T)); }
+
+template <typename... T>
+struct Kept
+{
+  template <typename... U>
+  static i32 first(T... a, U... b) { return sum(sum(b..., a)...); }
+
+  template <typename... U>
+  static i32 last(T... a, U... b) { return sum(sum(a, b...)...); }
+
+  template <typename... U>
+  static i32 chosen(T... a, U... b) { return sum((a ? sum(b...) : sum(b..., b...))...); }
+
+  template <typename... U>
+  static i32 listed(T... a, U... b) { return sum(Box{sum(b...) + a}...); }
+
+  template <typename... U>
+  static i32 counted(T... a, U... b) { return sum((i32(sizeof...(b)) + a)...); }
+
+  template <typename... U>
+  static i32 folded(T... a, U... b) { return sum(((b + ...) + a)...); }
+
+  template <typename... U>
+  static i32 foldedChoice(T... a, U... b) { return sum((((b ? 1 : 2) + ...) + a)...); }
+
+  template <typename... U>
+  static i32 inside(T... a, U... b) { return sum([](i32 x, auto... y) { return x * sum((y ? 1 : 2)...); }(a, b...)...); }
+};
+
+template <typename... T>
+i32 initCapture(T... v)
+{
+  auto f = [...kept = v] { return sum(kept...) * 100000 + sum((kept ? 1 : 2)...) * 1000 + sum(Box{kept}...); };
+  return f();
+}
+
+template <typename... T>
+i32 initCaptureMore(T... v)
+{
+  auto f = [...kept = Box{v}] { return sum(kept.v...) * 100 + sum((kept.v > 1 ? kept : Box{0})...); };
+  auto g = [...kept = (v ? 3 : 4)] { return sum(kept...) * 100 + sum((-kept)...); };
+  return f() * 1000 + g();
+}
+
+template <typename... T>
+i32 captured(T... v)
+{
+  auto f = [&] { return sum((v ? 1 : 2)...) * 100000 + sum(Box{v}...); };
+  auto g = [v...] { return sum((v ? 1 : 2)...) * 100000 + sum(Box{v}...); };
+  return f() + g();
+}
+
+template <typename... T>
+i32 generic(T... v)
+{
+  auto f = [](auto... w) { return sum((w ? 1 : 2)...) * 100000 + sum(Box{w}...); };
+  return f(v...);
+}
+
+i32 main()
+{
+  std::println(Kept<i32, i32>::first(1, 0, 5, 6, 7), " ", Kept<i32, i32>::last(1, 0, 5, 6, 7), " ", Kept<i32, i32>::chosen(1, 0, 5, 6, 7), " ", Kept<i32, i32>::listed(1, 0, 5, 6, 7));
+  std::println(Kept<i32, i32, i32>::counted(1, 0, 4, 6), " ", Kept<i32, i32, i32>::folded(1, 0, 4, 6), " ", Kept<i32, i32, i32>::foldedChoice(1, 0, 4, 6, 0), " ",
+               Kept<i32, i32, i32>::inside(1, 0, 4, 6, 0));
+  std::println(initCapture(1, 0, 2), " ", initCaptureMore(1, 0, 2), " ", captured(1, 0, 2), " ", generic(1, 0, 2));
+}

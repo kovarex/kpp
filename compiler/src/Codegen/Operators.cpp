@@ -1359,6 +1359,8 @@ auto codegen::Emitter::callIndirect(const std::string& fnText, const Ty* ft, con
     else
       addArgument(arg);
   }
+  if (!ft->variadic && position > ft->args.size())
+    tooManyArguments(c, position, ft->args.size());
   for (const Ty* pt : ft->args)
     s.paramTypes.push_back(parameterType(pt, c));
   s.variadic = ft->variadic;

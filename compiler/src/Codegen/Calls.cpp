@@ -1464,6 +1464,8 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   if (cFunction && indirect.empty() && takesCallersFrame(f))
     append(argText, ", ptr ", callersFrame()); // (a setjmp on Windows: useFunction's comment)
   size_t provided = position - slot; // argument values emitted (pack expansions counted element by element)
+  if (!s.variadic && position > s.paramTys.size())
+    tooManyArguments(at, provided, s.paramTys.size() - slot);
   // Parameters the call left out take their default arguments (defaultArgument), at their places among the instance's
   // parameters, where a pack has one per element: a pack before other parameters may have any number (`d(5)` of
   // `template<typename... A> d(A... a, i32 x = 7)` none, `d<i32, i32>(1, 2)` two before x's default). Until 2026-11-30 a

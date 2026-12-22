@@ -127,43 +127,27 @@ auto codegen::Emitter::templatePacksOf(Decl* param) -> std::vector<Decl*>
   return packs;
 }
 
-auto codegen::Emitter::parameterPacksNamedIn(Node* n, int depth) -> std::vector<Decl*>
+auto codegen::Emitter::parameterPacksNamedIn(Node* pattern) -> std::vector<Decl*>
 {
   std::vector<Decl*> out;
-  if (!n || depth > maxExpressionNesting)
-    return out;
-  auto add = [&](Node* x) {
-    for (Decl* d : parameterPacksNamedIn(x, depth + 1))
-      if (std::find(out.begin(), out.end(), d) == out.end())
-        out.push_back(d);
-  };
-  switch (n->kind)
-  {
-    case NodeKind::NameExpr:
-      if (Decl* d = static_cast<NameExpr*>(n)->resolved; d && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack)
-        out.push_back(d);
-      break;
-    case NodeKind::ParenExpr: add(static_cast<ParenExpr*>(n)->inner); break;
-    case NodeKind::UnaryExpr: add(static_cast<UnaryExpr*>(n)->operand); break;
-    case NodeKind::CastExpr: add(static_cast<CastExpr*>(n)->operand); break;
-    case NodeKind::NamedCastExpr: add(static_cast<NamedCastExpr*>(n)->operand); break;
-    case NodeKind::MemberExpr: add(static_cast<MemberExpr*>(n)->base); break;
-    case NodeKind::BinaryExpr:
-      add(static_cast<BinaryExpr*>(n)->lhs);
-      add(static_cast<BinaryExpr*>(n)->rhs);
-      break;
-    case NodeKind::CallExpr:
-      add(static_cast<CallExpr*>(n)->callee);
-      for (Expr* a : static_cast<CallExpr*>(n)->args)
-        add(a);
-      break;
-    case NodeKind::FunctionalCastExpr:
-      for (Expr* a : static_cast<FunctionalCastExpr*>(n)->args)
-        add(a);
-      break;
-    default:
-      break;
-  }
+  forEachNodeExcept(pattern, [&](Node* n) {
+    // (`sizeof(v)`: the parser read the name as a type's)
+    Decl* d = n->kind == NodeKind::NameExpr    ? static_cast<NameExpr*>(n)->resolved
+              : n->kind == NodeKind::NamedType ? static_cast<NamedType*>(n)->resolved
+                                               : nullptr;
+    if (!d || std::find(out.begin(), out.end(), d) != out.end())
+      return;
+    bool pack = d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack;
+    if (d->kind == NodeKind::VariableDecl) // (a lambda's init-capture's, `[...w = v]`)
+      if (Expr* init = static_cast<VariableDecl*>(d)->init; init && init->kind == NodeKind::UnaryExpr)
+        pack = isPackExpansion(static_cast<UnaryExpr*>(init));
+    if (pack)
+      out.push_back(d);
+  }, [&](Node* n) {
+    // (an expansion inside the pattern expands its own packs, whole)
+    return n->kind == NodeKind::FoldExpr || (n->kind == NodeKind::SizeofExpr && static_cast<SizeofExpr*>(n)->isPack) ||
+           (n->kind == NodeKind::UnaryExpr && isPackExpansion(static_cast<UnaryExpr*>(n)));
+  });
   return out;
 }
 
