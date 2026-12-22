@@ -95,6 +95,95 @@ auto GlobalScope::Impl::enumTypeIn(Decl* e, const Subst* subst) -> const Ty*
   return types.enumType(e, Span<const Ty*>{args.data(), uint32_t(args.size())});
 }
 
+// Until 2026-12-22 an enumerator had its enumeration's type there too: with `constexpr Bits operator|(Bits a, i32 b)` anywhere in
+// the program, `enum Bits { First = 1, Both = First | 2 };` took it, silently, as `size(First)` took a size(Bits) and
+// `sizeof(First)` the enumeration's size, and in an enum class `Two = size(One)` found no function that takes one. And each
+// `1 << First` asked every operator<< of the program for the enumeration, whose own values its answers wait for: "this constant
+// in the type of operator<< cannot be evaluated", 4 errors of Unreal's BlankProgram.
+auto GlobalScope::Impl::typeAmongItsOwn(Decl* d, const TypeContext& ctx, const Subst* named, int depth) -> const Ty*
+{
+  if (!ctx.locals || !ctx.locals->enumeratorValuesOf || !d || d->kind != NodeKind::EnumeratorDecl || !d->parent ||
+      d->parent->kind != NodeKind::EnumDecl || d->parent->ownScope != ctx.locals->enumeratorValuesOf)
+    return nullptr;
+  auto* e = static_cast<EnumDecl*>(d->parent);
+  if (!e->file || !e->file->tokens)
+    return nullptr; // (an imported one: its values are numbers)
+  // (another instance's, `enum { value = N * Factorial<N - 1>::value };`: its enumeration is complete)
+  Subst whole;
+  const Span<Decl*> params = effectiveParams(e);
+  const Ty* enumeration = enumTypeIn(e, named);
+  if (enumeration != enumTypeIn(e, withPacksWhole(ctx, whole, &params)))
+    return nullptr;
+  if (e->underlying)
+    return declaredUnderlying(enumeration, named);
+  if (e->isClass)
+    return types.intType(32);
+  EnumeratorDecl* written = nullptr; // the one whose value d's is, or counts on from
+  int64_t after = 0;                 // how far
+  for (Decl* m : enumeratorsRead(e))
+  {
+    if (m->kind != NodeKind::EnumeratorDecl)
+      continue;
+    ++after;
+    if (static_cast<EnumeratorDecl*>(m)->value)
+    {
+      written = static_cast<EnumeratorDecl*>(m);
+      after = 0;
+    }
+    if (m == d)
+      break;
+  }
+  if (!written)
+    return types.intType(32);
+  // The value as a walk of its own typed it, kept (constWalkedCopy). Of one not before the code that names it, `X = K, K = 3`,
+  // a copy for this question alone: the thread that types K's kept one may be waiting for that of X, which this one types.
+  LocalStack own(e);
+  own.enumeratorValuesOf = e->ownScope;
+  TypeContext at = enumeratorsContext(e, own);
+  at.subst = named;
+  const Decl* code = ctx.locals->code;
+  const bool later = code && code->kind == NodeKind::EnumeratorDecl && code->parent == e && written->token >= code->token;
+  Expr* value = nullptr;
+  const Ty* typed = nullptr;
+  if (later)
+    typed = typeOfSignatureExpression(written->value, at, &value);
+  else if (value = constWalkedCopy(written, written->value, e->file, at.scope, e, named); value != written->value)
+    typed = value->ty;
+  const Ty* type = typed ? types.unqualified(types.stripRef(typed)) : nullptr;
+  if (type && type->kind == TyKind::Enum) // (`Last = Other::Blue`: that enumeration's underlying type)
+    type = declaredUnderlying(type);
+  if (!type || !type->isKnown())
+    return types.unknown(); // (a cycle, `X = K, K = X`, or arguments that are not known)
+  if (after == 0 || !value || !(type->kind == TyKind::Int || type->kind == TyKind::Char || type->kind == TyKind::Bool) || type->bits >= 64)
+    return type;
+  // Past what the written one's type holds: the next wider. (Its value asks for the names in it, whose types ask for the values
+  // they count on from: each once while the outermost question is answered.)
+  struct Asked
+  {
+    std::map<std::pair<const Decl*, const Ty*>, const Ty*> types;
+    int levels = 0;
+  };
+  static thread_local Asked asked;
+  struct Level
+  {
+    Level() { ++asked.levels; }
+    ~Level()
+    {
+      if (--asked.levels == 0)
+        asked.types.clear();
+    }
+  } level;
+  if (auto known = asked.types.find({d, enumeration}); known != asked.types.end())
+    return known->second;
+  std::string saved = constWhy(), shown;
+  std::optional<ConstValue> v = constValue(value, at, depth + 1);
+  constWhy() = saved;
+  if (v && v->kind == ConstValue::Kind::Int && !constantFitsType(ConstValue::integer(v->i + after, types.intType(64)), type, shown))
+    type = types.intType(type->bits < 16 ? 16 : type->bits < 32 ? 32 : 64, type->isUnsigned || type->kind == TyKind::Bool);
+  asked.types[{d, enumeration}] = type;
+  return type;
+}
+
 auto GlobalScope::Impl::tagTypeOf(ClassDecl* u, const Ty* of) -> const Ty*
 {
   Subst s = of ? substFor(types.unqualified(types.stripRef(of))) : Subst{};
@@ -535,12 +624,14 @@ auto GlobalScope::Impl::bindingType(const VariableDecl* v, uint32_t symbol, cons
 // Until 2026-12-22 the hidden object's type for a binding too: `auto [a, b] = pair; sizeof(a)` was the size of the pair, silently
 // (sizeof a, an expression, was right). And no type for a function template's `auto n = f(x);`, which an instance's
 // substitution gives its pattern alone: `u8 bytes[sizeof(n)]` and `static_assert(sizeof(n) == 4)` in it were "no constant".
-auto GlobalScope::Impl::sizeofOperandType(Decl* d, const NamedType* named, const Subst* subst, const LocalStack* locals, int depth) -> const Ty*
+auto GlobalScope::Impl::sizeofOperandType(Decl* d, const NamedType* named, const Subst* subst, const TypeContext& ctx, int depth) -> const Ty*
 {
+  if (const Ty* among = typeAmongItsOwn(d, ctx, subst, depth))
+    return among;
   const Ty* t = declaredTypeOf(d, subst, depth);
   if (t && containsAuto(t))
   {
-    if (const Ty* deduced = locals ? locals->deducedTypeOf(d) : nullptr)
+    if (const Ty* deduced = ctx.locals ? ctx.locals->deducedTypeOf(d) : nullptr)
       t = deduced;
     else if (const Ty* walked = d->cachedType.load(std::memory_order_acquire); walked && !containsAuto(walked) && !types.isDependent(walked))
       t = walked;
@@ -3283,7 +3374,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       Subst of;
       if (Decl* r = n->sizeofOperand ? sizeofOperandDecl(n, ctx, depth, &of) : nullptr;
           r && (r->kind == NodeKind::ParamDecl || r->kind == NodeKind::EnumeratorDecl || (r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef))))
-        if (const Ty* vt = sizeofOperandType(r, n, of.pairs.empty() ? ctx.subst : &of, ctx.locals, depth + 1); vt && vt->isKnown() && !containsAuto(vt))
+        if (const Ty* vt = sizeofOperandType(r, n, of.pairs.empty() ? ctx.subst : &of, ctx, depth + 1); vt && vt->isKnown() && !containsAuto(vt))
           return vt;
       if (const NamePart* part = typeTraitPart(n->name, ctx.scope, ctx.locals, depth))
         if (const Ty* trait = typeTrait(*part, ctx, depth))
@@ -3632,7 +3723,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
               return types.unknown();
             return types.stripRef(ft->inner);
           };
-          const Ty* e = sizeofOperandType(r, named, of.pairs.empty() ? ctx.subst : &of, ctx.locals, depth + 1);
+          const Ty* e = sizeofOperandType(r, named, of.pairs.empty() ? ctx.subst : &of, ctx, depth + 1);
           // (the subscripts in the order written: the outermost array type is the first, parseArraySuffixes)
           for (Type* level = a; levels > 0 && e && e->isKnown(); --levels, level = static_cast<ArrayType*>(level)->element)
           {
