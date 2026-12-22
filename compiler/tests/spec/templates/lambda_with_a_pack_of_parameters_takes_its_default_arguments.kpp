@@ -1,0 +1,35 @@
+// spec: a lambda whose parameters are the pack of the template it is in, `[](Ts... values, i32 n = 5)`, takes the default arguments of the parameters after the pack where a call leaves them out
+constexpr i32 pick(i32 v) { return v; }
+constexpr i32 pick(f64 v) { return 20 * i32(v); }
+constexpr i32 pick(i8 v) { return 300 * i32(v); }
+
+template<typename... Ts> i32 last(Ts... ts)
+{
+  auto f = [](Ts... us, i32 n = 5) { return n * 10000 + (0 + ... + pick(us)); };
+  return f(ts...);
+}
+template<typename... Ts> i32 two(Ts... ts)
+{
+  auto f = [](Ts... us, i32 n = 5, i32 m = 6) { return n * 10000 + m * 100000 + (0 + ... + pick(us)); };
+  return f(ts...) + f(ts..., 7);
+}
+template<typename... Ts> i32 between(Ts... ts)
+{
+  auto f = [](i32 a, Ts... us, i32 n = 5) { return a * n * 10000 + (0 + ... + pick(us)); };
+  return f(1, ts...) + f(2, ts...);
+}
+template<typename... Ts> i32 generic(Ts... ts)
+{
+  auto before = [](auto a, Ts... us, i32 n = 5) { return i32(a) * n * 10000 + (0 + ... + pick(us)); };
+  auto after = [](Ts... us, auto a, i32 n = 2) { return i32(a) * n * 10000 + (0 + ... + pick(us)); };
+  return before(1, ts...) + after(ts..., i16(2));
+}
+
+i32 main()
+{
+  std::println(last(i8(1), 1.0), " ", last(1), " ", last(1, 1.0, i8(1)), " ", last());
+  std::println(two(i8(1), 1.0), " ", two(1), " ", two(1, 1.0, i8(1)), " ", two());
+  std::println(between(i8(1), 1.0), " ", between(1), " ", between(1, 1.0, i8(1)), " ", between());
+  std::println(generic(i8(1), 1.0), " ", generic(1), " ", generic(1, 1.0, i8(1)), " ", generic());
+  return 0;
+}
