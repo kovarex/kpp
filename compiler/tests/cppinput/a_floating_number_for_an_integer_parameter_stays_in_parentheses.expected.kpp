@@ -1,0 +1,43 @@
+// cppinput: an object at namespace or class scope whose parentheses give a floating number to a constructor's integer (Unreal's
+// `static TAutoConsoleVariable<int32> CVarMaxTraceDistance(TEXT("..."), 1000.0, TEXT("..."), ECVF_RenderThreadSafe);`) is
+// written `= T(args)`: braces refuse to narrow the number, where C++'s parentheses convert it
+struct Variable
+{
+  Variable() = delete;
+  Variable(const char*, i32 v) : value(v) {}
+  i32 value;
+};
+template <typename T> class Setting
+{
+public:
+  Setting() = delete;
+  Setting(const char* n, const T& v, u32 f = 0) : name(n), value(v), flags(f) {}
+  Setting(u32 f, const char* n, const T& v) : name(n), value(v), flags(f) {}
+  const char* name;
+  T value;
+  u32 flags;
+};
+struct Ratio
+{
+  Ratio() = delete;
+  Ratio(f64 v, i32 c) : value(v), count(c) {}
+  f64 value;
+  i32 count;
+};
+struct Limits
+{
+  static const Variable least;
+};
+const Variable Limits::least = Variable("least", -(2.5));
+private Setting<i32> distance = Setting<i32>("distance", 1000.0, 1);
+private Setting<f32> ratio{"ratio", 1000.0, 1};
+Setting<u8> late = Setting<u8>(2, "late", 1e2);
+const Variable plain{"plain", 3};
+private Ratio half{0.5f, 2};
+
+i32 main()
+{
+  if (distance.value != 1000 || ratio.value != 1000.0f || late.value != 100 || late.flags != 2 || Limits::least.value != -2)
+    return 1;
+  return plain.value == 3 && half.value == 0.5 && half.count == 2 && distance.flags == 1 && ratio.flags == 1 ? 0 : 2;
+}
