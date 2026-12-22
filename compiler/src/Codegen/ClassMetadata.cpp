@@ -1950,59 +1950,10 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
     }
     if (!constructorsTake(c, t, args, at, copyInit))
     {
-      // An aggregate (or a struct no constructor of which takes them, design.md 30): the elements go to its parts as a brace list's values do, the bases first,
-      // then the members, each named bit field on its own (aggregateMembers), a reference member
-      // bound; the parts left over are value-initialized, as from `{}`. Until 2026-11-06 each
-      // field of the layout took one element: `S{v...}` over `unsigned a : 3; unsigned b : 5; int
-      // c;` put 2 into c where C++ puts it into b (one storage unit is one field), a member left
-      // over stayed zero (its default member initializer and constructor never ran), and a
-      // reference member held the value instead of referring to it (B's find).
-      const StructInfo& info = structFor(t, at);
-      if (info.isUnion)
-        fail(at, "a pack of " + std::to_string(count) + " values for the union " + qualifiedName(c) + ", which holds one");
-      std::vector<Decl*> members = aggregateMembers(info, c);
-      if (count > info.bases.size() + members.size())
-        unsupported(at, "more constructor arguments than " + qualifiedName(c) + " has fields");
+      // An aggregate (or a struct no constructor of which takes them, design.md 30): the elements go to its parts as a
+      // brace list's values do.
       storeZero(t, addr, at);
-      storeVptrs(addr, info);
-      InlineParts parts(*this, at);
-      std::set<size_t> zeroedUnits; // the storage units of bit fields, each zeroed at its first member
-      size_t next = 0;
-      // (A part whose braces C++ would elide, a number for an aggregate member, takes several of
-      // the elements: not done here, an error.)
-      auto whole = [&](const Ty* partTy, Expr* value)
-      {
-        if (value && !initializesWhole(partTy, value, at))
-          unsupported(at, "the elements of a pack with the braces of a part of " + qualifiedName(c) + " elided (" +
-                              types.toString(types.stripRef(partTy), &symbols) + " from a value of another type)");
-      };
-      auto initializePart = [&](size_t i, Expr* value)
-      {
-        if (i < info.bases.size())
-        {
-          auto& [baseDef, baseFieldIdx] = info.bases[i];
-          std::string baseAddr = gep(info.name, addr, baseFieldIdx);
-          const Ty* bt = info.fieldTypes[baseFieldIdx];
-          whole(bt, value);
-          if (value)
-            initializeFrom(baseAddr, bt, value, at);
-          else if (needsConstruction(bt, at))
-            defaultConstruct(baseAddr, bt, at);
-          else
-            return;
-          parts.built(baseAddr, bt);
-          return;
-        }
-        if (i == info.bases.size() && !info.bases.empty())
-          storeVptrs(addr, info); // the bases built pointed it at theirs
-        whole(aggregateMemberType(t, info, members[i - info.bases.size()], at), value);
-        initializeAggregateMember(addr, t, info, members[i - info.bases.size()], value, zeroedUnits, parts, at);
-      };
-      forEachPackElement(pattern, at, [&](size_t) { initializePart(next++, pattern); });
-      for (; next < info.bases.size() + members.size(); ++next)
-        initializePart(next, nullptr);
-      if (members.empty() && !info.bases.empty())
-        storeVptrs(addr, info);
+      initializeFromExpansion(addr, t, args, at);
       return;
     }
   }
@@ -2181,7 +2132,7 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
     // `Item {load, ifNoPrototype, ::forward<Args>(args)...}` with Args empty: the expansion of an
     // empty pack is no value (InstanceLoader::registerLoader).
     std::vector<Expr*> values;
-    bool expanded = false;
+    bool expanded = false, elements = false;
     for (Expr* a : args)
     {
       if (!isPackExpansion(a))
@@ -2190,8 +2141,15 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
         continue;
       }
       expanded = true;
-      if (expandedCount(Span<Expr*>{&a, 1}, at) != 0)
-        unsupported(at, "a pack expanded into the values of an aggregate");
+      elements = elements || expandedCount(Span<Expr*>{&a, 1}, at) != 0;
+    }
+    if (elements)
+    {
+      if (designated)
+        unsupported(at, "a pack expanded beside designated values");
+      storeZero(t, addr, at);
+      initializeFromExpansion(addr, t, args, at); // `{7, values...}`
+      return;
     }
     if (expanded)
       args = Span<Expr*>{values.data(), uint32_t(values.size())};
@@ -2612,23 +2570,10 @@ auto codegen::Emitter::initializeArrayElements(const std::string& addr, const Ty
   uint32_t e = 0;
   if (std::any_of(values.begin(), values.end(), [&](Expr* v) { return isPackExpansion(v); }))
   {
-    // `int a[] = {0, v..., 100}`, `{N * N...}`: an element for each value the expansions give, in
-    // order, each initializing its element whole (braces elided around a pack's elements: an
-    // error). They were taken as one value each ("taking the address of v").
-    if (size_t total = expandedCount(values, at); total > t->count)
-      fail(at, "more values than an array of " + std::to_string(t->count) + " " + types.toString(et, &symbols) + " takes (" +
-                   std::to_string(total) + ")");
-    forEachExpanded(values, at, [&](Expr* one)
-    {
-      if (!initializesWhole(et, one, at))
-        unsupported(at, "an element of an array initialized from a pack expansion with its braces elided");
-      std::string element = newTemp();
-      append(fn, "  ", element, " = getelementptr inbounds ", llType(t, at), ", ptr ", addr, ", i64 0, i64 ", decimal(e), "\n");
-      initializeFrom(element, et, one, at);
-      parts.built(element, et);
-      ++e;
-    });
-    next = values.size();
+    // `int a[] = {0, v..., 100}`, `{N * N...}`: the values the expansions give, in order. They were taken as one value
+    // each ("taking the address of v").
+    initializeFromExpansion(addr, t, values, at);
+    return;
   }
   for (; e < t->count && next < values.size(); ++e)
   {
@@ -2655,6 +2600,146 @@ auto codegen::Emitter::initializeArrayElements(const std::string& addr, const Ty
     append(fn, "  ", rest, " = getelementptr inbounds ", llType(t, at), ", ptr ", addr, ", i64 0, i64 ", decimal(e), "\n");
     constructArray(rest, types.array(et, t->count - e), at);
   }
+}
+
+auto codegen::Emitter::initializeFromExpansion(const std::string& addr, const Ty* t, Span<Expr*> values, Node* at) -> void
+{
+  // An aggregate or an array whose parts take the values: the whole, then each part inside it whose braces are elided
+  // around the value at hand.
+  struct Filled
+  {
+    Filled(Emitter& emitter, const std::string& address, const Ty* type, Node* where)
+      : addr(address), t(type), parts(emitter, where, type->kind == TyKind::Array) {}
+    std::string addr;
+    const Ty* t;
+    const StructInfo* info = nullptr; // (a class's layout, and its members)
+    std::vector<Decl*> members;
+    size_t next = 0;              // the part the next value is for
+    std::set<size_t> zeroedUnits; // the storage units of bit fields, each zeroed at its first member
+    InlineParts parts;
+  };
+  struct Open
+  {
+    ~Open()
+    {
+      while (!stack.empty())
+        stack.pop_back(); // (the inner first)
+    }
+    std::vector<std::unique_ptr<Filled>> stack;
+  } open;
+  auto partCount = [](const Filled& f) -> size_t
+  {
+    if (!f.info)
+      return f.t->count;
+    return f.info->bases.size() + (f.info->isUnion ? std::min<size_t>(1, f.members.size()) : f.members.size()); // (a union's first member alone)
+  };
+  auto partType = [&](const Filled& f, size_t i) -> const Ty*
+  {
+    if (!f.info)
+      return f.t->inner;
+    return i < f.info->bases.size() ? f.info->fieldTypes[f.info->bases[i].second] : aggregateMemberType(f.t, *f.info, f.members[i - f.info->bases.size()], at);
+  };
+  auto partAddress = [&](const Filled& f, size_t i) -> std::string
+  {
+    if (f.info)
+      return i < f.info->bases.size()  ? gep(f.info->name, f.addr, f.info->bases[i].second)
+             : f.info->isUnion         ? f.addr
+                                       : gep(f.info->name, f.addr, fieldIndexOf(*f.info, f.members[i - f.info->bases.size()]));
+    std::string element = newTemp();
+    append(fn, "  ", element, " = getelementptr inbounds ", llType(f.t, at), ", ptr ", f.addr, ", i64 0, i64 ", decimal(i), "\n");
+    return element;
+  };
+  auto begin = [&](const std::string& address, const Ty* type)
+  {
+    type = types.unqualified(types.stripRef(type));
+    open.stack.push_back(std::make_unique<Filled>(*this, address, type, at));
+    Filled& f = *open.stack.back();
+    if (type->kind == TyKind::Array)
+      return;
+    f.info = &structFor(type, at);
+    f.members = aggregateMembers(*f.info, classDef(type->decl, at));
+    storeVptrs(address, *f.info);
+  };
+  // The next part of f from value, or, with none, value-initialized as from `{}`.
+  auto fill = [&](Filled& f, Expr* value)
+  {
+    size_t i = f.next++;
+    if (!f.info)
+    {
+      std::string element = partAddress(f, i);
+      initializeFrom(element, f.t->inner, value, at);
+      f.parts.built(element, f.t->inner);
+      return;
+    }
+    if (i < f.info->bases.size())
+    {
+      std::string base = partAddress(f, i);
+      const Ty* bt = partType(f, i);
+      if (value)
+        initializeFrom(base, bt, value, at);
+      else if (needsConstruction(bt, at))
+        defaultConstruct(base, bt, at);
+      else
+        return;
+      f.parts.built(base, bt);
+      return;
+    }
+    if (i == f.info->bases.size() && !f.info->bases.empty())
+      storeVptrs(f.addr, *f.info); // the bases built pointed it at theirs
+    initializeAggregateMember(f.addr, f.t, *f.info, f.members[i - f.info->bases.size()], value, f.zeroedUnits, f.parts, at);
+  };
+  // The parts of the innermost one that no value came for, then it is a part made of the one around it.
+  auto finish = [&]
+  {
+    Filled& f = *open.stack.back();
+    if (!f.info)
+    {
+      if (f.next < f.t->count && needsConstruction(f.t->inner, at))
+        constructArray(partAddress(f, f.next), types.array(f.t->inner, uint32_t(f.t->count - f.next)), at);
+    }
+    else
+    {
+      while (f.next < partCount(f))
+        fill(f, nullptr);
+      if (f.members.empty() && !f.info->bases.empty())
+        storeVptrs(f.addr, *f.info);
+    }
+    std::string made = f.addr;
+    const Ty* type = f.t;
+    open.stack.pop_back();
+    if (!open.stack.empty() && !(open.stack.back()->info && open.stack.back()->info->isUnion))
+      open.stack.back()->parts.built(made, type);
+  };
+  begin(addr, t);
+  forEachExpanded(values, at, [&](Expr* value)
+  {
+    for (;;)
+    {
+      Filled& f = *open.stack.back();
+      if (f.next >= partCount(f))
+      {
+        if (open.stack.size() > 1)
+        {
+          finish();
+          continue;
+        }
+        std::string total = std::to_string(expandedCount(values, at));
+        fail(at, f.info ? "more values than " + types.toString(f.t, &symbols) + " takes (" + total + ")"
+                        : "more values than an array of " + std::to_string(f.t->count) + " " + types.toString(f.t->inner, &symbols) + " takes (" + total + ")");
+      }
+      const Ty* part = partType(f, f.next);
+      if (open.stack.size() > size_t(maxClassNesting) || initializesWhole(part, value, at))
+      {
+        fill(f, value);
+        return;
+      }
+      begin(partAddress(f, f.next++), part); // (its braces elided: its own parts take this value and those after it)
+      if (partCount(*open.stack.back()) == 0)
+        fail(at, "a value for " + types.toString(part, &symbols) + ", which has no members");
+    }
+  });
+  while (!open.stack.empty())
+    finish();
 }
 
 auto codegen::Emitter::bindingAddress(VariableDecl* v, Node* e, std::string& out) -> bool

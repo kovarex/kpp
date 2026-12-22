@@ -1,0 +1,14 @@
+// spec: a pack expansion that gives an aggregate more values than it has parts for, those whose braces are elided counted by their own, is an error naming how many it gives, in the instance alone
+// found by: writing initializeFromExpansion
+// error: pack_expansion_of_more_values_than_an_aggregate_takes_is_error.kpp:7: error: more values than Row takes (4) (in row<int32, int32, int32, int32>(int32, int32, int32, int32), requested by main())
+struct Point { i32 x; i32 y; };
+struct Row { Point at; i32 z; };
+
+template<typename... Ts> Row row(Ts... values) { return Row{values...}; }
+
+i32 main()
+{
+  Row fits = row(1, 2, 3);
+  Row over = row(1, 2, 3, 4);
+  return fits.z + over.z;
+}

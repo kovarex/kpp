@@ -800,6 +800,18 @@
   // as many as it takes (brace elision), next moved past them.
   std::optional<ConstValue> constElided(const Ty* t, Span<Expr*> values, size_t& next, const TypeContext& ctx, int depth, const ConstPlace* into = nullptr);
 
+  // The same from given values, those of a list with pack expansions in it (`{make(Is)...}`), whose rule for elided braces is
+  // bracesElidedAround.
+  std::optional<ConstValue> constElidedFrom(const Ty* t, const std::vector<ConstValue>& given, size_t& next, int depth);
+
+  // The object of type t, an array or an aggregate, of parts that `element` makes in order, each from the values it takes, with
+  // `left` the number of values still there: none, and a member's is its default (constElided and constElidedFrom).
+  std::optional<ConstValue> constObjectOfParts(const Ty* t, int depth, const ConstPlace* into, const std::function<size_t()>& left,
+                                               const std::function<std::optional<ConstValue>(const Ty*)>& element);
+
+  // Whether a part of the aggregate u takes several of elements, a list's values, its braces elided.
+  bool constElidesPart(const Ty* u, const std::vector<ConstValue>& elements, int depth);
+
   // An aggregate (C++20): a class without user-declared constructors, virtual functions or
   // virtual bases (its bases aggregates too, as far as the interpreter needs). One with an anonymous
   // struct or union member only when anonymousMembers (the interpreter initializes none through one;
@@ -817,6 +829,9 @@
   // that is et's, derived from it or converting to it), and the value no list. A value of a type not
   // known is et's own. Codegen's initializesWhole follows the same rule.
   bool bracesElided(const Ty* et, Expr* value, const Ty* vt, int depth);
+  // The same for a constant (bracesElidedAround), and for a value of type vt that is or is not a string literal.
+  bool bracesElidedAround(const Ty* et, const ConstValue& value, int depth);
+  bool bracesElided(const Ty* et, bool literal, const Ty* vt, int depth);
 
   // How many of values, from start, an element of type et takes: one, or with its braces elided one
   // for each of its own elements in turn (an array's; an aggregate's bases, then its named members,

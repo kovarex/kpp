@@ -534,6 +534,15 @@
     // takes is an error, as in C++ (they were dropped).
     void initializeArrayElements(const std::string& addr, const Ty* t, Span<Expr*> values, Node* at);
 
+    // The aggregate or array of type t at addr (already zeroed) from values with pack expansions among them (`{7,
+    // rest...}`, `{make(Is)...}` for a `std::Array<u32, sizeof...(Is)>`): the values the expansions give, in order, each
+    // for the next part, a part's braces elided around those that do not initialize it whole ([dcl.init.aggr] 16: a
+    // std::Array's values are its member array's); the parts left over value-initialized, as from `{}`. More values than
+    // parts is an error. The values come one at a time, each typed for its own element alone (forEachPackElement), so that
+    // the parts being filled are kept instead of the values each takes being counted first, as elidedValues does. (Until
+    // 2026-12-22 a part's braces around a pack's elements, and an expansion beside other values, were not generated.)
+    void initializeFromExpansion(const std::string& addr, const Ty* t, Span<Expr*> values, Node* at);
+
     // A bit field initialised: from value (an aggregate's element, a constructor initializer's
     // argument; `: flag()` is explicit with none, a zero), else from its default member
     // initializer (`bool known : 1 = true;`). It shares its storage unit with its neighbours: the

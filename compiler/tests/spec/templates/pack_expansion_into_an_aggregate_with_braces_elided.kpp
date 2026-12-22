@@ -1,0 +1,69 @@
+// spec: the values of a pack expansion in a brace list go to an aggregate's parts in order, a part's braces elided around those that do not initialize it whole, as the same values written out: `{make(Is)...}` fills a std::Array, `{7, make(Is)...}` after a value of its own, `{values...}` a struct of an array, a struct and a number; the parts left over are value-initialized; at run time and in a constant (until 2026-12-22 only a pack alone, each of its values a whole part)
+// found by: Blender's conversion, abseil's escaping.cc (a table of 256 entries that an index sequence makes)
+struct Point { i32 x; i32 y; };
+struct Mixed { i32 head; i32 row[3]; Point at; i32 tail = 9; };
+struct Named { std::String name; i32 n[2]; std::String last = "none"; };
+struct Tagged : Point { i32 z; };
+struct Bits { u32 low : 3; u32 high : 5; i32 rest[2]; };
+i32 made = 0, gone = 0;
+struct Counted
+{
+  i32 v;
+  Counted(i32 value) : v(value) { ++made; }
+  Counted(const Counted& other) : v(other.v) { ++made; }
+  ~Counted() { ++gone; }
+};
+constexpr i32 twice(i32 i) { return i * 2; }
+template<i32... Is> constexpr std::Array<i32, sizeof...(Is)> doubles(std::IndexSequence<Is...>) { return {twice(Is)...}; }
+template<i32... Is> constexpr std::Array<i32, sizeof...(Is) + 2> headed(std::IndexSequence<Is...>) { return {7, twice(Is)...}; }
+template<typename... Ts> constexpr Mixed mixed(Ts... values) { return Mixed{values...}; }
+template<typename... Ts> Named named(Ts... values) { return Named{"a", values...}; }
+template<typename... Ts> constexpr Tagged tagged(Ts... values) { return Tagged{values...}; }
+template<typename... Ts> constexpr Bits bits(Ts... values) { return Bits{values...}; }
+template<typename... Ts> constexpr std::Array<Point, 2> points(Ts... values) { return {values...}; }
+template<typename... Ts> i32 counted(Ts... values)
+{
+  std::Array<Counted, sizeof...(Ts)> all = {Counted(values)...};
+  i32 sum = 0;
+  for (Counted& c : all)
+    sum = sum * 10 + c.v;
+  return sum;
+}
+template<i32... Is> i32 grid()
+{
+  i32 g[2][3] = {Is...};
+  return g[0][0] * 100000 + g[0][1] * 10000 + g[0][2] * 1000 + g[1][0] * 100 + g[1][1] * 10 + g[1][2];
+}
+void print(const Mixed& m) { std::println(m.head, " ", m.row[0], ",", m.row[1], ",", m.row[2], " ", m.at.x, ",", m.at.y, " ", m.tail); }
+
+constexpr auto fixed = doubles(std::MakeIndexSequence<5>());
+constexpr auto fixedHeaded = headed(std::MakeIndexSequence<3>());
+constexpr Mixed fixedMixed = mixed(1, 2, 3, 4, 5, 6);
+constexpr auto fixedPoints = points(1, 2, 3);
+constexpr Tagged fixedTagged = tagged(1, 2, 3);
+constexpr Bits fixedBits = bits(5u, 17u, 8);
+static_assert(fixed[4] == 8 && fixedHeaded[0] == 7 && fixedHeaded[3] == 4 && fixedHeaded[4] == 0 && fixedMixed.at.y == 6 && fixedMixed.tail == 9);
+
+i32 main()
+{
+  auto a = doubles(std::MakeIndexSequence<5>());
+  auto b = headed(std::MakeIndexSequence<3>());
+  std::println(a[0], " ", a[1], " ", a[2], " ", a[3], " ", a[4], ", ", b[0], " ", b[1], " ", b[2], " ", b[3], " ", b[4]);
+  print(mixed(1, 2, 3, 4, 5, 6, 7));
+  print(mixed(1, 2, 3, 4, 5));
+  print(mixed(1, 2));
+  print(mixed(1, 2, 3, 4, Point{5, 6}, 7));
+  print(fixedMixed);
+  Named n = named(1, 2, "z"), few = named(3);
+  std::println(n.name, " ", n.n[0], " ", n.n[1], " ", n.last, ", ", few.name, " ", few.n[0], " ", few.n[1], " ", few.last);
+  Tagged t = tagged(1, 2, 3), u = tagged(Point{4, 5}, 6);
+  std::println(t.x, " ", t.y, " ", t.z, ", ", u.x, " ", u.y, " ", u.z, ", ", fixedTagged.y);
+  Bits q = bits(5u, 17u, 8);
+  std::println(i32(q.low), " ", i32(q.high), " ", q.rest[0], " ", q.rest[1], ", ", i32(fixedBits.high), " ", fixedBits.rest[0]);
+  auto p = points(1, 2, 3), r = points(Point{4, 5}, Point{6, 7});
+  std::println(p[0].x, " ", p[0].y, " ", p[1].x, " ", p[1].y, ", ", r[0].x, " ", r[0].y, " ", r[1].x, " ", r[1].y, ", ", fixedPoints[1].x);
+  i32 sum = counted(1, 2, 3);
+  std::println(sum, " ", made, " ", gone);
+  std::println(grid<1, 2, 3, 4, 5, 6>(), " ", grid<1, 2, 3, 4>());
+  return 0;
+}

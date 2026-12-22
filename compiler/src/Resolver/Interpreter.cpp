@@ -6237,21 +6237,23 @@ auto GlobalScope::Impl::constArrayInit(const Ty* t, Span<Expr*> values, const Ty
     std::vector<ConstValue> given;
     if (array->kind != TyKind::Array || !constArguments(values, ctx, depth, given) || (array->count && given.size() > array->count))
       return std::nullopt;
-    size_t count = array->count ? array->count : given.size();
-    if (!constMayMake(count))
+    if (array->count)
+    {
+      size_t next = 0;
+      std::optional<ConstValue> v = constElidedFrom(array, given, next, depth);
+      return next < given.size() ? std::nullopt : v;
+    }
+    if (!constMayMake(given.size()))
       return std::nullopt;
     std::vector<ConstValue> elements;
-    for (size_t i = 0; i < count; ++i)
+    for (const ConstValue& value : given)
     {
-      // (an element of `{ {I, I}... }` is a brace list its element's type takes: until 2026-12-01 no constant)
-      std::optional<ConstValue> e = i >= given.size()             ? constEmpty(types.unqualified(array->inner), true, depth + 1)
-                                    : constIsBraceList(given[i]) ? constFromBraceList(given[i], array->inner, depth + 1)
-                                                                 : constConverted(given[i], array->inner);
+      std::optional<ConstValue> e = constConvertTo(value, array->inner, depth + 1);
       if (!e)
         return std::nullopt;
       elements.push_back(*e);
     }
-    return ConstValue::object(array->count ? array : types.array(array->inner, uint32_t(count)), std::move(elements));
+    return ConstValue::object(types.array(array->inner, uint32_t(given.size())), std::move(elements));
   }
   size_t next = 0;
   std::optional<ConstValue> v = constElided(t, values, next, ctx, depth, into);
@@ -6261,6 +6263,45 @@ auto GlobalScope::Impl::constArrayInit(const Ty* t, Span<Expr*> values, const Ty
 }
 
 auto GlobalScope::Impl::constElided(const Ty* t, Span<Expr*> values, size_t& next, const TypeContext& ctx, int depth, const ConstPlace* into) -> std::optional<ConstValue>
+{
+  if (depth > maxNestedLevels)
+    return std::nullopt;
+  auto element = [&](const Ty* et) -> std::optional<ConstValue> {
+    // An aggregate's reference member (`View v{a}`): the address of what the value names.
+    if (et && et->isReference() && next < values.size() && values[next] && values[next]->kind != NodeKind::BraceInitExpr)
+      if (std::optional<std::optional<ConstValue>> referred = constReferenceTo(values[next], et, ctx, depth + 1))
+      {
+        ++next;
+        return *referred;
+      }
+    const Ty* eu = types.unqualified(types.stripRef(et));
+    if (next >= values.size())
+      return constEmpty(eu, true, depth + 1);
+    Expr* x = values[next];
+    if (bracesElided(eu, x, x->ty, depth))
+      return constElided(eu, values, next, ctx, depth + 1); // `Array<int, 3> a = {1, 2, 3}`: the braces of items elided
+    ++next;
+    return constInitialize(eu, x, ctx, depth + 1);
+  };
+  return constObjectOfParts(t, depth, into, [&] { return values.size() - std::min(next, values.size()); }, element);
+}
+
+auto GlobalScope::Impl::constElidedFrom(const Ty* t, const std::vector<ConstValue>& given, size_t& next, int depth) -> std::optional<ConstValue>
+{
+  if (depth > maxNestedLevels)
+    return std::nullopt;
+  auto element = [&](const Ty* et) -> std::optional<ConstValue> {
+    if (next >= given.size())
+      return constEmpty(types.unqualified(types.stripRef(et)), true, depth + 1);
+    if (bracesElidedAround(et, given[next], depth))
+      return constElidedFrom(et, given, next, depth + 1);
+    return constConvertTo(given[next++], et, depth + 1);
+  };
+  return constObjectOfParts(t, depth, nullptr, [&] { return given.size() - std::min(next, given.size()); }, element);
+}
+
+auto GlobalScope::Impl::constObjectOfParts(const Ty* t, int depth, const ConstPlace* into, const std::function<size_t()>& left,
+                                           const std::function<std::optional<ConstValue>(const Ty*)>& element) -> std::optional<ConstValue>
 {
   t = types.unqualified(types.stripRef(t));
   // Each element made is written to the object's place, the rest unset, which an element after it reads
@@ -6282,28 +6323,9 @@ auto GlobalScope::Impl::constElided(const Ty* t, Span<Expr*> values, size_t& nex
     at.bits = 0;
     constWrite(at, value);
   };
-  if (depth > maxNestedLevels)
-    return std::nullopt;
-  auto element = [&](const Ty* et) -> std::optional<ConstValue> {
-    // An aggregate's reference member (`View v{a}`): the address of what the value names.
-    if (et && et->isReference() && next < values.size() && values[next] && values[next]->kind != NodeKind::BraceInitExpr)
-      if (std::optional<std::optional<ConstValue>> referred = constReferenceTo(values[next], et, ctx, depth + 1))
-      {
-        ++next;
-        return *referred;
-      }
-    const Ty* eu = types.unqualified(types.stripRef(et));
-    if (next >= values.size())
-      return constEmpty(eu, true, depth + 1);
-    Expr* x = values[next];
-    if (bracesElided(eu, x, x->ty, depth))
-      return constElided(eu, values, next, ctx, depth + 1); // `Array<int, 3> a = {1, 2, 3}`: the braces of items elided
-    ++next;
-    return constInitialize(eu, x, ctx, depth + 1);
-  };
   if (t->kind == TyKind::Array)
   {
-    size_t count = t->count ? t->count : values.size() - std::min(next, values.size());
+    size_t count = t->count ? t->count : left();
     if (!constMayMake(count))
       return std::nullopt;
     std::vector<ConstValue> elements;
@@ -6347,7 +6369,7 @@ auto GlobalScope::Impl::constElided(const Ty* t, Span<Expr*> values, size_t& nex
   if (union_)
   {
     for (size_t i = 0; i < layout->fields.size() && unionMember == SIZE_MAX; ++i)
-      if (!constUnnamedField(*layout, i) && next >= values.size() && layout->fields[i]->init)
+      if (!constUnnamedField(*layout, i) && !left() && layout->fields[i]->init)
         unionMember = i;
     for (size_t i = 0; i < layout->fields.size() && unionMember == SIZE_MAX; ++i)
       if (!constUnnamedField(*layout, i) || !layout->fields[i])
@@ -6367,7 +6389,7 @@ auto GlobalScope::Impl::constElided(const Ty* t, Span<Expr*> values, size_t& nex
     // thread A's battery. An unnamed bit field takes none.)
     bool anonymousMember = !layout->fields[i];
     std::optional<ConstValue> part = constUnnamedField(*layout, i) && !anonymousMember ? constEmpty(layout->fieldTypes[i], true, depth + 1)
-                                    : next < values.size()                         ? element(layout->fieldTypes[i])
+                                    : left()                                       ? element(layout->fieldTypes[i])
                                                                                    : constFieldDefault(*layout, i, true, depth);
     if (!part)
       return std::nullopt;
@@ -6380,12 +6402,28 @@ auto GlobalScope::Impl::constElided(const Ty* t, Span<Expr*> values, size_t& nex
 
 auto GlobalScope::Impl::bracesElided(const Ty* et, Expr* value, const Ty* vt, int depth) -> bool
 {
-  if (!value || !et || et->isReference() || value->kind == NodeKind::BraceInitExpr || depth > maxNestedLevels)
+  if (!value || value->kind == NodeKind::BraceInitExpr)
     return false;
-  et = types.unqualified(et);
   Expr* inner = value;
   while (inner->kind == NodeKind::ParenExpr)
     inner = static_cast<ParenExpr*>(inner)->inner;
+  return bracesElided(et, inner->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(inner)->literalKind == TokenKind::String, vt, depth);
+}
+
+auto GlobalScope::Impl::bracesElidedAround(const Ty* et, const ConstValue& value, int depth) -> bool
+{
+  if (constIsBraceList(value))
+    return false;
+  const Ty* vt = constTypeOfValue(value);
+  const Ty* u = vt ? types.unqualified(types.stripRef(vt)) : nullptr;
+  return bracesElided(et, u && u->kind == TyKind::Array && u->inner && types.unqualified(u->inner)->kind == TyKind::Char, vt, depth);
+}
+
+auto GlobalScope::Impl::bracesElided(const Ty* et, bool literal, const Ty* vt, int depth) -> bool
+{
+  if (!et || et->isReference() || depth > maxNestedLevels)
+    return false;
+  et = types.unqualified(et);
   vt = vt && vt->isKnown() && !types.isDependent(vt) ? types.unqualified(types.stripRef(vt)) : nullptr;
   if (et->kind == TyKind::Array)
   {
@@ -6394,7 +6432,6 @@ auto GlobalScope::Impl::bracesElided(const Ty* et, Expr* value, const Ty* vt, in
     // pointers is its first element's (`Array<const char*, 3> a = {"a", "b", "c"}`).
     const Ty* element = et->inner ? types.unqualified(et->inner) : nullptr;
     bool characters = element && (element->kind == TyKind::Char || element->kind == TyKind::Int);
-    bool literal = inner->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(inner)->literalKind == TokenKind::String;
     if (et->count == 0 || (characters && literal) || !vt)
       return false;
     return !(vt->kind == TyKind::Array && vt == et);
@@ -6983,18 +7020,24 @@ auto GlobalScope::Impl::constFromBraceList(const ConstValue& list, const Ty* t, 
     return constInitializerList(u, elements, depth);
   if (u->kind == TyKind::Array)
   {
-    size_t count = u->count ? u->count : elements.size();
-    if (elements.size() > count || !count || !constMayMake(count))
+    if (u->count)
+    {
+      size_t next = 0;
+      std::optional<ConstValue> v = constElidedFrom(u, elements, next, depth);
+      return next < elements.size() ? std::nullopt : v; // (more values than the array holds)
+    }
+    size_t count = elements.size();
+    if (!count || !constMayMake(count))
       return std::nullopt;
     std::vector<ConstValue> parts;
     for (size_t i = 0; i < count; ++i)
     {
-      std::optional<ConstValue> e = i < elements.size() ? constConvertTo(elements[i], u->inner, depth + 1) : constEmpty(u->inner, true, depth + 1);
+      std::optional<ConstValue> e = constConvertTo(elements[i], u->inner, depth + 1);
       if (!e)
         return std::nullopt;
       parts.push_back(*e);
     }
-    return ConstValue::object(u->count ? u : types.array(u->inner, uint32_t(count)), std::move(parts));
+    return ConstValue::object(types.array(u->inner, uint32_t(count)), std::move(parts));
   }
   if (u->kind == TyKind::Vector)
     return constVectorFrom(u, elements, depth + 1); // `return {x, y};` of an SSE vector: its lanes, the rest zero
@@ -7008,10 +7051,33 @@ auto GlobalScope::Impl::constFromBraceList(const ConstValue& list, const Ty* t, 
     // constructor ([dcl.init.list] 3.7), which constConstruct would take as it is.
     if (elements.size() == 1 && places && categories && places->size() == 1 && categories->size() == 1 && constIsObjectOf(elements[0], u))
       return constFromObject(u, elements[0], (*places)[0], (*categories)[0], depth, target);
+    // `{make(Is)...}` of a std::Array, whose values are its member array's: an aggregate a part of which takes several of
+    // them, its braces elided (until 2026-12-22 no constant).
+    if (constElidesPart(u, elements, depth))
+    {
+      size_t next = 0;
+      std::optional<ConstValue> v = constElidedFrom(u, elements, next, depth + 1);
+      return next < elements.size() ? std::nullopt : v;
+    }
     return constConstruct(u, elements, false, depth + 1, written, target, places && places->size() == elements.size() ? places : nullptr,
                           categories && categories->size() == elements.size() ? categories : nullptr);
   }
   return elements.size() == 1 && !constIsBraceList(elements[0]) ? constAsDeclared(elements[0], t) : std::nullopt;
+}
+
+auto GlobalScope::Impl::constElidesPart(const Ty* u, const std::vector<ConstValue>& elements, int depth) -> bool
+{
+  const ConstClassLayout* layout = constIsAggregate(u, depth, true) ? constLayoutOf(u, depth) : nullptr;
+  if (!layout || (elements.size() == 1 && !bracesElidedAround(u, elements[0], depth)))
+    return false; // (a value of the class itself, or of one derived from it or converting to it: the whole object's)
+  size_t next = 0;
+  for (const Ty* b : layout->bases)
+    if (next < elements.size() && bracesElidedAround(b, elements[next++], depth))
+      return true;
+  for (size_t i = 0; i < layout->fields.size() && next < elements.size(); ++i)
+    if ((!constUnnamedField(*layout, i) || !layout->fields[i]) && bracesElidedAround(layout->fieldTypes[i], elements[next++], depth))
+      return true;
+  return false;
 }
 
 auto GlobalScope::Impl::constVectorFrom(const Ty* u, const std::vector<ConstValue>& values, int depth) -> std::optional<ConstValue>
