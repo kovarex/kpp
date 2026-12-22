@@ -237,9 +237,9 @@ public:
     other.control = c;
   }
 
-  T* get() const { return this.pointer; }
-  T& operator*() const { return *this.pointer; }
-  T* operator->() const { return this.pointer; }
+  T* get() const noexcept { return this.pointer; }
+  T& operator*() const noexcept { return *this.pointer; }
+  T* operator->() const noexcept { return this.pointer; }
   operator bool() const { return this.pointer != nullptr; }
   bool operator!() const { return this.pointer == nullptr; }
   bool operator==(const SharedPtr<T>& other) const { return this.pointer == other.pointer; }

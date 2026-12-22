@@ -17558,7 +17558,7 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
       const Ty* t = x->base->ty ? types.unqualified(types.stripRef(x->base->ty)) : nullptr;
       MemberResult r = t ? memberOf(t, impl.opSymbols[uint32_t(P::LBracket)], nullptr, x->token, false) : MemberResult{};
       bool ambiguous = false;
-      FunctionDecl* f = r.decl ? pickOverload(r.decl, r.overloads, argTypesOf(x->args), &r.subst, t, ambiguous, nullptr, {}, nullptr) : nullptr;
+      FunctionDecl* f = r.decl ? pickOverload(r.decl, r.overloads, argTypesOf(x->args), &r.subst, objectOperand(x->base, x->base->ty), ambiguous, nullptr, {}, nullptr) : nullptr;
       if (!f || ambiguous)
       {
         unsupported = "an index of a class";
@@ -17578,7 +17578,7 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
         // `p->x` through the class's operator->.
         MemberResult r = memberOf(t, impl.opSymbols[uint32_t(P::Arrow)], nullptr, m->token, false);
         bool ambiguous = false;
-        FunctionDecl* f = r.decl ? pickOverload(r.decl, r.overloads, {}, &r.subst, t, ambiguous, nullptr, {}, nullptr) : nullptr;
+        FunctionDecl* f = r.decl ? pickOverload(r.decl, r.overloads, {}, &r.subst, objectOperand(m->base, m->base->ty), ambiguous, nullptr, {}, nullptr) : nullptr;
         if (!f || ambiguous)
         {
           unsupported = "a member through a class's operator->";
@@ -17738,7 +17738,7 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
       {
         MemberResult r = memberOf(through, impl.opSymbols[uint32_t(P::LParen)], nullptr, c->token, false);
         bool ambiguous = false;
-        FunctionDecl* f = r.decl ? pickOverload(r.decl, r.overloads, argTypesOf(c->args), &r.subst, through, ambiguous, nullptr, {}, nullptr) : nullptr;
+        FunctionDecl* f = r.decl ? pickOverload(r.decl, r.overloads, argTypesOf(c->args), &r.subst, objectOperand(c->callee, c->callee->ty), ambiguous, nullptr, {}, nullptr) : nullptr;
         if (!f || ambiguous)
         {
           unsupported = "a call of an object";
@@ -17763,8 +17763,8 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
         any = callArgumentsThrow(nullptr, through, nullptr, c->args, unsupported) || any;
         return any || !through->isNoexcept();
       }
-      if (c->callee->kind == NodeKind::MemberExpr)
-        any = canThrow(static_cast<MemberExpr*>(c->callee)->base, unsupported) || any;
+      if (auto* m = c->callee->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(c->callee) : nullptr)
+        any = canThrow(m->dynamicMember ? m->base : c->callee, unsupported) || any; // (the operator-> it goes through too)
       // A function template's condition under the call's own template arguments (c<int>() of
       // `template<class T> void c() noexcept(sizeof(T) == 4)`: T int), beside the walk's.
       auto* fd = static_cast<FunctionDecl*>(callee);
