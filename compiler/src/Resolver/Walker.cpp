@@ -4480,10 +4480,13 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
       {
         Subst s;
         bindExplicitArgs(f, lastPart, Span<Expr*>{}, s);
-        bool bound = true;
-        for (Decl* p : f->templateParams)
-          bound = bound && s.find(p);
-        if (bound)
+        auto bound = [&] { return std::all_of(f->templateParams.begin(), f->templateParams.end(), [&](Decl* p) { return s.find(p); }); };
+        // (a parameter not written that f's type does not name, `typename = EnableIf<...>`: its default. One that it names a
+        // target may deduce, instanceForTarget)
+        if (!bound())
+          if (const Ty* t = impl.declaredTypeOf(f, &s, 0); t && t->isKnown() && !types.isDependent(t))
+            impl.fillDefaultTemplateArgs(f, s);
+        if (bound())
         {
           if (activeSubst)
             for (const Subst::Pair& p : activeSubst->pairs)
@@ -4750,6 +4753,10 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
       l = target;
     else if (noneInInstance || (target.found == Found::No && l.foundIn->kind == ScopeKind::Namespace))
       l = Lookup{}; // (a namespace's that names nothing, its own error, checkUsingNamesSomething, declares nothing here either)
+    // Functions, named for their value (`apply(high::twice)` with high's `using low::twice;`): until 2026-12-22 the name was the
+    // using-declaration, "a call to apply whose template arguments could not be deduced".
+    else if (Lookup functions = impl.withNamespaceUsings(l, 0); functions.decl && functions.decl->kind == NodeKind::FunctionDecl)
+      l = functions;
   }
   // A name alone in the code of a class template's instance that a using-declaration brings in (`return Rows;` with Eigen's
   // `using Base::Rows;`): the enumerator or data member that it names under the instance's arguments, of the class they make,
@@ -4789,6 +4796,15 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
         l.decl = entry.decl;
         break;
       }
+  // Of several templates, the one whose arguments they all give ([temp.arg.explicit] 4). Until 2026-12-22 the first, with no
+  // argument bound: `propagate(a, b, pmax<Packet4f>)` beside Eigen's `template<int NaNPropagation, typename Packet> Packet
+  // pmax(...)` was "a call that did not resolve".
+  if (l.decl && l.decl->kind == NodeKind::FunctionDecl && l.overloads && l.overloads->size() > 1 && !e->name.empty() && e->name.last().hasTemplateArgs)
+    if (FunctionDecl* f = identifiedBy(l, e->name.last()))
+    {
+      l.decl = f;
+      l.overloads = nullptr;
+    }
   // A variable template's specialization declared before the template, in a file read earlier (Blender's
   // is_trivial_extended_v<GVArrayImpl_For_GSpan_final> of BLI_generic_virtual_array.kpp, its template in
   // BLI_memory_utils.kpp): the name is the template's (until 2026-12-22 "is a variable, not a template").
@@ -7718,27 +7734,12 @@ auto GlobalScope::Impl::Walker::pickOverload(Decl* primary, const std::vector<En
       return true;
     if (namePart->templateArgs.empty()) // `f<>(1)`: a template, its arguments all deduced; never a plain f
       return !f->templateParams.empty() || (f->flags & DF_Constructor);
-    size_t n = f->templateParams.size();
-    size_t before = s.pairs.size();
     Narrowing narrowed;
-    size_t given = bindExplicitArgs(f, *namePart, callArgs, s, true, &narrowed);
-    // (a pack takes the rest wherever it stands, the parameters after it deduced or their defaults: `all<i32, bool, f64>()` of
-    // `template<typename... Ts, typename F = Call<Ts...>>`, until 2026-12-22 taken by the last parameter alone, "a call that
-    // did not resolve")
-    if (given > n && std::none_of(f->templateParams.begin(), f->templateParams.end(), [](Decl* p) { return static_cast<TemplateParamDecl*>(p)->isPack; }))
-      return false;
-    for (size_t i = before; i < s.pairs.size(); ++i)
-      if (!Impl::argumentKindFits(s.pairs[i].type, static_cast<TemplateParamDecl*>(s.pairs[i].param)))
-        return false; // `create<Abs>` names no `template<VoronoiType TYPE> create`
-    // A value its parameter's type cannot hold makes the substitution fail ([temp.deduct] 2.2): `f<256>()` names no
-    // `template<u8 N> f` (until 2026-12-04 it was f<0>, silently); with no other candidate, the error says why.
-    if (!narrowed.message.empty())
-    {
-      if (firstNarrowing.message.empty())
-        firstNarrowing = narrowed;
-      return false;
-    }
-    return true;
+    if (takesWritten(f, *namePart, callArgs, s, narrowed))
+      return true;
+    if (firstNarrowing.message.empty())
+      firstNarrowing = narrowed; // (with no other candidate, the error says why)
+    return false;
   };
   // (a parameter whose type the other arguments decide, asked once they are deduced: of Slate's `OnMouseCaptureEnd(UserClass*,
   // typename FSimpleDelegate::template TMethodPtr<UserClass, VarTypes...>, VarTypes...)` and the one taking a TConstMethodPtr,
@@ -7750,6 +7751,62 @@ auto GlobalScope::Impl::Walker::pickOverload(Decl* primary, const std::vector<En
   if (!picked && !ambiguous && !firstNarrowing.message.empty())
     reportCheck(firstNarrowing.token, firstNarrowing.message);
   return picked;
+}
+
+auto GlobalScope::Impl::Walker::takesWritten(FunctionDecl* f, const NamePart& written, Span<Expr*> args, Subst& s, Narrowing& narrowed) -> bool
+{
+  const size_t before = s.pairs.size();
+  const size_t given = bindExplicitArgs(f, written, args, s, true, &narrowed);
+  // (a pack takes the rest wherever it stands, the parameters after it deduced or their defaults: `all<i32, bool, f64>()` of
+  // `template<typename... Ts, typename F = Call<Ts...>>`, until 2026-12-22 taken by the last parameter alone, "a call that
+  // did not resolve")
+  bool takes = given <= f->templateParams.size() ||
+               std::any_of(f->templateParams.begin(), f->templateParams.end(), [](Decl* p) { return static_cast<TemplateParamDecl*>(p)->isPack; });
+  for (size_t i = before; i < s.pairs.size(); ++i)
+    takes = takes && Impl::argumentKindFits(s.pairs[i].type, static_cast<TemplateParamDecl*>(s.pairs[i].param)); // `create<Abs>` names no `template<VoronoiType TYPE> create`
+  if (!takes)
+    narrowed = Narrowing{};
+  // A value its parameter's type cannot hold makes the substitution fail ([temp.deduct] 2.2): `f<256>()` names no
+  // `template<u8 N> f` (until 2026-12-04 it was f<0>, silently).
+  return takes && narrowed.message.empty();
+}
+
+auto GlobalScope::Impl::Walker::templatesTaking(const Lookup& l, const NamePart& written) -> std::vector<FunctionDecl*>
+{
+  std::vector<FunctionDecl*> out;
+  const Lookup all = l.found == Found::Global ? impl.withNamespaceUsings(l, 0) : l;
+  if (all.overloads && !written.templateArgs.empty())
+    for (const Entry& entry : *all.overloads)
+      if (auto* f = entry.decl && entry.decl->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(entry.decl) : nullptr;
+          f && !f->templateParams.empty() && std::none_of(out.begin(), out.end(), [&](FunctionDecl* o) { return o == f || impl.sameFunction(o, f); }))
+        if (Subst s; true)
+          if (Narrowing narrowed; takesWritten(f, written, Span<Expr*>{}, s, narrowed))
+            out.push_back(f);
+  return out;
+}
+
+auto GlobalScope::Impl::Walker::identifiedBy(const Lookup& l, const NamePart& written) -> FunctionDecl*
+{
+  FunctionDecl* one = nullptr;
+  for (FunctionDecl* f : templatesTaking(l, written))
+  {
+    Subst s;
+    bindExplicitArgs(f, written, Span<Expr*>{}, s);
+    if (!impl.fillDefaultTemplateArgs(f, s) || std::any_of(f->templateParams.begin(), f->templateParams.end(), [&](Decl* p) { return !s.find(p); }))
+      continue;
+    if (activeSubst)
+      for (const Subst::Pair& p : activeSubst->pairs)
+        if (!s.find(p.param))
+          s.pairs.push_back(p); // (the enclosing instance's: a member of a class template)
+    if (!impl.constraintsHold(f, s))
+      continue;
+    if (const Ty* formed = impl.declaredTypeOf(f, &s, 0); !formed || formed->kind != TyKind::Function || Impl::mentionsUnknown(formed))
+      continue;
+    if (one)
+      return nullptr;
+    one = f;
+  }
+  return one;
 }
 
 // A parameter pack, or an init-capture's (`[...doubled = args * 2]`).
@@ -8617,6 +8674,8 @@ auto GlobalScope::Impl::Walker::namesFunctionsWithoutTarget(Expr* e) -> bool
   Lookup l = lookupHere(n->name);
   if (l.found == Found::No && n->name.parts.size() > 1)
     l = memberOfQualifierInstance(n);
+  if (l.found == Found::Global)
+    l = impl.withNamespaceUsings(l, 0);
   return l.decl && l.decl->kind == NodeKind::FunctionDecl && !onlyPlainCandidate(l.decl, l.overloads);
 }
 
@@ -8658,6 +8717,8 @@ auto GlobalScope::Impl::Walker::checkFunctionNamesBound(size_t from) -> void
     for (const NamePart& part : use.name->name.parts)
       written += (written.empty() ? "" : "::") + std::string(symbols.name(part.symbol));
     Lookup l = lookupHere(use.name->name);
+    if (l.found == Found::Global)
+      l = impl.withNamespaceUsings(l, 0);
     bool oneTemplate = !use.name->resolved->templateParams.empty() && (!l.overloads || l.overloads->size() <= 1);
     std::string what = oneTemplate ? "`" + written + "` is a function template" : "`" + written + "` names several functions";
     // (which ones, as an ambiguous call's message lists its candidates: a name can find functions its writer did not
@@ -8959,6 +9020,10 @@ auto GlobalScope::Impl::Walker::bindTemplateAddress(Expr* a, const Ty* target) -
       return;
     }
   }
+  // Written with arguments, each that takes them: until 2026-12-22 the first of the name alone, so that `i32 (*p)(i32) =
+  // pick<i32>;` beside a `template<typename R> i32 pick(f64)` declared before it "does not convert".
+  else
+    templates = templatesTaking(lookupHere(n->name), n->name.last());
   if (templates.empty() && !f->templateParams.empty())
     templates.push_back(f); // (a name its own lookup does not find again: a member of a qualifier's instance)
   const Ty* pt = types.unqualified(types.stripRef(target));

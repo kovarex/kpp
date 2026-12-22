@@ -1239,6 +1239,17 @@
     // pointer to it as the argument needs: C++ [over.over]), or, with withTemplates, an instance of its templates has.
     bool setHasFunctionOf(const OverloadSetArgument& set, const Ty* target);
 
+    // Whether f takes the template arguments written for it, with the call's arguments args: no more of them than it has
+    // parameters, each of its parameter's kind, and each constant one its parameter's type can hold (narrowed says which cannot).
+    // s takes them.
+    bool takesWritten(FunctionDecl* f, const NamePart& written, Span<Expr*> args, Subst& s, Narrowing& narrowed);
+    // The function templates of name l that take them, each function once.
+    std::vector<FunctionDecl*> templatesTaking(const Lookup& l, const NamePart& written);
+    // The one of them whose template arguments are all given, those not written by their defaults: the function template
+    // specialization that a template-id names where no target chooses ([temp.arg.explicit] 4), `apply(a, b, pmax<Packet>)`
+    // beside a `template<i32 Rule, typename P> P pmax(const P&, const P&)`. Null for none, and for several.
+    FunctionDecl* identifiedBy(const Lookup& l, const NamePart& written);
+
     // The instance of function template f, written with the arguments of written, whose function type is want
     // ([temp.deduct.funcaddr] 1: the other arguments deduced from want's parameters), its arguments in s; null where the
     // deduced instance has another type, or its arguments are not all deduced.
