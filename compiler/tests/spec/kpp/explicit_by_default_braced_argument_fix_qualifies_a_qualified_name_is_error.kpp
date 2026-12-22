@@ -1,0 +1,37 @@
+// spec: the fix of a function argument's braces names a type the call can write where the parameter names it by several words (`Request::Params`): those words where the call finds the same first name, and that name qualified by its namespaces and classes where it finds none, or another of the name, which the bare words would have named
+// found by the Lyra thread (2026-12-22): the parameter's words were the fix everywhere, "'FGetSessionByName' is not declared" once applied, and silently another type where the call finds one of the name (Unreal's SessionsOSSAdapterUpdateTest.cpp under its `using namespace UE::Online;`, `Sessions->GetSessionByName({ SessionName })`)
+// error: explicit_by_default_braced_argument_fix_qualifies_a_qualified_name_is_error.kpp:21: error: the braces of a function argument name their type: write `Request::Params{1}`, not `{1}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_qualifies_a_qualified_name_is_error.kpp:33: error: the braces of a function argument name their type: write `online::Request::Params{2}`, not `{2}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_qualifies_a_qualified_name_is_error.kpp:34: error: the braces of a function argument name their type: write `Sessions::Kinds::Kind{3}`, not `{3}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_qualifies_a_qualified_name_is_error.kpp:35: error: the braces of a function argument name their type: write `online::detail::Options{4}`, not `{4}` (design.md "Explicit by default")
+namespace online
+{
+  struct Request
+  {
+    struct Params { i32 id = 0; };
+  };
+  namespace detail
+  {
+    struct Options { i32 id = 0; };
+  }
+  i32 find(Request::Params params) { return params.id; }
+  i32 open(const detail::Options& options) { return options.id; }
+  i32 inside()
+  {
+    return find({1});
+  }
+}
+class Sessions
+{
+public:
+  struct Kinds { struct Kind { i32 id = 0; }; };
+  i32 of(Kinds::Kind kind) const { return kind.id; }
+};
+struct Request { struct Params { i32 number = 0; }; };
+i32 main()
+{
+  i32 found = online::find({2});
+  found += Sessions().of({3});
+  found += online::open({4});
+  return found + online::inside() + Request::Params().number;
+}
