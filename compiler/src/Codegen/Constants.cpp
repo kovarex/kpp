@@ -2393,7 +2393,7 @@ auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool 
   std::string declares;
   auto declare = [&](uint32_t n)
   {
-    const std::string* line = numbers.declareLine[n];
+    const std::string* line = numbers.declareLineOf(sh, n);
     if (trace)
       trace->declarations.push_back({std::string(numbers.nameOf(sh, n)), line ? takenTextHash(*line) : 0});
     if (line)
@@ -2410,22 +2410,23 @@ auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool 
   // found when it was emitted; the other texts are scanned here. A name's number, or unknown.
   auto consider = [&](std::string_view name, uint32_t n, uint32_t homed)
   {
+    HeadNames::Facts facts;
     if (n != none)
     {
       if (marks[n] & Seen)
         return;
       marks[n] |= Seen;
-      uint8_t flags = numbers.flags[n];
-      if ((numbers.module[n] != k || (marks[n] & Program) || (flags & HeadNames::Folded)) && !(flags & HeadNames::SharedDeclared) &&
+      facts = numbers.of(sh, n);
+      if ((facts.module != k || (marks[n] & Program) || (facts.flags & HeadNames::Folded)) && !(facts.flags & HeadNames::SharedDeclared) &&
           !(marks[n] & (Already | Aliased)))
         declare(n); // not when a declaration is in the module's text already
-      homed = numbers.homed[n];
+      homed = facts.homed;
     }
     else if (homed == HeadNames::unknown)
       homed = numbers.homedOf(sh, name);
     if (homed != none && homed < named.size())
       named[homed] = 1;
-    else if (!declared.empty() && (n == none || (numbers.flags[n] & HeadNames::SharedDeclared)))
+    else if (!declared.empty() && (n == none || (facts.flags & HeadNames::SharedDeclared)))
       if (auto it = sh.declUnitNames.find(name); it != sh.declUnitNames.end())
         declared[it->second] = 1;
     if (errors && !programPrivate.empty() && programPrivate.count(name) && (n != none || reported.insert(name).second))
@@ -2445,7 +2446,7 @@ auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool 
       uint32_t n = numbers.numberOf(sh, name);
       consider(name, n, HeadNames::unknown);
       if (errors && !sh.folded.empty() && (at + length >= text.size() || text[at + length] != '(') &&
-          (n != none ? (numbers.flags[n] & HeadNames::Folded) != 0 : sh.folded.count(name) != 0))
+          (n != none && !numbers.facts.empty() ? (numbers.facts[n].flags & HeadNames::Folded) != 0 : sh.folded.count(name) != 0))
         foldedAddress(name);
     });
   };
@@ -2496,13 +2497,14 @@ auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool 
   auto declareReferences = [&](const std::vector<uint32_t>& functions)
   {
     for (uint32_t n : functions)
-      if ((numbers.module[n] != k || (marks[n] & Program)) && !(marks[n] & Already) && !(marks[n] & Seen))
-      {
-        marks[n] |= Seen;
-        if (numbers.homed[n] != none && numbers.homed[n] < named.size())
-          named[numbers.homed[n]] = 1;
-        declare(n);
-      }
+      if (!(marks[n] & (Already | Seen)))
+        if (const HeadNames::Facts facts = numbers.of(sh, n); facts.module != k || (marks[n] & Program))
+        {
+          marks[n] |= Seen;
+          if (facts.homed != none && facts.homed < named.size())
+            named[facts.homed] = 1;
+          declare(n);
+        }
   };
   declareReferences(numbers.sharedReferences);
   if (k < numbers.homeReferences.size())
@@ -2549,10 +2551,8 @@ auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool 
     {
       types.append(sh.typeLines[t].line);
       types += '\n';
-      if (trace && t < sh.typeLineHashes.size())
-        trace->types.push_back({uint32_t(t), sh.typeLineHashes[t]});
-      else if (trace)
-        trace->complete = false;
+      if (trace)
+        trace->types.push_back({uint32_t(t), takenTypeLineHash(sh, t)});
     }
   size_t size = prefix.size() + types.size() + decls.size() + ownDecls.size() + sh.placedDecls[k].size() + ctors.size() + 1 +
                 sharedText.size() + declares.size() + 1 + aliases.size();

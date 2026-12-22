@@ -5,6 +5,7 @@
 #include "Emitter.hpp"
 #include "KeptThreads.hpp"
 #include "host.hpp"
+#include <array>
 #include <condition_variable>
 #include <deque>
 #include <iterator>
@@ -530,21 +531,22 @@ static void pieceInputsOf(Emitter& e, const Shared& sh, unsigned k, uint64_t sha
 {
   const size_t slots = 2 + sh.editFiles.size();
   std::vector<uint64_t> sums(slots, 0), counts(slots, 0);
-  auto add = [&](unsigned slot, uint64_t kind, std::string_view text)
+  auto addHash = [&](unsigned slot, uint64_t kind, uint64_t hash)
   {
-    uint64_t h = NameHash::hash(text.data(), text.size()) ^ kind;
+    uint64_t h = hash ^ kind;
     h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ull; // (splitmix64's finish: the sum's terms each well mixed)
     h = (h ^ (h >> 27)) * 0x94D049BB133111EBull;
     sums[slot] += h ^ (h >> 31);
     ++counts[slot];
   };
+  auto add = [&](unsigned slot, uint64_t kind, std::string_view text) { addHash(slot, kind, NameHash::hash(text.data(), text.size())); };
   std::string aliases;
   for (const Shared::Definition& d : sh.definitions[k])
   {
     unsigned slot = pieceOfOwner(sh, k, d.owner);
     const bool leftOut = sh.folded.count(d.name) != 0;
     if (!leftOut)
-      add(slot, 1, d.text);
+      addHash(slot, 1, d.text.hash()); // (kept with the text)
     if (slot != 1 && !d.name.empty())
       add(1, 2, d.name);
     if (leftOut)
@@ -632,9 +634,11 @@ static uint64_t pieceSharedInputs(const Shared& sh, unsigned threads)
 }
 
 // The hashes of the texts a piece's trace takes by name or key (Shared::PieceTrace): each type line's, and each debug type's text
-// and definition, made again as each build assembles, its texts made by then.
+// and definition, made again as each build assembles, its texts made by then. (A build of few modules takes those it asks about
+// alone, Shared::takenTextsHashed.)
 static void hashTakenTexts(Shared& sh, unsigned threads)
 {
+  sh.takenTextsHashed = true;
   const size_t lines = sh.typeLines.size();
   sh.typeLineHashes.resize(lines);
   constexpr size_t together = 1024;
@@ -654,17 +658,16 @@ static void hashTakenTexts(Shared& sh, unsigned threads)
   onThreads(std::max(1u, threads), hash);
 }
 
-// Whether each text a piece's last assembly took by name or key is the one there now (its trace, Shared::PieceTrace; the hashes
-// hashTakenTexts made for this build).
+// Whether each text a piece's last assembly took by name or key is the one there now (its trace, Shared::PieceTrace).
 static bool pieceTraceStands(const Shared& sh, const Shared::PieceTrace& trace)
 {
   if (!trace.complete)
     return false;
   for (auto [t, hash] : trace.types)
-    if (t >= sh.typeLineHashes.size() || sh.typeLineHashes[t] != hash)
+    if (t >= sh.typeLines.size() || takenTypeLineHash(sh, t) != hash)
       return false;
   for (const Shared::TakenDebugType& taken : trace.debugTypes)
-    if (takenDebugTypeHash(sh.findDebugType(taken.key), taken.homed) != taken.hash)
+    if (takenDebugTypeHash(sh, sh.findDebugType(taken.key), taken.homed) != taken.hash)
       return false;
   for (auto [key, hash] : trace.debugGlobals)
     if (takenDebugGlobalHash(sh, key) != hash)
@@ -1328,8 +1331,8 @@ static void appendOwnedEntries(const Shared& sh, unsigned k, std::vector<std::st
 // units (a line, or a definition with its body: Emitter::forEachLine) of the shared declarations and
 // of the shared definitions every module carries, by the name each defines or declares, and the type
 // lines by type name. At level 0's barrier from the entries written so far, less the shared functions
-// the end homes in one module (pieces declare those); at the end from the finished texts. A unit is
-// one text in both.
+// the end homes in one module (pieces declare those); at the end from the finished texts, the type
+// lines then those of Shared::typeLines. A unit is one text in both.
 struct PieceSources
 {
   // (one table of both: a name a piece takes is looked up once)
@@ -1337,15 +1340,35 @@ struct PieceSources
   {
     std::vector<std::string_view> shared, decls;
   };
-  NameViewKeyMap<Units> units;
-  NameViewKeyMap<std::string_view> types;
+  // (the table in shards by the names' hashes, each filled on one thread)
+  static constexpr size_t shardCount = 32;
+  std::array<NameViewKeyMap<Units>, shardCount> units;
+  NameViewKeyMap<std::string_view> types; // (at the barrier alone)
   bool atBarrier = false;
+
+  static size_t shardOf(std::string_view name) { return NameHash::hash(name.data(), name.size()) % shardCount; }
+  const Units* unitsOf(std::string_view name) const
+  {
+    const NameViewKeyMap<Units>& shard = this->units[shardOf(name)];
+    auto it = shard.find(name);
+    return it != shard.end() ? &it->second : nullptr;
+  }
+  std::string_view typeLine(const Shared& sh, std::string_view name) const // (empty: none)
+  {
+    if (this->atBarrier)
+    {
+      auto it = this->types.find(name);
+      return it != this->types.end() ? it->second : std::string_view();
+    }
+    auto it = sh.typeIndex.find(name);
+    return it != sh.typeIndex.end() ? sh.typeLines[it->second].line : std::string_view();
+  }
 };
 
-static PieceSources pieceSources(const Shared& sh, bool atBarrier)
+static PieceSources pieceSourcesAtBarrier(const Shared& sh)
 {
   PieceSources sources;
-  sources.atBarrier = atBarrier;
+  sources.atBarrier = true;
   auto add = [&](std::vector<std::string_view> PieceSources::Units::* index, std::string_view text)
   {
     Emitter::forEachLine(text, [&](std::string_view unit)
@@ -1353,71 +1376,116 @@ static PieceSources pieceSources(const Shared& sh, bool atBarrier)
       if (Emitter::isTypeLine(unit))
         sources.types.emplace(unit.substr(0, unit.find(" = type ")), unit);
       else if (std::string_view name = Emitter::definedBy(unit); !name.empty())
-        (sources.units[name].*index).push_back(unit);
+        (sources.units[PieceSources::shardOf(name)][name].*index).push_back(unit);
     });
   };
-  if (atBarrier)
-  {
-    for (const std::string& entry : sh.decls.entries)
-      add(&PieceSources::Units::decls, entry);
-    for (const std::string& entry : sh.shared.entries)
-      if (std::string header; sharedFunctionIn(entry, header).empty())
-        add(&PieceSources::Units::shared, entry);
-  }
-  else
-  {
-    add(&PieceSources::Units::decls, sh.decls.text);
-    add(&PieceSources::Units::shared, sh.shared.text);
-  }
+  for (const std::string& entry : sh.decls.entries)
+    add(&PieceSources::Units::decls, entry);
+  for (const std::string& entry : sh.shared.entries)
+    if (std::string header; sharedFunctionIn(entry, header).empty())
+      add(&PieceSources::Units::shared, entry);
   return sources;
 }
 
-// Shared::HeadNames for the modules assembled next, from definedIn, placedIn, declareLines, the homed globals, sharedDeclared,
-// folded and the shared texts as they are now: each number's facts asked once, on the threads. The program pieces' sources, where
-// the build is in pieces, made meanwhile by the first of them.
-static std::optional<PieceSources> prepareAssembly(Shared& sh, unsigned threads)
+// A text cut into parts of about so many bytes, each of whole units (Emitter::forEachLine): before a line that begins with a
+// global's, a comdat's or a type's sigil or that is a declare line, or after a definition's last one. (No line of a definition's
+// body begins so.)
+static void cutIntoParts(std::string_view text, size_t bytes, std::vector<std::string_view>& parts)
+{
+  for (size_t from = 0; from < text.size();)
+  {
+    size_t to = from + bytes < text.size() ? text.find('\n', from + bytes) : std::string_view::npos;
+    while (to != std::string_view::npos && to + 1 < text.size() && text[to + 1] != '@' && text[to + 1] != '$' && text[to + 1] != '%' &&
+           !text.substr(to + 1).starts_with("declare ") && !text.substr(0, to).ends_with("\n}"))
+      to = text.find('\n', to + 1);
+    to = to == std::string_view::npos ? text.size() : to + 1;
+    parts.push_back(text.substr(from, to - from));
+    from = to;
+  }
+}
+
+static PieceSources pieceSourcesAtEnd(const Shared& sh, unsigned threads)
+{
+  PieceSources sources;
+  constexpr size_t bytes = 256 * 1024;
+  std::vector<std::string_view> parts;
+  cutIntoParts(sh.decls.text, bytes, parts);
+  const size_t declsParts = parts.size();
+  cutIntoParts(sh.shared.text, bytes, parts);
+  // The parts' units by the shards of the names they define or declare, then each shard filled in the parts' order.
+  using Found = std::vector<std::pair<std::string_view, std::string_view>>; // (names, units)
+  std::vector<std::array<Found, PieceSources::shardCount>> found(parts.size());
+  std::atomic<size_t> nextPart{0}, nextShard{0};
+  auto find = [&](unsigned)
+  {
+    for (size_t p; (p = nextPart++) < parts.size();)
+      Emitter::forEachLine(parts[p], [&](std::string_view unit)
+      {
+        if (std::string_view name = Emitter::definedBy(unit); !name.empty())
+          found[p][PieceSources::shardOf(name)].push_back({name, unit});
+      });
+  };
+  onThreads(unsigned(std::max<size_t>(1, std::min<size_t>(threads, parts.size()))), find);
+  auto fill = [&](unsigned)
+  {
+    for (size_t s; (s = nextShard++) < PieceSources::shardCount;)
+    {
+      NameViewKeyMap<PieceSources::Units>& units = sources.units[s];
+      size_t count = 0;
+      for (const auto& shards : found)
+        count += shards[s].size();
+      units.reserve(count);
+      for (size_t p = 0; p < parts.size(); ++p)
+        for (auto [name, unit] : found[p][s])
+          (p < declsParts ? units[name].decls : units[name].shared).push_back(unit);
+    }
+  };
+  onThreads(unsigned(std::max<size_t>(1, std::min<size_t>(threads, PieceSources::shardCount))), fill);
+  return sources;
+}
+
+// What the modules assembled next are assembled with, besides their own texts: the program pieces' sources, where the build is
+// in pieces, and for the modules the emitters assemble (Emitter::modulePieces), so many, Shared::HeadNames, from definedIn,
+// placedIn, declareLines, the homed globals, sharedDeclared, folded and the shared texts as they are now. Each number's facts are
+// asked here, once, on the threads, where most of the program's modules are assembled.
+static std::optional<PieceSources> prepareAssembly(Shared& sh, unsigned threads, size_t modules)
 {
   std::optional<PieceSources> sources;
-  std::atomic<bool> sourcesTaken{!sh.splitPieces};
+  if (sh.splitPieces)
+    sources = pieceSourcesAtEnd(sh, threads);
   using HeadNames = Shared::HeadNames;
   HeadNames& names = sh.headNames;
   names = HeadNames();
+  if (!modules)
+    return sources;
   names.defined = sh.definedIn.size();
   for (const auto& [name, module] : sh.placedIn)
     if (!sh.definedIn.count(name))
       names.extra.emplace(std::string_view(name), uint32_t(names.defined + names.extra.size()));
-  const size_t count = names.defined + names.extra.size();
-  names.module.resize(count);
-  names.homed.resize(count);
-  names.declareLine.resize(count);
-  names.flags.resize(count);
-  constexpr size_t chunk = 4096;
-  std::atomic<size_t> next{0};
-  auto take = [&](unsigned)
+  if (modules * 2 > sh.moduleCount)
   {
-    if (!sourcesTaken.exchange(true))
-      sources = pieceSources(sh, false);
-    for (size_t from; (from = next.fetch_add(chunk)) < count;)
-      for (size_t n = from, end = std::min(count, from + chunk); n < end; ++n)
-      {
-        std::string_view name = names.nameOf(sh, uint32_t(n));
-        auto placed = sh.placedIn.find(name); // (an extra one is always placed)
-        names.module[n] = placed != sh.placedIn.end() ? placed->second : sh.definedIn.begin()[n].second;
-        auto line = sh.declareLines.find(name);
-        names.declareLine[n] = line != sh.declareLines.end() ? &line->second : nullptr;
-        names.homed[n] = names.homedOf(sh, name);
-        names.flags[n] = uint8_t((sh.sharedDeclared.count(name) ? HeadNames::SharedDeclared : 0) |
-                                 (sh.folded.count(name) ? HeadNames::Folded : 0));
-      }
-  };
-  onThreads(std::max(1u, threads), take);
+    std::vector<HeadNames::Facts> facts(names.count());
+    constexpr size_t chunk = 4096;
+    std::atomic<size_t> next{0};
+    auto ask = [&](unsigned)
+    {
+      for (size_t from; (from = next.fetch_add(chunk)) < facts.size();)
+        for (size_t n = from, end = std::min(facts.size(), from + chunk); n < end; ++n)
+        {
+          facts[n] = names.ask(sh, uint32_t(n));
+          facts[n].declareLine = names.declareLineOf(sh, uint32_t(n));
+        }
+    };
+    onThreads(std::max(1u, threads), ask);
+    names.facts = std::move(facts);
+  }
   const std::string_view shared = sh.shared.text;
   irNamesIn(shared, [&](size_t at, size_t length)
   {
     HeadNames::Use use;
     use.name = shared.substr(at, length);
     use.number = names.numberOf(sh, use.name);
-    use.homed = use.number != HeadNames::none ? names.homed[use.number] : names.homedOf(sh, use.name);
+    use.homed = use.number != HeadNames::none && !names.facts.empty() ? names.facts[use.number].homed : names.homedOf(sh, use.name);
     use.foldedAddress = (at + length >= shared.size() || shared[at + length] != '(') && sh.folded.count(use.name);
     names.sharedUses.push_back(use);
   });
@@ -1432,7 +1500,7 @@ static std::optional<PieceSources> prepareAssembly(Shared& sh, unsigned threads)
   auto functionsOf = [&](const std::vector<std::string_view>& used, std::vector<uint32_t>& functions)
   {
     for (std::string_view name : used)
-      if (uint32_t n = names.numberOf(sh, name); n < names.defined && !(names.flags[n] & HeadNames::SharedDeclared))
+      if (uint32_t n = names.numberOf(sh, name); n < names.defined && !sh.sharedDeclared.count(name))
         functions.push_back(n);
   };
   functionsOf(sh.namedByShared, names.sharedReferences);
@@ -1564,10 +1632,10 @@ static ModulePieces programPieces(const Shared& sh, unsigned k, const std::strin
       units = &it->second;
       fromOwn = true;
     }
-    else if (auto it = sources.units.find(bare); it != sources.units.end())
+    else if (const PieceSources::Units* found = sources.unitsOf(bare))
     {
-      fromDecls = it->second.shared.empty();
-      units = fromDecls ? &it->second.decls : &it->second.shared;
+      fromDecls = found->shared.empty();
+      units = fromDecls ? &found->decls : &found->shared;
     }
     if (units)
     {
@@ -1620,8 +1688,8 @@ static ModulePieces programPieces(const Shared& sh, unsigned k, const std::strin
     typeWork.pop_back();
     if (!typeSeen.insert(name).second)
       continue;
-    auto it = sources.types.find(name);
-    if (it == sources.types.end())
+    const std::string_view line = sources.typeLine(sh, name);
+    if (line.empty())
     {
       if (complete)
         *complete = false;
@@ -1629,16 +1697,13 @@ static ModulePieces programPieces(const Shared& sh, unsigned k, const std::strin
         trace->complete = false; // (assembled again by each build)
       continue;
     }
-    types.push_back(it->second);
-    if (trace)
+    types.push_back(line);
+    if (trace) // (traced at the end alone: the line is typeLines')
     {
-      auto index = sh.typeIndex.find(name);
-      if (index != sh.typeIndex.end() && index->second < sh.typeLineHashes.size() && sh.typeLines[index->second].line.data() == it->second.data())
-        trace->types.push_back({index->second, sh.typeLineHashes[index->second]});
-      else
-        trace->complete = false;
+      const uint32_t t = sh.typeIndex.find(name)->second;
+      trace->types.push_back({t, takenTypeLineHash(sh, t)});
     }
-    Emitter::typeNamesIn(it->second.substr(it->second.find(" = type ")), [&](std::string_view type) { typeWork.push_back(type); });
+    Emitter::typeNamesIn(line.substr(line.find(" = type ")), [&](std::string_view type) { typeWork.push_back(type); });
   }
   for (std::vector<std::string_view>* part : {&types, &lines, &declarations})
   {
@@ -2029,7 +2094,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
           {
             try
             {
-              sources.emplace(pieceSources(sh, true));
+              sources.emplace(pieceSourcesAtBarrier(sh));
             }
             catch (...)
             {
@@ -2531,7 +2596,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     result.pieces.resize(outputs);
   std::vector<NameKeySet> stubbedIn(outputs);
   std::vector<std::string> pieceErrors(e.moduleCount);
-  std::optional<PieceSources> sources = prepareAssembly(sh, unsigned(emitters.size()));
+  std::optional<PieceSources> sources = prepareAssembly(sh, unsigned(emitters.size()), sh.moduleCount);
   std::atomic<unsigned> nextModule{0};
   // (A module's definitions may be placed in another (placeShortDefinitions): they are freed once
   // every module is assembled; its own declarations as soon as it is, both its pieces with it.)
@@ -2689,7 +2754,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     // The modules it assembled (none, when every function came out the same), then all the others
     // assembled from the state it left: each must be the build's.
     std::vector<std::string> texts(rebuilt ? again.changedModules.size() : 0);
-    std::optional<PieceSources> sourcesNow = prepareAssembly(sh, unsigned(emitters.size()));
+    std::optional<PieceSources> sourcesNow = prepareAssembly(sh, unsigned(emitters.size()), sh.moduleCount);
     std::atomic<unsigned> nextCheck{0};
     auto assembleAll = [&](unsigned t)
     {
@@ -6845,7 +6910,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     stands.assign(outputs, 0);
     sh.pieceInputs.resize(outputs, 0);
     sh.pieceTraces.resize(outputs);
-    hashTakenTexts(sh, session.threads);
+    sh.takenTextsHashed = false;
+    if (which.size() * 8 > sh.moduleCount)
+      hashTakenTexts(sh, session.threads);
     const uint64_t shared = pieceSharedInputs(sh, session.threads);
     std::atomic<size_t> nextInputs{0};
     auto take = [&](unsigned t)
@@ -6871,7 +6938,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   assembled.insert(assembled.end(), compared.begin(), compared.end());
   out.modules.resize(outputs);
   out.changedModules.assign(outputs, false);
-  std::optional<PieceSources> sources = prepareAssembly(sh, session.threads);
+  std::optional<PieceSources> sources =
+      prepareAssembly(sh, session.threads, size_t(std::count_if(assembled.begin(), assembled.end(), [&](unsigned i)
+      {
+        return !sh.splitPieces || (i >= sh.moduleCount && i < 2 * sh.moduleCount); // (instance pieces: outputPieces)
+      })));
   std::vector<std::string> pieceErrors(assembled.size());
   std::vector<Shared::PieceTrace> traces(byInputs ? outputs : 0);
   std::atomic<size_t> nextModule{0};

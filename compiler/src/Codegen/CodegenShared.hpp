@@ -461,7 +461,7 @@ namespace codegen
       DebugText definition;           // a class's members, bases and vtable pointer
       uint32_t definitionGeneration = UINT32_MAX;
       bool hasCode = false;           // a member function's: a definition names it (rebuildModules takes it back with the definition)
-      uint64_t textHash = 0, definitionHash = 0; // (theirs as a build assembles its pieces: hashTakenTexts, PieceTrace)
+      uint64_t textHash = 0, definitionHash = 0; // (theirs while takenTextsHashed: hashTakenTexts, PieceTrace)
     };
 
     explicit Shared(CodegenResult& result) : result(result) {}
@@ -803,14 +803,14 @@ namespace codegen
     // Module assembly's names as numbers (Emitter::modulePieces), made by prepareAssembly once the texts, the fold and the
     // placement are final and before the modules are assembled, read-only while they are. A name's number is its place among
     // definedIn's entries (a function by its IR name, with its sigil), past them its place among `extra`'s (a placed one
-    // definedIn lacks); per number what a module asks of the name: where it is defined (moduleDefining), its declare line,
-    // its homed global's place among homedGlobals' entries (none), whether the shared declarations declare it and whether
-    // folding left it out. A module marks the numbers in an array of its own, where each name went through std::string sets
-    // and maps by its text, several times a module, nearly all of them the same names in every module (the game's debug
-    // build: 771,270 names asked about in its 128 instance pieces, 469,426 of them once a module). Also, the same for every
-    // module: the names shared.text uses (sharedUses, in order, as irNamesIn finds them: the reach of an instance piece's own
-    // declarations and the declares read them all), namedByShared's with their numbers, and the functions the shared
-    // declarations name (sharedReferences; per module those of the homed globals it defines, homeReferences).
+    // definedIn lacks); per number what a module asks of the name (Facts), asked beforehand for a build that assembles every
+    // module, and by the module itself where few are (a server's build after an edit). A module marks the numbers in an array
+    // of its own, where each name went through std::string sets and maps by its text, several times a module, nearly all of
+    // them the same names in every module (the game's debug build: 771,270 names asked about in its 128 instance pieces,
+    // 469,426 of them once a module). Also, the same for every module: the names shared.text uses (sharedUses, in order, as
+    // irNamesIn finds them: the reach of an instance piece's own declarations and the declares read them all),
+    // namedByShared's with their numbers, and the functions the shared declarations name (sharedReferences; per module those
+    // of the homed globals it defines, homeReferences).
     struct HeadNames
     {
       static constexpr uint32_t none = UINT32_MAX;
@@ -827,18 +827,23 @@ namespace codegen
         bool foldedAddress = false; // (its address taken, not called, and folding left it out: an error)
       };
 
+      struct Facts
+      {
+        uint32_t module = 0, homed = none;       // where it is defined (moduleDefining); its place among homedGlobals' entries
+        const std::string* declareLine = nullptr; // (declareLines' text, or null; not in ask's)
+        uint8_t flags = 0;                        // whether the shared declarations declare it, whether folding left it out
+      };
+
       bool made = false;
       size_t defined = 0; // (definedIn's entries when made)
       NameViewKeyMap<uint32_t> extra;
-      std::vector<uint32_t> module, homed;
-      std::vector<const std::string*> declareLine; // (declareLines' text, or null)
-      std::vector<uint8_t> flags;
+      std::vector<Facts> facts; // (per number, or empty: each asked as it comes)
       std::vector<Use> sharedUses;
       std::vector<std::pair<std::string_view, uint32_t>> namedByShared;
       std::vector<uint32_t> sharedReferences;
       std::vector<std::vector<uint32_t>> homeReferences;
 
-      size_t count() const { return this->module.size(); }
+      size_t count() const { return this->defined + this->extra.size(); }
       bool madeFor(const Shared& sh) const { return this->made && this->defined == sh.definedIn.size(); }
       uint32_t numberOf(const Shared& sh, std::string_view name) const
       {
@@ -859,6 +864,21 @@ namespace codegen
           return none;
         auto it = sh.homedGlobals.find(name);
         return it == sh.homedGlobals.end() ? none : uint32_t(it - sh.homedGlobals.begin());
+      }
+      Facts of(const Shared& sh, uint32_t n) const { return this->facts.empty() ? this->ask(sh, n) : this->facts[n]; }
+      Facts ask(const Shared& sh, uint32_t n) const
+      {
+        std::string_view name = this->nameOf(sh, n);
+        auto placed = sh.placedIn.find(name); // (an extra one is always placed)
+        return {placed != sh.placedIn.end() ? placed->second : sh.definedIn.begin()[n].second, this->homedOf(sh, name), nullptr,
+                uint8_t((sh.sharedDeclared.count(name) ? SharedDeclared : 0) | (sh.folded.count(name) ? Folded : 0))};
+      }
+      const std::string* declareLineOf(const Shared& sh, uint32_t n) const
+      {
+        if (!this->facts.empty())
+          return this->facts[n].declareLine;
+        auto line = sh.declareLines.find(this->nameOf(sh, n));
+        return line != sh.declareLines.end() ? &line->second : nullptr;
       }
     };
     HeadNames headNames;
@@ -927,7 +947,10 @@ namespace codegen
       std::vector<std::pair<std::string, uint64_t>> declarations;
     };
     std::vector<PieceTrace> pieceTraces;  // (per output piece)
-    std::vector<uint64_t> typeLineHashes; // (typeLines' as the build assembles: hashTakenTexts)
+    // Whether the hashes of the texts a trace can hold are made for this assembly (hashTakenTexts: typeLines' in typeLineHashes,
+    // the debug types' beside their texts), as a build that assembles every module has them; else each is taken as it is asked.
+    bool takenTextsHashed = false;
+    std::vector<uint64_t> typeLineHashes;
     // A build with errors, or a check, dropped texts that named functions made on demand, and did not ask which of those no
     // text reaches now (the functions that failed have no text; a check writes no module): the first build without errors
     // that writes its modules asks (rebuildModules, unreachedOnDemand).
@@ -1062,13 +1085,21 @@ namespace codegen
     uint64_t h = NameHash::hash(text.data(), text.size());
     return h ? h : 1;
   }
+  inline uint64_t takenTypeLineHash(const Shared& sh, size_t t)
+  {
+    return sh.takenTextsHashed ? sh.typeLineHashes[t] : takenTextHash(sh.typeLines[t].line);
+  }
   // Of the text appendDebugTypes takes for a debug type: its definition where the piece is its home and it has one, its text
-  // otherwise (the hashes hashTakenTexts made), 0 for none.
-  inline uint64_t takenDebugTypeHash(const Shared::DebugTypeText* type, bool homed)
+  // otherwise, 0 for none.
+  inline uint64_t takenDebugTypeHash(const Shared& sh, const Shared::DebugTypeText* type, bool homed)
   {
     if (!type)
       return 0;
-    uint64_t h = homed && !type->definition.empty() ? type->definitionHash * 0x9E3779B97F4A7C15ull + 1 : type->textHash;
+    uint64_t h;
+    if (homed && !type->definition.empty())
+      h = (sh.takenTextsHashed ? type->definitionHash : takenTextHash(type->definition)) * 0x9E3779B97F4A7C15ull + 1;
+    else
+      h = sh.takenTextsHashed ? type->textHash : takenTextHash(type->text);
     return h ? h : 1;
   }
   inline uint64_t takenDebugGlobalHash(const Shared& sh, uint64_t key)
@@ -1207,7 +1238,7 @@ namespace codegen
       {
         const Taken& t = taken.find(key)->second;
         bool defined = homed && std::binary_search(homed->begin(), homed->end(), key);
-        trace->debugTypes.push_back({key, takenDebugTypeHash(t.type, defined), defined});
+        trace->debugTypes.push_back({key, takenDebugTypeHash(sh, t.type, defined), defined});
       }
     for (uint64_t key : keys)
       if (const Taken& t = taken.find(key)->second; t.type && !t.text->empty())
