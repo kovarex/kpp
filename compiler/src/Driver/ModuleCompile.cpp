@@ -523,7 +523,17 @@ std::vector<std::string> askElfLink(const std::string& clang, const std::string&
   FILE* out = fopen(askPath.c_str(), "wb");
   if (!out)
     return {};
-  std::string asked = "-Wl," + std::string(standIn) + "\n" + flags;
+  std::string asked = "-Wl," + std::string(standIn) + "\n";
+  // A file (a library) is asked for as a linker option too: the driver refuses one that is not there, and a project's C
+  // libraries are still being built when a build from nothing asks.
+  for (size_t at = 0; at < flags.size();)
+  {
+    const size_t end = std::min(flags.find('\n', at), flags.size() - 1) + 1;
+    if (flags[flags[at] == '"' ? at + 1 : at] != '-')
+      asked += "-Xlinker\n";
+    asked.append(flags, at, end - at);
+    at = end;
+  }
   bool written = fwrite(asked.data(), 1, asked.size(), out) == asked.size();
   written = fclose(out) == 0 && written;
   std::vector<std::string> args = written ? driverJob(clang, askPath) : std::vector<std::string>();

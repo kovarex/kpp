@@ -316,10 +316,11 @@ never names a folded twin.
 
 An unoptimized build for Linux on Linux runs `ld.lld` itself. clang's driver, which finds GCC's installation and
 the startup objects, is asked for the linker's arguments (`clang -###`) beside the build's work, in every build:
-its answer is not kept, so a changed installation cannot leave a stale one. Where the answer is not one `ld.lld`
-command, the link goes through clang. A project's build starts the `ld.lld` that its last link ran beside kpp's build,
-so that the linker has loaded itself when the objects are written, and gives it this link's arguments through a pipe
-(host::EarlyProgram); a build that links nothing ends it.
+its answer is not kept, so a changed installation cannot leave a stale one. It is asked with the libraries as linker
+options, as the driver refuses a file that is not there, and a project's C libraries may not be built yet. Where the
+answer is not one `ld.lld` command, the link goes through clang. A project's build starts the `ld.lld` that its last
+link ran beside kpp's build, so that the linker has loaded itself when the objects are written, and gives it this
+link's arguments through a pipe (host::EarlyProgram); a build that links nothing ends it.
 
 lld reads the names of all objects on one thread, so what an object needs no name for has none that lld looks up. A string
 literal, of which each module has its own copy, is a local symbol in the objects of a debug build for Linux. A symbol's
