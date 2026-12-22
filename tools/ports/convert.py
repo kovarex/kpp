@@ -10,7 +10,8 @@ debug and release, for each target.
                                   [--work DIR]
 
 PORT is the port's directory:
-  build.kpp            the library's name, its targets() and its converter (the kpp version that made src/)
+  build.kpp            the library's name, its targets() and its converter (the kpp version that made src/); a root()
+                       besides src/ holds kpp code of the port's own, built with src/ by the passes and the checks
   upstream/upstream.json
                        "directory", the directory below upstream/ that holds upstream's files, and "files", their
                        SHA-256s: every file there must be listed and unchanged (the port's edits are the recipe's)
@@ -132,6 +133,8 @@ class Port:
         converter = re.search(r'\.converter\s*=\s*"([^"]*)"\s*;', text)
         self.converter = converter.group(1) if converter else None
         self.src = os.path.join(self.directory, 'src')
+        # (kpp code of the port's own, which the conversion calls: the folders of build.kpp's other root()s)
+        self.own = [os.path.join(self.directory, r) for r in re.findall(r'\.root\(\s*"([^"]*)"\s*\)', text) if r != 'src']
         self.include = os.path.join(self.directory, 'include')
         # (the library's tests converted from upstream's C: convert/tests/'s recipe writes tests/converted/)
         self.tests_recipe = os.path.join(self.directory, 'convert', 'tests')
@@ -439,6 +442,11 @@ def tests_of(port, library, both):
     return tests
 
 
+def library_roots(port, src):
+    """kpp's arguments for the port's library: src (its src/, or the conversion's copy) and the port's own kpp code."""
+    return [argument for root in [src] + port.own for argument in ('--library-root', port.name, root)]
+
+
 def passes(kpp, port, used, work, targets, roots, fixed, tests=False):
     """The nullptr and unused passes over fixed (WORK/src, the conversion's copy, or with tests WORK/tests, its tests'),
     from builds of roots (kpp's arguments: the library's root, or with tests its root and its tests' as one program, as
@@ -448,7 +456,7 @@ def passes(kpp, port, used, work, targets, roots, fixed, tests=False):
     what = ' of its tests' if tests else ''
     roots = list(roots)
     for u in used:
-        roots += ['--library-root', u.name, u.src]
+        roots += library_roots(u, u.src)
 
     def build(target, options, log):
         return run([kpp, '--target', target.name, '--ext', '.kpp'] + options + roots, log, target.env())
@@ -507,7 +515,7 @@ def convert_tests(kpp, port, used, work, base, library, src, targets):
         target = os.path.join(tests, *name.split('/'))
         os.makedirs(os.path.dirname(target), exist_ok=True)
         shutil.copyfile(full, target)
-    return passes(kpp, port, used, work, targets, [src, tests], tests, True)
+    return passes(kpp, port, used, work, targets, [src] + port.own + [tests], tests, True)
 
 
 def compare(made, src, label='src/'):
@@ -596,7 +604,7 @@ def main():
         result = convert(kpp, port, used, work, base)
         src = os.path.join(work, 'src')
         write(result, src)
-        report = passes(kpp, port, used, work, targets, ['--library-root', port.name, src], src)
+        report = passes(kpp, port, used, work, targets, library_roots(port, src), src)
         count = len(files_below(src, '.kpp'))
         platforms = ', '.join(NAMES[p] for p in port.platforms)
         print('%s: %s, converted for %s by kpp %s; %s; %s; checked for %s, debug and release' % (

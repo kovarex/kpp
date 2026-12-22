@@ -17,6 +17,7 @@ it is what the recipe gives.
 | `upstream/upstream.json`, `upstream/DIR/` | upstream's release: its name, version, URL and SHA-256, `directory` (DIR), and `files`, the SHA-256 of each file DIR holds: the files the conversion reads (and upstream's licence and readme), as released |
 | `convert/` | the recipe (below) |
 | `src/` | the conversion |
+| a folder of any other name that `build.kpp` gives a `root()` of its own | kpp code of the port's own, in the library's scope: what the conversion calls instead of C that is not converted (OpenSSL's `instructions/`, for upstream's assembly), through a declaration that `source-edits.txt` adds or upstream has. The passes and the checks build it with `src/`, and never change it |
 | `include/` | upstream's C headers, for C code that calls the library (`cInclude`) and for the ports whose recipes read them |
 | `tests/` | the library's tests in kpp (`kpp --test` in the port): the port's own, and `tests/converted/`, upstream's tests converted with the library (`convert/tests/`), the conversion's output as `src/` is; and `tests/harness/`, a differential harness: one C driver built with upstream's C and converted with the port, whose two outputs must be the same bytes |
 | `.gitattributes` | `* -text`, as kpp's own: every file checked out as committed, whatever `core.autocrlf` says (Git for Windows sets it true), so upstream's files keep their SHA-256s, `--check` compares the bytes the conversion writes, and a release's tree hash is the same from every machine |

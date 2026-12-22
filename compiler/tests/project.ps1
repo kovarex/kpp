@@ -2600,10 +2600,11 @@ if (Run 'licenses')
 # (its _WIN32 group by config::platform), a literal 0 for a pointer written nullptr and two unused parameters kept by
 # the passes, build.kpp's converter set to this kpp's version; tally's C test, upstream's test/tally_test.c, converted
 # with it into tests/converted/ (convert/tests/), a 0 written nullptr and a parameter kept there too, and the port's
-# tests passing, one of them calling the converted test; --check finding src/ and tests/converted/ the recipe's output
-# byte for byte, and not after an edit of either; a port whose tests are converted refused without the library's
-# sources.txt; an upstream file changed refused; score, which uses tally, written with tally's names qualified, its
-# port found beside it or given with --use, and refused without it.
+# tests passing, one of them calling the converted test and one a function that calls the port's own kpp code (own/, a
+# further root(), which the passes and the checks build with src/); --check finding src/ and tests/converted/ the
+# recipe's output byte for byte, and not after an edit of either; a port whose tests are converted refused without the
+# library's sources.txt; an upstream file changed refused; score, which uses tally, written with tally's names
+# qualified, its port, own/ too, found beside it or given with --use, and refused without it.
 # The passes build for this host's own target. Written to run on Linux too (pwsh project.ps1 -KppExe
 # compiler/build/kpp -Section ports).
 if (Run 'ports')
@@ -2702,9 +2703,21 @@ int tally_test_mean(int a, int b)
   return tally_mean(&t);
 }
 '@
+  $tallyEdits = @'
+@ libraries/tally/tally.c: the mean is rounded by the port's own kpp code, own/Rounding.kpp
+- int tally_mean(const tally* t)
+- {
+-   return t->count == 0 ? 0 : t->sum / t->count;
++ int tally_rounded(int sum, int count);
++ int tally_mean(const tally* t)
++ {
++   return t->count == 0 ? 0 : tally_rounded(t->sum, t->count);
+'@
   $tally = WritePort 'tally' @{ 'tally.h' = $tallyH; 'tally.c' = $tallyC; 'test/tally_test.c' = $tallyTestC } `
-    @{ 'interface.txt' = "tally.h`n"; 'includes.txt' = ".`n"; 'sources.txt' = "tally.c`ntally.h`n"; 'tests/sources.txt' = "test/tally_test.c`n" } "  l.test(`"tests`");`n"
+    @{ 'interface.txt' = "tally.h`n"; 'includes.txt' = ".`n"; 'sources.txt' = "tally.c`ntally.h`n"; 'tests/sources.txt' = "test/tally_test.c`n"; 'source-edits.txt' = $tallyEdits } `
+    "  l.root(`"own`");`n  l.test(`"tests`");`n"
   WriteText (Join-Path (Join-Path $tally 'include') 'tally.h') $tallyH
+  WriteText (Join-Path (Join-Path $tally 'own') 'Rounding.kpp') "i32 tally_rounded(i32 sum, i32 count) { return (sum + count / 2) / count; }`n"
   WriteText (Join-Path (Join-Path $tally 'tests') 'TallyTests.kpp') @'
 test tallyCounts
 {
@@ -2719,6 +2732,11 @@ test tallyCounts
 test tallysCTest
 {
   check(tally_test_mean(4, 6) == 5);
+}
+
+test tallysMeanIsRounded
+{
+  check(tally_test_mean(4, 5) == 5);
 }
 '@
   $version = ((Kpp @('--version')) -join "`n") -replace '(?s)^kpp (\S+?),.*$', '$1'
@@ -2739,7 +2757,7 @@ test tallysCTest
   try
   {
     $tested = (Kpp @('--test', '--no-server')) -join "`n"
-    if ($code -ne 0 -or $tested -notmatch '2 tests, 0 failed') { Fail "the converted tally's tests: exit $code`n$tested" }
+    if ($code -ne 0 -or $tested -notmatch '3 tests, 0 failed') { Fail "the converted tally's tests: exit $code`n$tested" }
   }
   finally { Pop-Location }
   $output = Convert @($tally, '--check')
