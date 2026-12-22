@@ -3196,8 +3196,35 @@ auto codegen::Emitter::returnsNamedReturn(Expr* e) -> bool
   return namedReturn && e && e->kind == NodeKind::NameExpr && static_cast<NameExpr*>(e)->resolved == namedReturn;
 }
 
-auto codegen::Emitter::loadBitfield(const std::string& addr, const BitfieldInfo& bits, const Ty* memberTy, Node* at) -> Value
+auto codegen::Emitter::bitfieldAddress(const std::string& unitAddr, const BitfieldInfo& bits) -> std::string
 {
+  if (!bits.offset)
+    return unitAddr;
+  std::string addr = newTemp();
+  append(fn, "  ", addr, " = getelementptr inbounds i8, ptr ", unitAddr, ", i64 ", decimal(bits.offset), "\n");
+  return addr;
+}
+
+// The constant of an integer of unitBits bits, all its bits set but a bit field's: those of width bits from shift on.
+static std::string allButBitfield(uint32_t unitBits, uint32_t shift, uint32_t width)
+{
+  if (unitBits <= 64)
+    return std::to_string(~((width >= 64 ? ~0ull : (1ull << width) - 1) << shift));
+  std::string text = "u0x"; // (72 bits: LLVM's unsigned hexadecimal, most significant digit first)
+  for (uint32_t digit = unitBits / 4; digit-- > 0;)
+  {
+    uint32_t value = 0;
+    for (uint32_t b = 0; b < 4; ++b)
+      if (uint32_t bit = digit * 4 + b; bit < shift || bit >= shift + width)
+        value |= 1u << b;
+    text += "0123456789abcdef"[value];
+  }
+  return text;
+}
+
+auto codegen::Emitter::loadBitfield(const std::string& unitAddr, const BitfieldInfo& bits, const Ty* memberTy, Node* at) -> Value
+{
+  std::string addr = bitfieldAddress(unitAddr, bits);
   std::string unitLl = llType(bits.unit, at);
   uint32_t unitBits = uint32_t(sizeOf(bits.unit, at) * 8);
   std::string unit = newTemp(), r;
@@ -3256,14 +3283,14 @@ auto codegen::Emitter::loadBitfield(const std::string& addr, const BitfieldInfo&
   return convert(asUnit, valueTy, at, true);
 }
 
-auto codegen::Emitter::storeBitfield(Value v, const std::string& addr, const BitfieldInfo& bits, Node* at) -> void
+auto codegen::Emitter::storeBitfield(Value v, const std::string& unitAddr, const BitfieldInfo& bits, Node* at) -> void
 {
-  std::string unitLl = llType(bits.unit, at);
+  std::string addr = bitfieldAddress(unitAddr, bits), unitLl = llType(bits.unit, at);
   Value asUnit = convert(v, bits.unit, at, true); // (the field's value, already of its type: an enum class one's too)
   uint64_t mask = bits.width >= 64 ? ~0ull : ((1ull << bits.width) - 1);
   std::string old = newTemp(), cleared = newTemp(), masked = newTemp(), shifted = newTemp(), merged = newTemp();
   fn += "  " + old + " = load " + unitLl + ", ptr " + addr + (bits.bytes ? ", align 1" : alignedAccess(addr, bits.unit, at)) + "\n";
-  append(fn, "  ", cleared, " = and ", unitLl, " ", old, ", ", decimal(~(mask << bits.shift)), "\n");
+  append(fn, "  ", cleared, " = and ", unitLl, " ", old, ", ", allButBitfield(uint32_t(sizeOf(bits.unit, at) * 8), bits.shift, bits.width), "\n");
   append(fn, "  ", masked, " = and ", unitLl, " ", asUnit.text, ", ", decimal(mask), "\n");
   append(fn, "  ", shifted, " = shl ", unitLl, " ", masked, ", ", decimal(bits.shift), "\n");
   append(fn, "  ", merged, " = or ", unitLl, " ", cleared, ", ", shifted, "\n");

@@ -230,15 +230,14 @@ auto codegen::Emitter::alignPadding(StructInfo& info, ClassDecl* c, const Ty* ke
   // too, and a member's own) keeps its type's required alignment (an aligned struct's, an SSE vector's, an array of
   // them), as clang lays it out there (MicrosoftRecordLayoutBuilder, as under #pragma pack below); Itanium's layout,
   // windows-gnu's too, packs it to 1. A [[packed]] class's members have 1 on every target.
-  std::vector<bool> keepsRequired(info.fieldTypes.size(),
-                                  classPacked && sh.target.msvc() && (c->gnuPacked || (c->file && c->file->isImported)));
+  std::vector<bool> keepsRequired(info.fieldTypes.size(), sh.target.msvc() && packedByGcc(c));
   bool packedMember = false;
   for (Decl* m : c->members)
     if (m->kind == NodeKind::VariableDecl && info.fieldIndex.count(m))
     {
       auto* v = static_cast<VariableDecl*>(m);
       uint32_t i = info.fieldIndex[m];
-      if (v->alignment)
+      if (v->alignment && (!v->bitfield || sh.target.windows())) // (off Windows a bit field's unit has its place: buildStruct)
         declaredAt[i] = std::max(declaredAt[i], alignmentValue(v->alignment, c, args, "the member " + sym(v->name.last().symbol), at));
       if (v->attributes & ATTR_Packed)
       {
@@ -247,6 +246,16 @@ auto codegen::Emitter::alignPadding(StructInfo& info, ClassDecl* c, const Ty* ke
         keepsRequired[i] = sh.target.msvc();
       }
     }
+  // GCC's attribute packs the class's data members: a base keeps its alignment (clang's ItaniumRecordLayoutBuilder::LayoutBase,
+  // g++'s too), but on MSVC's target, where the attribute is #pragma pack(1). (Until 2026-12-22 packed to 1 like them, silently.)
+  bool alignedBase = false;
+  if (packedByGcc(c) && !sh.target.msvc())
+    for (auto& [base, i] : info.bases)
+      if (!info.zeroSize[i] && alignOf(info.fieldTypes[i], at) > 1)
+      {
+        packedField[i] = false;
+        alignedBase = true;
+      }
   // A C struct under #pragma pack(n): a member's alignment is at most n, its padding then written
   // out in a packed LLVM struct. A required alignment (__declspec(align), an SSE vector) stays on
   // MSVC's layout, and gives way to n on Itanium's (clang's two record layout builders). Where no
@@ -263,8 +272,6 @@ auto codegen::Emitter::alignPadding(StructInfo& info, ClassDecl* c, const Ty* ke
     for (size_t i = 0; i < info.fieldTypes.size(); ++i)
       if (!info.zeroSize[i] && alignmentUnderPack(i) < std::max(alignOf(info.fieldTypes[i], at), declaredAt[i]))
         info.packedTo = c->pack;
-    if (!sh.target.windows() && !info.bitfields.empty() && (info.packedTo || info.bitFieldAlign > c->pack))
-      fail(at, "the layout of " + types.toString(key, &symbols) + ": bit fields under #pragma pack off Windows are not supported");
     info.packed = info.packed || info.packedTo;
   }
   info.packed = info.packed || packedMember; // (an LLVM struct `<{ ... }>`, its padding written out, as under the pragma)
@@ -273,7 +280,7 @@ auto codegen::Emitter::alignPadding(StructInfo& info, ClassDecl* c, const Ty* ke
     if (!info.zeroSize[i] && !info.packed)
       natural = std::max(natural, llvmAlignOf(info.fieldTypes[i], at));
   info.llvmAlign = natural;
-  bool needed = info.packedTo != 0 || packedMember;
+  bool needed = info.packedTo != 0 || packedMember || alignedBase;
   for (size_t i = 0; i < info.fieldTypes.size(); ++i)
     needed = needed || declaredAt[i] > (info.packed ? 1 : llvmAlignOf(info.fieldTypes[i], at));
   // The field after a zero-width bit field at its boundary (MSVC's: the layout's zeroWidthAligned; a packed class's
@@ -315,7 +322,14 @@ auto codegen::Emitter::alignPadding(StructInfo& info, ClassDecl* c, const Ty* ke
     else
       vptrShift = 0;
   }
-  uint64_t declaredClass = std::max<uint64_t>(c->alignment ? declaredAlignment(key, at) : 1, classPacked ? 1 : info.bitFieldAlign);
+  // (a packed class's bit fields in MSVC's units ask for no alignment; off Windows bitFieldAlign is what GCC's packed leaves)
+  bool unitsPacked = classPacked && (sh.target.windows() || !packedByGcc(c));
+  uint64_t declaredClass = std::max<uint64_t>(c->alignment ? declaredAlignment(key, at) : 1, unitsPacked ? 1 : info.bitFieldAlign);
+  // An empty base takes no bytes, but the class has its alignment (`struct alignas(16) Vector {};`), whatever packs the class, as
+  // clang and g++ have it. (Until 2026-12-22 it was left out, silently: an object of the class lay at any address.)
+  for (auto& [base, i] : info.bases)
+    if (info.zeroSize[i])
+      declaredClass = std::max(declaredClass, alignOf(info.fieldTypes[i], at));
   if (!needed && declaredClass <= natural)
     return 0;
   std::vector<const Ty*> fields;
@@ -326,8 +340,9 @@ auto codegen::Emitter::alignPadding(StructInfo& info, ClassDecl* c, const Ty* ke
   {
     bool none = info.zeroSize[i];
     uint64_t kept = keepsRequired[i] ? requiredAlignment(info.fieldTypes[i], at) : 1; // (MSVC's, above)
+    uint64_t written = c->pack && !sh.target.msvc() ? std::min<uint64_t>(declaredAt[i], c->pack) : declaredAt[i];
     uint64_t want = none ? 1
-                    : packedField[i] ? std::max<uint64_t>({1, declaredAt[i], kept})
+                    : packedField[i] ? std::max<uint64_t>({1, written, kept})
                     : info.packedTo  ? alignmentUnderPack(i)
                                      : std::max(alignOf(info.fieldTypes[i], at), declaredAt[i]);
     uint64_t llvmWant = none || info.packed ? 1 : llvmAlignOf(info.fieldTypes[i], at);
@@ -687,6 +702,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
     info.name = irTypeName("%struct.", key);
     info.isUnion = true;
     uint64_t size = 1, align = 1, written = 1; // written: the alignments written on its members
+    uint64_t bitFields = 1;                    // the alignment its bit fields give it off Windows
     // A member that is an array without a length, `u8 data[0]` (the zero-length array clang, g++ and MSVC take in a
     // union) or `u8 data[]` (clang's): it has no size of its own and its alignment counts, so its elements are the union's
     // storage from its start and what follows the union (Unreal's FNameEntry reads and writes its names through `uint8
@@ -777,13 +793,23 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
         if (*w < 0 || uint64_t(*w) > sizeOf(unit, m) * 8)
           fail(m, "the layout of " + types.toString(key, &symbols) + ": the bit field " + memberName(m) + " has a width (" + std::to_string(*w) +
                       ") outside its type's 0 to " + std::to_string(sizeOf(unit, m) * 8) + " bits");
-        bool named = !static_cast<VariableDecl*>(m)->name.empty();
+        auto* v = static_cast<VariableDecl*>(m);
+        bool named = !v->name.empty();
+        // Off Windows the union needs the field's bytes alone: a named field's alignment makes them its type's, but for one
+        // under #pragma pack or packed by GCC's attribute (until 2026-12-22 such a union had the type's size, silently).
+        // That alignment is as in a struct.
+        bool packed = c->pack || packedByGcc(c) || (m->attributes & ATTR_Packed);
+        bool wholeType = sh.target.windows() || (named && !packed);
+        uint64_t bytes = wholeType ? sizeOf(unit, at) : (uint64_t(*w) + 7) / 8;
         if (named && *w > 0)
-          info.bitfields[m] = {0, uint32_t(*w), unit, true};
+          info.bitfields[m] = {0, uint32_t(*w), wholeType ? unit : types.intType(uint8_t(bytes * 8), true), true};
         if (*w > 0)
-          size = std::max(size, named || sh.target.windows() ? sizeOf(unit, at) : (uint64_t(*w) + 7) / 8);
-        if (named && *w > 0 && !sh.target.windows())
-          align = std::max(align, alignOf(unit, at));
+          size = std::max(size, bytes);
+        if (named && *w > 0 && !sh.target.windows() && (!(c->attributes & ATTR_Packed) || packedByGcc(c)))
+        {
+          uint64_t declared = v->alignment ? alignmentValue(v->alignment, c, args, "the member " + memberName(m), at) : 0;
+          bitFields = std::max(bitFields, bitfieldAlignBits(c, m, alignOf(unit, at) * 8, declared * 8) / 8);
+        }
         continue;
       }
       size = std::max(size, sizeOf(ft, at));
@@ -813,7 +839,8 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
     // written on a member (GCC's packed, as in a struct: alignPadding). On MSVC's target one that GCC's
     // attribute packs (an imported C union too) has its members' required alignments as well, as clang lays it out there.
     if (c->attributes & ATTR_Packed)
-      align = sh.target.msvc() && (c->gnuPacked || (c->file && c->file->isImported)) ? info.requiredAlign : written;
+      align = sh.target.msvc() && packedByGcc(c) ? info.requiredAlign : c->pack && !sh.target.msvc() ? std::min<uint64_t>(written, c->pack) : written;
+    align = std::max(align, bitFields);
     // Its own alignment (`union alignas(16) U`, `union U { ... } __attribute__((aligned(16)))`, a packed one's too), in
     // its storage: until 2026-11-30 only in its size, so an array of such unions had a stride other than sizeof.
     if (c->alignment)
@@ -908,17 +935,34 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
   uint32_t bitUnitBits = 0; // its size in bits
   uint32_t bitUsed = 0;
   // Off Windows bit fields are laid out by SysV's rules (the target's C: design.md's targets
-  // table; 2026-11-05, MSVC's until then): sysvBits. Its state: the next free bit while a run of
-  // bit fields goes on (sysvRun), the storage unit open (sysvUnit: its field, its first and end
-  // byte) and its bit fields with their first bits.
-  bool sysvBits = !sh.target.windows() && !(c->attributes & ATTR_Packed);
+  // table; 2026-11-05, MSVC's until then), but for kpp's [[packed]], which keeps MSVC's units: sysvBits. Its state:
+  // the next free bit while a run of bit fields goes on (sysvRun), the storage unit open (sysvUnit: its field, its
+  // first and end byte) and its bit fields with their first bits.
+  bool sysvBits = !sh.target.windows() && (!(c->attributes & ATTR_Packed) || packedByGcc(c));
   bool sysvRun = false;
   uint64_t sysvNextBit = 0;
   int sysvUnit = -1;
   uint64_t sysvUnitStart = 0, sysvUnitEnd = 0;
   std::vector<std::pair<Decl*, uint64_t>> sysvUnitFields;
-  // Where the layout's fields end, as LLVM places them (an empty base takes no byte unless the
-  // first data member is of its class).
+  // The alignment a field is placed at off Windows, as alignPadding places it: its type's, or 1 where GCC's packed
+  // attribute packs it, raised by the one written on its member and at most #pragma pack's. (Until 2026-12-22 the bit
+  // fields after a member with an alignas were laid out as if it had none: `alignas(8) u8 a; u16 b : 13;`.)
+  auto placedAt = [&](size_t i) -> uint64_t
+  {
+    bool base = std::any_of(info.bases.begin(), info.bases.end(), [&](const auto& b) { return b.second == i; });
+    uint64_t align = packedByGcc(c) && !base ? 1 : alignOf(info.fieldTypes[i], at);
+    for (Decl* m : info.fieldDecls)
+      if (auto* v = static_cast<VariableDecl*>(m); m->kind == NodeKind::VariableDecl && !v->bitfield && info.fieldIndex[m] == i)
+      {
+        if (m->attributes & ATTR_Packed)
+          align = 1;
+        if (v->alignment)
+          align = std::max(align, alignmentValue(v->alignment, c, args, "the member " + memberName(m), at));
+      }
+    return c->pack ? std::min<uint64_t>(align, c->pack) : align;
+  };
+  // Where the layout's fields end (an empty base takes no byte unless the first data member is of
+  // its class).
   auto layoutEnd = [&]() -> uint64_t
   {
     const Ty* firstMember = firstMemberClass();
@@ -931,7 +975,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
         base = base || index == i;
       if (base && structFor(f, at).empty && classKey(f) != firstMember)
         continue; // (zero size, as below)
-      uint64_t a = llvmAlignOf(f, at);
+      uint64_t a = placedAt(i);
       end = (end + a - 1) / a * a + sizeOf(f, at);
     }
     return end;
@@ -943,7 +987,8 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
       info.fieldTypes.push_back(types.array(types.intType(8, true), uint32_t(byte - end)));
   };
   // The open storage unit closed: its byte array, and each of its bit fields read as an integer of
-  // the unit's bytes from its first byte.
+  // the unit's bytes from its first byte. In a unit longer than 8 bytes (under a packing, where fields that cross their
+  // types' boundaries share bytes one after the other) each is read as one of its own bytes: 9 at most.
   auto closeUnit = [&]()
   {
     if (sysvUnit < 0)
@@ -953,8 +998,10 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
     for (auto& [f, bit] : sysvUnitFields)
     {
       BitfieldInfo& b = info.bitfields[f];
-      b.shift = uint32_t(bit - sysvUnitStart * 8);
-      b.unit = types.intType(uint8_t(bytes * 8), true);
+      uint64_t first = bytes > 8 ? bit / 8 : sysvUnitStart, end = bytes > 8 ? (bit + b.width + 7) / 8 : sysvUnitEnd;
+      b.offset = uint32_t(first - sysvUnitStart);
+      b.shift = uint32_t(bit - first * 8);
+      b.unit = types.intType(uint8_t((end - first) * 8), true);
       b.bytes = true;
     }
     sysvUnit = -1;
@@ -1002,6 +1049,8 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
     if (overlapping.count(m))
     {
       info.fieldDecls.push_back(m); // (its field is among the first)
+      bitUnitIndex = -1;            // (a member that is no bit field: those around it share no unit, clang's rule on both layouts)
+      endRun();
       continue;
     }
     const Ty* ft = global.typeOfDeclIn(m, args);
@@ -1042,14 +1091,10 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
         closureFor(held, at);
     if (Expr* widthExpr = static_cast<VariableDecl*>(m)->bitfield)
     {
-      // The bit fields of a struct packed by GCC's attribute (an imported C struct's, or one the converter wrote in kpp)
-      // follow GCC's rules off Windows (the next free bit, across their type's boundaries), which neither the SysV
-      // layout below nor a [[packed]] class's MSVC units follow; a packed bit field (`int x : 4 __attribute__((packed));`)
-      // likewise. Errors, never another layout.
-      if ((c->attributes & ATTR_Packed) && !sh.target.windows() && (c->gnuPacked || (c->file && c->file->isImported)))
-        fail(m, "the layout of " + types.toString(key, &symbols) + ": bit fields in a struct packed by GCC's attribute, off Windows (GCC's rules), are not supported");
-      if (m->attributes & ATTR_Packed)
-        fail(m, "the layout of " + types.toString(key, &symbols) + ": the packed bit field " + memberName(m) + " is not supported");
+      // (a packed bit field, `int x : 4 __attribute__((packed));`, in MSVC's units: an error, never another layout)
+      if ((m->attributes & ATTR_Packed) && !sysvBits)
+        fail(m, "the layout of " + types.toString(key, &symbols) + ": the packed bit field " + memberName(m) + " is not supported" +
+                    (sh.target.windows() ? " on Windows" : " in a [[packed]] class"));
       // `unsigned level : 3;`: consecutive bit fields share a storage unit while their types
       // have one size and their widths fit (MSVC: `uint8_t x : 5; bool on : 1;` share a byte,
       // `int a : 3; unsigned b : 4;` four bytes); each remembers its shift and width.
@@ -1078,14 +1123,23 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
         // SysV: the next free bit, unless the field would straddle a boundary of its type's size
         // (or is of width 0: it pads to its type's alignment, and holds nothing); bit fields
         // sharing a byte share a storage unit; a named one gives the class its type's alignment.
+        // One that GCC's attribute packs, and any under #pragma pack, whatever its value, crosses such boundaries: it is
+        // at the next free bit. An alignment written on the field is one of its first bit too, where the pragma's is not
+        // less. (clang's LayoutBitField, GCC's rules. Until
+        // 2026-12-22 a packing that changed an alignment was an error, and one that did not laid the fields out as without it.)
+        auto* v = static_cast<VariableDecl*>(m);
         uint64_t typeBits = sizeOf(unit, m) * 8, alignBits = alignOf(unit, m) * 8;
         uint64_t bit = sysvRun ? sysvNextBit : layoutEnd() * 8;
         uint64_t width = uint64_t(*w);
+        uint64_t written = v->alignment ? alignmentValue(v->alignment, c, args, "the member " + memberName(m), at) * 8 : 0;
+        alignBits = width ? bitfieldAlignBits(c, m, alignBits, written) : std::max(alignBits, written);
         if (width > typeBits)
           fail(m, "the layout of " + types.toString(key, &symbols) + ": the bit field " + memberName(m) + " is wider (" + std::to_string(width) +
                       " bits) than its type");
-        if (width == 0 || (bit % alignBits) + width > typeBits)
+        if (width == 0 || (!c->pack && (bit % alignBits) + width > typeBits))
           bit = (bit + alignBits - 1) / alignBits * alignBits;
+        else if (written && (!c->pack || written <= c->pack * 8))
+          bit = (bit + written - 1) / written * written;
         sysvRun = true;
         if (width == 0)
         {
@@ -1110,8 +1164,8 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
         info.bitfields[m] = {0, uint32_t(width), unit, true};
         sysvUnitFields.push_back({m, bit});
         sysvNextBit = bit + width;
-        if (!static_cast<VariableDecl*>(m)->name.empty())
-          info.bitFieldAlign = std::max(info.bitFieldAlign, alignOf(unit, m));
+        if (!v->name.empty())
+          info.bitFieldAlign = std::max(info.bitFieldAlign, alignBits / 8);
         continue;
       }
       if (*w == 0)

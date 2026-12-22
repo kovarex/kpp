@@ -1,0 +1,44 @@
+// spec: off Windows a bit field after a member with an alignas, or after a [[no_unique_address]] member of an empty class, is where C++ has it: at the first free bit after the member's place, sharing no byte with the bit fields before it (design.md, bit fields). The bytes, sizes and alignments are clang's, and g++'s but for the fields around the empty member, which share a byte there
+// found by comparing random classes with clang (2026-12-22): kpp placed the bit field as if the member had no alignas, `struct { u16 a; alignas(16) u8 b; u16 c : 4; u64 d : 59; }`, and let bit fields on both sides of an empty member share bytes, silently
+// target: linux (Windows' targets lay bit fields out as MSVC does)
+struct Aligned
+{
+  u16 a;
+  alignas(16) u8 b;
+  u16 c : 4;
+  u64 d : 59;
+};
+
+struct Empty {};
+
+struct Around
+{
+  u8 a : 2;
+  [[no_unique_address]] Empty empty;
+  u8 b : 2;
+};
+
+void show(const char* name, const void* object, usize size)
+{
+  std::print(name);
+  for (usize i = 0; i < size; ++i)
+    std::print(" ", i32(((const u8*)object)[i]));
+  std::println();
+}
+
+i32 main()
+{
+  std::println(sizeof(Aligned), " ", alignof(Aligned), " ", sizeof(Around), " ", alignof(Around));
+  Aligned aligned;
+  std::memset(&aligned, 0, sizeof(aligned));
+  aligned.b = 1;
+  aligned.c = 15;
+  aligned.d = 3;
+  show("aligned", &aligned, sizeof(aligned));
+  Around around;
+  std::memset(&around, 0, sizeof(around));
+  around.a = 3;
+  around.b = 3;
+  show("around", &around, sizeof(around));
+  return 0;
+}

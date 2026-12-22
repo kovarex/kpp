@@ -776,7 +776,8 @@ auto codegen::Emitter::debugComposite(const Ty* ct, const StructInfo& info, uint
         const Ty* declared = global.typeOfDeclIn(d, args);
         if (declared && declared->isKnown() && !types.isDependent(declared))
           member(bv->name.empty() ? std::string() : sym(bv->name.last().symbol), debugType(declared), bits->second.width,
-                 offset * 8 + bits->second.shift, flagsOf({"DIFlagBitField", access(d->access)}), ", extraData: i64 " + std::to_string(offset * 8));
+                 offset * 8 + bits->second.offset * 8 + bits->second.shift, flagsOf({"DIFlagBitField", access(d->access)}),
+                 ", extraData: i64 " + std::to_string(offset * 8));
       }
       continue;
     }

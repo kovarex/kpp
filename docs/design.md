@@ -397,25 +397,25 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   under a packing `__kpp_pack(n)` after `struct` (applyPragmaPack), and a member's alignment is at most n. A required
   alignment (`__declspec(align)`, an SSE vector, or a class holding one) stays on MSVC's layout and gives way to n on
   Itanium's, as clang's two layout builders have it. A form not understood, and a pragma that lays structs out
-  another way (`ms_struct`, `align`, `options`), is an error, and so are bit fields under a packing that matters off
-  Windows.
+  another way (`ms_struct`, `align`, `options`), is an error.
 - **`[[packed(N)]]`** after `struct`, `class` or `union`, or before the keyword, lays a kpp class out as `#pragma
   pack(N)` lays a C++ class out, by the same rules: each member's alignment, a base class's and the vtable pointer's
   among them, is at most N, but for a required alignment on MSVC's layout; the class's alignment is at most N and its
   size a multiple of it (`struct [[packed(2)]] WaveFormat { u16 tag; u16 channels; u32 rate; ... }` is 18 bytes,
   `rate` at 4). N is 1, 2, 4, 8 or 16. `[[packed(1)]]` is not `[[packed]]` where an alignment is written on a member
-  (Itanium's pack lowers it, GCC's packed keeps it) or a member's type has a required alignment (MSVC's pack keeps
-  it). Another N, one on anything but a class, and one beside `[[packed]]` are errors.
+  (Itanium's pack lowers it, GCC's packed keeps it), a member's type has a required alignment (MSVC's pack keeps it)
+  or the class has bit fields (off Windows C++'s rules under a pack, section 9, where `[[packed]]` has MSVC's units).
+  Another N, one on anything but a class, and one beside `[[packed]]` are errors.
 - **GCC's `packed` and `aligned` attributes** (`__attribute__((packed))`, `__attribute__((__aligned__(16)))`, a bare
   `aligned`: 16; in brackets too, `[[gnu::packed]]`, `[[using gnu: packed, aligned(16)]]`), in an imported header and
   in kpp code alike (the converter writes C's), belong where GCC and clang put them:
   - after `struct` or `union`, or after the closing brace: the class's. A packed class's data members have alignment
     1, an aligned struct or an SSE vector too, but for an alignment written on the member itself, which it keeps; the
     class's own alignment rounds its size up (`struct { char c; int i; } __attribute__((packed, aligned(2)))` is 6
-    bytes). An attribute after a class's name is an error, as in C and C++. In Windows' MSVC dialect a member the
-    attribute packs keeps its type's required alignment as well (an aligned struct's or union's, an SSE vector's, an
-    array of them), as clang lays it out there and as `#pragma pack` does; windows-gnu's layout is GCC's. A
-    `[[packed]]` class's members have 1 on every target;
+    bytes). Its bases keep their alignment, and the class has it. An attribute after a class's name is an error, as in
+    C and C++. In Windows' MSVC dialect the attribute packs the bases too, as `#pragma pack(1)` does, and a member it
+    packs keeps its type's required alignment (an aligned struct's or union's, an SSE vector's, an array of them), as
+    clang lays them out there; windows-gnu's layout is GCC's. A `[[packed]]` class's members have 1 on every target;
   - after a declarator's name or its array's bounds: that declarator's alone (`int a __attribute__((aligned(16))),
     b;` aligns a; `short data[64] __attribute__((aligned(16)));`);
   - before the keyword or the type: each declarator's of the declaration. Packed there packs a data member
@@ -429,9 +429,8 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   the attribute skipped:
   - a packed or aligned enum (GCC gives a packed one its smallest integer type): an imported one is left out with its
     enumerators, so a struct holding one cannot be laid out;
-  - the bit fields of a struct packed by GCC's attribute off Windows (GCC puts each at the next free bit, across their
-    type's boundaries), and a packed bit field. Windows' targets lay them out as MSVC does, a `[[packed]]` class's
-    units, which a `[[packed]]` class keeps on every target;
+  - a bit field with a packed attribute of its own on Windows' targets, which lay bit fields out in MSVC's units, and in
+    a `[[packed]]` class, which has those units on every target;
   - a typedef with an alignment of its own (GCC's aligned attribute, or MSVC's `__declspec(align(N))` before its type:
     `typedef __declspec(align(16)) T Type;`) or with GCC's `mode` (another size: `typedef int register_t
     __attribute__ ((__mode__ (__word__)));` is 8 bytes on x86-64): an imported one is left out, so a use is an error;
@@ -1369,12 +1368,19 @@ suite DragBuildingBelt depends DragBuilding, TransportBelt
   SysV's rules, the target's C: a bit field starts at the next free bit unless it would straddle a boundary of its
   type's size, then at its type's alignment; a zero-width one pads to its type's alignment; bit fields share bytes
   with each other whatever their types, and a member that is no bit field starts at the byte after them; a named one
-  gives the class its type's alignment (an unnamed one does not). Bit fields that share bytes are one storage unit, a
-  byte array at its exact offset, read and written as an integer of its bytes, align 1. A [[packed]] class keeps MSVC's
-  rules. A struct shared with C has C's size, alignment, offsets and fields on each target.
+  gives the class its type's alignment (an unnamed one does not). Under `#pragma pack(N)` and in a `[[packed(N)]]`
+  class, whatever N is, a bit field is at the next free bit, across its type's boundaries, and a named one gives the
+  class its type's alignment, at most N. So is one that GCC's attribute packs, its class's or its own, and without a
+  pack it gives the class no alignment; an `aligned(N)` attribute on it is its first bit's and the class's, a pack at
+  most. A union gives each of its bit fields bytes of its own from its start. Bit fields that share bytes are one
+  storage unit, a byte array at its exact offset, read and written as an integer of its bytes, align 1; where it is
+  longer than 8 bytes, each field as an integer of the bytes it touches. A member between two bit fields ends the unit,
+  a `[[no_unique_address]]` one without storage too. A [[packed]] class keeps MSVC's rules. A struct shared with C has
+  C's size, alignment, offsets and fields on each target.
 - Every empty base takes no storage (Itanium's rule), on every target: MSVC gives only the first empty base none
   unless the class says `__declspec(empty_bases)`, so a class with two empty bases (`struct T : Empty, Empty2 { char c;
-  };`) is 1 byte in kpp and 2 with MSVC. kpp shares classes with C alone, which has no bases.
+  };`) is 1 byte in kpp and 2 with MSVC. kpp shares classes with C alone, which has no bases. The class has at least
+  the alignment written on an empty base (`struct alignas(16) Vector {};`), also a packed class.
 - A base's padding holds nothing of a class derived from it, on every target: the derived class's own parts start
   after the base's whole size. MSVC lays them into the padding an alignas base's alignment adds (`struct alignas(16)
   B16 { char x; }; struct S1 : B16 { i32 y; };` is 16 bytes with y at 4, in kpp 32 with y at 16), and Itanium (Linux,

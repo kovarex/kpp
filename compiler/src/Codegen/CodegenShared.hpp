@@ -72,12 +72,13 @@ namespace codegen
   const std::string* internSlotKey(const std::string& key);
   const std::vector<uint32_t>* internSlotPath(const std::vector<uint32_t>& path);
 
-  // A bit field's place in its class's layout: its bits of a storage unit.
+  // A bit field's place in its class's layout: its bits of an integer in a storage unit.
   struct BitfieldInfo
   {
     uint32_t shift, width;
-    const Ty* unit;     // the storage unit's (integer) type, as it is read and written
-    bool bytes = false; // the unit is a byte array (SysV's layout off Windows): read and written align 1
+    const Ty* unit;      // the integer's type, as it is read and written: the storage unit's, or of the field's own bytes in it
+    bool bytes = false;  // the unit is a byte array (SysV's layout off Windows): read and written align 1
+    uint32_t offset = 0; // the integer's first byte in the unit (0 but where the unit is longer than an integer: closeUnit)
   };
 
 #include "StructInfo.hpp"

@@ -1,0 +1,20 @@
+// spec: an imported packed C enum (GCC makes it its smallest integer type) has no type in kpp: it is left out with its enumerators, and a struct holding one cannot be laid out: errors where a use needs them, never another layout
+// found converting curl 7.71.1 (2026-11-30): kpp skipped GCC's packed, so the enum was an int
+// error: c_packed_enum_is_left_out.kpp:10: error: SpecHoldsPackedEnum: the C import could not read its definition (an enum with GCC's packed or aligned attribute
+// error: c_packed_enum_is_left_out.kpp:16: error: 'SpecPackedEnum' is not declared
+// error: c_packed_enum_is_left_out.kpp:17: error: 'SPEC_LARGE' is not declared
+extern "C" import "c_packed_enum_is_left_out.h";
+
+private void holds()
+{
+  SpecHoldsPackedEnum holds{};
+  std::println(sizeof(holds));
+}
+
+i32 main()
+{
+  SpecPackedEnum e{};
+  std::println(sizeof(e), " ", SPEC_LARGE);
+  holds();
+  return 0;
+}

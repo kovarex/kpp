@@ -1,0 +1,80 @@
+// spec: off Windows a bit field that GCC's attribute packs, its class's (`struct Header { ... } __attribute__((packed));`) or its own, is at the next free bit, across its type's boundaries, and gives the class no alignment; one that is not packed keeps both, and so does each under #pragma pack its alignment in the class; an aligned attribute on one is its first bit's; a [[packed]] class keeps MSVC's units on every target (design.md, bit fields). The bytes, sizes and alignments are clang's and g++'s
+// found converting curl 7.71.1 (2026-11-30): kpp skipped GCC's packed, so such a struct had the unpacked layout; until 2026-12-22 the layout of such a class was an error
+// target: linux (GCC's rules for packed bit fields; Windows' targets lay them out as MSVC does, a [[packed]] class's units)
+struct Header
+{
+  u8 kind;
+  u32 low : 4;
+  u32 high : 30;
+} __attribute__((packed));
+
+struct Long
+{
+  u8 first : 3;
+  u64 second : 63;
+  i64 third : 59;
+  u8 last;
+} __attribute__((packed));
+
+struct OneField
+{
+  u32 a : 20;
+  u32 b : 20 __attribute__((packed));
+  u32 c : 20;
+};
+
+struct Placed
+{
+  u8 a : 3;
+  u8 b : 3 __attribute__((aligned(4)));
+  u32 c : 30;
+} __attribute__((packed));
+
+struct [[packed]] Units
+{
+  u8 kind;
+  u32 low : 4;
+  u32 high : 30;
+};
+
+union Value
+{
+  u32 small : 9;
+  u32 large : 17;
+} __attribute__((packed));
+
+void show(const char* name, const void* object, usize size)
+{
+  std::print(name);
+  for (usize i = 0; i < size; ++i)
+    std::print(" ", i32(((const u8*)object)[i]));
+  std::println();
+}
+
+const Long constant{5, (u64(1) << 62) | 1, -2, 9};
+
+i32 main()
+{
+  std::println(sizeof(Header), " ", alignof(Header), " ", sizeof(Long), " ", alignof(Long), " ", sizeof(OneField), " ", alignof(OneField));
+  std::println(sizeof(Placed), " ", alignof(Placed), " ", sizeof(Units), " ", alignof(Units), " ", sizeof(Value), " ", alignof(Value));
+  Header header{1, 15, 0x20000001};
+  show("header", &header, sizeof(header));
+  show("constant", &constant, sizeof(constant));
+  Long made{};
+  made.second = ~u64(0);
+  show("second", &made, sizeof(made));
+  made.third = -2;
+  ++made.second;
+  made.last = 9;
+  show("third", &made, sizeof(made));
+  std::println(u64(constant.second), " ", i64(made.third), " ", u64(made.second), " ", i32(constant.first));
+  OneField one{0, 0xfffff, 1};
+  show("one", &one, sizeof(one));
+  Placed placed{1, 2, 0x3fffffff};
+  show("placed", &placed, sizeof(placed));
+  Value value{};
+  value.large = 0x1ffff;
+  show("value", &value, sizeof(value));
+  std::println(u32(value.small));
+  return 0;
+}
