@@ -1,0 +1,22 @@
+// spec: [temp.names] 3: template arguments follow the name of a template: given to a function's name, a member function's or a data member's that is none, called or not, they are an error, in an instance too
+// found 2026-12-22 by a table of detections compared with clang: they were dropped, so `twice<i32>(1)` called twice, and `requires { t.fits<i32>(1); }` was met by a class whose fits is no template, silently
+// error: template_arguments_for_no_template_is_error.kpp:15: error: twice: a function that is no template takes no template arguments ([temp.names])
+// error: template_arguments_for_no_template_is_error.kpp:16: error: make: a function that is no template takes no template arguments ([temp.names])
+// error: template_arguments_for_no_template_is_error.kpp:17: error: fits: a function that is no template takes no template arguments ([temp.names])
+// error: template_arguments_for_no_template_is_error.kpp:18: error: v: a variable that is no template takes no template arguments ([temp.names])
+// error: template_arguments_for_no_template_is_error.kpp:19: error: fits: a function that is no template takes no template arguments ([temp.names])
+// error: template_arguments_for_no_template_is_error.kpp:20: error: twice: a function that is no template takes no template arguments ([temp.names])
+struct Box { i32 v = 3; bool fits(i32) { return true; } static i32 make(i32) { return 7; } };
+i32 twice(i32 x) { return x * 2; }
+template<typename T> i32 fits(T t) { return t.fits<i32>(1) ? 1 : 0; }
+i32 main()
+{
+  Box box;
+  std::println(twice<i32>(1));
+  std::println(Box::make<i32>(1));
+  std::println(box.fits<i32>(1));
+  std::println(box.v<i32>);
+  auto p = &Box::fits<i32>;
+  auto q = twice<i32>;
+  std::println(fits(box));
+}
