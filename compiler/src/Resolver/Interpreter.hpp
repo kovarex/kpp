@@ -248,6 +248,7 @@
     constGlobalValues().clear();
     constNamedReturns().clear();
     constAddressTaken().clear();
+    constAutomaticNamed() = false;
     byteLayouts().clear();
     constFailedAt() = ConstWhere{};
     std::optional<ConstValue> v;
@@ -272,6 +273,13 @@
     constStatics().clear();
     constGlobalValues().clear();
     byteLayouts().clear();
+    if (const Decl* local = v && constAutomaticNamed() ? constHeldAutomatic(*v) : nullptr)
+    {
+      if (constWhy().empty())
+        constWhy() = "a pointer to " + std::string(symbols.name(static_cast<const VariableDecl*>(local)->name.last().symbol)) +
+                     " in the result, a local variable, whose address is no constant";
+      return std::nullopt;
+    }
     if (v)
       if (const ConstStorage* escaped = constHeldStorage(*v))
       {
@@ -938,6 +946,12 @@
   // global declared `extern` is one too, wherever it is defined (Lua's `&luaO_nilobject_` after
   // lobject.h's `extern const TValue luaO_nilobject_;`, a constant in C).
   static bool constStaticStorage(Decl* d);
+  // Whether d is a local variable of a function, none of static storage: a constant expression in the function names it and
+  // takes its address, `static_assert(std::size(names) == 3);`, but reads nothing of it ([expr.const] 5.9), and its address is
+  // no constant's value (constHeldAutomatic: the one that v holds).
+  static bool constAutomatic(const Decl* d);
+  static const Decl* constHeldAutomatic(const ConstValue& v, int depth = 0);
+  static bool& constAutomaticNamed(); // (by the outermost evaluation: constDesignated)
 
   // The class template instance a member is named through: the qualifier's (`Table<int>::rows`), else
   // the context's instance of the member's class; null for no member, a class that is no template,

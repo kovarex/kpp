@@ -1235,7 +1235,7 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       at && at->kind == TyKind::Array && at->inner && constPure(e) && !constLocal(e, ctx))
     if (std::optional<ConstDesignated> a = constDesignated(e, ctx, depth + 1);
         a && !a->target.storage && a->target.decl && a->target.decl->kind == NodeKind::VariableDecl && !(a->target.decl->flags & DF_ThreadLocal) &&
-        !(a->target.decl->parent && a->target.decl->parent->kind == NodeKind::FunctionDecl) && a->type &&
+        (constAutomatic(a->target.decl) || !(a->target.decl->parent && a->target.decl->parent->kind == NodeKind::FunctionDecl)) && a->type &&
         !a->type->isReference()) // (a thread_local's address is no constant, [expr.const] 11)
       if (const Ty* array = types.unqualified(a->type); array->kind == TyKind::Array && array->inner)
       {
@@ -2608,6 +2608,12 @@ auto GlobalScope::Impl::constArguments(Span<Expr*> args, const TypeContext& ctx,
       if (declared && declared->isKnown() && !(d->flags & DF_Typedef) && !declared->isReference() && a->ty && a->ty->isKnown() &&
           !types.isDependent(a->ty))
         v = ConstValue::unset(a->ty); // (not a reference variable's, whose referent is read to bind it)
+      // (a part of one, `std::size(table.rows)`: until 2026-12-22 no constant)
+      if (!v && named && (named->kind == NodeKind::MemberExpr || named->kind == NodeKind::IndexExpr))
+        if (std::optional<ConstDesignated> part = constDesignated(named, ctx, depth + 1);
+            part && !part->target.storage && part->target.decl && part->target.decl->kind == NodeKind::VariableDecl && part->type &&
+            part->type->isKnown() && !part->type->isReference() && !types.isDependent(part->type))
+          v = ConstValue::unset(part->type);
     }
     if (!v)
       return false;
@@ -7345,6 +7351,33 @@ auto GlobalScope::Impl::constStaticStorage(Decl* d) -> bool
   return true;
 }
 
+auto GlobalScope::Impl::constAutomatic(const Decl* d) -> bool
+{
+  if (!d || d->kind != NodeKind::VariableDecl || (d->flags & (DF_Typedef | DF_Static | DF_ThreadLocal | DF_Extern)))
+    return false;
+  for (const Decl* p = d->parent; p; p = p->parent)
+    if (p->kind == NodeKind::FunctionDecl || p->kind == NodeKind::ClassDecl)
+      return p->kind == NodeKind::FunctionDecl;
+  return false;
+}
+
+auto GlobalScope::Impl::constHeldAutomatic(const ConstValue& v, int depth) -> const Decl*
+{
+  if (v.isAddress() && v.target && !v.target->storage && constAutomatic(v.target->decl))
+    return v.target->decl;
+  if ((v.isObject() || v.isPointer()) && v.parts && depth < maxNestedLevels)
+    for (const ConstValue& part : *v.parts)
+      if (const Decl* d = constHeldAutomatic(part, depth + 1))
+        return d;
+  return nullptr;
+}
+
+auto GlobalScope::Impl::constAutomaticNamed() -> bool&
+{
+  static thread_local bool named = false;
+  return named;
+}
+
 auto GlobalScope::Impl::constInstanceOf(Decl* d, const QualifiedName& name, const TypeContext& ctx, int depth) -> const Ty*
 {
   Decl* cls = d && d->parent && d->parent->kind == NodeKind::ClassDecl ? d->parent : nullptr;
@@ -7462,13 +7495,26 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
         d = lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex).decl;
       if (!constStaticStorage(d))
       {
-        // `constexpr const Tile& first = tiles[0];` in a function: what it refers to.
-        if (!d || d->kind != NodeKind::VariableDecl || !(d->flags & DF_Constexpr) || !d->parent || d->parent->kind != NodeKind::FunctionDecl)
+        if (!constAutomatic(d))
           return std::nullopt;
         const Ty* t = declaredTypeOf(d, ctx.subst, depth + 1);
-        ConstTarget reference;
-        reference.decl = d;
-        return t && t->isReference() ? constReferredTo(reference, t->inner, ctx, depth) : std::nullopt;
+        ConstDesignated local{{}, t};
+        local.target.decl = d;
+        // `constexpr const Tile& first = tiles[0];` in a function: what it refers to.
+        if (t && t->isReference())
+          return (d->flags & DF_Constexpr) && d->parent && d->parent->kind == NodeKind::FunctionDecl ? constReferredTo(local.target, t->inner, ctx, depth)
+                                                                                                     : std::nullopt;
+        // A local variable of the function that the expression is in, none of the run: until 2026-12-22 nothing, so that
+        // `static_assert(std::size(names) == 3);` of a local array was "a condition the compiler cannot evaluate". One whose
+        // value is a constant, constexpr or const, stays a copy of that value.
+        if (!t || !t->isKnown() || types.isDependent(t) || (d->flags & DF_Constexpr) ||
+            (isConstObject(t) && (types.unqualified(t)->kind != TyKind::Array || constValueOfDecl(d, ctx, depth + 1))))
+          return std::nullopt;
+        if (ctx.subst) // (its type is the template's instance's: constTargetType)
+          for (const Subst::Pair& p : ctx.subst->pairs)
+            local.target.args.push_back({p.param, p.type});
+        constAutomaticNamed() = true;
+        return local;
       }
       ConstDesignated a;
       a.target.decl = d;
