@@ -528,16 +528,30 @@
 
   // Whether an object is true in a condition (`if (optional)`, `!*this`): its conversion to bool
   // (or to an arithmetic type), explicit or not, its own or a base's.
-  std::optional<bool> constTruth(const ConstValue& v, int depth);
+  // at: where the object is, on which the conversion runs (none: on v).
+  std::optional<bool> constTruth(const ConstValue& v, int depth, const ConstPlace* at = nullptr);
+  // The condition e, whose value is v: a class prvalue a temporary of the full expression (constTemporary).
+  std::optional<bool> constTruthOf(Expr* e, const std::optional<ConstValue>& v, int depth);
+  // Where e's value v is that a conversion function converts next (`i32(wrapper())`, `if (wrapper())`) when e is a prvalue of
+  // a class whose destructor runs code: a temporary, destroyed with the full expression. None: no such temporary.
+  std::optional<ConstPlace> constTemporary(Expr* e, const std::optional<ConstValue>& v);
   // A class object v converted to the scalar type t outside a condition (`int x = result;`, an
   // argument, a return): the conversion operator chooseConversion takes run on it (no explicit
   // one, but in an explicit cast, `u8(token)`), its result converted to t.
-  std::optional<ConstValue> constByConversionOperator(const ConstValue& v, const Ty* t, int depth, bool explicitCast = false);
+  // at: where v is, on which the function runs (none: on v, wherever its value says it is). A reference it gives
+  // (`operator const Text&()`) is copied or moved into the object wanted, and is itself what a reference type t wants.
+  std::optional<ConstValue> constByConversionOperator(const ConstValue& v, const Ty* t, int depth, bool explicitCast = false, const ConstPlace* at = nullptr);
+  // The conversion function whose result, a reference itself, a reference `type` refers to where it is given an object of
+  // another class ([dcl.init.ref] 5.1.2, 5.3.2; given: the object's type, an lvalue's a reference); null where the function
+  // gives a value or there is none.
+  FunctionDecl* constReferenceConversion(const Ty* type, const Ty* given, Subst& subst, bool explicitCast = false);
   // An explicit conversion's value (`u8(token)`, `(u8)token`, `static_cast<u8>(token)`, `UnderlyingType<E>(value)`): a class
   // object's to a scalar type by its conversion function, an explicit one's too (the cast direct-initializes, [expr.static.cast]
   // 4), then the standard conversion to t, as code generation converts it; else constConverted's. (Until 2026-12-02 a class
   // object's was no constant: `static_assert(u8(three) == 3)` of uLang's SToken.)
-  std::optional<ConstValue> constCastTo(std::optional<ConstValue> v, const Ty* t, int depth);
+  std::optional<ConstValue> constCastTo(std::optional<ConstValue> v, const Ty* t, int depth, const ConstPlace* at = nullptr);
+  // The same of an expression, a class prvalue a temporary of the full expression.
+  std::optional<ConstValue> constCastOf(Expr* e, const Ty* t, const TypeContext& ctx, int depth);
 
   // Whether the operator of a class is `= default` (`operator<=>`, `operator==`).
   static bool constDefaulted(FunctionDecl* f) { return f && (f->flags & DF_Default) && !f->body; }
@@ -587,8 +601,13 @@
   // arithmetic; a class's member operator, a free one, or what C++20 rewrites (`a != b` as `!(a
   // == b)`, `b == a` reversed, `<` and the others by a defaulted `<=>`, `==` by memberwise
   // comparison where `=` default).
+  // What a call of f gives, with its class's arguments and its own in subst: the result as declared, or as f's body deduces
+  // it (`decltype(auto) operator*()`); null where it is not known.
+  const Ty* constResultType(FunctionDecl* f, const Subst& subst);
   // Whether f returns an lvalue reference (`String& operator<<(String&, Text)`).
-  bool constReturnsLRef(FunctionDecl* f, const Subst& subst);
+  bool constReturnsReference(FunctionDecl* f, const Subst& subst);
+  // f's result type as it is written, a conversion function's (`operator i8() const`) the one its name gives; null: none.
+  const Ty* constWrittenResult(FunctionDecl* f, const TypeContext& ctx, int depth);
   // Whether f returns a value, no reference: what `a += b` and `++a` give then, no longer a.
   bool constReturnsValue(FunctionDecl* f, const Subst& subst);
   // The value a call run for its reference result (ran: its outcome, place: where the result
@@ -791,6 +810,12 @@
   // object itself), 1 an lvalue (copied), 2 an xvalue (moved). source: what `move(x)`, a
   // `forward<T>(x)` of an rvalue or `static_cast<T&&>(x)` names, else e itself.
   uint8_t constCategory(Expr* e, Expr*& source);
+  // Whether e is a call, an operator function's included (`*it`, `list[i]`, `a + b`), that gives a reference: constPlaceOf
+  // runs it once, for the object it refers to.
+  bool constCallsForReference(Expr* e);
+  // e where it is a cast to a reference to an object that a call makes or refers to, as it is or as its base part
+  // (`static_cast<const Text&>(make())`); else null.
+  Expr* constCastOfCall(Expr* e);
   // Which of the library's move, forward and asConst a call of one argument calls (callIntrinsicOf): its
   // callee's declaration, as the walk chose it; by name only in a template's own nodes, whose call each
   // instance resolves (the walk leaves the callee unrecorded there) and the evaluator evaluates under a
@@ -940,8 +965,10 @@
 
   // categories: the arguments' value categories (constArguments'), where no written argument says them:
   // a class object's decides the constructor as written types do (an lvalue copied, never moved).
+  // reference: the value is a reference's to t, which refers to what a conversion function gives rather than copy it.
   std::optional<ConstValue> constConstruct(const Ty* t, const std::vector<ConstValue>& args, bool implicitOnly, int depth, const Span<Expr*>* written = nullptr, const ConstPlace* target = nullptr,
-                                           const std::vector<std::optional<ConstPlace>>* places = nullptr, const std::vector<uint8_t>* categories = nullptr);
+                                           const std::vector<std::optional<ConstPlace>>* places = nullptr, const std::vector<uint8_t>* categories = nullptr,
+                                           bool reference = false);
 
   // ---- step 4: brace lists, InitializerList, range-for (design.md, "Compile-time evaluation") ----
 
@@ -1004,6 +1031,13 @@
   // and are destroyed after it, as a temporary a reference binds is: moved from the full expression's temporaries to env,
   // before the variable, whose binding's number there is returned.
   size_t constKeepListArrays(std::vector<ConstBinding>& env, size_t at, int depth);
+
+  // The temporaries made since the full expression held `since` of them that a reference member of the variable at env[at] is
+  // bound to a part of by its initializer's list (`Ref r{make().name};`), kept as those arrays are; the variable's index then.
+  size_t constKeepBound(std::vector<ConstBinding>& env, size_t at, size_t since, const Expr* init);
+
+  // Where the objects whose address the evaluation took are, of env's bindings from `from` on, once they moved there.
+  void constFoundIn(std::vector<ConstBinding>& env, size_t from);
 
   // The value of what outlives the evaluation, or the full expression that reads it (a constexpr InitializerList's): v with
   // pointers to arrays of its own where it holds such arrays of temps, which are no longer destroyed.
@@ -1207,6 +1241,7 @@
     bool readOnly = false;    // reached through something const (a reference to const)
     bool mutablePart = false; // a mutable member's (or within one), which a const path does not make read-only
     uint8_t bits = 0;         // a bit field's width, which a stored value is fitted to
+    bool ofMade = false;      // named by a conditional whose branch taken gives a part of what it makes (constMakesObject)
   };
 
   struct ConstOverride // (constOverride)
@@ -1438,6 +1473,23 @@
   // nullopt where no full expression is being evaluated.
   std::optional<ConstPlace> constMaterialize(const ConstValue& v, const Ty* t);
 
+  // A by-value parameter of type t given v, an object of another class (at: where it is): its base part, copied or, of an
+  // object that ends, moved by t's constructor; else what a constructor of t or v's conversion function makes of it. Nothing
+  // for any other argument.
+  std::optional<std::optional<ConstValue>> constFromOtherClass(const Ty* t, const ConstValue& v, uint8_t category, const std::optional<ConstPlace>& at, int depth);
+
+  // A temporary that a reference is declared for (`const String& name = make().name;`), moved among env's objects, which
+  // it ends with: the place `at` in it, there.
+  ConstPlace constKeepTemporary(const ConstPlace& at, std::vector<ConstBinding>& env);
+
+  // The class that a closure whose result type is not written returns by value, which its return statements copy or move
+  // into; null for any other result.
+  const Ty* constDeducedClassResult(const Ty* closure);
+
+  // Whether e, whose place is `at`, gives an object that it makes itself, or a part of one: `make()`, `make().name`,
+  // `Line("a").text`, `first ? make().name : make().title`.
+  bool constMakesObject(Expr* e, const ConstPlace& at);
+
   // Whether destroying an object of type t runs code (a destructor of its own, a member's, a base's).
   bool constDestroyRunsCode(const Ty* t);
 
@@ -1454,6 +1506,9 @@
   bool constEndLocals(std::vector<ConstBinding>& env, size_t mark, int depth, bool run = true);
 
   bool constEndTemps(ConstTemps& temps, int depth, bool run = true) { return constEndLocals(temps.list, 0, depth, run); }
+  // The references declared since env[from] to one of temps, which have ended with their full expression
+  // (`const i32& r = Holder(5).ref();`): a use of one is no constant.
+  void constEndReferences(std::vector<ConstBinding>& env, size_t from, const ConstTemps& temps);
 
   // The object `new T...` makes, of type t, from the new-expression's initializer: `T` default-
   // initialized, `T()` value-initialized, `T(a, b)` and `T{a, b}` from them.
@@ -1532,6 +1587,10 @@
   // running the call again.
   std::optional<ConstPlace> constPlaceOf(Expr* e, const TypeContext& ctx, int depth, bool calls = false, std::optional<ConstValue>* ran = nullptr);
 
+  // The place of the object e, which a member of it or a cast to a reference names: where e refers, or, of one that e makes
+  // (`make().text`, `static_cast<const Line&>(make())`), as a temporary of the full expression. calls, ran: constPlaceOf's.
+  std::optional<ConstPlace> constPlaceOfObject(Expr* e, const TypeContext& ctx, int depth, bool calls, std::optional<ConstValue>* ran);
+
   // An operand of class type that a call gives as an lvalue or an xvalue (`v[i]` through a class's
   // operator[], `v.front()`, `get(v)`), for an operator's function that takes it by reference: the
   // call run once, on the object where it is, for the place its result designates, the operand's
@@ -1575,9 +1634,10 @@
   // A reference member's part is the address of what it refers to (`View(const int& r) : ref(r)`:
   // r's place, a global's address), so that reading or writing it later reaches that object as it
   // is then, where a copy of its value was kept (a silent wrong answer). constReferenceTo makes it
-  // from what the initializer names (nullopt for a prvalue, kept as a copy as before; a call that ran
-  // gives its value), constRefersTo tells it from such a copy, and constThroughReference takes a
-  // member's place to the referred object's (nullopt for a global's, read by constMemberRead).
+  // from what the initializer names or the object it makes (nullopt for a number and for what is
+  // converted, kept as a copy; a call that ran gives its value), constRefersTo tells it from such a
+  // copy, and constThroughReference takes a member's place to the referred object's (nullopt for a
+  // global's, read by constMemberRead).
   std::optional<std::optional<ConstValue>> constReferenceTo(Expr* x, const Ty* reference, const TypeContext& ctx, int depth);
   bool constRefersTo(const ConstValue& part, const Ty* declared);
   std::optional<ConstPlace> constThroughReference(const ConstPlace& member, int depth);
@@ -1674,6 +1734,25 @@
   // StringView); such an object changed by the body makes no constant, since what its pointers
   // read is the array as it was.
   static constexpr uint32_t constRangeSymbol = 0xFFFFFFFDu;
+  // The loop's iterator (`__begin`), and an element that its variable is declared with.
+  static constexpr uint32_t constIteratorSymbol = 0xFFFFFFFBu;
+  static constexpr uint32_t constElementSymbol = 0xFFFFFFFAu;
+  // An expression naming a binding of the run that has no name in the program, as those: an lvalue of type t.
+  struct ConstNamed
+  {
+    ConstNamed(uint32_t symbol, const Ty* t, uint32_t token);
+    ConstNamed(const ConstNamed&) = delete;
+
+    NamePart part;
+    VariableDecl variable{};
+    NameExpr name{};
+  };
+  // Whether a range-for's variable declared as `declared` refers to, or copies, an element that is an lvalue of its own
+  // type (elementTy, what `*__begin` gives), which the loops do themselves; any other is declared (constDeclareElement).
+  bool constElementIsOfVariable(const Ty* elementTy, const Ty* declared);
+  // A range-for's variable declared as `for-range-declaration = element;` ([stmt.ranged] 1), a full expression of its own:
+  // its temporaries end before the body, but the one that the variable refers to.
+  ConstFlow constDeclareElement(VariableDecl* v, Expr* element, const TypeContext& ctx, std::vector<ConstBinding>& env, int depth);
   // A range-for over a range whose begin() and end() are iterator objects (a Deque's, a Map's): the
   // iterator and the end held as locals of the loop, `it != end`, `*it` and `++it` run by the
   // iterator's class on them where they are; the variable refers to what `*it` refers to (or is a
@@ -1685,8 +1764,13 @@
   bool constForConstexprElements(ForConstexprStmt* f, const TypeContext& ctx, std::vector<const Ty*>& out, int depth);
 
   // A local's declaration run: its binding pushed on env (a reference's to the place it refers to),
-  // a structured binding's hidden object and names (constBindNames).
-  ConstFlow constDeclare(VariableDecl* v, const TypeContext& ctx, std::vector<ConstBinding>& env, int depth);
+  // a structured binding's hidden object and names (constBindNames). given: what initializes it in place of its
+  // initializer (a range-for's element).
+  ConstFlow constDeclare(VariableDecl* v, const TypeContext& ctx, std::vector<ConstBinding>& env, int depth, Expr* given = nullptr);
+  // A reference declared of another type than its initializer's, no base of it (`const f64& x = count;`, `const Name& n =
+  // text;`, [dcl.init.ref] 5): its binding, to what a conversion function of the initializer's class refers to, else to a
+  // temporary converted from it, which lives as long. None: no such reference.
+  std::optional<ConstFlow> constDeclareConverted(uint32_t symbol, const Ty* type, Expr* init, const TypeContext& ctx, std::vector<ConstBinding>& env, int depth);
   // The names of `auto [a, b] = e;` once its hidden object is bound at env[hidden]: each refers to
   // its part (an element, a data member of the class holding them), a tuple-like one is
   // `auto&& a = get<i>(e)` declared (Walker::tupleBindings). The binding at hidden becomes the

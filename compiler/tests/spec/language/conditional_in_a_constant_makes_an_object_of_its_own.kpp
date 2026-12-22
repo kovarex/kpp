@@ -1,0 +1,87 @@
+// spec: `c ? text : Text(5)` is an object of its own, in a constant as at run time: made of the branch taken by the copy constructor where that is an object named, by the move constructor where it is one that ends ([expr.cond] 4.3, 7); a lambda whose result type is not written copies what it returns so too
+// factorio: none; until 2026-12-22 the copy constructor was not called at compile time, silently
+struct Log
+{
+  constexpr void add(i32 event)
+  {
+    this.events[this.count] = event;
+    ++this.count;
+  }
+
+  i32 events[40] = {};
+  i32 count = 0;
+};
+
+struct Text
+{
+  constexpr Text(Log* log, i32 length) : log(log), length(length) {}
+  constexpr Text(const Text& other) : log(other.log), length(other.length) { this.log->add(1000 + this.length); }
+
+  constexpr Text(Text&& other) : log(other.log), length(other.length)
+  {
+    other.length = 0;
+    this.log->add(3000 + this.length);
+  }
+
+  constexpr ~Text() { this.log->add(2000 + this.length); }
+
+  Log* log = nullptr;
+  i32 length = 0;
+};
+
+struct Line
+{
+  constexpr Line(Log* log, i32 length) : text(log, length), other(log, length + 1) {}
+
+  Text text;
+  Text other;
+};
+
+constexpr Log picked(bool first)
+{
+  Log log;
+  Text named(&log, 1);
+  Text a = first ? named : Text(&log, 2);
+  log.add(a.length);
+  Text b = first ? std::move(named) : Text(&log, 3);
+  log.add(b.length);
+  log.add(named.length);
+  Text c = first ? Line(&log, 4).text : Line(&log, 6).other;
+  log.add(c.length);
+  return log;
+}
+
+constexpr Log returned()
+{
+  Log log;
+  Line line(&log, 1);
+  auto copy = [&line] { return line.text; };
+  auto move = [&line] { return std::move(line.other); };
+  Text a = copy();
+  Text b = move();
+  log.add(a.length * 10 + b.length);
+  log.add(line.other.length);
+  return log;
+}
+
+constexpr Log FIRST = picked(true);
+constexpr Log SECOND = picked(false);
+constexpr Log RETURNED = returned();
+
+void show(const Log& log)
+{
+  for (i32 i = 0; i < log.count; ++i)
+    std::print(log.events[i], " ");
+  std::println();
+}
+
+i32 main()
+{
+  show(FIRST);
+  show(picked(true));
+  show(SECOND);
+  show(picked(false));
+  show(RETURNED);
+  show(returned());
+  return 0;
+}

@@ -1,0 +1,127 @@
+// spec: in a constant a temporary is destroyed at the end of its full expression, as at run time, also one that a conversion function, a condition, a cast, an assertion or a comma reads and one of which a member is read (`makeLine().number`) ([class.temporary] 4)
+// factorio: none; until 2026-12-22 those were never destroyed at compile time: what their destructors do was lost, silently, and one that frees memory was no constant
+struct Log
+{
+  constexpr void add(i32 event)
+  {
+    this.events[this.count] = event;
+    ++this.count;
+  }
+
+  i32 events[40] = {};
+  i32 count = 0;
+};
+
+struct Text
+{
+  constexpr Text(Log* log, i32 length) : log(log), length(length) {}
+  constexpr Text(const Text& other) : log(other.log), length(other.length) { this.log->add(1000 + this.length); }
+
+  constexpr Text(Text&& other) : log(other.log), length(other.length)
+  {
+    other.length = 0;
+    this.log->add(3000 + this.length);
+  }
+
+  constexpr ~Text() { this.log->add(2000 + this.length); }
+
+  Log* log = nullptr;
+  i32 length = 0;
+};
+
+struct Holder
+{
+  constexpr Holder(Log* log, i32 length) : text(log, length) {}
+
+  constexpr implicit operator i32() const { return this.text.length * 10; }
+
+  Text text;
+};
+
+struct Check
+{
+  constexpr Check(Log* log, i32 length) : text(log, length) {}
+
+  constexpr implicit operator bool() const { return this.text.length > 5; }
+
+  Text text;
+};
+
+struct Line
+{
+  std::String text;
+  i32 number = 0;
+};
+
+constexpr Line makeLine(i32 number) { return Line{std::String("a text that does not fit into the object"), number}; }
+
+constexpr Log converted()
+{
+  Log log;
+  i32 a = Holder(&log, 1);
+  log.add(a);
+  a = Holder(&log, 2);
+  log.add(a);
+  log.add(i32(Holder(&log, 3)));
+  log.add(Holder(&log, 4) + 1);
+  return log;
+}
+
+constexpr Log tested()
+{
+  Log log;
+  if (Check(&log, 6))
+    log.add(1);
+  if (!Check(&log, 5))
+    log.add(2);
+  bool b = bool(Check(&log, 7));
+  log.add(b);
+  release_assert(Check(&log, 8));
+  log.add(3);
+  i32 c = (Holder(&log, 9), log.count);
+  log.add(c);
+  return log;
+}
+
+constexpr Log readOf()
+{
+  Log log;
+  i32 a = Holder(&log, 1).text.length;
+  log.add(a);
+  log.add(Holder(&log, 2).text.length);
+  Text text = Holder(&log, 3).text;
+  log.add(text.length);
+  const Text& kept = Holder(&log, 4).text;
+  log.add(kept.length);
+  return log;
+}
+
+constexpr i32 numbers()
+{
+  std::String text = makeLine(3).text;
+  return makeLine(1).number * 1000 + i32(makeLine(2).text.size()) + i32(text.size());
+}
+
+constexpr Log CONVERTED = converted();
+constexpr Log TESTED = tested();
+constexpr Log READ_OF = readOf();
+constexpr i32 NUMBERS = numbers();
+
+void show(const Log& log)
+{
+  for (i32 i = 0; i < log.count; ++i)
+    std::print(log.events[i], " ");
+  std::println();
+}
+
+i32 main()
+{
+  show(CONVERTED);
+  show(converted());
+  show(TESTED);
+  show(tested());
+  show(READ_OF);
+  show(readOf());
+  std::println(NUMBERS, " ", numbers());
+  return 0;
+}

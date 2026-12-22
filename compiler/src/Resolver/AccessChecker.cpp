@@ -1458,6 +1458,8 @@ auto GlobalScope::Impl::constDeducedType(VariableDecl* v, const Ty* written, Exp
     const Ty* deduced = concrete(cached) ? cached : concrete(v->init->ty) ? types.qualified(types.unqualified(types.stripRef(v->init->ty)), written->isConst, written->isVolatile) : nullptr;
     if (deduced && !deduced->isReference() && types.unqualified(deduced)->kind == TyKind::Class && !types.unqualified(deduced)->isBraceList())
       return deduced;
+    if (deduced && types.unqualified(written)->kind == TyKind::Pointer && types.unqualified(deduced)->kind == TyKind::Pointer)
+      return deduced; // (`auto* p = &a[0];`)
   }
   if (written && written->isKnown() && !isUndeducedClassTemplate(types.unqualified(types.stripRef(written))))
     return written;
@@ -2268,17 +2270,24 @@ auto GlobalScope::Impl::constCastValue(Type* type, Expr* operand, const TypeCont
     bool same = want == have || (want->kind == TyKind::Array && have->kind == TyKind::Array && (!want->count || want->count == have->count) &&
                                  want->inner && have->inner && types.unqualified(want->inner) == types.unqualified(have->inner));
     if (same)
+    {
+      constTemporary(operand, v); // (`static_cast<const T&>(make())`: what was made ends with the full expression)
       return v;
+    }
     if (std::optional<ConstPath> base = want->kind == TyKind::Class && have->kind == TyKind::Class ? constBasePath(have, want, 0) : std::nullopt)
     {
       Expr* source = nullptr;
-      if (!v->target && constPolymorphic(have) && constCategory(operand, source) == 0)
-        if (std::optional<ConstPlace> made = constMaterialize(*v, have))
+      const bool polymorphic = !v->target && constPolymorphic(have);
+      if (constCategory(operand, source) == 0 && (polymorphic || constDestroyRunsCode(have)))
+        if (std::optional<ConstPlace> made = constMaterialize(*v, have); made && polymorphic)
           v->target = std::make_shared<const ConstTarget>(constStorageTarget(*made));
       return constPart(*v, *base);
     }
   }
-  return form == CastForm::Reinterpret ? constConverted(v, t) : constCastTo(v, t, depth); // (`(u8)token`: its conversion function)
+  if (form == CastForm::Reinterpret)
+    return constConverted(v, t);
+  std::optional<ConstPlace> at = constTemporary(operand, v);
+  return constCastTo(v, t, depth, at ? &*at : nullptr); // (`(u8)token`: its conversion function)
 }
 
 auto GlobalScope::Impl::stackRoomLeft() -> bool

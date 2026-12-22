@@ -4264,9 +4264,12 @@ and String (section 12):
   objects where they are.
 - Destructors run where the program runs them: a scope's locals at its end, the last first, also on return, break
   and continue; a by-value parameter's at the end of its call; a temporary's at the end of its full expression (one a
-  reference parameter binds, the object a member function runs on, a value discarded, a class prvalue converted for a
-  parameter of another type; a `const T&` local extends it to its scope); members after the body, then bases; an
-  array's elements the last first. The run destroys only what it knows it made: a binding that copies an object it
+  reference parameter binds, the object a member function runs on or a member is read out of, a value discarded, one
+  that a conversion, a condition or an assertion reads, a class prvalue converted for a parameter of another type);
+  members after the body, then bases; an array's elements the last first. A local reference bound to a temporary or to
+  a part of one (`const String& name = make().name;`, also through a cast to a reference, a comma, a conditional or an
+  aggregate's reference member) extends the whole temporary to its scope; a read through one whose temporary has ended
+  is an error that says so. The run destroys only what it knows it made: a binding that copies an object it
   could not refer to is never destroyed and gives no address, and an object an operator takes by value is not
   destroyed yet.
 - The elements of a brace list are objects of their own, made as the program makes them: a prvalue is the element
@@ -4300,7 +4303,10 @@ and String (section 12):
   reference type, through move() or forward() or a call returning `T&&`, refers to the object too. A local rvalue
   reference bound to a temporary holds the temporary as an rvalue reference parameter does and may change it. A string
   literal or an array binds a reference to an array (`const char (&)[4]`, a forwarding `T&&`). A structured binding's
-  names refer into its hidden object, and `c ? a : b` of two lvalues is one.
+  names refer into its hidden object, `c ? a : b` of two lvalues is one, and of two objects that end (`c ? move(a) :
+  move(b)`) one of them. A part of a temporary or of an object that ends does so too: `make().name`, `make().*member`
+  and `move(line).items[1]` are moved from. A conversion function gives a value of the type it names, or the object that
+  its reference refers to.
 - A virtual call runs the overrider of the most-derived object that its object is a base part of, wherever a pointer
   or a reference to that part leads, and in a base's destructor the base's own; an object given by value is sliced. A
   function named with its class (`A::f()`, `super::bump()`, `b.A::f()`) is that function, run on the object's part of

@@ -1,0 +1,23 @@
+// spec: `auto* item = &items[1];` in a constant is deduced as at run time: a pointer to the element ([dcl.type.auto.deduct] 3)
+// factorio: none; until 2026-12-22 no constant
+struct Item
+{
+  i32 id = 0;
+};
+
+constexpr i32 sum()
+{
+  Item items[3] = {{1}, {2}, {3}};
+  auto* item = &items[1];
+  item->id = 20;
+  const auto* last = &items[2];
+  return items[0].id + items[1].id + last->id + item[1].id;
+}
+
+constexpr i32 SUM = sum();
+
+i32 main()
+{
+  std::println(SUM, " ", sum());
+  return 0;
+}

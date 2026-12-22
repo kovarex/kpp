@@ -1,0 +1,47 @@
+// spec: a conversion function gives a value of the type it names in a constant too: what it returns is converted to that type first, `operator i8()` returning 300 gives 44, and then to the type wanted ([class.conv.fct] 1)
+// factorio: none; until 2026-12-22 a constant took the value as it was returned, 300, silently
+struct Number
+{
+  constexpr implicit operator i8() const { return this.value; }
+
+  i32 value = 0;
+};
+
+struct Measure
+{
+  constexpr implicit operator f32() const { return this.value; }
+
+  f64 value = 0;
+};
+
+struct Narrowed
+{
+  constexpr implicit operator u8() const { return this.value + 1; }
+
+  i32 value = 0;
+};
+
+constexpr i32 plain() { return Number{300}; }
+constexpr i64 wide() { return i64(Number{300}) + 1000; }
+
+constexpr bool isRounded()
+{
+  f64 measure = Measure{0.1};
+  return measure == f64(f32(0.1));
+}
+
+constexpr i32 wrapped() { return Narrowed{255}; }
+
+constexpr i32 PLAIN = plain();
+constexpr i64 WIDE = wide();
+constexpr bool IS_ROUNDED = isRounded();
+constexpr i32 WRAPPED = wrapped();
+
+i32 main()
+{
+  std::println(PLAIN, " ", plain());
+  std::println(WIDE, " ", wide());
+  std::println(IS_ROUNDED, " ", isRounded());
+  std::println(WRAPPED, " ", wrapped());
+  return 0;
+}

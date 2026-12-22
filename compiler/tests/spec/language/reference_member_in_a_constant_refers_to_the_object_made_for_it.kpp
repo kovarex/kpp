@@ -1,0 +1,87 @@
+// spec: in a constant an aggregate's reference member given an object that the expression makes refers to that object, as at run time: a virtual function called through the member is the object's own, and the object lives as long as the aggregate
+// factorio: none; until 2026-12-22 the member held a copy of the member's class, whose virtual functions answered for the object, silently, and an object that frees memory made the constant an error
+class Shape
+{
+public:
+  virtual constexpr i32 sides() const { return 0; }
+};
+
+class Square : public Shape
+{
+public:
+  constexpr Square(i32 more) : more(more) {}
+
+  virtual constexpr i32 sides() const override { return 4 + this.more; }
+
+private:
+  i32 more = 0;
+};
+
+struct View
+{
+  const Shape& shape;
+};
+
+struct Named
+{
+  View view;
+  const std::String& name;
+};
+
+struct Text
+{
+  constexpr Text(i32 length) : length(length) {}
+  constexpr Text(const Text& other) : length(other.length + 1000) {}
+  constexpr Text(Text&& other) : length(other.length + 100) {}
+
+  i32 length = 0;
+};
+
+struct Title : Text
+{
+  constexpr Title(i32 length) : Text(length) {}
+
+  Text note{7};
+};
+
+struct Line
+{
+  const Text& text;
+};
+
+constexpr std::String makeName() { return std::String("a name that does not fit into the object"); }
+constexpr usize sizeOf(const Named& named) { return named.name.size() * 10 + usize(named.view.shape.sides()); }
+
+constexpr i32 seen(i32 way)
+{
+  if (way == 0)
+  {
+    View view{Square(1)};
+    return view.shape.sides();
+  }
+  if (way == 1)
+    return View{Square(2)}.shape.sides();
+  if (way == 2)
+  {
+    View views[2] = {{Square(3)}, {Shape()}};
+    return views[0].shape.sides() * 10 + views[1].shape.sides();
+  }
+  if (way == 3)
+  {
+    Named named{{Square(4)}, makeName()};
+    return i32(sizeOf(named));
+  }
+  if (way == 4)
+    return i32(sizeOf(Named{{Square(5)}, makeName()}));
+  Line line{Title(5)};
+  return line.text.length;
+}
+
+constexpr i32 SEEN[6] = {seen(0), seen(1), seen(2), seen(3), seen(4), seen(5)};
+
+i32 main()
+{
+  for (i32 way = 0; way < 6; ++way)
+    std::println(SEEN[way], " ", seen(way));
+  return 0;
+}

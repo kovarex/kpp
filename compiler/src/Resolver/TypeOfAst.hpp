@@ -27,6 +27,9 @@
     // by-value parameter, a temporary, a reference's that extends its life. Not a reference's that
     // copies an lvalue it cannot alias, nor `this`.
     bool owns = false;
+    // The element of a list by which a reference member is bound to a part of this temporary: `make().name` in
+    // `Ref r{make().name};`, where it lives as long as the variable (constKeepBound).
+    const Expr* boundBy = nullptr;
     // A temporary that is the array of an InitializerList (constInitializerList), which lives as long as the list does where
     // the list is a variable (constKeepListArrays).
     bool listArray = false;
@@ -37,6 +40,8 @@
     // of the caller's full expression): a reference result to it is that value, not one to a local
     // of the call.
     bool referenceToTemporary = false;
+    // A reference to a temporary whose full expression has ended (constEndReferences): it refers to nothing.
+    bool ended = false;
     // Its declaration (a local's VariableDecl, a parameter's ParamDecl): what an argument naming it
     // is typed by when a call's template arguments are deduced (constBindTemplate), over anything
     // of its name the scope declares.

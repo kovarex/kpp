@@ -1,0 +1,107 @@
+// spec: a constant's range-for declares its variable from each element as at run time: what an iterator gives by value lives through the body and is destroyed after it, a reference to an element refers to it, and an element of another class is converted by its constructor or conversion function ([stmt.ranged] 1, [expr.const] 5)
+// factorio: none; until 2026-12-22 an object given by value was not destroyed, or read as another's bytes, at compile time alone, silently
+struct Log
+{
+  constexpr void add(i32 event)
+  {
+    this.events[this.count] = event;
+    ++this.count;
+  }
+
+  i32 events[40] = {};
+  i32 count = 0;
+};
+
+struct Text
+{
+  constexpr Text(Log* log, i32 length) : log(log), length(length) {}
+  constexpr Text(const Text& other) : log(other.log), length(other.length) { this.log->add(1000 + this.length); }
+  constexpr ~Text() { this.log->add(2000 + this.length); }
+
+  Log* log = nullptr;
+  i32 length = 0;
+};
+
+struct Holder
+{
+  constexpr implicit operator const Text&() const { return this.text; }
+
+  Text text;
+};
+
+struct Number
+{
+  constexpr implicit operator Text() const { return Text(this.log, this.value); }
+
+  Log* log = nullptr;
+  i32 value = 0;
+};
+
+struct TextIterator
+{
+  constexpr Text operator*() const { return Text(this.log, this.at); }
+  constexpr void operator++() { ++this.at; }
+  constexpr bool operator==(const TextIterator& other) const { return this.at == other.at; }
+
+  Log* log = nullptr;
+  i32 at = 0;
+};
+
+struct Texts
+{
+  constexpr TextIterator begin() const { return TextIterator{this.log, this.first}; }
+  constexpr TextIterator end() const { return TextIterator{this.log, this.first + 2}; }
+
+  Log* log = nullptr;
+  i32 first = 0;
+};
+
+constexpr Log byValue()
+{
+  Log log;
+  for (const Text& text : Texts{&log, 1})
+    log.add(text.length);
+  for (Text&& text : Texts{&log, 3})
+  {
+    text.length += 10;
+    log.add(text.length);
+  }
+  for (Text text : Texts{&log, 5})
+    log.add(text.length);
+  return log;
+}
+
+constexpr Log converted()
+{
+  Log log;
+  Holder holders[2] = {{Text(&log, 1)}, {Text(&log, 2)}};
+  for (const Text& text : holders)
+    log.add(text.length);
+  for (Text text : holders)
+    log.add(text.length);
+  Number numbers[2] = {{&log, 3}, {&log, 4}};
+  for (const Text& text : numbers)
+    log.add(text.length);
+  for (Text text : numbers)
+    log.add(text.length);
+  return log;
+}
+
+constexpr Log BY_VALUE = byValue();
+constexpr Log CONVERTED = converted();
+
+void show(const Log& log)
+{
+  for (i32 i = 0; i < log.count; ++i)
+    std::print(log.events[i], " ");
+  std::println();
+}
+
+i32 main()
+{
+  show(BY_VALUE);
+  show(byValue());
+  show(CONVERTED);
+  show(converted());
+  return 0;
+}

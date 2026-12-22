@@ -1,0 +1,81 @@
+// spec: in a constant what `object.*member` and `array[i]` give is what they give at run time: as const as the object, and an xvalue of an object or an array that ends, which what is made from it moves from and empties ([expr.mptr.oper] 6, [expr.sub] 2)
+// factorio: none; until 2026-12-22 copied, at run time too, silently
+struct Text
+{
+  constexpr Text(i32 length) : length(length) {}
+  constexpr Text(const Text& other) : length(other.length + 1000) {}
+
+  constexpr Text(Text&& other) : length(other.length)
+  {
+    other.length = 0;
+  }
+
+  i32 length = 0;
+};
+
+struct Row
+{
+  Text text{5};
+  Text items[2] = {Text(6), Text(7)};
+};
+
+constexpr Row makeRow() { return Row{}; }
+constexpr i32 taken(Text text) { return text.length; }
+constexpr i32 which(Text&) { return 1; }
+constexpr i32 which(const Text&) { return 2; }
+constexpr i32 which(Text&&) { return 3; }
+
+constexpr i32 called()
+{
+  Text Row::* text = &Row::text;
+  const Row fixed;
+  Row row;
+  i32 ofMember = which(fixed.*text) * 1000 + which(row.*text) * 100 + which(std::move(row).*text) * 10 + which(makeRow().*text);
+  i32 ofLvalue = which(fixed.items[1]) * 1000 + which(row.items[1]) * 100;
+  return ofMember * 10000 + ofLvalue + which(std::move(row).items[1]) * 10 + which(makeRow().items[1]);
+}
+
+constexpr i32 moved(i32 way)
+{
+  Text Row::* text = &Row::text;
+  Row row;
+  if (way == 0)
+  {
+    Text made = std::move(row).*text;
+    return made.length * 10 + row.text.length;
+  }
+  if (way == 1)
+  {
+    Text made = std::move(row).items[1];
+    return made.length * 10 + row.items[1].length;
+  }
+  if (way == 2)
+  {
+    i32 length = taken(std::move(row.items)[0]);
+    return length * 10 + row.items[0].length;
+  }
+  if (way == 3)
+    return taken(makeRow().*text);
+  if (way == 4)
+    return taken(makeRow().items[0]);
+  if (way == 5)
+  {
+    Text&& kept = makeRow().*text;
+    kept.length += 1;
+    return kept.length;
+  }
+  Text&& kept = makeRow().items[1];
+  kept.length += 1;
+  return kept.length;
+}
+
+constexpr i32 CALLED = called();
+constexpr i32 MOVED[7] = {moved(0), moved(1), moved(2), moved(3), moved(4), moved(5), moved(6)};
+
+i32 main()
+{
+  std::println(CALLED, " ", called());
+  for (i32 way = 0; way < 7; ++way)
+    std::println(MOVED[way], " ", moved(way));
+  return 0;
+}
