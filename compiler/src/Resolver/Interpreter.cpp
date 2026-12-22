@@ -1544,6 +1544,10 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
           return v;
         if (v->isObject() && t && t->kind == TyKind::Array && t->inner)
           return constPointerTo(*v, types.pointer(t->inner)); // (a string literal's, a function's static array's)
+        // (`+[](void* p) { ... }`: the pointer to the lambda's function, in a table that a constant holds: blenlib's Any)
+        if (v->isObject() && t && t->kind == TyKind::Lambda)
+          if (const Ty* pointer = closureFunctionPointer(t, ctx.subst))
+            return constPointerTo(*v, pointer);
       }
       if (v && v->isObject())
       {
