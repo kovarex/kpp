@@ -144,6 +144,7 @@ public:
   // Characters that fit without allocating.
   ContainerSize capacity() const noexcept { return this.isLarge() ? this.heapCapacity : String::smallCapacity; }
   bool empty() const noexcept { return this.size() == 0; }
+  ContainerSize max_size() const noexcept { return maxContainerSize; }
   const char* c_str() const noexcept { return this.data(); }
   // Its text, appended (design.md 14: the conversion every type has).
   void appendTo(String& out) const { out.append(this.data(), this.size()); }

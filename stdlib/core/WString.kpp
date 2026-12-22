@@ -90,6 +90,7 @@ public:
   ContainerSize size() const noexcept { return this.unitCount; }
   ContainerSize length() const { return this.unitCount; }
   bool empty() const noexcept { return this.unitCount == 0; }
+  ContainerSize max_size() const noexcept { return maxContainerSize; }
   const wchar_t* c_str() const noexcept { return this.chars ? this.chars : L""; }
   wchar_t* data() noexcept { return this.chars ? this.chars : WString::noChars(); }
   const wchar_t* data() const noexcept { return this.c_str(); }

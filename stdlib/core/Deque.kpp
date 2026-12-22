@@ -137,6 +137,7 @@ public:
 
   ContainerSize size() const { return this.length; }
   bool empty() const { return this.length == 0; }
+  ContainerSize max_size() const noexcept { return maxContainerSize; }
 
   // A const Deque's elements are const through every access, as std::deque's.
   T& operator[](ContainerSize index)

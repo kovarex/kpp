@@ -158,6 +158,7 @@ public:
   void swap(ForwardList<T>& other) noexcept { std::swap(this.beforeHead.next, other.beforeHead.next); }
 
   bool empty() const { return this.beforeHead.next == nullptr; }
+  ContainerSize max_size() const noexcept { return maxContainerSize; }
 
   T& front() const
   {

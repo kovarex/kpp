@@ -8,9 +8,10 @@ Sizes, counts, capacities, lengths, indices and positions are `ContainerSize`: u
 `size_t`, so `size() - 1` on an empty container is the largest size here as there, and a negative
 `int` passed as a count becomes a huge one. It is `u64`, as wide as `size_t` (stdlib/core/Sizes.kpp;
 design.md, "Container sizes are u64": one width, so that there is one String and one Vector).
-`npos` is its largest value; a container holds at most one less, `maxContainerSize` (2^64 - 2). A
-size past that throws LengthError (C++'s length_error past max_size()), and memory that cannot be
-had throws BadAlloc, as does a count whose bytes a `size_t` cannot count.
+`npos` is its largest value; a container holds at most one less, `maxContainerSize` (2^64 - 2), which
+`max_size()` of every container and of String gives. A size past that throws LengthError (C++'s
+length_error past max_size()), and memory that cannot be had throws BadAlloc, as does a count whose
+bytes a `size_t` cannot count.
 
 What stays signed is what can be negative: a difference of positions (`difference_type`,
 `ptrdiff_t`, an iterator's `-`), an iterator's offset, and a comparison's result (`compare`).
