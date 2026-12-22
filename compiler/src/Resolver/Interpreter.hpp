@@ -221,6 +221,10 @@
   // body: cleared with the evaluation, as a compile server's next build may put another body at the
   // same address.
   static std::unordered_map<const Stmt*, VariableDecl*>& constNamedReturns();
+  // Whether the function of parameter p takes the address of what p refers to (`if (&this != &other)`), kept for the
+  // evaluation as those: constBindParameter.
+  bool constTakesAddressOf(const ParamDecl* p);
+  static std::unordered_map<const ParamDecl*, bool>& constAddressTaken();
   // The class and closure layouts an evaluation computed (byteLayoutOf), by type: a class nested in others' layouts
   // was computed again for each sizeof and alignof of each class around it, three to four times the work with each
   // level of nesting (spec templates/size_of_classes_nested_through_their_sizes_is_computed_once). Begin and end with
@@ -243,6 +247,7 @@
     constStatics().clear();
     constGlobalValues().clear();
     constNamedReturns().clear();
+    constAddressTaken().clear();
     byteLayouts().clear();
     constFailedAt() = ConstWhere{};
     std::optional<ConstValue> v;

@@ -4052,8 +4052,8 @@ special). Any function with a body may run, marked `constexpr` or not.
   declared with, bool and char of every width (wrapping as their types do), float and double (IEEE, as the target
   computes them), nullptr, a function or member pointer (to compare and to call), class objects (a value per part,
   bases first, then data members in declaration order), arrays, string literals (read-only char arrays), SSE vectors
-  (below), and references and pointers into the interpreter's own objects (a local, a field, an element; arithmetic
-  and order within one array, one past the end included).
+  (below), and references and pointers into the interpreter's own objects (a local, a field, an element, a temporary
+  that a reference parameter is bound to; arithmetic and order within one array, one past the end included).
 - Expressions: every operator on those values (literals with every suffix and escape, integral promotion and the
   usual arithmetic conversions, modular conversions between integer types, shifts in the promoted left type),
   conversions (implicit and the casts between arithmetic, enumeration and class types along bases), calls of

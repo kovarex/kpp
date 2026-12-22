@@ -1134,6 +1134,45 @@ auto GlobalScope::Impl::constNamedReturns() -> std::unordered_map<const Stmt*, V
   return candidates;
 }
 
+auto GlobalScope::Impl::constAddressTaken() -> std::unordered_map<const ParamDecl*, bool>&
+{
+  static thread_local std::unordered_map<const ParamDecl*, bool> taken;
+  return taken;
+}
+
+auto GlobalScope::Impl::constTakesAddressOf(const ParamDecl* p) -> bool
+{
+  auto* f = p->parent && p->parent->kind == NodeKind::FunctionDecl ? static_cast<const FunctionDecl*>(p->parent) : nullptr;
+  if (!f || !f->body || p->name == UINT32_MAX)
+    return false;
+  auto ask = [&] {
+    bool taken = false;
+    auto names = [&](Expr* e) {
+      while (e && e->kind == NodeKind::ParenExpr)
+        e = static_cast<ParenExpr*>(e)->inner;
+      auto* n = e && e->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(e) : nullptr;
+      return n && n->name.alone() && n->name.parts[0].symbol == p->name;
+    };
+    auto look = [&](Node* n) {
+      if (auto* u = static_cast<UnaryExpr*>(n); n->kind == NodeKind::UnaryExpr && !u->isKeyword && !u->postfix && P(u->op) == P::Amp)
+        taken = taken || names(u->operand);
+      else if (auto* c = static_cast<CallExpr*>(n); n->kind == NodeKind::CallExpr && c->args.size() == 1 && c->callee && c->callee->kind == NodeKind::NameExpr)
+        taken = taken || (names(c->args[0]) && symbols.name(static_cast<NameExpr*>(c->callee)->name.last().symbol) == "addressOf");
+    };
+    forEachNode(f->body, look);
+    for (const FunctionDecl::CtorInit& init : f->ctorInits)
+      for (Expr* e : init.args)
+        forEachNode(e, look);
+    return taken;
+  };
+  if (constEvaluating() == 0)
+    return ask();
+  auto [it, added] = constAddressTaken().try_emplace(p, false);
+  if (added)
+    it->second = ask();
+  return it->second;
+}
+
 auto GlobalScope::Impl::byteLayouts() -> std::unordered_map<const Ty*, std::shared_ptr<const ByteLayout>>&
 {
   static thread_local std::unordered_map<const Ty*, std::shared_ptr<const ByteLayout>> layouts;
@@ -12487,6 +12526,7 @@ auto GlobalScope::Impl::constBindParameter(ParamDecl* p, const Ty* type, size_t 
   // A reference refers to the argument's object when that is of its type (or of a class derived
   // from it: the base part); anything else converts, a class object it makes being a temporary.
   std::optional<ConstPath> basePart;
+  bool converted = false; // (to another type, so that a reference binds a temporary)
   if (type && type->isReference() && given && type->inner)
   {
     const Ty* want = types.unqualified(type->inner);
@@ -12498,6 +12538,9 @@ auto GlobalScope::Impl::constBindParameter(ParamDecl* p, const Ty* type, size_t 
       basePart = ConstPath{};
     else if (have && have->kind == TyKind::Class && want->kind == TyKind::Class)
       basePart = constBasePath(have, want, depth + 1);
+    // (not of a pointer to one of another qualification, `const i32* const&` given an i32*: it refers to that pointer itself,
+    // [dcl.init.ref] 5, their types being similar)
+    converted = have && !basePart && !(have->kind == TyKind::Pointer && want->kind == TyKind::Pointer);
   }
   bool prvalue = categories && i < categories->size() && (*categories)[i] == 0;
   // An array named as the argument of a class parameter that the class's constructor taking the array by reference makes
@@ -12640,6 +12683,17 @@ auto GlobalScope::Impl::constBindParameter(ParamDecl* p, const Ty* type, size_t 
   }
   if (!v)
     return false;
+  // A reference's temporary, a prvalue's, one a conversion makes or a default argument's, whose address the function takes
+  // (`if (&this != &other)` of an assignment's operator, `x = 5;`): an object of the caller's full expression, so that the
+  // address is none of another object. Until 2026-12-22 the parameter held a value of no place, and the comparison was no
+  // constant ("the compiler cannot evaluate").
+  if (type && type->isReference() && (!given || converted || prvalue) && constTakesAddressOf(p))
+    if (std::optional<ConstPlace> at = constMaterialize(*v, type->inner))
+    {
+      env.push_back(constAlias(p->name, *at, type));
+      env.back().decl = p;
+      return true;
+    }
   env.push_back(constBinding(p->name, *v, type));
   env.back().decl = p;
   // A by-value parameter is the callee's to destroy, once the evaluator knows it made it (a copy,
