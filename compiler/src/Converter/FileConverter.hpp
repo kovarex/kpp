@@ -690,6 +690,20 @@
           return true;
       return false;
     }
+    // Whether a using-declaration in the body of the member function around offset declares `name` there, before the
+    // class's member of the name ([basic.lookup.unqual] 1: the innermost scope first).
+    bool usingDeclaredInMemberBody(const std::string& name, uint32_t offset) const
+    {
+      auto u = usingDeclaredNames.find(name);
+      if (u == usingDeclaredNames.end())
+        return false;
+      const MemberBody* innermost = nullptr;
+      for (const MemberBody& b : memberBodies)
+        if (b.begin <= offset && offset < b.end && (!innermost || b.end - b.begin < innermost->end - innermost->begin))
+          innermost = &b;
+      return innermost && std::any_of(u->second.begin(), u->second.end(), [&](auto range)
+                                      { return innermost->begin <= range.first && range.first <= offset && offset < range.second; });
+    }
     // Whether kpp finds an unqualified `name` written at offset before the level `at` (a ScopeNames key) that a
     // directive's names are found at: a local or a parameter declared before it, or a member of a class or namespace
     // around it inside `at`, any file's, as kpp sees them all.
