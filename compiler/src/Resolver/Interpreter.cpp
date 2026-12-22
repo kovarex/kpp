@@ -5461,7 +5461,7 @@ auto GlobalScope::Impl::constString(LiteralExpr* l, const TypeContext& ctx) -> s
   return ConstValue::object(type, std::move(chars));
 }
 
-auto GlobalScope::Impl::constEmpty(const Ty* t, bool zero, int depth, const ConstPlace* target) -> std::optional<ConstValue>
+auto GlobalScope::Impl::constEmpty(const Ty* t, bool zero, int depth, const ConstPlace* target, bool defaulted) -> std::optional<ConstValue>
 {
   t = t ? types.unqualified(types.stripRef(t)) : nullptr;
   if (!t || depth > maxNestedLevels)
@@ -5490,22 +5490,43 @@ auto GlobalScope::Impl::constEmpty(const Ty* t, bool zero, int depth, const Cons
   // whose parameters all have default arguments (`Style(const Style* parent = nullptr, int width =
   // 7)`, in the declaration or in the definition after the class), which `T()` and `T x;` run with
   // those arguments, where the members' defaults were taken (a silent wrong answer: width 0, found
-  // by thread B); two such are ambiguous, as in C++.
+  // by thread B); two such are ambiguous, as in C++. Where one has a requires clause, is a template or takes a pack, the one
+  // rule chooses among them all (chooseConstructor), a defaulted one's members from their defaults. Until 2026-12-22 a clause
+  // was not asked and a template or a pack passed over, silently: `Box<i8> b;` in a constexpr function ran the constructor
+  // whose clause Box<i8> does not meet where the other one is `= default`, and `template<typename U = T> constexpr Box() :
+  // x(4) {}` gave x its default (Unreal's `constexpr TOptional() requires (!bUsingIntrusiveUnsetState)` beside one that
+  // requires it: "which more than one constructor takes without arguments").
   FunctionDecl* defaultConstructor = nullptr;
   int defaultConstructors = 0;
+  bool byRule = false;
   for (FunctionDecl* c : layout->constructors)
   {
-    if ((c->flags & (DF_Default | DF_Delete)) || c->builtin || !c->templateParams.empty())
+    if (defaulted || c->builtin)
       continue;
     FunctionDecl* def = constDefinition(c);
-    bool defaulted = true;
-    for (size_t i = 0; i < c->params.size() && defaulted; ++i)
-      defaulted = static_cast<ParamDecl*>(c->params[i])->defaultValue ||
-                  (def && i < def->params.size() && static_cast<ParamDecl*>(def->params[i])->defaultValue);
-    if (!defaulted)
+    bool takesNone = true, pack = false;
+    for (size_t i = 0; i < c->params.size() && takesNone; ++i)
+    {
+      auto* p = static_cast<ParamDecl*>(c->params[i]);
+      pack = pack || p->isPack;
+      takesNone = p->isPack || p->defaultValue || (def && i < def->params.size() && static_cast<ParamDecl*>(def->params[i])->defaultValue);
+    }
+    if (!takesNone)
+      continue;
+    byRule = byRule || pack || c->requiresClause || !c->templateParams.empty();
+    if (c->flags & (DF_Default | DF_Delete))
       continue;
     defaultConstructor = c;
     ++defaultConstructors;
+  }
+  if (byRule)
+  {
+    bool ambiguous = false;
+    FunctionDecl* chosen = chooseConstructor(t, {}, nullptr, nullptr, false, &ambiguous);
+    if (chosen && (chosen->flags & DF_Delete))
+      return std::nullopt;
+    defaultConstructor = chosen && !(chosen->flags & DF_Default) ? chosen : nullptr;
+    defaultConstructors = ambiguous ? 2 : defaultConstructor ? 1 : 0;
   }
   if (defaultConstructors > 1)
   {
@@ -5514,7 +5535,7 @@ auto GlobalScope::Impl::constEmpty(const Ty* t, bool zero, int depth, const Cons
     return std::nullopt;
   }
   if (defaultConstructor)
-    return constRunConstructor(defaultConstructor, t, {}, depth + 1, nullptr, nullptr, nullptr, target);
+    return constRunChosen(defaultConstructor, t, *layout, {}, {}, false, depth, nullptr, target, nullptr);
   std::vector<ConstValue> parts;
   if (!constMayMake(layout->bases.size() + layout->fields.size()))
     return std::nullopt;
@@ -6837,6 +6858,26 @@ auto GlobalScope::Impl::constUnionAlternative(const ConstValue& v, int64_t which
   return std::nullopt;
 }
 
+auto GlobalScope::Impl::constRunChosen(FunctionDecl* ctor, const Ty* t, const ConstClassLayout& layout, const std::vector<ConstValue>& args, const std::vector<const Ty*>& argTypes, bool implicitOnly,
+                                        int depth, const std::vector<std::optional<ConstPlace>>* places, const ConstPlace* target, const std::vector<uint8_t>* categories) -> std::optional<ConstValue>
+{
+  if (ctor->templateParams.empty())
+    return constRunConstructor(ctor, t, args, depth + 1, nullptr, nullptr, places, target, categories);
+  // `template<class T1, class T2> GamePair(T1&& key, T2&& value)`: its parameters as the
+  // arguments deduce them, with the class's (an lvalue's a reference: `Box(U&& u) :
+  // held(forward<U>(u))` given an lvalue copies it).
+  Subst own = layout.subst;
+  deduceCall(ctor, declaredTypeOf(ctor, layout.subst.empty() ? nullptr : &layout.subst, 0), argTypes, own);
+  if (!fillDefaultTemplateArgs(ctor, own))
+    return std::nullopt;
+  for (Decl* p : ctor->templateParams)
+    if (const Ty* bound = own.find(p); !bound || !bound->isKnown() || types.isDependent(bound))
+      return std::nullopt;
+  if (implicitOnly && ctor->explicitCondition && isExplicit(ctor, &own))
+    return std::nullopt; // `explicit(!isConvertible<U, T>)` true for these arguments: no implicit conversion
+  return constRunConstructor(ctor, t, args, depth + 1, &own, nullptr, places, target, categories);
+}
+
 auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue>& args, bool implicitOnly, int depth, const Span<Expr*>* written, const ConstPlace* target,
                                         const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories) -> std::optional<ConstValue>
 {
@@ -7018,23 +7059,7 @@ auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue
   if (!ctor || ambiguous || (ctor->flags & DF_Delete))
     return std::nullopt; // (a deleted one: no constant; codegen's call of it is an error)
   if (!inheritedFrom)
-  {
-    if (ctor->templateParams.empty())
-      return constRunConstructor(ctor, t, args, depth + 1, nullptr, nullptr, places, target, categories); // (a reference parameter refers to its argument's place)
-    // `template<class T1, class T2> GamePair(T1&& key, T2&& value)`: its parameters as the
-    // arguments deduce them, with the class's (an lvalue's a reference: `Box(U&& u) :
-    // held(forward<U>(u))` given an lvalue copies it).
-    Subst own = layout->subst;
-    deduceCall(ctor, declaredTypeOf(ctor, layout->subst.empty() ? nullptr : &layout->subst, 0), chosenTypes, own);
-    if (!fillDefaultTemplateArgs(ctor, own))
-      return std::nullopt;
-    for (Decl* p : ctor->templateParams)
-      if (const Ty* bound = own.find(p); !bound || !bound->isKnown() || types.isDependent(bound))
-        return std::nullopt;
-    if (implicitOnly && ctor->explicitCondition && isExplicit(ctor, &own))
-      return std::nullopt; // `explicit(!isConvertible<U, T>)` true for these arguments: no implicit conversion
-    return constRunConstructor(ctor, t, args, depth + 1, &own, nullptr, places, target, categories);
-  }
+    return constRunChosen(ctor, t, *layout, args, chosenTypes, implicitOnly, depth, places, target, categories); // (a reference parameter refers to its argument's place)
   // `using Vector2::Vector2;`: a base's constructor makes that base's part, the class's own
   // members coming from their defaults (an inherited constructor).
   if (!ctor->templateParams.empty())
@@ -8824,7 +8849,7 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
   {
     // `= default`: the default constructor's members from their defaults; a copy's the source.
     if (args.empty())
-      return constEmpty(t, false, depth + 1);
+      return constEmpty(t, false, depth + 1, nullptr, true);
     if (args.size() == 1 && args[0].isObject())
     {
       // `C(const C&) = default`: member by member, each part copied (moved) as its type copies.
