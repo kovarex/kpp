@@ -1,0 +1,95 @@
+// spec: a defaulted == or <=> that a class inherits compares two of its objects by their base's part alone ([class.compare.default], [over.match.funcs] 4: the operator takes them as the base): in `a == b`, in the defaulted comparison of a class that holds such objects, as members or in an array, and in a constant, where such a comparison takes another value by a conversion too, `level == 3`, `3 < level`
+struct Base
+{
+  constexpr Base(i32 id) : id(id) {}
+  bool operator==(const Base&) const = default;
+  i32 id;
+};
+
+struct Named : Base
+{
+  constexpr Named(i32 id, i32 name) : Base(id), name(name) {}
+  i32 name;
+};
+
+struct Rank
+{
+  constexpr implicit Rank(i32 level) : level(level) {}
+  auto operator<=>(const Rank&) const = default;
+  i32 level;
+};
+
+struct Titled : Rank
+{
+  constexpr Titled(i32 level, i32 title) : Rank(level), title(title) {}
+  i32 title;
+};
+
+struct Holder
+{
+  Named named;
+  Titled titled[2];
+  bool operator==(const Holder&) const = default;
+};
+
+struct Ordered
+{
+  Titled titled;
+  i32 last;
+  auto operator<=>(const Ordered&) const = default;
+};
+
+struct Numbers
+{
+  i32 values[3];
+  Rank ranks[2];
+  auto operator<=>(const Numbers&) const = default;
+};
+
+// Each comparison of the two, a digit each: the same at run time and in a constant.
+constexpr i32 compared(const Named& a, const Named& b, const Titled& c, const Titled& d)
+{
+  return (a == b ? 1 : 0) + (a != b ? 10 : 0) + (c == d ? 100 : 0) + (c < d ? 1000 : 0) + (c <= d ? 10000 : 0) + ((c <=> d) == 0 ? 100000 : 0);
+}
+
+constexpr i32 held(const Holder& a, const Holder& b, const Ordered& c, const Ordered& d)
+{
+  return (a == b ? 1 : 0) + (a != b ? 10 : 0) + (c == d ? 100 : 0) + (c < d ? 1000 : 0) + (c >= d ? 10000 : 0) + ((c <=> d) == 0 ? 100000 : 0);
+}
+
+constexpr i32 converted(const Titled& a, const Rank& b)
+{
+  return (a == 3 ? 1 : 0) + (3 == a ? 10 : 0) + (2 < a ? 100 : 0) + (b < 3 ? 1000 : 0) + (b != a ? 10000 : 0) + (4 <= b ? 100000 : 0);
+}
+
+constexpr Named one{1, 10};
+constexpr Named other{1, 20};
+constexpr Named two{2, 10};
+constexpr Titled low{3, 1};
+constexpr Titled same{3, 2};
+constexpr Titled high{4, 1};
+constexpr Holder holder{one, {low, high}};
+constexpr Holder equal{other, {same, high}};
+constexpr Holder unequal{other, {same, low}};
+constexpr Ordered first{low, 5};
+constexpr Ordered tied{same, 5};
+constexpr Ordered next{same, 6};
+constexpr Numbers numbers{{1, 2, 3}, {4, 5}};
+constexpr Numbers again{{1, 2, 3}, {4, 5}};
+constexpr Numbers later{{1, 2, 3}, {4, 6}};
+
+constexpr i32 constants[] = {compared(one, other, low, same), compared(one, two, low, high), held(holder, equal, first, tied),
+                             held(holder, unequal, first, next), converted(low, high)};
+static_assert(numbers == again && numbers != later && numbers < later && !(numbers < again) && (later <=> numbers) > 0);
+
+i32 main()
+{
+  std::println(constants[0], " ", constants[1], " ", constants[2], " ", constants[3], " ", constants[4]);
+  std::println(compared(one, other, low, same), " ", compared(one, two, low, high), " ", held(holder, equal, first, tied), " ",
+               held(holder, unequal, first, next), " ", converted(low, high));
+  Numbers mine = numbers;
+  std::println(mine == again, " ", mine < later, " ", mine == later);
+  mine.values[2] = 4;
+  std::println(mine == again, " ", mine < later, " ", (mine <=> later) > 0);
+  return 0;
+}

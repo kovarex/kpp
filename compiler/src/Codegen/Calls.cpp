@@ -1851,8 +1851,17 @@ auto codegen::Emitter::objectsEqual(const std::string& a, const std::string& b, 
     return typedUnionEqual(u, a, b, t, at); // the alternative held, then its values (design.md 8.5)
   const Ty* orderIn = nullptr;
   FunctionDecl* order = op ? nullptr : findMemberFunction(t, "operator<=>", argTypes, t, at, &orderIn, true);
+  // Its defaulted == (its own, or the one its defaulted <=> implies): one that t inherits compares the base's parts alone, as
+  // a call of it does (defaultedCall). Until 2026-12-22 the whole objects: a defaulted == of a class holding two of a class
+  // derived from the one that declares it told them unequal by the derived class's own members, silently.
   if (op || (order && (order->flags & DF_Default)))
-    return memberwiseEqual(a, b, t, at); // its defaulted == (its own, or the one its defaulted <=> implies)
+  {
+    const Ty* of = op ? foundIn : orderIn;
+    std::string l = a, r = b;
+    if (of && canonicalClass(t, at) != of && !(baseAddress(t, of, a, l, at) && baseAddress(t, of, b, r, at)))
+      unsupported(at, "a defaulted comparison of a class that has its base twice");
+    return memberwiseEqual(l, r, of ? of : t, at);
+  }
   // A union enum's alternative written as an anonymous struct (`{Close, struct { Browsing browsing; }}`), which can
   // declare no == of its own, compares member-wise as a defaulted == would (design.md 8.5).
   if (ClassDecl* def = classDef(t->decl, at); def && !def->name.empty() && !alternativeStructShown(def, symbols.name(def->name.last().symbol)).empty())
