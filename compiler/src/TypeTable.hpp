@@ -87,8 +87,11 @@ public:
   const Ty* rref(const Ty* t);
   // zeroBound: `T[0]`, a bound of 0 written (count 0), another type than `T[]` (Ty::isZeroBound).
   const Ty* array(const Ty* element, uint32_t count, bool zeroBound = false);
-  // An array of element with like's bound (its count, or its written 0): `const T[0]` from `T[0]`.
-  const Ty* arrayLike(const Ty* like, const Ty* element) { return array(element, like->count, like->isZeroBound()); }
+  // `i8[sizeof(T)]` in a template: an array whose bound is written and not known yet (Ty::isUndecidedArray), another type
+  // than `i8[]`.
+  const Ty* undecidedArray(const Ty* element);
+  // An array of element with like's bound (its count, its written 0, or that it is not known yet): `const T[0]` from `T[0]`.
+  const Ty* arrayLike(const Ty* like, const Ty* element);
   // `T (&array)[N]` in a template: an array whose bound is the constant parameter N (decl), until
   // N is known; dependent.
   const Ty* dependentArray(const Ty* element, Decl* boundParam);

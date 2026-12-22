@@ -63,6 +63,9 @@ struct Ty
   bool isZeroBound() const { return kind == TyKind::Array && value == 1; } // `T[0]` (TypeTable::array's zeroBound)
   // An array whose bound is not known: `T[]` (not `T[0]`, nor `T[N]` with N a parameter).
   bool isUnboundedArray() const { return kind == TyKind::Array && count == 0 && value == 0 && !decl; }
+  // An array whose bound is written and not known: one that a template's parameters decide, in the template itself
+  // (`i8[sizeof(T)]`, TypeTable::undecidedArray).
+  bool isUndecidedArray() const { return kind == TyKind::Array && value == 2; }
   bool isDependentTrait() const { return kind == TyKind::DependentMember && count == 1; } // TypeTable::dependentTrait
 
   TyKind kind;

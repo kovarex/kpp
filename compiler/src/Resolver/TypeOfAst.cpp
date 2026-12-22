@@ -37,7 +37,12 @@ auto GlobalScope::Impl::wellFormedArgument(Node* n, const TypeContext& ctx, int 
     case NodeKind::LRefType: return wellFormedArgument(static_cast<LRefType*>(n)->referenced, ctx, depth + 1);
     case NodeKind::RRefType: return wellFormedArgument(static_cast<RRefType*>(n)->referenced, ctx, depth + 1);
     case NodeKind::ConstType: return wellFormedArgument(static_cast<ConstType*>(n)->inner, ctx, depth + 1);
-    case NodeKind::PackType: return wellFormedArgument(static_cast<PackType*>(n)->pattern, ctx, depth + 1);
+    case NodeKind::PackType:
+    {
+      Type* pattern = static_cast<PackType*>(n)->pattern;
+      bool all = true;
+      return forEachElement(pattern, ctx, [&](const TypeContext& c) { all = all && wellFormedArgument(pattern, c, depth + 1); }) && all;
+    }
     default: break;
   }
   const Ty* t = convertType(static_cast<Type*>(n), ctx, depth + 1);
@@ -442,11 +447,17 @@ auto GlobalScope::Impl::writes(Decl* d, Decl* of, int depth) -> uint8_t
     }
     case NodeKind::ClassDecl:
       for (Node* a : static_cast<ClassDecl*>(d)->name.last().templateArgs)
+      {
         look(a);
+        found |= mayBeConstant(a) && a->kind != NodeKind::LiteralExpr ? WRITES_Forming : 0;
+      }
       break;
     case NodeKind::VariableDecl:
       for (Node* a : static_cast<VariableDecl*>(d)->name.last().templateArgs)
+      {
         look(a);
+        found |= mayBeConstant(a) && a->kind != NodeKind::LiteralExpr ? WRITES_Forming : 0;
+      }
       break;
     default: break;
   }
@@ -973,12 +984,8 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
     if (restPack ? args.size() < fixed : args.size() != written.size())
       continue;
     LocalStack own(v);
-    Subst ownParams; // (each parameter as itself: what a written argument names of them, mentionsBound)
     for (Decl* p : v->templateParams)
-    {
       own.push(static_cast<TemplateParamDecl*>(p)->name, p);
-      ownParams.pairs.push_back({p, types.param(p)});
-    }
     TypeContext sctx = contextOf(v, own, nullptr);
     Match m{v, {}, {}};
     bool ok = true;
@@ -1001,20 +1008,16 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
       Decl* param = primary->templateParams.empty() ? nullptr : primary->templateParams[std::min(i, primary->templateParams.size() - 1)];
       EarlierArguments earlier = EarlierArguments::of(primary->templateParams, Span<const Ty* const>{m.patterns.data(), uint32_t(m.patterns.size())});
       const Ty* pattern = templateArgument(written[i], param, sctx, 0, earlier.get());
-      // `sized<T, sizeof(T)>`: a value the parameters decide, a non-deduced context, converted once they are deduced, below, as
-      // a class's partial specialization's (specializationPatterns); in the ordering a type of its own (atLeastAsSpecialized).
-      if ((!pattern || !pattern->isKnown()) && !v->templateParams.empty() && written[i] && mentionsBound(written[i], ownParams))
-      {
-        deferred.push_back(i);
-        m.patterns.push_back(types.dependentMember(types.param(v->templateParams[0]),
-                                                   symbols.intern("<argument " + std::to_string(i + 1) + " not deduced>")));
-        continue;
-      }
       m.patterns.push_back(pattern);
-      if ((!pattern || !pattern->isKnown()) && mentionsBound(written[i], names))
-        // A value the parameters decide, which no type of the template's own holds (`VoidT<Size<sizeof(T::field)>>`): compared
-        // once they are deduced, as a class's (specializationPatterns). Until 2026-12-22 it matched nothing, silently.
+      if ((!pattern || mentionsUnknown(pattern)) && mentionsBound(written[i], names))
+      {
+        // A value the parameters decide, which no type of the template's own holds (`VoidT<Size<sizeof(T::field)>>`,
+        // `Num<sizeof(T)>`): compared once they are deduced, as a class's (specializationPatterns), what is beside it deducing
+        // them. Until 2026-12-22 it matched nothing, silently.
         deferred.push_back(i);
+        ok = !pattern || !pattern->isKnown() || deducesFrom(pattern, args[i], m.s);
+        m.patterns.back() = undecidedAsOwn(pattern ? pattern : types.unknown(), v, primary, i); // (for the ordering below)
+      }
       else if (!pattern || !pattern->isKnown())
         ok = false;
       else if (types.isDependent(pattern))
@@ -1023,19 +1026,7 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
         // call's (`T` keeps int[3], int& and int(char), which a call's decays: W<int[3], int*> matched
         // no `W<T, U*>` until 2026-11-08), each argument on its own, a parameter two deduce the
         // same from both.
-        Subst one;
-        if (patternFits(pattern, args[i], true))
-          deduceArgument(pattern, args[i], one, 1);
-        else
-          one.failed = true;
-        ok = !one.failed;
-        for (const Subst::Pair& q : one.pairs)
-        {
-          if (const Ty* had = m.s.find(q.param))
-            ok = ok && sameArgumentFor(q.param, had, q.type);
-          else
-            m.s.pairs.push_back(q);
-        }
+        ok = deducesFrom(pattern, args[i], m.s);
         if (const Ty* sub = ok ? substitute(pattern, m.s) : nullptr; ok && !sameArgumentFor(param, sub, args[i]))
         {
           // A pattern whose value the substitution cannot compute (`EnableIf<(sizeof(T) > 4)>::type`, `EnableIf<T::big>::type`),
@@ -1043,7 +1034,7 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
           // class's partial specialization's (matchPatterns). Until 2026-12-13 it matched nothing, silently (the primary's
           // value was taken).
           bool constant = param && param->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(param)->isType;
-          if (!types.isDependent(sub) && !constant)
+          if (!types.isDependent(sub) && !mentionsUnknown(sub) && !constant)
             ok = false;
           else
             deferred.push_back(i);
@@ -1063,22 +1054,15 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
       // (the earlier parameters' arguments the use's, which the patterns before matched)
       EarlierArguments earlier = EarlierArguments::of(primary->templateParams, Span<const Ty* const>{args.data(), uint32_t(i)});
       const Ty* retyped = templateArgument(written[i], param, dctx, 0, earlier.get());
+      if (ok && (!retyped || !retyped->isKnown() || mentionsUnknown(retyped)))
+        specializationForms(v, primary, i, i + 1, Span<const Ty* const>{args.data(), uint32_t(args.size())}, dctx, 0); // (says why, where it forms)
       ok = ok && retyped && retyped->isKnown() && !types.isDependent(retyped) && sameArgumentFor(param, retyped, args[i]);
     }
     for (size_t i = 0; i < fixed; ++i)
       ok = ok && wellFormedArgument(written[i], dctx);
     // (and so must what they write, as a class's partial specialization's: matchPatterns)
-    if (ok && (writes(v) & WRITES_Forming))
-    {
-      FormingNote note;
-      Formed formed = Formed::Yes;
-      for (size_t i = 0; i < fixed && formed != Formed::No; ++i)
-        formed = std::min(formed, writtenForms(written[i], v, &names, dctx, 1, &note));
-      if (formed == Formed::Undecided)
-        reportCheckerError(v->file, note.undecided->token, "this constant of a partial specialization of " + debugName(primary->name.last().symbol) +
-                                                             " cannot be evaluated for its arguments" + (constWhy().empty() ? std::string() : " (" + constWhy() + ")"));
-      ok = formed == Formed::Yes;
-    }
+    if (ok && mayNotForm(writes(v), m.s))
+      ok = specializationForms(v, primary, 0, fixed, Span<const Ty* const>{args.data(), uint32_t(args.size())}, dctx, 0);
     // Its constrained template parameters' constraints and its requires clause, for the arguments deduced, as a class's
     // partial specialization's ([temp.spec.partial.match] 2, matchSpecialization): until 2026-11-10 never checked (the
     // requires clause was dropped), so `template<Integral T> constexpr int v<T> = 1;` matched a double, silently.

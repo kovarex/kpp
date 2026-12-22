@@ -367,6 +367,19 @@ const Ty* TypeTable::array(const Ty* element, uint32_t count, bool zeroBound)
   return intern(t);
 }
 
+const Ty* TypeTable::undecidedArray(const Ty* element)
+{
+  Ty t{TyKind::Array};
+  t.inner = element;
+  t.value = 2;
+  return intern(t);
+}
+
+const Ty* TypeTable::arrayLike(const Ty* like, const Ty* element)
+{
+  return like->isUndecidedArray() ? undecidedArray(element) : array(element, like->count, like->isZeroBound());
+}
+
 const Ty* TypeTable::dependentArray(const Ty* element, Decl* boundParam)
 {
   Ty t{TyKind::Array};
@@ -1132,7 +1145,7 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
       std::string bounds;
       const Ty* a = t;
       for (; a && a->kind == TyKind::Array; a = a->inner)
-        bounds += "[" + (a->decl ? declName(a->decl) : a->count || a->isZeroBound() ? std::to_string(a->count) : std::string()) + "]";
+        bounds += "[" + (a->decl ? declName(a->decl) : a->count || a->isZeroBound() ? std::to_string(a->count) : a->isUndecidedArray() ? "?" : std::string()) + "]";
       s += toString(a, symbols, qualified) + bounds;
       break;
     }
