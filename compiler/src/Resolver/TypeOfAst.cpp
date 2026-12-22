@@ -2594,6 +2594,8 @@ auto GlobalScope::Impl::defaultConstructible(const Ty* t, int depth, ClassDecl* 
   // A default constructor the class declares decides; with none (other constructors or not), the implicit one,
   // which kpp keeps beside any other constructor (kovarex, 2026-11-17, design.md "The implicit default
   // constructor"): it is built when its parts are, below.
+  Subst s = substFor(u);
+  bool ruledOut = false;
   for (Decl* m : membersRead(def))
   {
     if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor))
@@ -2604,6 +2606,12 @@ auto GlobalScope::Impl::defaultConstructible(const Ty* t, int depth, ClassDecl* 
       takesNone = takesNone && (static_cast<ParamDecl*>(p)->defaultValue || static_cast<ParamDecl*>(p)->isPack);
     if (!takesNone)
       continue;
+    if (constrainedAway(f, s))
+    {
+      ruledOut = true;
+      continue;
+    }
+    ruledOut = false;
     if (f->flags & DF_Delete)
       return false;
     // (one the class keeps private, or protected from all but its derived classes, unless it declares the constructing
@@ -2616,7 +2624,8 @@ auto GlobalScope::Impl::defaultConstructible(const Ty* t, int depth, ClassDecl* 
       return true; // a user-provided default constructor (one defaulted after its declaration too: never deleted, C++ rejects it)
     break; // `= default`: as the implicit one, below
   }
-  Subst s = substFor(u);
+  if (ruledOut)
+    return false; // (`Box() requires (sizeof(T) > 4)` of a Box<i8>: until 2026-12-22 the implicit one stood in for it)
   // A typed union builds its first alternative, then its own members by their initializers, as a class's
   // (kpp/typed_union_data_members).
   if (def->isTypedUnion && !def->alternatives.empty())
@@ -2651,6 +2660,11 @@ auto GlobalScope::Impl::defaultConstructible(const Ty* t, int depth, ClassDecl* 
       return r;
   }
   return true;
+}
+
+auto GlobalScope::Impl::constrainedAway(FunctionDecl* f, const Subst& classArgs) -> bool
+{
+  return f->requiresClause && f->templateParams.empty() && !constraintsHold(f, classArgs);
 }
 
 auto GlobalScope::Impl::triviallyDefaultConstructible(const Ty* t, int depth) -> std::optional<bool>

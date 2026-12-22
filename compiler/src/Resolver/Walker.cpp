@@ -9156,13 +9156,17 @@ auto GlobalScope::Impl::Walker::checkParenthesizedArray(Span<Expr*> args, const 
 auto GlobalScope::Impl::Walker::missingDefaultConstructor(const Ty* t) -> std::string
 {
   const Ty* c = t ? types.unqualified(t) : nullptr;
-  if (!c || c->kind != TyKind::Class || !c->isKnown() || types.isDependent(c) || Impl::lambdaOf(c) || Impl::mentionsUnknown(c))
+  if (c && Impl::lambdaOf(c)) // ([expr.prim.lambda.closure] 13; until 2026-12-22 `Add none;` was one of captures all zero)
+    return impl.closureWithCaptures(c) ? "it has captures" : std::string();
+  if (!c || c->kind != TyKind::Class || !c->isKnown() || types.isDependent(c) || Impl::mentionsUnknown(c))
     return {};
   ClassDecl* def = impl.classDefinition(c);
   if (!def || def->isTypedUnion || def->keyword == Kw::union_)
     return {}; // (a union's variant members delete its default constructor by rules of their own: [class.default.ctor] 2)
   // A default constructor the class declares decides; with none, the implicit one, which other constructors leave
   // (kovarex, 2026-11-17: kpp keeps it beside them, where C++ drops it), built when its parts are, below.
+  Subst s = impl.substFor(c);
+  bool ruledOut = false;
   for (Decl* m : membersRead(def))
   {
     if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor))
@@ -9173,12 +9177,20 @@ auto GlobalScope::Impl::Walker::missingDefaultConstructor(const Ty* t) -> std::s
       takesNone = takesNone && (static_cast<ParamDecl*>(p)->defaultValue || static_cast<ParamDecl*>(p)->isPack);
     if (!takesNone)
       continue;
+    if (impl.constrainedAway(f, s))
+    {
+      ruledOut = true;
+      continue;
+    }
+    ruledOut = false;
     if (f->flags & DF_Delete)
       return "its default constructor is deleted";
     if (!(f->flags & DF_Default))
       return {}; // a user-provided one
     break; // `= default`: as the implicit one, below
   }
+  if (ruledOut)
+    return "the requires clause of its default constructor does not hold";
   // The implicit (or defaulted) one is deleted by a part that cannot be default-initialized ([class.default.ctor] 2).
   std::vector<const Ty*> bases;
   if (!impl.directBases(c, def, bases))
@@ -9186,7 +9198,6 @@ auto GlobalScope::Impl::Walker::missingDefaultConstructor(const Ty* t) -> std::s
   for (const Ty* b : bases)
     if (impl.defaultConstructible(b, 1, def) == std::optional<bool>(false))
       return "its base " + types.toString(b, &symbols) + " has none";
-  Subst s = impl.substFor(c);
   for (Decl* m : membersRead(def))
   {
     // (not an unnamed bit-field, which is no member, [class.bit] 2: `unsigned : 4;`)
@@ -9225,7 +9236,8 @@ auto GlobalScope::Impl::Walker::checkDefaultConstruction(const Ty* t, uint32_t t
     return;
   std::string why = missingDefaultConstructor(t);
   if (!why.empty())
-    reportCheck(token, types.toString(types.unqualified(t), &symbols) + " has no default constructor: " + why);
+    reportCheck(token, (Impl::lambdaOf(types.unqualified(t)) ? "this lambda's closure" : types.toString(types.unqualified(t), &symbols)) +
+                         " has no default constructor: " + why);
   else
     demandDefaultConstruction(t); // `Holder<Number> h;`, `new Holder<Number>`
 }

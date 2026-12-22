@@ -1,0 +1,23 @@
+// spec: a variable of a class whose default constructor's requires clause does not hold, without an initializer, is an error, as in C++, and so is one of a lambda's closure with captures, which has no default constructor ([expr.prim.lambda.closure] 13): until 2026-12-22 both were made, the closure's captures all zero
+// error: default_constructor_whose_requires_clause_does_not_hold_is_error.kpp:18: error: Box<int8> has no default constructor: the requires clause of its default constructor does not hold
+// error: default_constructor_whose_requires_clause_does_not_hold_is_error.kpp:21: error: this lambda's closure has no default constructor: it has captures
+template<typename T>
+class Box
+{
+public:
+  Box() requires (sizeof(T) > 4) : value(7) {}
+  Box(T value) : value(value) {}
+  T value;
+};
+
+i32 main()
+{
+  Box<i64> wide;
+  std::println(wide.value);
+  // refused
+  Box<i8> narrow;
+  i32 by = 3;
+  auto add = [by](i32 x) { return x + by; };
+  decltype(add) none;
+  return 0;
+}

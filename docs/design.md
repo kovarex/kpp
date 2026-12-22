@@ -3430,9 +3430,10 @@ editors.
 A class's implicit default constructor is not dropped by the other constructors it declares (C++
 [class.default.ctor] 1 drops it once any constructor is declared). It is gone only when the class declares a default
 constructor of its own (`T()`, or one whose parameters all have default arguments, which replaces it) or deletes it
-(`T() = delete;`, how a class says it must be built from arguments). It is still deleted by a part that cannot be
-default-initialized ([class.default.ctor] 2): a reference or const scalar member without an initializer, a member or
-base without a default constructor. It does what the implicit one of a class without constructors does: zeroes the
+(`T() = delete;`, how a class says it must be built from arguments). One whose requires clause does not hold for an
+instance's arguments is declared all the same, so that instance has none, as in C++ (`Box() requires (sizeof(T) > 4);`
+of a Box<i8>). It is still deleted by a part that cannot be default-initialized ([class.default.ctor] 2): a reference
+or const scalar member without an initializer, a member or base without a default constructor. It does what the implicit one of a class without constructors does: zeroes the
 object, then the bases, the default member initializers and the members' default constructors. The traits follow
 (`isConstructible<T>`, `isNothrowDefaultConstructible`, `isTriviallyDefaultConstructible`), as do `T x;`, `T()`,
 `T{}`, `new T`, arrays, a member or base a constructor leaves out, and compile-time evaluation. The rule for a union

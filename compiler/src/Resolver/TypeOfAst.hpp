@@ -423,6 +423,8 @@
   // constructing: the class whose implicit (or defaulted) constructor builds t, as a base or a member, which reaches
   // t's private default constructor when t's class declares it its friend (Unreal's LowLevelTasks::FTask : FTaskBase).
   std::optional<bool> defaultConstructible(const Ty* t, int depth = 0, ClassDecl* constructing = nullptr);
+  // Whether f, a constructor of a class with these arguments, is none of it: its requires clause does not hold for them.
+  bool constrainedAway(FunctionDecl* f, const Subst& classArgs);
 
   std::optional<bool> triviallyDefaultConstructible(const Ty* t, int depth = 0);
 

@@ -1,0 +1,32 @@
+// spec: a class whose default constructor is ruled out by its requires clause has none, as in C++: isDefaultConstructible is false for it, for a class that holds one, and true where the clause holds or another default constructor is left (until 2026-12-22 the implicit one stood in for it, silently)
+// found by: Blender's conversion, std::unique_ptr with a deleter that has state (UniquePtr's constructors of no deleter)
+template<typename T>
+class Box
+{
+public:
+  Box() requires (sizeof(T) > 4) : value(7) {}
+  Box(T value) : value(value) {}
+  T value;
+};
+
+template<typename T>
+class Either
+{
+public:
+  Either() requires (sizeof(T) > 4) : name("wide") {}
+  Either() requires (sizeof(T) <= 4) : name("narrow") {}
+  const char* name;
+};
+
+template<typename T>
+struct Holder { Box<T> box; };
+
+i32 main()
+{
+  std::println(std::isDefaultConstructible<Box<i64>>, " ", std::isDefaultConstructible<Box<i8>>);
+  std::println(std::isDefaultConstructible<Holder<i64>>, " ", std::isDefaultConstructible<Holder<i8>>);
+  Box<i64> wide;
+  Box<i8> given(3);
+  std::println(wide.value, " ", i32(given.value), " ", Either<i64>().name, " ", Either<i8>().name);
+  return 0;
+}

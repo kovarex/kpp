@@ -704,7 +704,8 @@ struct Celsius { implicit Celsius(double degrees); };
 - **C++:** declaring any constructor drops the implicit default constructor ([class.default.ctor] 1), so a
   class that adds `T(int)` writes `T() = default;` back to keep `T x;` working.
 - **kpp:** other constructors leave it. It is gone only when the class declares its own `T()` (or one whose parameters
-  all have defaults) or deletes it with `T() = delete;`, and, as in C++, when a part cannot be default-initialized (a
+  all have defaults, or one whose requires clause does not hold for an instance, which then has none, as in C++) or
+  deletes it with `T() = delete;`, and, as in C++, when a part cannot be default-initialized (a
   reference or const scalar member without an initializer, a member or base without one). `std::isConstructible<T>`
   and the other traits answer by it (`std::isTrivial<T>` and `std::isPod<T>` too, so a class with only other
   constructors is trivial where C++ has it not). Where a class has none, `T x;` and `new T` are the checker's error
