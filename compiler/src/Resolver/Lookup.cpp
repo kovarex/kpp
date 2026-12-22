@@ -639,8 +639,13 @@ auto GlobalScope::Impl::narrowerThan(const std::vector<Entry>* joined, const Dec
     if ((*joined)[i].decl == f)
       of = level[i];
   for (size_t i = 0; i < joined->size(); ++i)
-    if (level[i] < of)
+  {
+    // (a file's private function beside a global one that the same file declares: the file's own two, of which the better is
+    // called, as C++ overloads them; Blender's interface_region_color_picker.cc has both)
+    const Decl* one = (*joined)[i].decl;
+    if (level[i] < of && (one->audience || f->audience || one->file != f->file))
       narrower.push_back((*joined)[i]);
+  }
   return narrower;
 }
 

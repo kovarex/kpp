@@ -2344,7 +2344,8 @@ by one, again at every upstream update.
   call the private one takes and a global one takes better is an error ("the call of kind with (const Derived&) takes
   this file's private int32(const Base&) ..., and the global int32(const Derived&) ... better: rename the private
   function, or convert the arguments to its parameters"): C++ calls that global function only where the source file
-  includes its declaration, which kpp, seeing every file's global names, cannot tell, so neither is called silently. A
+  includes its declaration, which kpp, seeing every file's global names, cannot tell, so neither is called silently. Of
+  a private and a global function that one file declares, the better is called, as of any two. A
   private and a global function that take a call equally well are ambiguous, as any two. Elsewhere the private function
   still hides the global ones (`&helper`, its name as a value).
 - A private operator function (`private bool operator==(const Item&, i32)`) is a candidate for its file's operators

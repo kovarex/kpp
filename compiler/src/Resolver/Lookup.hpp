@@ -165,7 +165,8 @@
   std::unordered_map<const std::vector<Entry>*, std::vector<uint8_t>> privateBesideGlobalsLevels;
   Lookup privateBesideGlobals(const Lookup& l, uint32_t symbol, int depth);
   // The functions of a set privateBesideGlobals made (joined) of a narrower level than f's (one not in it: the widest's), whose
-  // taking a call f takes better is the walk's error (Walker::reportPrivateTakenOver); none for another set.
+  // taking a call f takes better is the walk's error (Walker::reportPrivateTakenOver); none for another set, and no private
+  // function of the file that declares f.
   std::vector<Entry> narrowerThan(const std::vector<Entry>* joined, const Decl* f);
 
   // Resolves a type to the scope it denotes (class/enum/namespace scope), following aliases.
