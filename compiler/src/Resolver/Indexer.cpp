@@ -227,7 +227,10 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
         // definition owned a too, whose lexical scope was then a::b: a::get's `value()` called a::b::value, silently, a
         // specialization found no template, and in a program of several files whichever file's definition came first
         // decided, from one run to the next (Blender's makesdna: `namespace blender::dna::array {` beside
-        // `template<> int dna::sdna_struct_id_get<T>()` written in namespace blender).
+        // `template<> int dna::sdna_struct_id_get<T>()` written in namespace blender). The one made for b in `namespace
+        // a::b::c {` is in a, by whose name its members are told from another b's: until 2026-12-22 it was in what the
+        // whole definition is in, so `struct a::b::Point` had the name of a class b::Point, and an instance of a template
+        // made for the one was called for the other.
         for (size_t k = 0; k < ns->nested.parts.size(); ++k)
         {
           bool made = false;
@@ -242,7 +245,7 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
             own->token = ns->token;
             own->endToken = ns->endToken;
             own->file = ns->file;
-            own->parent = ns->parent;
+            own->parent = k == 0 ? ns->parent : scope->parent->owner;
             own->name = ns->nested.parts[k].symbol;
             own->nested.parts = Span<NamePart>{&ns->nested.parts[k], 1};
             own->ownScope = scope;
