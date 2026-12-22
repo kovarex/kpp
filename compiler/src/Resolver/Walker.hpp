@@ -1250,6 +1250,12 @@
     };
     const std::vector<OverloadSetArgument>* callSets = nullptr; // the overload sets among the arguments of the call being typed
 
+    // The arguments that the type of function d of the set is taken in: its class's, as the name's qualifier makes them.
+    Subst argumentsOfEntry(const OverloadSetArgument& set, const Decl* d);
+
+    // The plain function of overload set `set` that the function type target chooses, and its type (Impl::chooseForTarget).
+    std::pair<FunctionDecl*, const Ty*> chosenOfSet(const OverloadSetArgument& set, const Ty* target, bool& several);
+
     // Whether a function of overload set `set` has exactly the function type target (what a
     // pointer to it as the argument needs: C++ [over.over]), or, with withTemplates, an instance of its templates has.
     bool setHasFunctionOf(const OverloadSetArgument& set, const Ty* target);
@@ -1266,8 +1272,9 @@
     FunctionDecl* identifiedBy(const Lookup& l, const NamePart& written);
 
     // The instance of function template f, written with the arguments of written, whose function type is want
-    // ([temp.deduct.funcaddr] 1: the other arguments deduced from want's parameters), its arguments in s; null where the
-    // deduced instance has another type, or its arguments are not all deduced.
+    // ([temp.deduct.funcaddr] 1: the other arguments deduced from want's parameters, or their defaults), its arguments in s, which
+    // holds those of its class; null where the deduced instance has another type, its arguments are not all deduced, or its
+    // constraints do not hold.
     const Ty* instanceForTarget(FunctionDecl* f, const NamePart& written, const Ty* want, Subst& s);
 
     // Whether candidate f (its class's and explicit arguments in s) can take each overload set
