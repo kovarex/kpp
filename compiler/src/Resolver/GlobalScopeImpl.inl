@@ -970,6 +970,11 @@
         for (Decl* p : f->templateParams)
           params.push(static_cast<TemplateParamDecl*>(p)->name, p);
         Lookup l = lookupQualified(qualifier, lexicalScopeOf(f), &params, 0);
+        // (an instance's copy of a specialisation's member; until 2026-12-22 the primary template's, which granted it no
+        // access to its own class: GTEngine's `Real& LexicoArray2<true, Real>::operator()(int r, int c) { return
+        // mMatrix[c + mNumCols*r]; }`, "LexicoArray2::mMatrix is private, named in LexicoArray2::operator()")
+        if (Scope* special = copiedSpecializationScope(f, qualifier, l, params))
+          return special->owner;
         if (l.scope && (l.scope->kind == ScopeKind::Class || l.scope->kind == ScopeKind::Enum)) // (a kpp enum's method too)
           return l.scope->owner;
       }

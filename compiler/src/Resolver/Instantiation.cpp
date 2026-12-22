@@ -3507,16 +3507,10 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
         if (l.scope && (l.scope->kind == ScopeKind::Class || l.scope->kind == ScopeKind::Enum)) // (a kpp enum's method: the enum's, as the walk has it)
         {
           out.scope = l.scope;
-          // An instance's copy of a specialisation's member, which specializationMembers does not hold (it holds the
-          // original): that specialisation's scope too, whose members the body reads (`R r;` in `template <typename T>
-          // usize P<T, bool>::g()` is P<T, bool>'s R, never the primary template's).
-          if ((f->attributes & ATTR_InstanceCopy) && l.scope->kind == ScopeKind::Class)
-          {
-            if (Scope* special = fullSpecializationScope(qualifier, lexicalScopeOf(f), &params, f->file, f->token))
-              out.scope = special;
-            else if (Scope* partial = partialSpecializationScope(qualifier, l, lexicalScopeOf(f), f))
-              out.scope = partial;
-          }
+          // An instance's copy of a specialisation's member: that specialisation's scope too, whose members the body reads
+          // (`R r;` in `template <typename T> usize P<T, bool>::g()` is P<T, bool>'s R, never the primary template's).
+          if (Scope* special = copiedSpecializationScope(f, qualifier, l, params))
+            out.scope = special;
         }
       }
       break;
@@ -5656,6 +5650,18 @@ auto GlobalScope::Impl::partialSpecializationScope(const QualifiedName& qualifie
       return c->ownScope;
   }
   return nullptr;
+}
+
+auto GlobalScope::Impl::copiedSpecializationScope(FunctionDecl* f, const QualifiedName& qualifier, const Lookup& l, const LocalStack& params) -> Scope*
+{
+  // (asked of every instance's copy: the class found has a specialisation, or is one, the first defined, where the primary
+  // template is only declared)
+  if (!(f->attributes & ATTR_InstanceCopy) || !l.scope || l.scope->kind != ScopeKind::Class || !l.scope->owner ||
+      (!(l.scope->owner->attributes & ATTR_Specialized) && !(l.scope->owner->flags & DF_Specialization)))
+    return nullptr;
+  if (Scope* special = fullSpecializationScope(qualifier, lexicalScopeOf(f), &params, f->file, f->token))
+    return special;
+  return partialSpecializationScope(qualifier, l, lexicalScopeOf(f), f);
 }
 
 auto GlobalScope::Impl::memberSpecializationIsFor(FunctionDecl* f, const Ty* classTy) -> bool

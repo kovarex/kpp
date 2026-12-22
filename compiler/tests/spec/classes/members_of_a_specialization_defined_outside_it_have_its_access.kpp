@@ -1,0 +1,61 @@
+// spec: a member of a partial or full specialization defined outside it may name the private members of that specialization ([class.access] 1), each instance's: a member function, an operator, a constructor, a static data member's initializer. Every line is clang's and g++'s output of the C++ twin
+template<bool RowMajor, typename T, i32... Sizes> class Table {};
+template<typename T> class Table<true, T>
+{
+public:
+  Table(i32 columns, T* values);
+  T& operator()(i32 row, i32 column);
+  const T& operator()(i32 row, i32 column) const;
+  template<typename U> U as(i32 index) const;
+  static usize size;
+private:
+  i32 columns;
+  T* values;
+  static constexpr usize extra = 100;
+};
+template<typename T, i32 Rows, i32 Columns> class Table<false, T, Rows, Columns>
+{
+public:
+  Table(T* values);
+  T& operator()(i32 row, i32 column);
+private:
+  T* values;
+};
+template<> class Table<false, bool>
+{
+public:
+  Table(bool value);
+  bool get() const;
+  static const i32 shown;
+private:
+  bool value;
+  static const i32 hidden;
+};
+template<typename T> Table<true, T>::Table(i32 columns, T* values) : columns(columns), values(values) {}
+template<typename T> T& Table<true, T>::operator()(i32 row, i32 column) { return this.values[column + this.columns * row]; }
+template<typename T> const T& Table<true, T>::operator()(i32 row, i32 column) const { return this.values[column + this.columns * row]; }
+template<typename T> template<typename U> U Table<true, T>::as(i32 index) const { return U(this.values[index]) + U(sizeof(U)); }
+template<typename T> usize Table<true, T>::size = sizeof(T) + This::extra;
+template<typename T, i32 Rows, i32 Columns> Table<false, T, Rows, Columns>::Table(T* values) : values(values) {}
+template<typename T, i32 Rows, i32 Columns> T& Table<false, T, Rows, Columns>::operator()(i32 row, i32 column) { return this.values[row + Rows * column]; }
+Table<false, bool>::Table(bool value) : value(value) {}
+bool Table<false, bool>::get() const { return this.value; }
+const i32 Table<false, bool>::hidden = 7;
+const i32 Table<false, bool>::shown = Table<false, bool>::hidden + 1;
+template<typename T> void show()
+{
+  T values[6] = {T(1), T(2), T(3), T(4), T(5), T(6)};
+  Table<true, T> rows(3, &values[0]);
+  Table<false, T, 2, 3> columns(&values[0]);
+  rows(1, 0) = T(40);
+  const Table<true, T>& same = rows;
+  std::println(rows(1, 0), " ", same(1, 2), " ", columns(1, 0), " ", columns(1, 1), " ", rows.template as<i16>(5), " ", Table<true, T>::size);
+}
+i32 main()
+{
+  show<i64>();
+  show<i32>();
+  Table<false, bool> single(true);
+  std::println(single.get(), " ", Table<false, bool>::shown);
+  return 0;
+}

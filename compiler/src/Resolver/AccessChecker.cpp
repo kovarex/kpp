@@ -24,6 +24,9 @@ auto GlobalScope::Impl::accessContext(Decl* d, std::vector<Scope*>& out) -> void
     else if (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::ClassDecl)
     {
       owner = d->kind == NodeKind::VariableDecl ? owningClassOf(d) : nullptr;
+      // (`const void* const Info<void>::typeId = Info<void>::typePointer;`: a specialisation's static data member)
+      if (auto it = specializationMembers.find(d); it != specializationMembers.end())
+        owner = it->second->owner;
       const QualifiedName& name = d->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(d)->name : static_cast<ClassDecl*>(d)->name;
       if (!owner && name.parts.size() > 1)
       {
