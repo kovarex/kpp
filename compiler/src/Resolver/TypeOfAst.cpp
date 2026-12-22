@@ -4311,9 +4311,19 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
         if (!s.find(p.param))
           s.pairs.push_back(p);
     }
+    // (called on declval<F>(), an rvalue unless F is an lvalue reference. Until 2026-12-22 the object's value category was not
+    // known here, so that `operator()() &` beside `operator()() &&` was ambiguous and isInvocable false, silently)
+    const Ty* callee = types.stripRef(f);
     bool ambiguous = false;
-    FunctionDecl* chosen = chooseAmong(candidates, args, s.pairs.empty() ? nullptr : &s, f, ambiguous);
+    FunctionDecl* chosen = chooseAmong(candidates, args, s.pairs.empty() ? nullptr : &s, f->kind == TyKind::LRef ? f : types.rref(callee), ambiguous);
     if (!chosen || ambiguous)
+      return false;
+    // One that does not take the object, const or of the other value category, is no candidate ([over.match.funcs] 4, 5):
+    // until 2026-12-22 a class's only one was, silently, `isInvocable<const Counter>` of an operator() that is not const true.
+    if (!(chosen->flags & DF_Static) &&
+        ((callee->isConst && !(chosen->flags & DF_Const)) || (callee->isVolatile && !(chosen->flags & DF_Volatile)) ||
+         (f->kind == TyKind::LRef ? chosen->refQualifier == FunctionDecl::RefQualifier::RValue
+                                  : chosen->refQualifier == FunctionDecl::RefQualifier::LValue && (!(chosen->flags & DF_Const) || (chosen->flags & DF_Volatile)))))
       return false;
     // A private or protected one is no call from outside the class, where the trait asks ([meta.rel] 5), nor one of a base
     // that is not public: until 2026-12-01 isInvocable<Box, i32> of a private operator() was true. (A base's made public by

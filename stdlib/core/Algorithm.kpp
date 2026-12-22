@@ -278,14 +278,14 @@ T transformReduce(It1 first1, It1 last1, It2 first2, T init)
 }
 
 template<typename It1, typename It2, typename T, typename Reduce, typename Transform>
-requires (!isInvocable<Transform, decltype(*declval<It1>())>)
+requires (!isInvocable<Transform&, decltype(*declval<It1>())>)
 T transformReduce(It1 first1, It1 last1, It2 first2, T init, Reduce reduce, Transform transform)
 {
   return innerProduct(first1, last1, first2, move(init), reduce, transform);
 }
 
 template<typename It, typename T, typename Reduce, typename Transform>
-requires isInvocable<Transform, decltype(*declval<It>())>
+requires isInvocable<Transform&, decltype(*declval<It>())>
 T transformReduce(It first, It last, T init, Reduce reduce, Transform transform)
 {
   for (; first != last; ++first)

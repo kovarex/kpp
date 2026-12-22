@@ -44,7 +44,7 @@ struct FunctionImpl
   // (SimulationWidget's `hasGradient ? GameViewWidgetLogic::drawGradient : nullptr`).
   template<typename F>
   implicit FunctionImpl(F callable)
-    requires(!isArithmetic<F> && !(isPointer<F> && !isFunction<RemovePointer<F>>) && isInvocable<F, Args...>)
+    requires(!isArithmetic<F> && !(isPointer<F> && !isFunction<RemovePointer<F>>) && isInvocable<F&, Args...>)
   {
     if constexpr (isPointer<F>)
       if (callable == nullptr)
