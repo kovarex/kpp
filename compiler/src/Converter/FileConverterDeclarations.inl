@@ -1332,7 +1332,7 @@
       static const std::set<std::string> libraryValueMacros = {
         "INT8_MIN",  "INT8_MAX",  "UINT8_MAX", "INT16_MIN", "INT16_MAX", "UINT16_MAX", "INT32_MIN", "INT32_MAX", "UINT32_MAX",
         "INT64_MIN", "INT64_MAX", "UINT64_MAX", "SIZE_MAX", "INT_MIN",   "INT_MAX",    "UINT_MAX",  "LLONG_MIN", "LLONG_MAX",
-        "ULLONG_MAX", "CHAR_BIT", "INFINITY",  "HUGE_VAL",  "NAN"};
+        "ULLONG_MAX", "CHAR_BIT", "INFINITY",  "HUGE_VAL",  "HUGE_VALF", "HUGE_VALL", "NAN"};
       // (a macro that names a type is a parameter's type: `#define NUMBER int`, `int twice(NUMBER);`, which was
       // written `i32 twice = i32;` until 2026-11-29)
       auto namesType = [&](const std::string& body)
