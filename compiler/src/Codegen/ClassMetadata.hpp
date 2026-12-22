@@ -553,6 +553,12 @@
         return !e->ty->isConst; // (`make().b`: its type the member's, not an rvalue reference)
       return isXvalue(e) && e->ty->inner && !e->ty->inner->isConst;
     }
+    // Whether a move takes the object e, or a base's part of it: an xvalue's (movable), and a prvalue's of a class, whose
+    // base's part initializes a base (`Base b = makeDerived();`).
+    static bool movableObject(Expr* e)
+    {
+      return movable(e) || (e && e->ty && !e->ty->isReference() && isClass(e->ty) && !e->ty->isConst && !isLvalueExpression(e) && !isXvalueMember(e));
+    }
 
     // Move-constructs the object at src into dst: through the move constructor where the class has
     // one, as a copy otherwise.

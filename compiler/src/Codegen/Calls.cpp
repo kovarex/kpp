@@ -2230,7 +2230,19 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
       constructInto(copy, pt, Span<Expr*>{&one, 1}, at, false, true);
       return parameter(copy);
     }
+    if (argTy && isClass(pt) && classKey(argTy) != classKey(pt) && movableObject(arg) && !typedUnionOf(pt, at))
+    {
+      // An object that ends, of a derived class (`take(makePage())`: its base part is moved) or of one with a conversion
+      // function, whose result alone says whether it is moved: `take(move(holder))` copies what an
+      // `operator const Text&()` refers to, as `Text t = move(holder);` does.
+      std::string copy = newObjectSlot(pt, at);
+      Expr* one = arg;
+      constructInto(copy, pt, Span<Expr*>{&one, 1}, at, false, true);
+      return parameter(copy);
+    }
     Value v = rvalue(arg);
+    if (arg->ty && arg->ty->isReference())
+      v.isTemporary = false; // (`take(static_cast<const T&>(make()))`: an lvalue, which the parameter is a copy of)
     if (!isAggregate(v.ty))
     {
       // A vector the checker could not type (an SSE operation clang's intrin.h has as a macro,

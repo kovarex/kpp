@@ -1,0 +1,13 @@
+reads 1
+reads 3
+destroyed 2
+destroyed 1
+reads 3 5
+destroyed 4
+destroyed 3
+reads 5 7
+destroyed 6
+destroyed 5
+reads 8
+destroyed 8
+2 calls

@@ -1,0 +1,55 @@
+// spec: a temporary that a reference is bound to a part of lives as long as the reference, through a member, an element, a cast and a comma's right operand (`const Text& text = (count(), makeLine().text);`), and as long as the object whose reference member an aggregate's braces bind to that part (`View view{makeLine().text};`) ([class.temporary] 6)
+// factorio: none; until 2026-12-22 the comma's and the member's referred to a destroyed object, silently
+struct Text
+{
+  Text(i32 length) : length(length) {}
+
+  ~Text()
+  {
+    std::println("destroyed ", this.length);
+    this.length = -1;
+  }
+
+  i32 length = 0;
+};
+
+struct Line
+{
+  Text text;
+  i32 number = 7;
+};
+
+struct View
+{
+  const Text& text;
+  const i32& number;
+};
+
+i32 calls = 0;
+
+i32 count() { return ++calls; }
+Line makeLine(i32 length) { return Line{Text(length), length + 1}; }
+
+i32 main()
+{
+  {
+    const Text& text = (count(), makeLine(1).text);
+    std::println("reads ", text.length);
+    const i32& number = (count(), makeLine(2).number);
+    std::println("reads ", number);
+  }
+  {
+    View view{makeLine(3).text, makeLine(4).number};
+    std::println("reads ", view.text.length, " ", view.number);
+  }
+  {
+    View view = {makeLine(5).text, makeLine(6).number};
+    std::println("reads ", view.text.length, " ", view.number);
+  }
+  {
+    const Text& text = static_cast<const Text&>(makeLine(8).text);
+    std::println("reads ", text.length);
+  }
+  std::println(calls, " calls");
+  return 0;
+}

@@ -1,0 +1,55 @@
+// spec: the object that an operator function of a class returns by value is built in what it initializes, for every operator, `[]`, unary `*`, `-` and `&`, `++` and `--` as for `+` and a call: no copy or move runs, so a class without them is given so too ([dcl.init] 17.6.1)
+// factorio: none; until 2026-12-22 the result of `[]`, `*`, `&`, `++` and `--` was moved into the variable, silently
+struct Pinned
+{
+  Pinned(i32 number) : number(number), self(&this.number) {}
+  Pinned(const Pinned&) = delete;
+  ~Pinned() { this.self = nullptr; }
+
+  bool isWhereItWasMade() const { return this.self == &this.number; }
+
+  i32 number = 0;
+  const i32* self = nullptr;
+};
+
+struct Source
+{
+  Pinned operator[](i32 i) const { return Pinned(i); }
+  Pinned operator*() const { return Pinned(10); }
+  Pinned operator-() const { return Pinned(11); }
+  Pinned operator&() const { return Pinned(12); }
+  Pinned operator++() { return Pinned(13); }
+  Pinned operator--(i32) { return Pinned(14); }
+  Pinned operator+(i32 i) const { return Pinned(15 + i); }
+};
+
+struct Holder
+{
+  Pinned pinned;
+  i32 more = 0;
+};
+
+i32 numberOf(Pinned pinned) { return pinned.isWhereItWasMade() ? pinned.number : -1; }
+
+i32 main()
+{
+  Source source;
+  Pinned a = source[1];
+  Pinned b = *source;
+  Pinned c = -source;
+  Pinned d = &source;
+  Pinned e = ++source;
+  Pinned f = source--;
+  Pinned g = source + 1;
+  std::println(a.number, " ", a.isWhereItWasMade());
+  std::println(b.number, " ", b.isWhereItWasMade());
+  std::println(c.number, " ", c.isWhereItWasMade());
+  std::println(d.number, " ", d.isWhereItWasMade());
+  std::println(e.number, " ", e.isWhereItWasMade());
+  std::println(f.number, " ", f.isWhereItWasMade());
+  std::println(g.number, " ", g.isWhereItWasMade());
+  Holder holder{source[2], 3};
+  std::println(holder.pinned.number, " ", holder.pinned.isWhereItWasMade());
+  std::println(numberOf(source[4]), " ", numberOf(*source), " ", numberOf(-source));
+  return 0;
+}

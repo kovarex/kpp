@@ -140,7 +140,11 @@
     // ([class.temporary] 6): what `make().inner`, `make().items[1]` and
     // `static_cast<const T&>(make().t)` designate a part of, through `.`, a built-in subscript of an
     // array and a cast to a reference; null for an initializer that is no such part.
-    Expr* temporaryOfSubobject(Expr* init) const;
+    Expr* temporaryOfSubobject(Expr* init);
+    // The operand of e where e is a cast to a reference (`static_cast<const T&>(x)`, a const_cast, `(const T&)x`); else null.
+    static Expr* referenceCastOperand(Expr* e);
+    // Whether the cast to a reference names its operand's object, as it is or as its base part; no conversion of it.
+    bool castNamesOperand(Expr* cast, Expr* operand);
 
     // `auto [a, b] = e;` binding tuple-like: after the object, the hidden variables `auto&& a =
     // get<0>(e)` and so on that the bindings' names name (the resolver's tupleBindings).

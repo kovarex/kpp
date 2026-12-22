@@ -1104,6 +1104,17 @@ auto codegen::Emitter::bindReferenceMember(const std::string& fieldAddr, const T
       append(fn, "  store ptr ", target, ", ptr ", fieldAddr, "\n");
       return;
     }
+    // `Ref r{make().name};`: what was made, whose part the member is bound to, lives as long as r, as a reference's does (declareLocal).
+    const size_t tempsBefore = statementTemps.size();
+    auto keepWhole = [&]
+    {
+      Expr* whole = listed && extendingStatic.empty() ? temporaryOfSubobject(one) : nullptr;
+      if (!whole || statementTemps.size() <= tempsBefore)
+        return;
+      const Object& made = statementTemps.back();
+      if (!made.unwindOnly && !made.freeMemory && !made.exception && isClass(made.ty) && canonicalClass(made.ty, at) == canonicalClass(types.unqualified(whole->ty), at))
+        extendedTemporaries.push_back(made.addr);
+    };
     if (isClass(types.stripRef(one->ty)))
     {
       Value object;
@@ -1120,6 +1131,7 @@ auto codegen::Emitter::bindReferenceMember(const std::string& fieldAddr, const T
       target = object.text;
       if (extended && object.isTemporary)
         extendedTemporaries.push_back(object.text);
+      keepWhole();
       const Ty* referenced = refTy ? types.unqualified(types.stripRef(refTy)) : nullptr;
       if (referenced && isClass(referenced) && !types.isDependent(referenced) && isClass(object.ty) && !sameClass(object.ty, referenced, at))
         target = convert(object, referenced, at).text; // to the base, or through a conversion operator
@@ -1148,6 +1160,7 @@ auto codegen::Emitter::bindReferenceMember(const std::string& fieldAddr, const T
       }
       else
         target = lvalue(one);
+      keepWhole();
     }
     append(fn, "  store ptr ", target, ", ptr ", fieldAddr, "\n");
   });
@@ -2104,26 +2117,23 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
       if (!types.isDependent(fromTy) && !basePath(types.unqualified(fromTy), t, path, at))
       {
         Value object = rvalue(args[0]);
-        if (FunctionDecl* op = conversionOperator(conversionObject(object), types.unqualified(t), at, &owner, !copyInit, &opArgs); op && returnsInMemory(types.unqualified(t)))
+        bool move = false; // (what the function's `T&&` refers to, never what its `const T&` does, whatever it is called on)
+        if (FunctionDecl* op = conversionOperator(conversionObject(object), types.unqualified(t), at, &owner, !copyInit, &opArgs))
         {
-          const Ty* result;
-          {
-            TemplateArgs ownerArgs = opArgs.pairs.empty() || op->templateParams.empty() ? global.classArgsOf(owner) : opArgs;
-            ArgsScope scope(*this, &ownerArgs);
-            result = declType(op) ? declType(op)->inner : nullptr;
-          }
-          if (result && !result->isReference() && isClass(result) && classKey(result) == classKey(t))
+          const Ty* result = conversionReturns(op, owner, &opArgs);
+          if (result && !result->isReference() && isClass(result) && classKey(result) == classKey(t) && returnsInMemory(types.unqualified(t)))
           {
             Value made = callConversion(op, object.ty, owner, object.text, at, &opArgs, false, addr);
             if (made.text != addr)
               unsupported(at, "a conversion function's " + types.toString(t, &symbols) + " result built somewhere else than the object it initializes");
             return;
           }
+          move = result && result->kind == TyKind::RRef && !result->inner->isConst;
         }
         Value src = convert(object, types.unqualified(t), at, !copyInit);
         if (src.isTemporary)
           moveTemporary(addr, src, t, at);
-        else if (movable(args[0]))
+        else if (move)
           moveConstruct(addr, src.text, t, at);
         else
           copyConstruct(addr, src.text, t, at);
@@ -2132,7 +2142,7 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
       Value src = convert(rvalue(args[0]), types.unqualified(t), at);
       if (src.isTemporary)
         moveTemporary(addr, src, t, at);
-      else if (movable(args[0]))
+      else if (movableObject(args[0]))
         moveConstruct(addr, src.text, t, at);
       else
         copyConstruct(addr, src.text, t, at);
@@ -2156,7 +2166,7 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
     if (const Ty* from = withCurrentArgs(types.unqualified(types.stripRef(firstTy))); !types.isDependent(from) && basePath(from, t, path, at))
     {
       Value src = convert(rvalue(args[0]), types.unqualified(t), at);
-      if (movable(args[0]))
+      if (movableObject(args[0]))
         moveConstruct(addr, src.text, t, at);
       else
         copyConstruct(addr, src.text, t, at);
@@ -4281,7 +4291,9 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
     // destructor of its own sees, or a copy or move constructor of its own (`Outer m = o + n;` with a user
     // move constructor moved the result into m until 2026-11-09, found beside `This`); so does a fold's
     // last step (foldOverOperators). (Other classes keep the call the inliner can take.)
-    bool operatorInPlace = !evaluated && sameClass && (init->kind == NodeKind::BinaryExpr || init->kind == NodeKind::UnaryExpr || init->kind == NodeKind::FoldExpr) && !init->ty->isReference() &&
+    bool operatorInPlace = !evaluated && sameClass &&
+                           (init->kind == NodeKind::BinaryExpr || init->kind == NodeKind::UnaryExpr || init->kind == NodeKind::IndexExpr || init->kind == NodeKind::FoldExpr) &&
+                           !init->ty->isReference() &&
                            !isLvalueExpression(init) && (needsDestruction(t, at) || !assignsBitwise(t, at) || !relocatesBitwise(t, at));
     const Node* outerOperator = inPlaceOperator;
     std::string outerSlot = inPlaceSlot;
@@ -4291,6 +4303,8 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
       inPlaceSlot = addr;
     }
     Value src = evaluated ? *evaluated : rvalue(init);
+    if (init->ty && init->ty->isReference())
+      src.isTemporary = false; // (`static_cast<const T&>(make())`: an lvalue, whose object ends with the full expression)
     if (operatorInPlace)
     {
       inPlaceOperator = outerOperator;

@@ -540,11 +540,28 @@ auto codegen::Emitter::referenceInitializer(VariableDecl* v, Expr* init, const T
   return init;
 }
 
-auto codegen::Emitter::temporaryOfSubobject(Expr* init) const -> Expr*
+auto codegen::Emitter::referenceCastOperand(Expr* e) -> Expr*
+{
+  if (!e || !e->ty || !e->ty->isReference())
+    return nullptr;
+  if (e->kind == NodeKind::CastExpr)
+    return static_cast<CastExpr*>(e)->operand;
+  auto* c = e->kind == NodeKind::NamedCastExpr ? static_cast<NamedCastExpr*>(e) : nullptr;
+  return c && (c->castKind == Kw::static_cast_ || c->castKind == Kw::const_cast_) ? c->operand : nullptr;
+}
+
+auto codegen::Emitter::castNamesOperand(Expr* cast, Expr* operand) -> bool
+{
+  const Ty* from = operand->ty ? withCurrentArgs(types.unqualified(types.stripRef(operand->ty))) : nullptr;
+  const Ty* to = withCurrentArgs(types.unqualified(types.stripRef(cast->ty)));
+  return from && isClass(from) && isClass(to) && isOrDerivesFrom(from, to, cast);
+}
+
+auto codegen::Emitter::temporaryOfSubobject(Expr* init) -> Expr*
 {
   // `.member` (not `->`), a built-in subscript of an array (`make().items[1]`: an array of a
-  // temporary is a part of it; a pointer's or an operator[]'s element is not) and a static_cast or
-  // const_cast to a reference (`static_cast<T&&>(make().t)`) designate a part of their operand.
+  // temporary is a part of it; a pointer's or an operator[]'s element is not) and a cast to a reference
+  // (`static_cast<T&&>(make().t)`, `(const T&)make().t`; to a base, its base part) designate a part of their operand.
   // Until 2026-11-07 only `.` was followed: `const T& x = make().items[1];` destroyed the
   // temporary at the end of the statement and left x dangling.
   Expr* e = init;
@@ -560,13 +577,15 @@ auto codegen::Emitter::temporaryOfSubobject(Expr* init) const -> Expr*
     else if (Expr* b = e->kind == NodeKind::IndexExpr ? static_cast<IndexExpr*>(e)->base : nullptr;
              b && b->ty && types.unqualified(types.stripRef(b->ty))->kind == TyKind::Array)
       part = true, e = b;
-    else if (e->kind == NodeKind::NamedCastExpr && e->ty && e->ty->isReference() &&
-             (static_cast<NamedCastExpr*>(e)->castKind == Kw::static_cast_ || static_cast<NamedCastExpr*>(e)->castKind == Kw::const_cast_))
-      e = static_cast<NamedCastExpr*>(e)->operand;
+    else if (Expr* operand = referenceCastOperand(e))
+      part = part || castNamesOperand(e, operand), e = operand;
     else if (auto* b = e->kind == NodeKind::BinaryExpr ? static_cast<BinaryExpr*>(e) : nullptr;
              b && !b->isKeyword && P(b->op) == P::DotStar && b->rhs && b->rhs->ty && types.stripRef(b->rhs->ty)->kind == TyKind::MemberPointer &&
              e->ty && types.stripRef(e->ty)->kind != TyKind::Function)
       part = true, e = b->lhs; // `Wrap{T(1)}.*(&Wrap::t)`, a data member's pointer ([class.temporary] 6; until 2026-11-08 it dangled)
+    else if (auto* b = e->kind == NodeKind::BinaryExpr ? static_cast<BinaryExpr*>(e) : nullptr;
+             b && !b->isKeyword && P(b->op) == P::Comma && b->call != OperatorCall::Function)
+      e = b->rhs; // `(count(), make().name)`
     else
       break;
   }
@@ -576,6 +595,16 @@ auto codegen::Emitter::temporaryOfSubobject(Expr* init) const -> Expr*
 auto codegen::Emitter::staticReferenceTarget(VariableDecl* v, const std::string& name, const Ty* t, Expr* init, Node* at, bool perThread) -> std::string
 {
   init = referenceInitializer(v, init, t);
+  // `static const T& r = static_cast<const T&>(make());`: r is bound to what was made, or to its base part
+  for (Expr* e = init; e;)
+  {
+    while (e->kind == NodeKind::ParenExpr)
+      e = static_cast<ParenExpr*>(e)->inner;
+    Expr* operand = referenceCastOperand(e);
+    if (!operand && e->ty && !e->ty->isReference() && isClass(e->ty) && !isLvalueExpression(e))
+      init = e;
+    e = operand && castNamesOperand(e, operand) ? operand : nullptr;
+  }
   {
     // A member of a temporary (`const int& n = make().id;`) would keep the whole temporary.
     if (temporaryOfSubobject(init))
@@ -915,6 +944,7 @@ auto codegen::Emitter::declareLocal(VariableDecl* v, Expr* given) -> void
           if (statementTemps[i].addr == bound.text)
             statementTemps.erase(statementTemps.begin() + i);
         scopes.back().push_back({bound.text, toBase ? types.stripRef(whole.ty) : types.stripRef(t)});
+        temporaryBase = nullptr; // (kept: `static_cast<const T&>(make())`)
       }
     }
     else if (types.stripRef(t)->kind == TyKind::Array && isArrayBraces(init))

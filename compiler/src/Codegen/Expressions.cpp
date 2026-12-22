@@ -904,7 +904,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       {
         std::optional<Value> pointer = subscriptPointer(base, i, e); // (`scoped[i]` of a class with no operator[])
         if (!pointer)
-          return callRvalue(operatorCall(base, operatorName(P::LBracket), i->args, e, true), e);
+          return callRvalue(operatorCall(base, operatorName(P::LBracket), i->args, e, true, operatorResult(e)), e);
         base = *pointer;
       }
       Value index = i->indexFirst ? written : subscriptIndex(i, e);
@@ -2672,7 +2672,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
       const Ty* cls = types.unqualified(ot);
       const Ty* foundIn = nullptr;
       if (!declaredOnly(cls) && findMemberFunction(cls, operatorName(P::Amp), {}, cls, u, &foundIn, true))
-        return operatorRvalue(operatorCall(rvalue(u->operand), operatorName(P::Amp), {}, u, true), u);
+        return operatorRvalue(operatorCall(rvalue(u->operand), operatorName(P::Amp), {}, u, true, operatorResult(u)), u);
       const Ty* rt = u->ty ? types.stripRef(u->ty) : nullptr;
       if (!rt || rt->kind != TyKind::Pointer || !rt->inner || types.unqualified(rt->inner) != cls)
         unsupported(u, "a unary operator& that is no member function");
@@ -2697,7 +2697,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
         if (std::optional<Value> pointer = toPointer(p, u))
           p = *pointer;
       if (isClass(p.ty))
-        return operatorRvalue(operatorCall(p, operatorName(P::Star), {}, u, true), u);
+        return operatorRvalue(operatorCall(p, operatorName(P::Star), {}, u, true, operatorResult(u)), u);
     }
     if (p.ty->kind != TyKind::Pointer)
       unsupported(u, "* on something that is not a pointer");
@@ -2742,10 +2742,12 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
           ret = declType(pf)->inner;
         }
         std::string argText = "ptr " + thisArg;
-        std::string resultAddr;
+        std::string resultAddr = s.hasSret ? operatorResult(u) : std::string();
+        const bool inPlace = !resultAddr.empty(); // (`T old = x++;`)
         if (s.hasSret)
         {
-          resultAddr = newObjectSlot(ret, u);
+          if (!inPlace)
+            resultAddr = newObjectSlot(ret, u);
           append(argText, ", ptr ", resultAddr);
         }
         argText += ", i32 0";
@@ -2754,15 +2756,15 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
         if (s.returnType == "void")
         {
           emitCall("", sig + fname + "(" + argText + ")", mayThrow);
-          if (s.hasSret)
+          if (s.hasSret && !inPlace)
             statementTemps.push_back({resultAddr, ret}); // not before: a call that throws built no result to destroy
-          return s.hasSret ? operatorRvalue({resultAddr, ret, true}, u) : Value{"", types.voidType(), false};
+          return s.hasSret ? operatorRvalue({resultAddr, ret, !inPlace}, u) : Value{"", types.voidType(), false};
         }
         std::string r = newTemp();
         emitCall(r + " = ", sig + fname + "(" + argText + ")", mayThrow);
         return operatorRvalue({r, ret, false}, u);
       }
-      return operatorRvalue(operatorCall(o, opName, {}, u, true), u);
+      return operatorRvalue(operatorCall(o, opName, {}, u, true, operatorResult(u)), u);
     }
     // `++direction`, `direction++` with an operator function declared for the enumeration: the one
     // the checker chose (Walker::enumUnaryOperator), never the built-in increment, which C++ does
