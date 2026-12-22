@@ -1490,6 +1490,7 @@
             {
               functionReadAsObject(static_cast<VariableDecl*>(d));
               walkExpr(static_cast<VariableDecl*>(d)->init, owner);
+              variantInitializer(static_cast<VariableDecl*>(d));
             }
             else if (d->kind == NodeKind::UsingAliasDecl)
               recordVariantDeclaration(d, false); // a block's `using V = std::variant<...>;`
@@ -2045,6 +2046,8 @@
           auto* binary = static_cast<BinaryExpr*>(e);
           if (P(binary->op) == P::Shl)
             sizeAsSizeT(binary->rhs);
+          if (variants && !in.c && P(binary->op) == P::Assign && binary->rhs && binary->rhs->kind == NodeKind::LiteralExpr)
+            variantFromValue(variantOfExpr(binary->lhs), binary->rhs);
           // C++'s `text += x` on a std::string: kpp's String appends with `<<` (design.md 14), the right
           // side in parentheses where `<<` would bind otherwise (`text += ok ? "a" : "b"`), and an
           // integer that C++ appends as one char written char(x) (PropertyTreeJson's UTF-8 encoder:

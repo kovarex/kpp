@@ -777,6 +777,7 @@
             auto* v = static_cast<VariableDecl*>(d);
             recordVariantDeclaration(d, true);
             walkExpr(v->init, nullptr);
+            variantInitializer(v);
             directInitialization(v);
             break;
           }
@@ -1438,9 +1439,8 @@
     // A std::variant's construction `V(...)` or `V{...}` as the typed union's from a tag (design.md 8.5,
     // `U(U::Tag, args...)`): `V(std::in_place_index<I>, args...)` names the I-th alternative,
     // `V(std::in_place_type<T>, args...)` T's; and the C++ converting constructions the union's
-    // from-a-value does not make, where std::variant selects an alternative by conversion: a
-    // string literal (the std::string alternative) and std::nullopt (the std::optional one), when
-    // one alternative is of that kind. Any other construction stays as written (from a value of
+    // from-a-value does not make, where std::variant selects an alternative by conversion
+    // (convertedAlternative). Any other construction stays as written (from a value of
     // one alternative's type; kpp rejects one it cannot decide).
     // (A cast `V(...)` or, in a function body, a call of the alias's name: the parse takes a name
     // it does not know as a type for a function.)
@@ -1492,24 +1492,63 @@
       }
       if (args.size() != 1)
         return;
-      Expr* argument = args[0];
-      bool literal = argument->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(argument)->literalKind == TokenKind::String;
-      bool nullopt = end - first <= 3 && spelling(end - 1) == "nullopt";
-      if (!literal && !nullopt)
-        return;
-      const VariantAlternative* chosen = nullptr;
-      int matches = 0;
-      for (const VariantAlternative& a : info.alternatives)
-        if ((literal && (a.spelling == "std::string" || a.spelling == "String")) || (nullopt && a.spelling.rfind("std::optional<", 0) == 0))
-        {
-          chosen = &a;
-          ++matches;
-        }
-      if (matches != 1)
+      const VariantAlternative* chosen = convertedAlternative(info, args[0]);
+      if (!chosen)
         return;
       // In place of the call's `(`: an insert at the argument would be taken by the argument's own
       // rewrite starting there (`std::nullopt`).
       replace(toks[open].offset, toks[open].length, std::string(spelling(open)) + info.qualified + "::" + chosen->name + ", ");
+      counts.add("std::variant converting constructions written U(U::Tag, value)");
+    }
+
+    // The alternative that a std::variant holds after its construction or assignment from value, where value is of no
+    // alternative's type and a conversion selects one ([variant.ctor] 14): a string literal's is the std::string one,
+    // std::nullopt's the std::optional one, and nullptr's the pointer, whose null pointer conversion is better than a
+    // std::shared_ptr's constructor ([over.ics.rank] 2). None where two are of that kind, which is no C++ but for one of
+    // them that this does not see (an alias), and for any other value.
+    const VariantAlternative* convertedAlternative(const VariantInfo& info, Expr* value) const
+    {
+      const bool literal = value->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(value)->literalKind == TokenKind::String;
+      const bool null = value->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(value)->literalKind == TokenKind::Keyword &&
+                        static_cast<LiteralExpr*>(value)->keyword == Kw::nullptr_;
+      const uint32_t name = value->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(value)->name.last().symbol : UINT32_MAX;
+      const bool nullopt = name != UINT32_MAX && symbols.name(name) == "nullopt";
+      if (!literal && !null && !nullopt)
+        return nullptr;
+      const VariantAlternative* chosen = nullptr;
+      int matches = 0;
+      for (const VariantAlternative& a : info.alternatives)
+        if (literal ? a.spelling == "std::string" || a.spelling == "String"
+            : nullopt ? a.spelling.rfind("std::optional<", 0) == 0
+                      : !a.spelling.empty() && a.spelling.back() == '*')
+        {
+          chosen = &a;
+          ++matches;
+        }
+      return matches == 1 ? chosen : nullptr;
+    }
+
+    // A variable or member of a std::variant type with the initializer `= value`.
+    void variantInitializer(VariableDecl* v)
+    {
+      if (!variants || in.c || !v->init || v->init->kind != NodeKind::LiteralExpr || !v->type || v->init->token == 0 ||
+          !toks[v->init->token - 1].is(P::Assign))
+        return;
+      auto it = variants->byDecl.find(v); // (a member of a std::variant written there)
+      variantFromValue(it != variants->byDecl.end() ? &variants->all[it->second] : variantOfType(v->type), v->init);
+    }
+    // `std::variant<void *, Writer> data = nullptr;` and `data = nullptr;`: what convertedAlternative tells, built from its
+    // tag (`Data(::Data::Void, nullptr)`); any other value stays as written.
+    void variantFromValue(const VariantInfo* info, Expr* value)
+    {
+      const VariantAlternative* chosen = info && value ? convertedAlternative(*info, value) : nullptr;
+      if (!chosen || value->kind != NodeKind::LiteralExpr || value->token >= toks.size())
+        return;
+      uint32_t last = value->token; // (`"a" "b"` is one literal)
+      while (last + 1 < toks.size() && toks[last].getKind() == TokenKind::String && toks[last + 1].getKind() == TokenKind::String)
+        ++last;
+      insert(toks[value->token].offset, unionNameAt(*info, toks[value->token].offset) + "(" + info->qualified + "::" + chosen->name + ", ");
+      insert(endOffset(last), ")");
       counts.add("std::variant converting constructions written U(U::Tag, value)");
     }
 
