@@ -77,14 +77,21 @@ public:
                       const std::filesystem::path& overridesDir = {}, const std::set<std::string>* braceMacros = nullptr,
                       const std::set<std::string>* codeBraceMacros = nullptr);
   ~SourceConfiguration();
+  // C++: writes out the uses of the program's macros in the statements that the front end's parse cannot read with them, as
+  // C++ has them there, where it reads the statement so: `EIGEN_NOT_A_MACRO (x)` of a macro of nothing,
+  // `static_cast<float *> POINTER_OFFSET(p, stride)`, a file's list of `ProcDef(voronoi);`. The conversion then converts the
+  // code they make, as C++ compiles it. errorsIn gives the offsets of the parse's errors in a configured text; parallel
+  // calls a body for each index below a count, on the driver's threads. Returns the files with such uses (editedText).
+  std::vector<size_t> writeOutMacrosNotRead(const std::function<std::vector<uint32_t>(size_t file, const std::string&)>& errorsIn,
+                                            const std::function<void(size_t, const std::function<void(size_t)>&)>& parallel);
   // C++: by file, the names of macros' that its configured text has and that are macros of other files alone: each file
   // that defines one (macros' second, indexes of the files) is read by no file that reads this one, or by none of the
   // headers this one includes. `debug` is a function of OpenImageIO's strutil.h, and a macro of nothing in OpenEXR's
   // IexMathFpu.cpp.
   std::vector<std::set<std::string, std::less<>>> macrosOfOtherFiles(const std::map<std::string, std::vector<size_t>, std::less<>>& macros,
                                                                      const std::function<void(size_t, const std::function<void(size_t)>&)>& parallel) const;
-  // File i's text with such uses written out, which the configuration preprocessed instead of texts[i]; null where it
-  // wrote none out.
+  // File i's text with the uses of either kind written out, which the configuration preprocessed instead of texts[i]; null
+  // where it wrote none out.
   const std::string* editedText(size_t i) const;
   // With cSources: the object-like macros whose body is one keyword (zutil.h's `#define local
   // static`), by name: their uses lex as that keyword (cKeywordsAsNames).

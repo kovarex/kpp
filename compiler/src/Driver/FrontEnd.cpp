@@ -271,6 +271,19 @@ static void setCppMacros(ParsedFile& parsed, size_t file, const Options& options
     parsed.otherFilesMacros = &others->second;
 }
 
+std::vector<uint32_t> cppParseErrors(size_t file, const std::string& text, SymbolTable& symbols, const Options& options)
+{
+  LexResult lexed = lex(text, symbols);
+  cppKeywordsAsNames(lexed.tokens, text, symbols);
+  ParsedFile parsed;
+  setCppMacros(parsed, file, options);
+  parseFile(lexed.tokens, text, symbols, parsed, Dialect::Cpp, &options.configValues);
+  std::vector<uint32_t> errors;
+  for (const Diagnostic& d : parsed.diagnostics)
+    errors.push_back(lexed.tokens[std::min<size_t>(d.token, lexed.tokens.size() - 1)].offset);
+  return errors;
+}
+
 void runParse(Build& build)
 {
   using Clock = std::chrono::steady_clock;

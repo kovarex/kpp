@@ -1,0 +1,9 @@
+inline i32 least(i32 a, i32 b) { return a < b ? a : b; }
+inline i32 largest(i32 a, i32 b) { return -least (-a, -b); }
+inline i32 clamped(i32 value)
+{
+  if ((value > 10) != 0) return 10;
+  if ((value < 0) != 0)
+    return 0;
+  return value;
+}

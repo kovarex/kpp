@@ -357,6 +357,20 @@
     // C++: the names of braceMacros in the code of a file's own run where no macro of the run has the name: a header's, whose
     // includers define it before they include the header (SourceConfiguration's braceMacrosAsIncluded).
     std::set<std::string> undefinedBraceMacros;
+    // C++: every use in the file's code of a macro that is no system header's nor a constant (operandText), where asked for
+    // (preprocessText's keepUses), from its name to its end, a function-like one's `)`: as it is written, its comments and
+    // line breaks a space each, and the macros there that its text reaches (macroUseText), or, `written`, as C++ has it.
+    struct MacroUse
+    {
+      uint32_t at, end;
+      std::string name, text;
+      std::map<std::string, std::string> table;
+      bool written = false;
+    };
+    std::vector<MacroUse> macroUses;
+    // C++: where asked for (keepUses), the names in the file's code that some file of the program defines as macros and that
+    // are none where they stand: a header's, whose includers may define them before they include it (macrosAsIncluded).
+    std::set<std::string> undefinedMacros;
   };
 
   // A macro that a C file has otherwise than the converter (Preprocessed::differing) that its conversion writes out at
@@ -610,6 +624,144 @@
       }
       else
         ++i;
+  }
+
+  // Whether an object-like macro's text is an operand where its name stands, as the name alone reads: a constant, a
+  // function's or a variable's name, an expression; the parse reads the name so, and the conversion keeps it. Not a text
+  // of nothing, of a declaration's or a statement's words, a list's, one of unbalanced parentheses, nor where a macro of
+  // its words (table's) is such a one, or is a function-like one that a use's own `(` calls.
+  bool operandText(std::string_view s, const MacroTable& table, int depth = 0)
+  {
+    static const std::set<std::string, std::less<>> declares = {
+      "alignas", "asm", "auto", "bool", "break", "case", "catch", "char", "class", "concept", "const", "constexpr", "consteval",
+      "constinit", "continue", "decltype", "default", "delete", "do", "double", "else", "enum", "explicit", "extern", "final",
+      "float", "for", "friend", "goto", "if", "inline", "int", "long", "mutable", "namespace", "new", "noexcept", "operator",
+      "override", "private", "protected", "public", "register", "requires", "return", "short", "signed", "static",
+      "static_assert", "struct", "switch", "template", "thread_local", "throw", "try", "typedef", "typename", "union",
+      "unsigned", "using", "virtual", "void", "volatile", "while", "__attribute__", "__declspec", "__extension__",
+      "__forceinline", "__inline", "__inline__", "__pragma", "__restrict", "__restrict__", "_Pragma"};
+    if (depth > 8)
+      return false;
+    int nesting = 0, choices = 0;
+    bool operand = false, literal = false; // (after an operand, a string literal)
+    for (size_t i = 0; i < s.size();)
+    {
+      const char c = s[i];
+      if (isspace((unsigned char)c) || c == '\\')
+        ++i;
+      else if (c == '"' || c == '\'')
+      {
+        if (operand && !literal)
+          return false;
+        for (++i; i < s.size() && s[i] != c; ++i)
+          i += s[i] == '\\';
+        ++i;
+        operand = true;
+        literal = c == '"';
+      }
+      else if (isIdentChar(c) || (c == '.' && i + 1 < s.size() && isdigit((unsigned char)s[i + 1])))
+      {
+        if (operand && !literal)
+          return false;
+        const size_t from = i;
+        const bool number = !isalpha((unsigned char)c) && c != '_';
+        while (i < s.size() && (isIdentChar(s[i]) || (number && (s[i] == '.' || (s[i] == '\'' && isDigitSeparator(s, i)) ||
+                                                                 ((s[i] == '+' || s[i] == '-') && strchr("eEpP", s[i - 1]))))))
+          ++i;
+        operand = true;
+        literal = false;
+        if (number || (i < s.size() && (s[i] == '"' || s[i] == '\''))) // (a literal's prefix)
+        {
+          operand = number;
+          continue;
+        }
+        const std::string word(s.substr(from, i - from));
+        if (declares.count(word))
+          return false;
+        if (auto m = table.find(word); m != table.end())
+        {
+          const bool called = isFunctionMacroEntry(m->second);
+          const size_t next = s.find_first_not_of(" \t\r\n\\", i);
+          if (called && (next == std::string_view::npos || s[next] != '('))
+          {
+            if (next == std::string_view::npos)
+              return false;
+          }
+          else if (!operandText(called ? std::string_view(m->second).substr(m->second.find(functionMacroMark, 1) + 1) : std::string_view(m->second),
+                                table, depth + 1))
+            return false;
+        }
+      }
+      else if (c == '(' || c == '[')
+      {
+        ++nesting;
+        ++i;
+        operand = false;
+      }
+      else if (c == ')' || c == ']')
+      {
+        if (--nesting < 0)
+          return false;
+        ++i;
+        operand = true;
+        literal = false;
+      }
+      else if (c == ';' || c == '{' || c == '}' || c == '#' || (c == ',' && nesting == 0))
+        return false;
+      else
+      {
+        const bool qualifies = s.compare(i, 2, "::") == 0;
+        choices += c == '?';
+        if (c == ':' && !qualifies && choices-- == 0)
+          return false;
+        i += qualifies ? 2 : 1;
+        operand = false;
+      }
+    }
+    return operand && nesting == 0;
+  }
+
+  // A use of a macro (its name, and a function-like one's arguments) as C++ has it where the macros are table's, every
+  // macro in it written out but those that system headers define, whose uses the conversion writes itself, and, where C++
+  // has the same either way, constants (operandText), which keep their names. Nothing where a name in it is made of its
+  // line's number, or has its place's count (__COUNTER__), or IfEval::writeOutMacros does not read it.
+  std::optional<std::string> macroUseText(const std::string& use, const MacroTable& table, const std::set<std::string>& system)
+  {
+    bool constants = false;
+    const std::function<bool(const std::string&, const std::string&)> systems = [&](const std::string& name, const std::string&)
+    {
+      return system.count(name) != 0;
+    };
+    const std::function<bool(const std::string&, const std::string&)> kept = [&](const std::string& name, const std::string& entry)
+    {
+      const bool constant = !isFunctionMacroEntry(entry) && operandText(entry, table);
+      constants = constants || constant;
+      return constant || system.count(name) != 0;
+    };
+    auto withoutSpaces = [](const std::string& s)
+    {
+      std::string out;
+      for (size_t i = 0; i < s.size(); ++i)
+        if (s[i] != ' ' || (i > 0 && i + 1 < s.size() && isIdentChar(s[i - 1]) && isIdentChar(s[i + 1])))
+          out += s[i];
+      return out;
+    };
+    std::string written, named, again;
+    if (!IfEval::writeOutMacros(use, table, written, nullptr, true, &systems))
+      return std::nullopt;
+    if (IfEval::writeOutMacros(use, table, named, nullptr, true, &kept) && constants &&
+        IfEval::writeOutMacros(named, table, again, nullptr, true, &systems) && withoutSpaces(again) == withoutSpaces(written))
+      written = std::move(named);
+    bool counts = false;
+    identifiersIn(written, 0, written.size(), false, [&](const std::string& word, size_t)
+    {
+      counts = counts || word.find("__COUNTER__") != std::string::npos || (word != "__LINE__" && word.find("__LINE__") != std::string::npos);
+    });
+    if (counts)
+      return std::nullopt;
+    while (!written.empty() && written.back() == ' ')
+      written.pop_back();
+    return written;
   }
 
   // What a use of an object-like macro of names (SourceConfiguration's braceMacros) is where the macros are table's: its
@@ -1299,7 +1451,7 @@
                               const FileSet* baseOnce = nullptr, const Preprocessed* converted = nullptr,
                               const std::set<std::string>* basePerturbed = nullptr, const std::set<std::string>* varying = nullptr,
                               const std::set<std::string>* fileUndefined = nullptr, const std::set<std::string>* braceMacros = nullptr,
-                              const HeaderIncludedHere* includedHere = nullptr)
+                              const HeaderIncludedHere* includedHere = nullptr, bool keepUses = false)
   {
     Preprocessed out;
     out.configured = std::string(text);
@@ -1624,6 +1776,83 @@
         if (l.forced)
           l.content = true;
     };
+    // (a use of a function-like macro, its name [at, open), its `(` on the line that ends at lineEnd: where its `)` is, npos
+    // where there is none, and in `use` its text, its comments and line breaks a space each)
+    auto useWithArguments = [&](size_t at, size_t open, size_t lineEnd, std::string& use) -> size_t
+    {
+      while (open < lineEnd && (text[open] == ' ' || text[open] == '\t'))
+        ++open;
+      if (open >= lineEnd || text[open] != '(')
+        return std::string::npos;
+      int depth = 0;
+      use = text.substr(at, open - at);
+      for (size_t close = open; close < text.size(); ++close)
+        if (text[close] == '"' || (text[close] == '\'' && !isDigitSeparator(text, close)))
+        {
+          size_t from = close;
+          for (char quote = text[close++]; close < text.size() && text[close] != quote && text[close] != '\n'; ++close)
+            close += text[close] == '\\';
+          use.append(text, from, close + 1 - from);
+        }
+        else if (text.compare(close, 2, "//") == 0)
+        {
+          size_t commentEnd = text.find('\n', close);
+          if (commentEnd == std::string_view::npos)
+            return std::string::npos;
+          close = commentEnd - 1; // (its line break next)
+        }
+        else if (text.compare(close, 2, "/*") == 0)
+        {
+          size_t commentClose = text.find("*/", close + 2);
+          if (commentClose == std::string_view::npos)
+            return std::string::npos;
+          close = commentClose + 1;
+          use += ' ';
+        }
+        else if (text[close] == '\\' && close + 1 < text.size() && text[close + 1] == '\n')
+        {
+          ++close;
+          use += ' ';
+        }
+        else if (text[close] == '\n')
+        {
+          if (size_t next = text.find_first_not_of(" \t", close + 1); next != std::string_view::npos && text[next] == '#')
+            return std::string::npos;
+          use += ' ';
+        }
+        else if (text[close] == '\r')
+          use += ' ';
+        else
+        {
+          use += text[close];
+          if (text[close] == '(')
+            ++depth;
+          else if (text[close] == ')' && --depth == 0)
+            return close;
+        }
+      return std::string::npos;
+    };
+    // (whether an object-like macro's text ends with the name of a function-like one, or of another object-like one of whose
+    // text that is so: C reads the text again with what follows the use, whose `(` calls that macro, as in UI_icons.hh's
+    // `DEF_ICON_SCENE(OUTPUT)` after `#define DEF_ICON_SCENE DEF_ICON`)
+    auto endsWithFunctionMacro = [&](const std::string& entry)
+    {
+      const std::string* words = &entry;
+      for (int depth = 0; depth < 16; ++depth)
+      {
+        const size_t to = words->find_last_not_of(" \t\r\n\\") + 1;
+        size_t from = to;
+        while (from > 0 && isIdentChar((*words)[from - 1]))
+          --from;
+        const auto m = table.find(words->substr(from, to - from));
+        if (from == to || m == table.end())
+          return false;
+        if (isFunctionMacroEntry(m->second))
+          return true;
+        words = &m->second;
+      }
+      return false;
+    };
     // (whether the line [from, to) has more than comments and spaces, a block comment open where it starts or not)
     auto hasCode = [&](size_t from, size_t to, bool commentOpen)
     {
@@ -1692,6 +1921,49 @@
                   }
             }
           });
+        if (active && keepUses)
+          identifiersIn(text, start, end, commentAtStart, [&](const std::string& name, size_t at)
+          {
+            const auto t = table.find(name);
+            if (t == table.end() && known && known->count(name))
+              out.undefinedMacros.insert(name);
+            if (t == table.end() || systemDefined.count(name) || (!isFunctionMacroEntry(t->second) && operandText(t->second, table)))
+              return;
+            Preprocessed::MacroUse use{uint32_t(at), uint32_t(at + name.size()), name, name, {}};
+            if (const bool called = isFunctionMacroEntry(t->second); called || endsWithFunctionMacro(t->second))
+            {
+              const size_t close = useWithArguments(at, at + name.size(), end, use.text);
+              if (close != std::string::npos)
+                use.end = uint32_t(close + 1);
+              else if (called)
+                return;
+              else
+                use.text = name;
+            }
+            // (the macros its text reaches: those of its words, of their texts', and so on; a name that `##` makes can be any,
+            // so that such a use is written out here, where they all are)
+            std::vector<std::string> next = {use.text};
+            while (!next.empty())
+            {
+              const std::string words = std::move(next.back());
+              next.pop_back();
+              use.written = use.written || words.find("##") != std::string::npos;
+              identifiersIn(words, 0, words.size(), false, [&](const std::string& word, size_t)
+              {
+                if (auto m = table.find(word); m != table.end() && !systemDefined.count(word) && use.table.emplace(word, m->second).second)
+                  next.push_back(isFunctionMacroEntry(m->second) ? m->second.substr(m->second.find(functionMacroMark, 1) + 1) : m->second);
+              });
+            }
+            if (use.written)
+            {
+              std::optional<std::string> written = macroUseText(use.text, table, systemDefined);
+              if (!written)
+                return;
+              use.text = std::move(*written);
+              use.table.clear();
+            }
+            out.macroUses.push_back(std::move(use));
+          });
         if (active && braceMacros)
           identifiersIn(text, start, end, commentAtStart, [&](const std::string& name, size_t at)
           {
@@ -1722,57 +1994,10 @@
               // `JSON_CATCH (std::out_of_range&)`; arguments that go on over lines, oneTBB's `__TBB_requires(
               // tbb::detail::hash_compare<HashCompare, Key> &&` and the line after it, but not past a directive, their
               // comments and line breaks a space each)
-              size_t open = at + name.size(), close = open;
-              while (open < end && (text[open] == ' ' || text[open] == '\t'))
-                ++open;
-              if (open >= end || text[open] != '(')
+              std::string use;
+              const size_t close = useWithArguments(at, at + name.size(), end, use);
+              if (close == std::string::npos)
                 return;
-              int depth = 0;
-              std::string use(text.substr(at, open - at));
-              for (close = open; close < text.size(); ++close)
-                if (text[close] == '"' || (text[close] == '\'' && !isDigitSeparator(text, close)))
-                {
-                  size_t from = close;
-                  for (char quote = text[close++]; close < text.size() && text[close] != quote && text[close] != '\n'; ++close)
-                    close += text[close] == '\\';
-                  use.append(text, from, close + 1 - from);
-                }
-                else if (text.compare(close, 2, "//") == 0)
-                {
-                  size_t lineEnd = text.find('\n', close);
-                  if (lineEnd == std::string_view::npos)
-                    return;
-                  close = lineEnd - 1; // (its line break next)
-                }
-                else if (text.compare(close, 2, "/*") == 0)
-                {
-                  size_t commentClose = text.find("*/", close + 2);
-                  if (commentClose == std::string_view::npos)
-                    return;
-                  close = commentClose + 1;
-                  use += ' ';
-                }
-                else if (text[close] == '\\' && close + 1 < text.size() && text[close + 1] == '\n')
-                {
-                  ++close;
-                  use += ' ';
-                }
-                else if (text[close] == '\n')
-                {
-                  if (size_t next = text.find_first_not_of(" \t", close + 1); next != std::string_view::npos && text[next] == '#')
-                    return;
-                  use += ' ';
-                }
-                else if (text[close] == '\r')
-                  use += ' ';
-                else
-                {
-                  use += text[close];
-                  if (text[close] == '(')
-                    ++depth;
-                  else if (text[close] == ')' && --depth == 0)
-                    break;
-                }
               std::string written;
               // (a function-like one whose text is an `if`'s head, Cycles' `#define IF_KERNEL_NODES_FEATURE(feature) if
               // constexpr ((node_feature_mask & (KERNEL_FEATURE_NODE_##feature)) != 0U)`: written out alone, the macros of
@@ -1789,8 +2014,7 @@
                   first == std::string::npos ? std::string_view() : std::string_view(entry).substr(first, last - first);
                 head = word == "if";
               }
-              if (close >= text.size() ||
-                  !IfEval::writeOutMacros(use, head ? MacroTable{{name, t->second}} : table, written, nullptr, true))
+              if (!IfEval::writeOutMacros(use, head ? MacroTable{{name, t->second}} : table, written, nullptr, true))
                 return;
               out.braceUses.push_back({uint32_t(at), uint32_t(close + 1), name, braceMacroText(written, table, *braceMacros, hidden)});
               return;

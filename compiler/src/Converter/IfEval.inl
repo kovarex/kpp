@@ -614,9 +614,11 @@
     // __has_include with their arguments, a name whose entry is empty (a -D define without a value, which the
     // evaluator takes as true) and clang's __LINE__ and the like. The macros written out go into `looked`. False
     // where a use's arguments do not close or the line grows past 100,000 words. `code`: text of code, not of an #if
-    // line, where a macro of nothing is nothing and a name left unwritten is that name (braceMacroText).
+    // line, where a macro of nothing is nothing and a name left unwritten is that name (braceMacroText); false also where a
+    // use has more or fewer arguments than its macro parameters, or a macro has C++20's __VA_OPT__. `leave`: the macros,
+    // by name and entry, whose uses stay as they are written.
     static bool writeOutMacros(const std::string& text, const MacroTable& table, std::string& out, std::set<std::string>* looked,
-                               bool code = false)
+                               bool code = false, const std::function<bool(const std::string&, const std::string&)>* leave = nullptr)
     {
       struct Word
       {
@@ -649,7 +651,7 @@
           {
             // (a pp-number: 0x1fU, 1e+5)
             auto exponentSign = [&](size_t k) { return (t[k] == '+' || t[k] == '-') && strchr("eEpP", t[k - 1]); };
-            while (j < t.size() && (isIdentChar(t[j]) || t[j] == '.' || exponentSign(j)))
+            while (j < t.size() && (isIdentChar(t[j]) || t[j] == '.' || exponentSign(j) || (t[j] == '\'' && isDigitSeparator(t, j))))
               ++j;
             words.push_back({t.substr(i, j - i)});
           }
@@ -745,12 +747,15 @@
             continue;
           }
           auto found = table.find(w.text);
-          if (found == table.end() || (found->second.empty() && !code) || w.madeBy.count(w.text) || clangValueMacros.count(w.text))
+          if (found == table.end() || (found->second.empty() && !code) || w.madeBy.count(w.text) || clangValueMacros.count(w.text) ||
+              (leave && (*leave)(w.text, found->second)))
           {
             ++i;
             continue;
           }
           const std::string& entry = found->second;
+          if (code && entry.find("__VA_OPT__") != std::string::npos)
+            return false;
           std::set<std::string> madeBy = w.madeBy;
           std::vector<Word> replacement;
           size_t last = i;
@@ -817,6 +822,10 @@
               words.erase(words.begin(), words.begin() + std::min(a, words.size()));
               return words;
             };
+            const bool noArgument = arguments.size() == 1 && nonSpace(arguments[0], 0) == arguments[0].size();
+            if (code && !(noArgument && parameters.empty()) &&
+                (variadic ? arguments.size() + 1 < parameters.size() : arguments.size() != parameters.size()))
+              return false;
             std::vector<Word> body = split(entry.substr(mark + 1));
             for (size_t b = 0; b < body.size(); ++b)
             {
@@ -845,12 +854,33 @@
                             (nonSpace(body, b + 1) < body.size() && body[nonSpace(body, b + 1)].text == "##");
               if (before > 0 && replacement[before - 1].text == "#")
               {
+                // (a literal's quotes and backslashes escaped, [cpp.stringize] 2)
                 std::string written;
                 for (const Word& a : argument)
-                  written += a.text;
+                  if (a.text.find('"') == std::string::npos && a.text.find('\'') == std::string::npos)
+                    written += a.text;
+                  else
+                    for (char ch : a.text)
+                    {
+                      if (ch == '"' || ch == '\\')
+                        written += '\\';
+                      written += ch;
+                    }
                 replacement.resize(before - 1);
                 replacement.push_back({"\"" + written + "\""});
                 continue;
+              }
+              // (GNU's `, ##__VA_ARGS__` of no arguments: nothing, the comma gone with them)
+              if (code && variadic && k == parameters.size() - 1 && argument.empty() && before > 0 && replacement[before - 1].text == "##")
+              {
+                size_t comma = before - 1;
+                while (comma > 0 && replacement[comma - 1].text == " ")
+                  --comma;
+                if (comma > 0 && replacement[comma - 1].text == ",")
+                {
+                  replacement.resize(comma - 1);
+                  continue;
+                }
               }
               if (!pasted && !expand(argument))
                 return false;

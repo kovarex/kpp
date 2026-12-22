@@ -1076,6 +1076,8 @@ namespace
                                        const std::set<std::string>& inCodeOnly);
   std::set<std::string> declaratorNameMacros(const std::map<std::string, std::set<std::pair<std::vector<std::string>, std::string>>>& definitions,
                                              const std::set<std::string>& other);
+  std::string macrosNotReadWrittenOut(const std::string& configured, std::string_view text, const std::vector<Preprocessed::MacroUse>& uses,
+                                      const std::function<std::vector<uint32_t>(const std::string&)>& errorsIn);
 }
 
 struct SourceConfiguration::Impl
@@ -1250,7 +1252,7 @@ struct SourceConfiguration::Impl
     Running run(*this, i, false);
     auto result = std::make_unique<Preprocessed>(preprocessText(texts[i], includedBy(i), &defines, base, cBuild, includedSystemHeaders(), baseSystem,
                                                                 headerInContext(i), &self, nullptr, nullptr, &varying, &fileUndefined,
-                                                                braceMacros.empty() ? nullptr : &braceMacros, sited()));
+                                                                braceMacros.empty() ? nullptr : &braceMacros, sited(), i < keptUses.size() && keptUses[i]));
     if (result->pragmaOnce && result->guard.empty())
       result->onceFile = uint32_t(i); // (`once` holds it where it was included: Preprocessed::guard)
     results[i] = std::move(result);
@@ -1402,21 +1404,28 @@ struct SourceConfiguration::Impl
 
   // C++: a header whose code uses such macros that no file it includes defines (Preprocessed::undefinedBraceMacros), as its
   // includers define them before they include it: preprocessed again with those of which every #include of C++'s translation
-  // units has the same definition (Site::braces; an #include in a header's own run, which has no includer's macros, says
+  // units has the same definition (Site::macros; an #include in a header's own run, which has no includer's macros, says
   // nothing of one it has not). Until 2026-12-22 their names stayed: Eigen's Memory.h, which Eigen/Core includes after
   // Macros.h, uses `EIGEN_TRY {` and `EIGEN_CATCH(...) {`, and the parse, lost at them, took its namespace for closed.
   void braceMacrosAsIncluded()
   {
-    if (std::none_of(results.begin(), results.end(), [](const auto& r) { return r && !r->undefinedBraceMacros.empty(); }))
-      return;
+    if (std::any_of(results.begin(), results.end(), [](const auto& r) { return r && !r->undefinedBraceMacros.empty(); }))
+      macrosAsIncluded(nullptr);
+  }
+
+  // Such headers (Site::macros), those of `headers` alone where given (by file), preprocessed again with the macros that
+  // their includers agree on; returns them.
+  std::vector<size_t> macrosAsIncluded(const std::vector<char>* headers)
+  {
     const std::vector<char> unit = translationUnitRuns(), units = translationUnits();
     std::map<size_t, std::map<std::string, std::optional<std::string>>> agreed; // (nullopt: more than one)
     for (const Site& site : sites)
-      if (unit[site.run])
-        for (const auto& [name, there] : site.braces)
+      if (unit[site.run] && (!headers || (*headers)[site.header]))
+        for (const auto& [name, there] : site.macros)
           if (there || units[runs[site.run].root])
             if (auto [at, first] = agreed[site.header].emplace(name, there); !first && at->second != there)
               at->second.reset();
+    std::vector<size_t> given;
     for (auto& [j, names] : agreed)
     {
       std::erase_if(names, [](const auto& name) { return !name.second; });
@@ -1425,11 +1434,41 @@ struct SourceConfiguration::Impl
       MacroTable& base = fileBases.try_emplace(j, programBase()).first->second;
       for (const auto& [name, there] : names)
         base[name] = *there;
-      resultFiles.erase(results[j].get());
-      results[j].reset();
-      state[j] = 0;
-      of(j);
+      runAgain(j);
+      given.push_back(j);
     }
+    return given;
+  }
+
+  // The #include lines of file i's own run looked at again (sites), for the macros that its headers ask for now
+  // (Preprocessed::undefinedMacros): its result stays as it is.
+  void includesAgain(size_t i)
+  {
+    std::unique_ptr<Preprocessed> kept = std::move(results[i]);
+    resultFiles.erase(kept.get());
+    state[i] = 0;
+    of(i);
+    resultFiles.erase(results[i].get());
+    results[i] = std::move(kept);
+    resultFiles[results[i].get()] = i;
+  }
+
+  // File i preprocessed again, its text or the macros it begins with being others now. The errors of its lines that were
+  // found beside its run (laterErrors) stay.
+  void runAgain(size_t i)
+  {
+    resultFiles.erase(results[i].get());
+    results[i].reset();
+    state[i] = 0;
+    of(i);
+    if (auto later = laterErrors.find(i); later != laterErrors.end())
+      results[i]->includerErrors.insert(results[i]->includerErrors.end(), later->second.begin(), later->second.end());
+  }
+  std::map<size_t, std::vector<Preprocessed::IncluderError>> laterErrors;
+  void addLaterError(size_t i, Preprocessed::IncluderError error)
+  {
+    results[i]->includerErrors.push_back(error);
+    laterErrors[i].push_back(std::move(error));
   }
 
   // C++: the uses of the macros that open or close braces (braceMacros), which C++ reads as code where they stand and the
@@ -1448,25 +1487,58 @@ struct SourceConfiguration::Impl
   void writeOutBraceMacros()
   {
     braceMacrosAsIncluded();
+    const std::set<size_t> cycled = cycledFiles();
+    for (size_t i = 0; i < results.size(); ++i)
+    {
+      if (!results[i] || results[i]->braceUses.empty() || cycled.count(i))
+        continue;
+      std::string written = cppBraceMacrosWrittenOut(results[i]->configured, texts[i], results[i]->braceUses, codeBraceMacros);
+      if (!written.empty())
+        preprocessEdited(i, std::move(written));
+    }
+  }
+
+  // The files of the include cycles, whose runs (cycles) are of their texts as they are.
+  std::set<size_t> cycledFiles() const
+  {
     std::set<size_t> cycled;
     for (const CycleRun& cycle : cycles)
     {
       cycled.insert(cycle.file);
       cycled.insert(cycle.includer);
     }
-    for (size_t i = 0; i < results.size(); ++i)
-    {
-      if (!results[i] || results[i]->braceUses.empty() || cycled.count(i))
-        continue;
-      std::string written = cppBraceMacrosWrittenOut(results[i]->configured, texts[i], results[i]->braceUses, codeBraceMacros);
-      if (written.empty())
-        continue;
-      editedTexts[i] = std::move(written);
-      texts[i] = editedTexts[i];
-      results[i].reset();
-      state[i] = 0;
-      of(i);
-    }
+    return cycled;
+  }
+
+  // File i preprocessed again, with the text `written` (editedTexts), whose lines are the text's: an error of one of them
+  // that stays (laterErrors) is at its beginning.
+  void preprocessEdited(size_t i, std::string written)
+  {
+    if (auto later = laterErrors.find(i); later != laterErrors.end())
+      for (Preprocessed::IncluderError& error : later->second)
+      {
+        auto lines = std::count(texts[i].begin(), texts[i].begin() + std::min<size_t>(error.at, texts[i].size()), '\n');
+        size_t at = 0;
+        for (; lines > 0 && at < written.size(); ++at)
+          lines -= written[at] == '\n';
+        error.at = uint32_t(at);
+      }
+    std::string& edited = editedTexts[i];
+    edited = std::move(written);
+    texts[i] = edited;
+    runAgain(i);
+  }
+
+  // C++: by file, whether its preprocessing (of) keeps the uses of the program's macros (Preprocessed::macroUses); empty
+  // where none does.
+  std::vector<char> keptUses;
+
+  // Its text prepared for the parse (blankForParse).
+  void blank(size_t i)
+  {
+    SystemMacros macros = systemMacros(*results[i]);
+    SystemTypes types = systemTypesOf(i);
+    blankForParse(*results[i], cBuild ? &cMacros : nullptr, macros.empty() ? nullptr : &macros, types.empty() ? nullptr : &types);
   }
 
   // An include cycle's run (atInclude) of a file, kept until `of` has preprocessed the file: compared with it there,
@@ -1557,8 +1629,9 @@ struct SourceConfiguration::Impl
     bool asConverted;
     std::vector<std::pair<std::string, std::optional<std::string>>> otherwise;
     std::vector<std::pair<uint32_t, uint32_t>> dropped;
-    // (the header's Preprocessed::undefinedBraceMacros, and the braceMacros that their texts name, with their definitions there)
-    std::map<std::string, std::optional<std::string>> braces;
+    // (the header's Preprocessed::undefinedBraceMacros and undefinedMacros, and the braceMacros that the former's texts name,
+    // the program's macros that the latter's do, with their definitions there)
+    std::map<std::string, std::optional<std::string>> macros;
   };
   std::vector<Site> sites;
   std::unordered_map<const Preprocessed*, size_t> resultFiles; // (results' files)
@@ -1568,19 +1641,22 @@ struct SourceConfiguration::Impl
     if (running.empty() || file == resultFiles.end())
       return;
     Site site{running.back(), file->second, here == nullptr, {}, {}, {}};
-    std::vector<std::string> named(header.undefinedBraceMacros.begin(), header.undefinedBraceMacros.end());
-    while (!named.empty())
+    for (const auto& [asked, named] : {std::pair(&header.undefinedMacros, &defines), std::pair(&header.undefinedBraceMacros, &braceMacros)})
     {
-      std::string name = std::move(named.back());
-      named.pop_back();
-      auto t = table.find(name);
-      if (!site.braces.emplace(name, t == table.end() ? std::nullopt : std::optional<std::string>(t->second)).second || t == table.end())
-        continue;
-      identifiersIn(t->second, 0, t->second.size(), false, [&](const std::string& inner, size_t)
+      std::vector<std::string> names(asked->begin(), asked->end());
+      while (!names.empty())
       {
-        if (braceMacros.count(inner) && table.count(inner))
-          named.push_back(inner);
-      });
+        std::string name = std::move(names.back());
+        names.pop_back();
+        auto t = table.find(name);
+        if (!site.macros.emplace(name, t == table.end() ? std::nullopt : std::optional<std::string>(t->second)).second || t == table.end())
+          continue;
+        identifiersIn(t->second, 0, t->second.size(), false, [&, named = named](const std::string& inner, size_t)
+        {
+          if (named->count(inner) && table.count(inner))
+            names.push_back(inner);
+        });
+      }
     }
     if (here)
     {
@@ -1798,11 +1874,11 @@ struct SourceConfiguration::Impl
         why = " (its #if lines read " + name + ", which is " + shownMacro(value) + " where " + paths[runs[d.first->run].file].filename().string() +
               " includes it, and " + shownMacro(read == p.reads.end() ? std::nullopt : read->second.value) + " where the converter preprocessed it)";
       }
-      p.includerErrors.push_back({uint32_t(at), paths[j].generic_string(),
-                                  "C++ drops this line at every #include of the header, each reading it otherwise than the converter, which converts "
-                                  "a header once and reads the line" + why + ", with no one value of what they read otherwise, which the converter "
-                                  "would preprocess the header with: the conversion would make code that C++ compiles in none of the program's "
-                                  "files the program's"});
+      addLaterError(j, {uint32_t(at), paths[j].generic_string(),
+                        "C++ drops this line at every #include of the header, each reading it otherwise than the converter, which converts "
+                        "a header once and reads the line" + why + ", with no one value of what they read otherwise, which the converter "
+                        "would preprocess the header with: the conversion would make code that C++ compiles in none of the program's "
+                        "files the program's"});
     }
   }
 

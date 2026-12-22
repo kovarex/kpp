@@ -34,6 +34,8 @@
 
 
   void runParse(Build& build);
+  // The offsets of the parse's errors in the text of a C++ file that a conversion reads, as runParse parses it.
+  std::vector<uint32_t> cppParseErrors(size_t file, const std::string& text, SymbolTable& symbols, const Options& options);
 
 
   // The parse statistics and the parse errors.

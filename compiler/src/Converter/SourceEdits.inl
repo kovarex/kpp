@@ -3674,19 +3674,26 @@ int writeHeadersInTheirIncludersNamespace(const std::vector<std::filesystem::pat
 
 namespace
 {
+  // The braces of a macro's text (collapsed, without comments), outside its literals: 1 for each `{` and -1 for each `}`.
+  std::vector<int> bracesOf(const std::string& body)
+  {
+    std::vector<int> braces;
+    for (size_t i = 0; i < body.size(); ++i)
+      if (size_t end = cMacroLiteralEnd(body, i); end != i)
+        i = end;
+      else if (body[i] == '{' || body[i] == '}')
+        braces.push_back(body[i] == '{' ? 1 : -1);
+    return braces;
+  }
+
   // How far the braces of a macro's text (collapsed, without comments) leave it from balanced: its `{` less its `}`, and
   // whether a `}` closes more than the text opened before it (outside its literals).
   std::pair<int, bool> macroBraces(const std::string& body)
   {
     int depth = 0;
     bool closesOutside = false;
-    for (size_t i = 0; i < body.size(); ++i)
-      if (size_t end = cMacroLiteralEnd(body, i); end != i)
-        i = end;
-      else if (body[i] == '{')
-        ++depth;
-      else if (body[i] == '}' && --depth < 0)
-        closesOutside = true;
+    for (int brace : bracesOf(body))
+      closesOutside |= (depth += brace) < 0;
     return {depth, closesOutside};
   }
 
@@ -4181,6 +4188,236 @@ namespace
       return std::string();
     out.append(text, from, std::string_view::npos);
     return out;
+  }
+
+  // Where a text's statements begin: its own beginning and the end of each `;`, `{` and `}`, but those of an expression's
+  // braces, which hold no `;` and stand in parentheses or have the expression go on after them (`set(Pair{a, b});`,
+  // `Pair{a, b}.sum()`). openedAt gets each `}`'s end with its `{`.
+  std::vector<uint32_t> statementBegins(const std::string& text, std::map<uint32_t, uint32_t>& openedAt)
+  {
+    struct Bracket
+    {
+      char open;
+      uint32_t at;
+      size_t begin = 0; // (a `{`'s own place in begins)
+      bool statements = false;
+    };
+    std::vector<std::pair<uint32_t, bool>> begins = {{0, true}}; // (and whether it is one)
+    std::vector<Bracket> brackets;
+    std::optional<size_t> closed; // (the `{` of the `}` just before the token, by its place in begins)
+    bool lineStart = true;
+    CToken token;
+    for (size_t i = 0; cppNextTextToken(text, i, lineStart, token);)
+    {
+      const std::optional<size_t> before = closed;
+      closed.reset();
+      if (token.kind != CToken::Kind::Punctuator)
+        continue;
+      const char c = text[token.begin];
+      if (before && (strchr(")],.?=<>|^%/!", c) || (c == '-' && token.begin + 1 < text.size() && text[token.begin + 1] == '>')))
+        begins[*before].second = begins.back().second = false;
+      if (c == '(' || c == '[' || c == '{')
+        brackets.push_back({c, uint32_t(token.begin), begins.size()});
+      else if (c == ')' || c == ']')
+      {
+        if (!brackets.empty() && brackets.back().open == (c == ')' ? '(' : '['))
+          brackets.pop_back();
+      }
+      else if (c == ';' && !brackets.empty())
+        brackets.back().statements = true;
+      if (c != ';' && c != '{' && c != '}')
+        continue;
+      begins.push_back({uint32_t(token.end), true});
+      if (c != '}')
+        continue;
+      while (!brackets.empty() && brackets.back().open != '{')
+        brackets.pop_back();
+      if (brackets.empty())
+        continue;
+      const Bracket brace = brackets.back();
+      brackets.pop_back();
+      openedAt[uint32_t(token.end)] = brace.at;
+      const bool inBraces = brackets.empty() || brackets.back().open == '{';
+      if (brace.statements)
+      {
+        if (inBraces && !brackets.empty())
+          brackets.back().statements = true;
+      }
+      else if (inBraces)
+        closed = brace.begin;
+      else
+        begins[brace.begin].second = begins.back().second = false;
+    }
+    std::vector<uint32_t> result;
+    for (const auto& [at, begin] : begins)
+      if (begin)
+        result.push_back(at);
+    return result;
+  }
+
+  // File text with the uses of the program's macros (Preprocessed::macroUses) written out, as C++ has them, that stand where
+  // the parse does not read a name or a call: SourceConfiguration::writeOutMacrosNotRead. configured is the text as the
+  // parse reads it, errorsIn the offsets of its errors in such a text. The errors in turn, from the first: the uses in the
+  // statement it is in (statementBegins) are written out and the file parsed again, and they stay so where its next error is
+  // further on; else, tried in turn,
+  // - with them, those before them that open the braces which they close (mantaflow's `LOOP_NEIGHBORS_BEGIN(points, p, r)
+  //   ... LOOP_NEIGHBORS_END`, five `for`s' braces);
+  // - for the first statement in braces, those before the braces, alone and with them (abseil's `ABSL_INTERNAL_TRY { f(); }`);
+  // - those before the braces that end right before it (ufbx's `typedef enum ufbx_axis UFBX_ENUM_REPR { ... } ufbx_axis;`,
+  //   `: int`), alone, with those in the braces and with these and them;
+  // - the one before it whose text opens or closes a brace (Blender's `END_DVAR_TYPEDEF, };`, a `}`).
+  // Any other error stays, with its statement as it is, a construct that the parse does not read. A use whose arguments go
+  // on over lines is written on its first line, as many line breaks after it (argumentsAsWritten). Empty where it writes
+  // none out.
+  std::string macrosNotReadWrittenOut(const std::string& configured, std::string_view text, const std::vector<Preprocessed::MacroUse>& uses,
+                                      const std::function<std::vector<uint32_t>(const std::string&)>& errorsIn)
+  {
+    std::vector<std::optional<Preprocessed::BraceUse>> writtenOut(uses.size()); // (each once it is asked for)
+    std::vector<char> asked(uses.size()), out(uses.size());
+    auto asCppHas = [&](size_t u) -> const std::optional<Preprocessed::BraceUse>&
+    {
+      const Preprocessed::MacroUse& use = uses[u];
+      if (!asked[u])
+      {
+        asked[u] = 1;
+        if (std::optional<std::string> written = use.written ? std::optional(use.text) : macroUseText(use.text, use.table, {}))
+          writtenOut[u] = Preprocessed::BraceUse{use.at, use.end, use.name, std::move(*written)};
+      }
+      return writtenOut[u];
+    };
+    struct Piece
+    {
+      uint32_t in, at; // (its offset in the text made, and in the file's)
+      bool use;
+    };
+    auto withUsesOut = [&](std::string_view of, std::vector<Piece>* pieces)
+    {
+      std::string made;
+      uint32_t from = 0;
+      for (size_t u = 0; u < uses.size(); ++u)
+        if (out[u] && uses[u].at >= from)
+        {
+          const Preprocessed::BraceUse& use = *asCppHas(u);
+          if (pieces)
+            pieces->push_back({uint32_t(made.size()), from, false});
+          made.append(of, from, use.at - from);
+          if (pieces)
+            pieces->push_back({uint32_t(made.size()), use.at, true});
+          size_t lineBreaks = size_t(std::count(text.begin() + use.at, text.begin() + use.end, '\n'));
+          made += argumentsAsWritten(configured, of, use.at + use.name.size(), use, lineBreaks);
+          made.append(lineBreaks, '\n');
+          from = use.end;
+        }
+      if (pieces)
+        pieces->push_back({uint32_t(made.size()), from, false});
+      made.append(of, from, std::string_view::npos);
+      return made;
+    };
+    // (the errors' offsets in the file, one in a use written out where the use begins)
+    auto errors = [&]
+    {
+      std::vector<Piece> pieces;
+      std::vector<uint32_t> found = errorsIn(withUsesOut(configured, &pieces));
+      for (uint32_t& e : found)
+      {
+        const Piece& piece = *(std::upper_bound(pieces.begin(), pieces.end(), e, [](uint32_t at, const Piece& p) { return at < p.in; }) - 1);
+        e = piece.use ? piece.at : piece.at + (e - piece.in);
+      }
+      std::sort(found.begin(), found.end());
+      return found;
+    };
+    std::map<uint32_t, uint32_t> openedAt; // (the end of a `}` -> its `{`)
+    const std::vector<uint32_t> begins = statementBegins(configured, openedAt);
+    std::vector<uint32_t> found = errors();
+    uint32_t done = 0; // (the errors before it stay)
+    for (;;)
+    {
+      auto error = std::lower_bound(found.begin(), found.end(), done);
+      if (error == found.end())
+        break;
+      const auto next = std::upper_bound(begins.begin(), begins.end(), *error);
+      const uint32_t begin = *(next - 1), end = next == begins.end() ? uint32_t(configured.size()) : *next;
+      // (the uses from one offset to another that are not written out yet, one in another's arguments with it)
+      auto usesIn = [&](uint32_t from, uint32_t to)
+      {
+        std::vector<size_t> in;
+        uint32_t covered = from;
+        for (size_t u = size_t(std::lower_bound(uses.begin(), uses.end(), from, [](const Preprocessed::MacroUse& use, uint32_t at) { return use.at < at; }) -
+                               uses.begin());
+             u < uses.size() && uses[u].at < to; ++u)
+          if (uses[u].at >= covered && (out[u] || asCppHas(u)))
+          {
+            if (!out[u])
+              in.push_back(u);
+            covered = uses[u].end;
+          }
+        return in;
+      };
+      auto readsFurther = [&](const std::vector<size_t>& tried)
+      {
+        if (tried.empty())
+          return false;
+        for (size_t u : tried)
+          out[u] = 1;
+        const uint32_t from = std::min(begin, uses[tried.front()].at);
+        std::vector<uint32_t> after = errors();
+        if (auto still = std::lower_bound(after.begin(), after.end(), from); still == after.end() || *still > *error)
+        {
+          found = std::move(after);
+          done = std::min(done, from);
+          return true;
+        }
+        for (size_t u : tried)
+          out[u] = 0;
+        return false;
+      };
+      const std::vector<size_t> here = usesIn(begin, end);
+      auto withThese = [](std::vector<size_t> before, const std::vector<size_t>& these)
+      {
+        before.insert(before.end(), these.begin(), these.end());
+        return before;
+      };
+      auto headOf = [&](uint32_t brace) { return *(std::upper_bound(begins.begin(), begins.end(), brace) - 1); };
+      if (readsFurther(here))
+        continue;
+      int depth = 0, closed = 0; // (of the braces the statement's uses open and close: how many of those before it they close)
+      for (size_t u : here)
+        for (int brace : bracesOf(asCppHas(u)->text))
+          closed = std::max(closed, -(depth += brace));
+      std::vector<size_t> opening;
+      for (size_t u = here.empty() ? 0 : here.front(); closed > 0 && u-- > 0;)
+        if (!out[u] && asCppHas(u))
+          if (const std::vector<int> braces = bracesOf(asCppHas(u)->text); !braces.empty())
+          {
+            opening.insert(opening.begin(), u);
+            closed -= std::accumulate(braces.begin(), braces.end(), 0);
+          }
+      if (!opening.empty() && closed <= 0 && readsFurther(withThese(opening, here)))
+        continue;
+      if (begin > 0 && configured[begin - 1] == '{')
+      {
+        const std::vector<size_t> head = usesIn(headOf(begin - 1), begin - 1);
+        if (!head.empty() && (readsFurther(head) || readsFurther(withThese(head, here))))
+          continue;
+      }
+      if (auto braces = openedAt.find(begin); braces != openedAt.end())
+      {
+        const uint32_t head = headOf(braces->second);
+        const std::vector<size_t> before = usesIn(head, braces->second);
+        if (!before.empty() && (readsFurther(before) || readsFurther(usesIn(head, begin)) || readsFurther(usesIn(head, end))))
+          continue;
+      }
+      std::vector<size_t> unbalanced;
+      for (size_t u = size_t(std::lower_bound(uses.begin(), uses.end(), begin, [](const Preprocessed::MacroUse& use, uint32_t at) { return use.at < at; }) -
+                             uses.begin());
+           unbalanced.empty() && u-- > 0;)
+        if (!out[u] && asCppHas(u))
+          if (auto [depth, closesOutside] = macroBraces(asCppHas(u)->text); depth != 0 || closesOutside)
+            unbalanced.push_back(u);
+      if (!readsFurther(unbalanced))
+        done = std::max(end, *error + 1);
+    }
+    return std::find(out.begin(), out.end(), 1) == out.end() ? std::string() : withUsesOut(text, nullptr);
   }
 }
 

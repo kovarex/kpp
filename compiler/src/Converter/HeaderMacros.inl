@@ -1035,7 +1035,7 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
   std::set<std::pair<size_t, uint32_t>> cycleErrorAt;
   for (auto& [file, error] : impl->cycleErrors)
     if (cycleErrorAt.insert({file, error.at}).second)
-      impl->results[file]->includerErrors.push_back(std::move(error));
+      impl->addLaterError(file, std::move(error));
   if (cSources)
   {
     std::vector<const std::string*> configured;
@@ -1052,12 +1052,56 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
   }
   for (size_t i = 0; i < impl->results.size(); ++i)
     if (impl->results[i])
+      impl->blank(i);
+}
+
+std::vector<size_t> SourceConfiguration::writeOutMacrosNotRead(const std::function<std::vector<uint32_t>(size_t, const std::string&)>& errorsIn,
+                                                               const std::function<void(size_t, const std::function<void(size_t)>&)>& parallel)
+{
+  std::vector<std::unique_ptr<Preprocessed>>& results = impl->results;
+  std::vector<char> unread(results.size());
+  parallel(results.size(), [&](size_t i) { unread[i] = results[i] && !errorsIn(i, results[i]->configured).empty(); });
+  // (a file of an include cycle keeps its uses, as in writeOutBraceMacros)
+  for (size_t i : impl->cycledFiles())
+    unread[i] = 0;
+  std::vector<size_t> files, edited;
+  for (size_t i = 0; i < unread.size(); ++i)
+    if (unread[i])
+      files.push_back(i);
+  impl->keptUses = unread;
+  for (size_t i : files)
+    impl->runAgain(i);
+  // (a header of them, with the macros that its includers define before they include it: Eigen's Visitor.h, which includes
+  // nothing and has `if EIGEN_PREDICT_FALSE (done) return;`)
+  std::vector<char> asking(results.size());
+  for (size_t i : files)
+    asking[i] = !results[i]->undefinedMacros.empty();
+  std::set<size_t> includers;
+  for (const auto& site : impl->sites)
+    if (asking[site.header] && impl->runs[site.run].parent == SIZE_MAX)
+      includers.insert(impl->runs[site.run].file);
+  for (size_t i : includers)
+    impl->includesAgain(i);
+  impl->macrosAsIncluded(&asking);
+  impl->keptUses.clear();
+  for (size_t i : files)
+    impl->blank(i);
+  std::vector<std::string> written(files.size());
+  parallel(files.size(), [&](size_t k)
+  {
+    Preprocessed& result = *results[files[k]];
+    written[k] = macrosNotReadWrittenOut(result.configured, impl->texts[files[k]], result.macroUses,
+                                         [&](const std::string& text) { return errorsIn(files[k], text); });
+    result.macroUses = {};
+  });
+  for (size_t k = 0; k < files.size(); ++k)
+    if (!written[k].empty())
     {
-      SystemMacros systemMacros = impl->systemMacros(*impl->results[i]);
-      SystemTypes systemTypes = impl->systemTypesOf(i);
-      blankForParse(*impl->results[i], cSources ? &impl->cMacros : nullptr, systemMacros.empty() ? nullptr : &systemMacros,
-                    systemTypes.empty() ? nullptr : &systemTypes);
+      impl->preprocessEdited(files[k], std::move(written[k]));
+      impl->blank(files[k]);
+      edited.push_back(files[k]);
     }
+  return edited;
 }
 
 const std::map<std::string, std::string>& SourceConfiguration::cKeywordMacros() const { return impl->cMacros.keyword; }

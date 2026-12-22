@@ -1181,6 +1181,14 @@ int compile(int argc, char** argv)
       for (size_t k = 0; k < others.size(); ++k)
         if (!others[k].empty())
           options.otherFilesMacros.emplace(cppFiles[k], std::move(others[k]));
+      // (then the program's macros written out in the statements that the parse cannot read with them)
+      SymbolTable symbols;
+      for (size_t k : configuration->writeOutMacrosNotRead([&](size_t k, const std::string& text) { return cppParseErrors(cppFiles[k], text, symbols, options); },
+                                                           parallel))
+      {
+        files[cppFiles[k]].text = *configuration->editedText(k);
+        configured[cppFiles[k]] = configuration->configuredText(k);
+      }
     }
     options.configuration = configuration.get();
   }

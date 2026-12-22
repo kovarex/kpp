@@ -2661,6 +2661,18 @@ by one, again at every upstream update.
   `ElfW(Half) sh_num`), as the preprocessor writes it there, with the macros the file has at that line (a header written
   in place, at each #include, its includer's). A use whose text keeps a name the preprocessor gives its line or its
   count (`__LINE__`, `__COUNTER__`) stays as written.
+- C++: the program's macros in a statement or a declaration that the conversion's parse cannot read with them, and reads
+  with them written out, are written out in it, as the preprocessor writes them there: one of nothing between a
+  function's name and its arguments (Eigen's `isnan EIGEN_NOT_A_MACRO(x)`), one that is the parentheses of a cast's
+  operand (Blender's `static_cast<float *> POINTER_OFFSET(p, stride)`), one with an argument of nothing
+  (`UNPACK3_EX(&, v, )`), one that defines functions or variables (`ProcDef(voronoi);`), a brace of an initializer's
+  (`END_DVAR_TYPEDEF, };`), an enumeration's type (`enum Kind KIND_REPR {`), the head of a block (abseil's
+  `ABSL_INTERNAL_TRY { ... }`), and with one that closes braces those before it that open them (mantaflow's
+  `LOOP_NEIGHBORS_BEGIN(...) ... LOOP_NEIGHBORS_END`). A macro that a header has only from the files including it
+  (Eigen's `if EIGEN_PREDICT_FALSE (done)` in Visitor.h) is written out where every one of them defines it alike.
+  Constants in it keep their names, and so do system headers' macros. A use whose text has a count (`__COUNTER__`) or
+  makes a name of its line's number stays, and so does a statement that the parse reads neither way: a parse error,
+  converted word by word.
 - The conversion's last pass over each output file's text drops every `static` at namespace scope the conversion left
   (one a macro's use writes, one in a declaration the C++ parse did not read, one in a named namespace or a header),
   which kpp refuses: the name stays global, and the report counts them.
