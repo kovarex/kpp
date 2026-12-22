@@ -1,0 +1,94 @@
+// spec: a call in a class template is chosen for each instance's arguments, also where no argument of the call depends on them ([temp.inst], [over.match]): of `pick() requires (sizeof(T) == 4)` and `pick() requires (sizeof(T) != 4)` Builder<i32> has the first and Builder<i64> the second. So wherever the call stands: in a default template argument, a base class, an alias, an array bound, a result type, a parameter's type, a requires clause, a noexcept, an alignas, a bit field's width, a static member, an enumerator, a member template, a nested class, a static assertion, a case's label, a default argument, a lambda, a member's initializer; and whatever it is that chooses: a requires clause, a more constrained function, a template's constraint or its default template argument, a parameter's type, with the call's value, its type or its size asked
+// found 2026-12-22 in Unreal's Iris, whose serializer builder has the functions that a type's serializer lacks by such default template arguments: each of these places took the function that the template's own walk had chosen, the first one, in every instance, silently
+template<bool Holds, typename T = void> struct Enable { };
+template<typename T> struct Enable<true, T> { using Type = T; };
+template<i32 N> struct Num { static constexpr i32 value = N; };
+
+template<typename T> struct Choice
+{
+  static constexpr i32 pick() requires (sizeof(T) == 4) { return 1; }
+  static constexpr i32 pick() requires (sizeof(T) != 4) { return 2; }
+
+  static constexpr i32 more() { return 2; }
+  static constexpr i32 more() requires (sizeof(T) == 4) { return 1; }
+  template<typename V = void> static constexpr i32 constrained() requires (sizeof(T) != 4) { return 2; }
+  template<typename V = void> static constexpr i32 constrained() requires (sizeof(T) == 4) { return 1; }
+  template<typename V = void, typename U = typename Enable<sizeof(T) == 4, V>::Type, bool B = true> static constexpr i32 enabled() { return 1; }
+  template<typename V = void, typename U = typename Enable<sizeof(T) != 4, V>::Type, char C = 0> static constexpr i32 enabled() { return 2; }
+  static constexpr i32 parameter(const void*) { return 2; }
+  static constexpr i32 parameter(T*) { return 1; }
+  static Num<1> typed() requires (sizeof(T) == 4);
+  static Num<2> typed() requires (sizeof(T) != 4);
+  static i8 sized() requires (sizeof(T) == 4);
+  static i16 sized() requires (sizeof(T) != 4);
+  struct Inner
+  {
+    static constexpr i32 pick() requires (sizeof(T) != 4) { return 2; }
+    static constexpr i32 pick() requires (sizeof(T) == 4) { return 1; }
+  };
+};
+
+template<typename T> struct Ways
+{
+  using Of = Choice<T>;
+  using More = Num<Of::more()>;
+  using Constrained = Num<Of::constrained()>;
+  using Enabled = Num<Of::enabled()>;
+  using Parameter = Num<Of::parameter((i32*)nullptr)>;
+  using Typed = decltype(Of::typed());
+  using Sized = Num<i32(sizeof(Of::sized()))>;
+  using Nested = Num<Of::Inner::pick()>;
+};
+
+template<typename T> struct Builder
+{
+  using Of = Choice<T>;
+  template<typename V = void, typename U = typename Enable<Of::pick() == 1, V>::Type, bool B = true> static i32 defaulted() { return 1; }
+  template<typename V = void, typename U = typename Enable<Of::pick() != 1, V>::Type, char C = 0> static i32 defaulted() { return 2; }
+  struct Based : Num<Of::pick()> { };
+  using Alias = Num<Of::pick()>;
+  template<typename V> using With = Num<Of::pick() + i32(sizeof(V))>;
+  struct Bound { i8 cells[Of::pick()]; };
+  static Num<Of::pick()> returned() { return {}; }
+  static i32 taken(Num<Of::pick()>) { return Of::pick(); }
+  static i32 clause() requires (Of::pick() == 1) { return 1; }
+  static i32 clause() requires (Of::pick() != 1) { return 2; }
+  static void quiet() noexcept(Of::pick() == 1) { }
+  struct alignas(Of::pick() * 8) Aligned { i8 n = 0; };
+  struct Bits { u32 n : Of::pick(); };
+  static constexpr i32 member = Of::pick();
+  enum Known : i32 { Enumerator = Of::pick() };
+  template<typename V> static constexpr i32 variable = Of::pick() + i32(sizeof(V));
+  struct Nested { static constexpr i32 member = Of::pick(); };
+  static_assert(Of::pick() == (sizeof(T) == 4 ? 1 : 2));
+  static i32 labelled(i32 n)
+  {
+    switch (n)
+    {
+      case Of::pick(): return n;
+      default: return 0;
+    }
+  }
+  static i32 argument(i32 n = Of::pick()) { return n; }
+  static i32 lambda() { return [] { return Of::pick(); }(); }
+  i32 field = Of::pick();
+
+  static void show()
+  {
+    Bits bits;
+    bits.n = 3;
+    std::println(Builder::defaulted(), " ", Based::value, " ", Alias::value, " ", With<i8>::value - 1, " ", sizeof(Bound), " ", decltype(Builder::returned())::value, " ",
+                 Builder::taken(Num<Of::pick()>()), " ", Builder::clause(), " ", noexcept(Builder::quiet()) ? 1 : 2, " ", alignof(Aligned) / 8, " ", bits.n == 1 ? 1 : 2);
+    std::println("  ", Builder::member, " ", i32(Enumerator), " ", Builder::template variable<i8> - 1, " ", Nested::member, " ", Builder::labelled(1) + Builder::labelled(2), " ",
+                 Builder::argument(), " ", Builder::lambda(), " ", Builder<T>().field);
+    using W = Ways<T>;
+    std::println("  ", W::More::value, " ", W::Constrained::value, " ", W::Enabled::value, " ", W::Parameter::value, " ", W::Typed::value, " ", W::Sized::value, " ", W::Nested::value);
+  }
+};
+
+i32 main()
+{
+  Builder<i64>::show();
+  Builder<i32>::show();
+  Builder<f32>::show();
+}

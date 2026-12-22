@@ -1738,8 +1738,11 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       // `sizeof(Resolve<C, Args...>(nullptr))` in a variable template under its arguments (Unreal's TModels_V): the operand
       // typed anew with them, as a decltype is; the walk's type is the generic one, its call the overload it could judge
       // without them (`Resolve(...)`, a char(&)[1]), so the trait was false for every concept, silently.
-      // (and of a function's parameter pack in an expansion's pattern, `Numbers<sizeof(values + 1)...>`: the element's)
-      if (!t && s->operand && ctx.subst && !ctx.subst->empty() && (mentionsBound(s->operand, *ctx.subst) || namesElement(s->operand, ctx)))
+      // (and of a function's parameter pack in an expansion's pattern, `Numbers<sizeof(values + 1)...>`: the element's; and one
+      // that the template's own walk left open, `sizeof(This::pick())` of a pick() for each kind of argument: Walker::choiceVaries)
+      if (!t && s->operand && ctx.subst && !ctx.subst->empty() &&
+          (mentionsBound(s->operand, *ctx.subst) || namesElement(s->operand, ctx) ||
+           (s->operand->ty && (!s->operand->ty->isKnown() || types.isDependent(s->operand->ty)))))
       {
         const Ty* typed = typeOfSignatureExpression(s->operand, ctx, nullptr, nullptr, true);
         if (!typed || !typed->isKnown() || types.isDependent(typed))
