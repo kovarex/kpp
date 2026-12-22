@@ -830,6 +830,9 @@
     // Inside a parameter's, a data member's or a function's leading return type, where `this` is no
     // value and a name needs no `this.` (design.md 23c).
     int declaredTypes = 0;
+    // Inside a class's base clause, where `This` is that class and a member of the class around it is named by that
+    // class's own name (design.md 23c).
+    bool inBaseClause = false;
     // How the class cls reaches the class scope target, itself or a base's: 0 not at all, 1 through bases
     // that do not depend on a template parameter, 2 only through one that does.
     int reachThroughBases(Scope* cls, Scope* target, int depth);

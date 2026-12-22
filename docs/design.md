@@ -3118,8 +3118,9 @@ A member is named through the class, so that a new local or global never changes
   keeps it a name. In the class's own base clause `This` names the class too (CRTP, `class Widget : public
   Counter<This>`; a class template's current instance, `Counter<Gadget<T>>`): the base clause is looked up outside the
   class, so the indexer marks each `This` written there, under a decltype or an operand too, with the class, and the
-  type lookup takes the mark first. `This::kind` is named through the type `This`, so it reads as the class's name
-  would. Nested, local and out-of-line code, member templates, operators, hidden friends and a static's initializer
+  type lookup takes the mark first. A static member of the class around it is named there by that class's name (`class
+  Side : public Row<Shape::sides>` in Shape), and the bare member error's fix says so. `This::kind` is named through the
+  type `This`, so it reads as the class's name would. Nested, local and out-of-line code, member templates, operators, hidden friends and a static's initializer
   all name their class so.
 - **Statics** are `This::count` or `Train::count`. `this.count` of a static is an error (Rust's rule: it is no value
   of the object). A static or a friend function has no object: a data member named in one, which C++ allows in an
