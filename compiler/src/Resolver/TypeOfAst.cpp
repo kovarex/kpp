@@ -587,6 +587,7 @@ auto GlobalScope::Impl::qualifiedNameForms(NamedType* n, const TypeContext& ctx,
 
 auto GlobalScope::Impl::variableConstraintsHold(VariableDecl* v, const Subst& s) -> std::optional<bool>
 {
+  OrdinaryLayout ordinary; // (constraintsHold's)
   bool unknownYet = false;
   for (Decl* tp : v->templateParams)
     if (tp && tp->kind == NodeKind::TemplateParamDecl)

@@ -3090,6 +3090,7 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
     // 2: a partial specialisation whose constraints are not satisfied does not match; until 2026-11-06
     // they were never checked: `template<Floating T> struct Traits<T>` matched an int and a class).
     bool satisfied = true;
+    OrdinaryLayout ordinary; // (constraintsHold's)
     Subst own = enclosing ? *enclosing : Subst{};
     for (size_t i = 0; i < c->templateParams.size() && i < m.deduced.size(); ++i)
       own.pairs.push_back({c->templateParams[i], m.deduced[i]});
