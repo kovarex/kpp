@@ -6,7 +6,7 @@
 template <typename T>
 i32 Box<T>::count()
 {
-  return nothere::count_if(T::values());
+  return nothere(T());
 }
 
 template <typename T>

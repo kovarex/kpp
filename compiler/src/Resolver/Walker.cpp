@@ -631,10 +631,9 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
         impl.reportCheckerError(file, token, message);
       return;
     }
-    if (q.found == Found::No && !name.global && !(inGenericTemplate() && !activeSubst))
+    if (q.found == Found::No && !name.global && !(inGenericTemplate() && !activeSubst && !impl.stdScope && name.parts[0].symbol == impl.symStd))
     {
-      // (A template's own walk leaves it to its instances: an enum's generated checkValid names std::toString, which a
-      // --no-std build has not, and is never instantiated there.)
+      // (An enum's generated checkValid names std::toString, which a --no-std build has not, and is never instantiated there.)
       // `Nope::A`, whose qualifier names nothing (kovarex, 2026-11-22: `case Type::Item:`, Type undeclared, said nothing
       // until codegen's "an unresolved name"): the shortest part of it that names nothing is what is not declared.
       QualifiedName prefix = name;
@@ -643,13 +642,17 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
           break;
       if (prefix.parts.count < name.parts.size())
       {
+        // (`std::Decay<decltype(f<T>())>::Type` in a template's own walk: a trait's type, which the parameters decide, so that
+        // an instance's walk tells what it names)
+        if (inGenericTemplate() && !activeSubst && impl.typeTraitPart(prefix, scope, &locals, 0))
+          return;
         if (prefix.parts.count == 1 && name.parts.size() == 2)
           if (std::string helper = suiteHelperNamed(name.parts[1].symbol, name.parts[0].symbol); !helper.empty())
           {
             reportCheck(token, helper);
             return;
           }
-        reportUndeclared(prefix, token, nullptr, dependentCall);
+        reportUndeclared(prefix, token);
         return;
       }
     }
@@ -745,9 +748,13 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
     else if (uint32_t last = name.parts[name.parts.size() - 1].symbol; !enumeration && last != UINT32_MAX)
       if (std::string camel = camelCaseNamed(q.scope ? q.scope : q.decl->ownScope, symbols.name(last)); !camel.empty())
         message += "; did you mean " + spelledName.substr(0, spelledName.size() - symbols.name(last).size()) + camel + "?";
+    // (A template's own walk says it too, of a call whose arguments depend on the parameters as well: no argument finds a
+    // qualified name's function, and an instance that asks by it, a requirement, a constraint, a signature's decltype, finds
+    // it not met and says nothing. Until 2026-12-22 `requires { std::missing(value); }` and `requires { missing::f(value); }`
+    // were false, and an overload of `-> decltype(std::missing(value))` was no candidate, silently.)
     if (activeSubst)
       reportInInstance(token, message);
-    else if (!(inGenericTemplate() && (dependentCall || inClassWithParameterBase())))
+    else
       impl.reportCheckerError(file, token, message);
     return;
   }
