@@ -4673,6 +4673,7 @@
     bool isScopeHeader = false;
     std::map<std::string, std::string>* cScopeConstants = nullptr;
     std::vector<std::string> scopeFunctions; // an interface header's functions, in its order
+    std::vector<std::string> cKppLinkage;    // C: the functions of an interface that keep kpp's linkage, as no C code can call them
     // --convert-library: the scoped libraries this program uses, their names by library (design.md
     // 16): a use of one is written qualified (zstd::ZSTD_compress), and an include of its headers
     // (zstd/zstd.h) imports nothing.

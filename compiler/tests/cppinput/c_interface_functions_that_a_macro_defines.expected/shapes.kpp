@@ -1,0 +1,52 @@
+// The library's interface (interface.txt): its users write its names qualified (design.md 16).
+// Its functions, defined in the library's files: shape_triangle, shape_square, shape_perimeter,
+//   shape_measured, shapes_count, shapes_sides
+
+/* A scoped library's interface (interface.txt), most of whose functions macros define in the library's files, after the
+   tables they give out: OpenSSL's BLOCK_CIPHER_generic_pack(NID_aes, 128, 0) defines EVP_aes_128_cbc so. C code that
+   includes the interface calls them by their C names, as it calls the functions written out there. */
+// macro written out at its uses: SHAPES_H
+
+typedef struct
+{
+  int sides;
+  int (*perimeter)(int side);
+} SHAPE;
+
+typedef struct
+{
+  int unit;
+} shapes_ruler;
+
+private int triangle_perimeter(int side) { return 3 * side; }
+private int square_perimeter(int side) { return 4 * side; }
+
+/* NAME_shape and NAME_known are the file's, and no interface declares NAME_sides. */
+
+private const SHAPE triangle_shape = { 3, triangle_perimeter };
+private int triangle_known(void) { return triangle_shape.sides != 0; }
+extern "C" const SHAPE *shape_triangle(void) { return &triangle_shape; }
+int triangle_sides(void) { return triangle_known() ? triangle_shape.sides : -1; }
+private const SHAPE square_shape = { 4, square_perimeter };
+private int square_known(void) { return square_shape.sides != 0; }
+extern "C" const SHAPE *shape_square(void) { return &square_shape; }
+int square_sides(void) { return square_known() ? square_shape.sides : -1; }
+
+/* A function that returns one. */
+
+private int shape_perimeter_calls = 0;
+extern "C" int (*shape_perimeter(const SHAPE *from))(int) { ++shape_perimeter_calls; return from->perimeter; }
+
+/* One whose body follows the macro's use. */
+
+extern "C" int shapes_count(void)
+{
+  return 2;
+}
+
+/* A macro without parameters. */
+// macro written out at its uses: IMPLEMENT_SIDES
+
+const int all_sides = 7;    extern "C" int shapes_sides(void) { return all_sides; }
+
+int shape_measured(const SHAPE *shape, int side, const shapes_ruler *by) { return shape->perimeter(side) / (by ? by->unit : 1); }

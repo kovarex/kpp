@@ -2414,6 +2414,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // scope): C code that includes those headers calls them by their C names (sdl-mixer's decoder_vorbis.c
   // calls vorbisfile.h's ov_open_callbacks), so they have C linkage where they pass a struct by value too.
   std::set<std::string> cScopeInterfaceNames;
+  std::set<std::string> cKppLinkage; // (but these: FileConverter::cKppLinkage)
   auto scopeInterfaceFunctions = [&](auto& self, Span<Decl*> decls) -> void
   {
     for (Decl* d : decls)
@@ -5623,6 +5624,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     piece.header = ext != ".cpp" && ext != ".cc" && ext != ".c";
     piece.scopeInterface = fc.isScopeHeader;
     piece.scopeFunctions = fc.scopeFunctions;
+    cKppLinkage.insert(fc.cKppLinkage.begin(), fc.cKppLinkage.end());
     piece.catchTests = fc.catchTests;
     piece.c = in.c;
     outputs[key].push_back(std::move(piece));
@@ -5786,6 +5788,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       text += '\n';
     }
     joinedTexts[key] = resolveInlineBodies(std::move(text), total);
+    if (!cScopeInterfaceNames.empty())
+      joinedTexts[key] = withInterfaceLinkage(joinedTexts[key], cScopeInterfaceNames, cKppLinkage, total);
   }
   ForwardDeclarations forwardDeclarations;
   for (const auto& [key, text] : joinedTexts)

@@ -788,6 +788,41 @@ static std::string withTopLevelStaticsDropped(const std::string& text, Counts& c
   return out;
 }
 
+// C: the functions that a scoped library's interface declares (names) have C linkage, as C code that includes its headers
+// calls them by their C names. The conversion gives it to those whose definition it parses (convertC), but it parses no
+// macro's expansion, whose functions get it here, from an output file's text: OpenSSL's `BLOCK_CIPHER_generic_pack(NID_aes,
+// 128, 0)` writes `const EVP_CIPHER *EVP_aes_128_cbc(void) { return &aes_128_cbc; }` after the cipher's table. Not those
+// whose definition it parsed and left with kpp's linkage (kept).
+static std::string withInterfaceLinkage(const std::string& text, const std::set<std::string>& names, const std::set<std::string>& kept,
+                                        Counts& counts)
+{
+  SymbolTable symbols;
+  LexResult lexed = lex(text, symbols);
+  ParsedFile parsed;
+  parseOutputText(lexed, text, symbols, parsed);
+  std::string out;
+  size_t from = 0;
+  for (Decl* d : parsed.decls)
+  {
+    auto* f = static_cast<FunctionDecl*>(d);
+    if (d->kind != NodeKind::FunctionDecl || !f->body || d->isTemplate || d->filePrivate || d->audience || (d->flags & (DF_Static | DF_ExternC)) ||
+        f->name.parts.size() != 1 || f->name.last().symbol == UINT32_MAX)
+      continue;
+    const std::string name(symbols.name(f->name.last().symbol));
+    if (!names.count(name) || kept.count(name))
+      continue;
+    const Token& first = lexed.tokens[d->token];
+    const bool declaredExtern = first.is(Kw::extern_); // (`extern int f(...) {...}`)
+    const size_t at = first.offset + (declaredExtern ? first.length : 0);
+    out.append(text, from, at - from);
+    out += declaredExtern ? " \"C\"" : "extern \"C\" ";
+    from = at;
+    counts.add("C functions of the interface that a macro's expansion defines given C linkage");
+  }
+  out.append(text, from, std::string::npos);
+  return out;
+}
+
 // The forward declarations that the output files' texts still have, and what the texts define. The conversion removes those
 // whose definition its parse sees (convertDecls), as kpp needs none, but it parses no macro's expansion, which may hold the
 // declaration (OpenSSL's list.h ends DEFINE_LIST_OF_IMPL with `struct ossl_list_st_##name`, for the `;` after its use: an
