@@ -821,6 +821,7 @@ namespace
       {
         if (at(P::LBracket) && at(P::LBracket, 1))
         {
+          const uint32_t open = pos;
           advance();
           advance();
           if (atIdent())
@@ -872,14 +873,20 @@ namespace
             }
           }
           int level = 2;
+          uint32_t inner = 0; // the `]` of the second `[`
           while (level > 0 && !at(TokenKind::End))
           {
             if (at(P::LBracket))
               ++level;
-            else if (at(P::RBracket))
-              --level;
+            else if (at(P::RBracket) && --level == 1)
+              inner = pos;
             advance();
           }
+          // `i32 cells[[] { return 4; }()];`: `[[` begins an attribute in C++ too ([dcl.attr.grammar] 7), where this is an error.
+          // Until 2026-12-22 the bound was skipped as one, and cells was a single i32, silently.
+          if (level == 0 && inner + 2 != pos)
+            errorAt(open, "`[[` begins an attribute, which ends with `]]`: write a bound that begins with a lambda in parentheses, "
+                          "`[([] {...}())]`");
         }
         else if (at(Kw::alignas_) && at(P::LParen, 1))
         {
