@@ -3591,6 +3591,8 @@ auto GlobalScope::Impl::lookupQualified(const QualifiedName& name, Scope* contex
                                         const std::vector<Decl*>* elementPacks, uint32_t elementIndex) -> Lookup
 {
   Lookup l = lookupWritten(name, context, locals, depth, subst, elementPacks, elementIndex);
+  if (l.found == Found::No && name.parts.size() > 1 && !name.typeQualifier)
+    l = lookupThroughTrait(name, context, locals, depth, subst, elementPacks, elementIndex);
   if (Decl* en = usingEnumerator(l.decl, depth))
     l.decl = en, l.overloads = nullptr, l.scope = nullptr;
   // Required `this.` (design.md 23c): here, for every reader of a marked name, the walk, the evaluator, a template
@@ -3598,6 +3600,27 @@ auto GlobalScope::Impl::lookupQualified(const QualifiedName& name, Scope* contex
   return name.requiresThis   ? bareNameOutside(name, l, context, locals)
          : name.laterMembers ? withoutLaterMembers(name, l, context, locals)
                              : l;
+}
+
+auto GlobalScope::Impl::lookupThroughTrait(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, const Subst* subst,
+                                           const std::vector<Decl*>* elementPacks, uint32_t elementIndex) -> Lookup
+{
+  for (uint32_t n = 1; n <= 2 && n < name.parts.size(); ++n) // (`RemovePointer<T>::`, `std::RemovePointer<T>::`)
+  {
+    NamedType trait{};
+    trait.kind = NodeKind::NamedType;
+    trait.name = name;
+    trait.name.parts.count = n;
+    if (!typeTraitPart(trait.name, context, locals, depth + 1))
+      continue;
+    QualifiedName rest = name;
+    rest.global = false;
+    rest.typeQualifier = &trait;
+    rest.parts.data += n;
+    rest.parts.count -= n;
+    return lookupWritten(rest, context, locals, depth + 1, subst, elementPacks, elementIndex);
+  }
+  return {};
 }
 
 auto GlobalScope::Impl::lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_t symbol, Lookup& out, int depth, const LocalStack* locals) -> bool
