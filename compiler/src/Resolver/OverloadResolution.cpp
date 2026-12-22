@@ -3303,6 +3303,56 @@ auto GlobalScope::Impl::conceptHolds(VariableDecl* concept_, const std::vector<c
 {
   if (!concept_ || !concept_->init || depth > 16 || concept_->templateParams.empty())
     return std::nullopt;
+  // Kept for its arguments, as a variable template's value is (variableInstanceValue), computed as if asked from the top.
+  // Until 2026-12-22 each asker computed it again: Unreal's CCompleteType, which its smart pointers' functions require, 75,000
+  // times for 200 types in BlankProgram.
+  static constexpr char asConstraint = 0, asValue = 0;
+  const bool exact = exactLayoutOnly;
+  bool keep = !(exact && constHooks()) && answersKept.load(std::memory_order_relaxed);
+  std::vector<const void*> key{concept_, constraint ? &asConstraint : &asValue}; // (no variable's: those have a parameter there)
+  for (const Ty* t : given)
+  {
+    keep = keep && t && (t == types.unformed() || (t->isKnown() && !types.isDependent(t) && !mentionsUnknown(t)));
+    key.push_back(t);
+  }
+  if (!keep)
+    return conceptHoldsFor(concept_, given, depth, constraint);
+  if (exact)
+    key.push_back(&inStaticAssert);
+  if (const MemberConstant* hit = variableTemplateValues.find(key))
+  {
+    replayUses(hit->uses);
+    return cachedNestingFits(hit->needed) ? constTruth(hit->value, 0) : std::nullopt;
+  }
+  // (one whose satisfaction depends on itself, ill-formed in C++: not satisfied there, as requirementsHold says of a requirement)
+  for (const ValueInProgress& p : valuesInProgress)
+    if (*p.key == key)
+    {
+      cycleCutAt = std::min(cycleCutAt, p.level);
+      return false;
+    }
+  if (!stackRoomLeft())
+    return evaluationTrip("an evaluation nested deeper than the compiler's stack"), std::nullopt;
+  LayoutOfItsOwn layout;
+  CollectUses collected;
+  CachedEvaluation evaluation;
+  if (!evaluation.ok)
+    return std::nullopt;
+  const uint64_t cuts = lookupCuts;
+  std::optional<bool> holds;
+  {
+    SignaturesOfItsOwn signatures;
+    valuesInProgress.push_back({&key, cachedLevels});
+    struct Pop { ~Pop() { valuesInProgress.pop_back(); } } pop;
+    holds = conceptHoldsFor(concept_, given, 0, constraint);
+  }
+  if (holds && !evaluation.tripped() && !evaluation.cutFromOutside() && lookupCuts == cuts && !(exact && layoutNeeded))
+    variableTemplateValues.keep(std::move(key), ConstValue::integer(*holds, types.boolType()), collected.uses, evaluation.needed());
+  return holds;
+}
+
+auto GlobalScope::Impl::conceptHoldsFor(VariableDecl* concept_, const std::vector<const Ty*>& given, int depth, bool constraint) -> std::optional<bool>
+{
   size_t n = concept_->templateParams.size();
   Subst cs;
   for (size_t i = 0; i < n; ++i)
