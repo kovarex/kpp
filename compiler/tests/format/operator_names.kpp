@@ -1,0 +1,14 @@
+// format: an operator function's name: a word and `::` after a space, a sign and brackets without one
+using Count = i32;
+
+struct Stamp
+{
+  Count seconds = 0;
+
+  Stamp& operator+=(Count more) { return this; }
+  Count operator()(Count factor) const { return this.seconds * factor; }
+  Count operator[](Count at) const { return this.seconds + at; }
+  operator bool() const { return this.seconds != 0; }
+  implicit operator ::Count() const { return this.seconds; }
+  void* operator new(usize size);
+};

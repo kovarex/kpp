@@ -1363,7 +1363,8 @@ namespace
     bool parseOperatorName(NamePart& part)
     {
       part.special = 2;
-      if (at(TokenKind::Punctuator))
+      // (`operator ::time_t()`: a conversion to a type named from the outermost namespace, no operator)
+      if (at(TokenKind::Punctuator) && !at(P::ColonColon))
       {
         P p = P(tok().id);
         if (p == P::LParen && at(P::RParen, 1))

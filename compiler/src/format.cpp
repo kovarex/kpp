@@ -1096,9 +1096,9 @@ namespace
     const Token& B = tok(b);
     const Info& ia = info[a];
     const Info& ib = info[b];
-    // operator names: `operator==(`, `operator()(`, `operator new`
+    // operator names: `operator==(`, `operator()(`, `operator new`, `operator ::time_t(`
     if (A.is(Kw::operator_))
-      return {isWord(b) && B.getKind() != TokenKind::String ? 1 : 0, Rule::SpaceOther}; // (`operator new`, `operator""_km`)
+      return {B.is(P::ColonColon) || (isWord(b) && B.getKind() != TokenKind::String) ? 1 : 0, Rule::SpaceOther}; // (`operator new`, `operator""_km`)
     if (ia.opName && ib.opName)
       return {isWord(a) && isWord(b) ? 1 : 0, Rule::SpaceOther};
     if (ia.opName && B.is(P::LParen))
