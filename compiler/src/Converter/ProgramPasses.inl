@@ -3263,6 +3263,160 @@ std::set<std::string> libraryTypeNames(const std::filesystem::path& libraryDir)
   return names;
 }
 
+// An object-like macro's #define line in an input's text: the offset of its `define`, its name, and its text on one line
+// without its comments.
+struct ObjectMacroLine
+{
+  uint32_t at;
+  std::string name, text;
+};
+
+// C++: by input, the object-like macros whose text names what the place of their #define line does not see, and the code
+// that uses them does: written out at their uses (readHeaderMacros, macroToKppText), as the preprocessor rescans them there.
+// Such a name is
+// - one that the program declares in other scopes alone than the global one and those around the line: Blender's
+//   transform.cc has `#define T_PROP_EDIT_ALL (T_PROP_EDIT | T_PROP_CONNECTED | T_PROP_PROJECTED)` above `namespace
+//   blender::ed::transform {`, whose enumerators these are, and gpencil_defines.hh `#define GPENCIL_RENDER_FORMAT
+//   SFLOAT_16_16_16_16`, an enumerator of a scoped enumeration that a use names, `gpu::TextureFormat::GPENCIL_RENDER_FORMAT`
+//   (one that a using-directive of the file finds too, which the conversion writes in full at the uses);
+// - or a macro of a header that the file does not include, its includers do, whose text can be no constant
+//   (textCanBeNoConstant): UI_view2d.hh's `#define UI_TIME_CACHE_MARGIN_Y (UI_TIME_SCRUB_MARGIN_Y / 6.0f)` names one that
+//   names UI_SCALE_FAC, the preferences' scale in DNA_theme_types.h.
+// The names of the macros that the text names (the ones with one text in the program) count as its own. Until 2026-12-22 such
+// a line was a constant of the program, "'T_PROP_EDIT' is not declared".
+// (lines: each input's object-like macros; texts: each such macro's text by its name, the first where severalTexts has it)
+static std::vector<std::set<std::string>> macrosOfOtherPlaces(const std::vector<ConvertInput>& inputs, const SymbolTable& symbols,
+                                                              const std::vector<std::vector<size_t>>& includedInputs,
+                                                              const std::map<size_t, std::vector<ObjectMacroLine>>& lines,
+                                                              const std::map<std::string, std::string>& texts,
+                                                              const std::set<std::string>& severalTexts,
+                                                              const std::set<std::string>& functionMacroNames, const std::set<std::string>& varyingNames)
+{
+  std::vector<std::set<std::string>> out(inputs.size());
+  // The names a text's code names unqualified, and no member's.
+  auto namesOf = [](const std::string& text)
+  {
+    std::vector<std::string> names;
+    if (!isStringLiterals(text))
+      identifiersIn(text, 0, text.size(), false,
+                    [&](std::string name, size_t at)
+                    {
+                      size_t before = at == 0 ? std::string::npos : text.find_last_not_of(" \t", at - 1);
+                      if (before != std::string::npos &&
+                          (text[before] == '.' || (before > 0 && (text.compare(before - 1, 2, "->") == 0 || text.compare(before - 1, 2, "::") == 0))))
+                        return;
+                      names.push_back(std::move(name));
+                    });
+    return names;
+  };
+  std::map<std::string, std::string> oneText; // (the macros with one text)
+  for (const auto& [name, text] : texts)
+    if (!severalTexts.count(name))
+      oneText.emplace(name, text);
+  // The program's scopes, their names and those of their using-declarations, the global functions among the global names
+  // ("(global)"), and the scoped enumerations' enumerators.
+  ScopeNames scopes;
+  std::set<std::string> scopedEnumerators;
+  std::function<void(Span<Decl*>, bool)> read = [&](Span<Decl*> decls, bool global)
+  {
+    for (Decl* d : decls)
+      if (d->kind == NodeKind::NamespaceDecl)
+        read(static_cast<NamespaceDecl*>(d)->decls, false);
+      else if (d->kind == NodeKind::ClassDecl)
+        read(static_cast<ClassDecl*>(d)->members, false);
+      else if (d->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(d)->isClass)
+      {
+        for (Decl* e : static_cast<EnumDecl*>(d)->enumerators)
+          scopedEnumerators.insert(std::string(symbols.name(static_cast<EnumeratorDecl*>(e)->name)));
+      }
+      else if (auto* f = static_cast<FunctionDecl*>(d); global && d->kind == NodeKind::FunctionDecl && f->name.parts.size() == 1 &&
+                                                        f->name.last().special == 0 && f->name.last().symbol != UINT32_MAX)
+        scopes["(global)"].insert(std::string(symbols.name(f->name.last().symbol)));
+  };
+  for (const ConvertInput& in : inputs)
+    if (in.parsed && !in.parsed->isImported)
+    {
+      collectScopeNames(in.parsed->decls, "", symbols, scopes);
+      collectUsingDeclarationNames(in.parsed->decls, "", symbols, scopes);
+      read(in.parsed->decls, true);
+    }
+  std::set<std::string> inOtherScopes = scopedEnumerators;
+  for (const auto& [key, names] : scopes)
+    if (key != "(global)")
+      inOtherScopes.insert(names.begin(), names.end());
+  std::map<std::string, std::vector<size_t>> definers;
+  for (const auto& [k, macros] : lines)
+    for (const ObjectMacroLine& macro : macros)
+      if (definers[macro.name].empty() || definers[macro.name].back() != k)
+        definers[macro.name].push_back(k);
+  auto has = [&](const std::string& key, const std::string& name)
+  {
+    auto names = scopes.find(key);
+    return names != scopes.end() && names->second.count(name) != 0;
+  };
+  std::map<std::string, bool> noConstants; // (whether the text of a macro with one text can be no constant)
+  auto noConstant = [&](const std::string& name, const std::string& text)
+  {
+    auto [it, added] = noConstants.emplace(name, false);
+    if (added)
+      it->second = textCanBeNoConstant(text, oneText, &functionMacroNames, &varyingNames);
+    return it->second;
+  };
+  for (const auto& [k, macros] : lines)
+  {
+    if (inputs[k].c || !inputs[k].parsed || inputs[k].parsed->isImported)
+      continue;
+    std::vector<ScopeRange> ranges;
+    collectScopeRanges(inputs[k].parsed->decls, "", *inputs[k].tokens, symbols, ranges);
+    std::set<size_t> reached; // (the inputs that k includes, itself too, read when a macro of another is named)
+    auto reaches = [&](const std::string& macro)
+    {
+      if (reached.empty())
+        for (std::vector<size_t> next = {k}; !next.empty();)
+        {
+          size_t h = next.back();
+          next.pop_back();
+          if (reached.insert(h).second)
+            next.insert(next.end(), includedInputs[h].begin(), includedInputs[h].end());
+        }
+      auto files = definers.find(macro);
+      return files != definers.end() && std::any_of(files->second.begin(), files->second.end(), [&](size_t h) { return reached.count(h) != 0; });
+    };
+    for (const ObjectMacroLine& macro : macros)
+    {
+      auto seen = [&](const std::string& name)
+      {
+        // (an unnamed namespace's names, "::", are the file's too)
+        std::set<std::string> around = {"(global)", "::"};
+        for (const ScopeRange& range : ranges)
+          if (range.begin <= macro.at && macro.at < range.end)
+            around.insert(range.key);
+        return std::any_of(around.begin(), around.end(), [&](const std::string& key) { return has(key, name); });
+      };
+      std::set<std::string> namesRead = {macro.name};
+      std::function<bool(const std::string&)> namesOther = [&](const std::string& text)
+      {
+        for (const std::string& name : namesOf(text))
+        {
+          if (!namesRead.insert(name).second)
+            continue;
+          if (auto other = oneText.find(name); other != oneText.end())
+          {
+            if ((noConstant(name, other->second) && !reaches(name)) || namesOther(other->second))
+              return true;
+          }
+          else if (!texts.count(name) && !functionMacroNames.count(name) && inOtherScopes.count(name) && !seen(name))
+            return true;
+        }
+        return false;
+      };
+      if (namesOther(macro.text))
+        out[k].insert(macro.name);
+    }
+  }
+  return out;
+}
+
 static int convertErrors = 0;
 int convertErrorCount()
 {

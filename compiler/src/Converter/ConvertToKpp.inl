@@ -871,6 +871,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // (macroNamesOfSeveralTexts).
   std::map<std::string, std::string> objectMacroTexts;
   std::set<std::string> macroNamesOfSeveralTexts, headerMacroNames;
+  std::map<size_t, std::vector<ObjectMacroLine>> objectMacroLines; // (by input)
   for (const auto& [key, k] : inputByPath)
   {
     std::string_view t = inputs[k].text;
@@ -926,6 +927,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         std::string text = a == std::string::npos ? std::string() : collapsedSpaces(body.substr(a, b - a + 1));
         if (auto [it, added] = objectMacroTexts.emplace(std::string(t.substr(n, e - n)), text); !added && it->second != text)
           macroNamesOfSeveralTexts.insert(it->first);
+        objectMacroLines[k].push_back({uint32_t(at), std::string(t.substr(n, e - n)), text});
         if (headerFile)
           headerMacroNames.insert(std::string(t.substr(n, e - n)));
       }
@@ -998,6 +1000,9 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           }
         });
   }
+  // C++: by input, the object-like macros whose text names what only the code that uses them sees: written out there.
+  const std::vector<std::set<std::string>> namesOfOtherPlaces =
+    macrosOfOtherPlaces(inputs, symbols, includedInputs, objectMacroLines, objectMacroTexts, macroNamesOfSeveralTexts, functionMacroNames, varyingNames);
   // The inputs another input includes (FileConverter::includedElsewhere).
   std::vector<bool> includedElsewhere(inputs.size(), false);
   for (const std::vector<size_t>& included : includedInputs)
@@ -2432,7 +2437,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     if (it == ownMacros.end())
     {
       it = ownMacros.emplace(k, readHeaderMacros({inputs[k].path}, configuration, nullptr, &ownObjects[k], &definedObjects[k], &functionMacroNames,
-                                                 cWrittenOutMacros.empty() ? nullptr : &cWrittenOutMacros, &ownValues[k], &definedValues[k], nullptr,
+                                                 cWrittenOutMacros.empty() ? &namesOfOtherPlaces[k] : &cWrittenOutMacros, &ownValues[k], &definedValues[k], nullptr,
                                                  &varyingNames, &macroDirectives[k], inputs[k].c ? nullptr : &nameMacros[k],
                                                  inputs[k].c ? nullptr : &definedNames[k], inputs[k].c ? nullptr : &severalTextsOf[k],
                                                  inputs[k].c ? nullptr : &objectTextsOf[k]))
@@ -5188,6 +5193,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.leftOutFiles = &leftOutFiles;
     fc.functionMacroNames = &functionMacroNames;
     fc.varyingNames = &varyingNames;
+    fc.macrosOfOtherPlaces = &namesOfOtherPlaces[size_t(&in - inputs.data())];
     fc.macroNamesOfSeveralTexts = &macroNamesOfSeveralTexts;
     fc.literalMacroConstants = &literalMacroConstants;
     fc.declaredFunctionNames = &declaredFunctionNames;

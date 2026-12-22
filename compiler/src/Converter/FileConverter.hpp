@@ -4700,6 +4700,9 @@
     // The names of the values that may vary (convertToKpp's varyingNames, namesVaryingValue): an object-like macro that
     // names one is written out at its uses.
     const std::set<std::string>* varyingNames = nullptr;
+    // C++: this file's object-like macros whose text names what only the code that uses them sees (convertToKpp's
+    // namesOfOtherPlaces): written out at their uses.
+    const std::set<std::string>* macrosOfOtherPlaces = nullptr;
     // The names of the object-like macros that the converted files give two or more texts (convertToKpp): a header's
     // macro constant in a namespace is written before the namespace where its name has one text.
     const std::set<std::string>* macroNamesOfSeveralTexts = nullptr;

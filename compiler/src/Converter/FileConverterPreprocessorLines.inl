@@ -448,7 +448,15 @@
         counts.add("macros naming themselves");
         return "// macro naming itself: " + line;
       }
-      if (const LocalMacro* aliased = functionLike || body == name ? nullptr : localMacroAt(body, offset))
+      // (the text without its comments, as a header's macros are read: Blender's undo_system.cc, `#define undo_stack
+      // _wm_undo_stack_disallow /* pass in as a variable always. */`, another name for a variable, until 2026-12-22 a constant)
+      auto withoutComments = [](const std::string& text)
+      {
+        std::string code = directiveWithoutComments(text);
+        size_t a = code.find_first_not_of(" \t\r\n"), b = code.find_last_not_of(" \t\r\n");
+        return a == std::string::npos ? std::string() : code.substr(a, b - a + 1);
+      };
+      if (const LocalMacro* aliased = functionLike || body == name ? nullptr : localMacroAt(withoutComments(body), offset))
       {
         // Another name for a function-like macro (lobject.h's `#define setobj2s setobj`): that macro
         // under this name, expanded at its uses as the preprocessor expands it (a constant of it
@@ -471,6 +479,7 @@
           (isStringLiterals(objectMacros.at(name)) || isSplicedMacroBody(objectMacros.at(name)) ||
            isStreamInsertionBody(objectMacros.at(name)) || (functionMacroNames && callsFunction(objectMacros.at(name), *functionMacroNames))))
         body = objectMacros.at(name);
+      const std::string code = withoutComments(body);
       const FunctionMacroLookup* functions = functionMacrosSeen ? &functionMacrosSeen : nullptr;
       // (in C++ one whose text names the place of its use, its own words or a macro's that it names or calls, which the
       // file or another header defines: namesPlaceOfUse)
@@ -488,18 +497,19 @@
                                  return o == objectMacros.end() || macro == name ? nullptr : &o->second;
                                });
       };
-      if (!functionLike && (isSplicedMacroBody(body) || isStreamInsertionBody(body) || isFallthroughAttribute(body) ||
-                            (!in.c && functions && splicedCallText(body, *functions)) ||
-                            (!in.c && placeOfUse()) || (!in.c && (isOperationBody(body) || isVoidValue(body))) ||
-                            (isAliasMacro(name, body) && !localMacroAt(body, offset)) ||
-                            (!in.c && namespaceNameMacroNames.count(name) && isPlainName(body)) ||
-                            (functionMacroNames && callsFunction(body, *functionMacroNames)) || (!in.c && readsMemberOrElement(body)) ||
-                            (!in.c && varyingNames && !isStringLiterals(body) && namesVaryingValue(body, *varyingNames)) ||
-                            (!in.c && !isStringLiterals(body) && namesVaryingValue(body, std::set<std::string>{name})) ||
-                            (!in.c && (objectMacrosOfSeveralTexts.count(name) || declaringMacros.count(name))) ||
-                            (!in.c && !isStringLiterals(body) &&
-                             (namesMacroOfNoConstant(body, name, objectMacros, functionMacroNames, varyingNames, 0, functions) ||
-                              (functions && callsMacroOfNoConstant(body, *functions, objectMacros, functionMacroNames, varyingNames))))))
+      if (!functionLike && (isSplicedMacroBody(code) || isStreamInsertionBody(code) || isFallthroughAttribute(code) ||
+                            (!in.c && functions && splicedCallText(code, *functions)) ||
+                            (!in.c && placeOfUse()) || (!in.c && (isOperationBody(code) || isVoidValue(code))) ||
+                            (isAliasMacro(name, code) && !localMacroAt(code, offset)) ||
+                            (!in.c && namespaceNameMacroNames.count(name) && isPlainName(code)) ||
+                            (functionMacroNames && callsFunction(code, *functionMacroNames)) || (!in.c && readsMemberOrElement(code)) ||
+                            (!in.c && varyingNames && !isStringLiterals(code) && namesVaryingValue(code, *varyingNames)) ||
+                            (!in.c && !isStringLiterals(code) && namesVaryingValue(code, std::set<std::string>{name})) ||
+                            (!in.c && (objectMacrosOfSeveralTexts.count(name) || declaringMacros.count(name) ||
+                                       (macrosOfOtherPlaces && macrosOfOtherPlaces->count(name)))) ||
+                            (!in.c && !isStringLiterals(code) &&
+                             (namesMacroOfNoConstant(code, name, objectMacros, functionMacroNames, varyingNames, 0, functions) ||
+                              (functions && callsMacroOfNoConstant(code, *functions, objectMacros, functionMacroNames, varyingNames))))))
       {
         // Written out at its uses (convertTokens, objectMacros): declarations, a type, storage words, another name, a
         // namespace's name or one after `::` (eevee's `#define RAYTRACE_RADIANCE_FORMAT UFLOAT_11_11_10`, an

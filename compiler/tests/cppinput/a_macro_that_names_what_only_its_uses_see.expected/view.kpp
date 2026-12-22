@@ -1,0 +1,5 @@
+// The macros it names are scale.h's, which this header leaves to its includers.
+// macro written out at its uses: MARGIN
+// macro written out at its uses: CACHE_MARGIN
+const auto COLUMNS = (4 * 3);
+const auto CELLS = (COLUMNS * 2);
