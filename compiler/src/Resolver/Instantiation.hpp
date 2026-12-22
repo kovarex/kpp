@@ -355,9 +355,9 @@
   // declaredShards (DeclaredAnswer).
   const Ty* declaredTypeOf(Decl* d, const Subst* subst, int depth);
   // A declaration's type under a substitution (a class template's member given its instance's arguments: a member
-  // function's signature, a member alias, a data member's type), kept by the declaration, the substitution and the file
-  // its lookups are made for (lookupFile), as a scope chain's answer is (keptChain): computed as if asked from the top (a
-  // CachedEvaluation, as each one is) and its reads replayed to each asker (CollectUses). Every walk of an instance asks
+  // function's signature, a member alias, a data member's type), kept by the declaration and the substitution, as a scope
+  // chain's answer is (keptChain): computed as if asked from the top (a CachedEvaluation, as each one is), its names looked
+  // up for the declaration's own file, and its reads replayed to each asker (CollectUses). Every walk of an instance asks
   // for the types of the members it uses, every overload resolution for the candidates' signatures, and code generation
   // for each function it names, again and again: Unreal's BlankProgram asked for 25 M of them in its resolve, 785 k
   // different. Kept as the declaration's own type is: known, without auto or unknown parts, computed without a trip, a
@@ -368,9 +368,9 @@
   // types.
   struct DeclaredAnswer
   {
-    bool same(const Decl* d, const ParsedFile* f, const Subst& s, bool inAssert) const
+    bool same(const Decl* d, const Subst& s, bool inAssert) const
     {
-      if (decl != d || file != f || exact != inAssert || subst.failed != s.failed || subst.ofSpecialization != s.ofSpecialization ||
+      if (decl != d || exact != inAssert || subst.failed != s.failed || subst.ofSpecialization != s.ofSpecialization ||
           subst.pairs.size() != s.pairs.size())
         return false;
       for (size_t i = 0; i < s.pairs.size(); ++i)
@@ -380,7 +380,6 @@
     }
 
     const Decl* decl;
-    const ParsedFile* file;
     Subst subst;
     bool exact; // a static_assert's (exactLayoutOnly)
     size_t hash;
@@ -388,7 +387,7 @@
     std::vector<CollectedUse> uses;
     Nesting needed;
   };
-  static size_t declaredHash(const Decl* d, const ParsedFile* file, const Subst& s, bool exact);
+  static size_t declaredHash(const Decl* d, const Subst& s, bool exact);
   // The default of a class or alias template's parameter p under the arguments before it (ctx's substitution), kept as a
   // declared type is: `template<typename T, typename A = typename Step1<T>::Type, typename B = typename Step1<T>::Type>
   // struct Step2`, whose Step1 has two such defaults of its own, computed them twice as often for each step before.

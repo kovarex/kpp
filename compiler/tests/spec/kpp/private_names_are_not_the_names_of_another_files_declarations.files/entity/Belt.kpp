@@ -1,0 +1,5 @@
+// A package's names, of the names other/Crate.kpp's declarations name the program's by.
+private(package) using Weight = i8;
+private(package) const i32 SLOTS = 4;
+
+i32 belts() { return i32(sizeof(heaviest())) * 1000 + heaviest() + slots() + i32(sizeof(Weight)) * SLOTS; }

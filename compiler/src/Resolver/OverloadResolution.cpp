@@ -2522,6 +2522,15 @@ auto GlobalScope::Impl::pushEnclosingTemplateParams(Decl* d, LocalStack& own) ->
       own.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
 }
 
+auto GlobalScope::Impl::baseClauseLocals(const Scope* cls) -> LocalStack
+{
+  LocalStack locals(cls->owner->file);
+  for (Decl* p : cls->templateParams)
+    locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  pushEnclosingTemplateParams(cls->owner->parent, locals); // (a class of a function template's body: `ElemProvider<ElemType>`)
+  return locals;
+}
+
 auto GlobalScope::Impl::pushFunctionParams(Decl* d, LocalStack& own) -> void
 {
   if (d && d->kind == NodeKind::FunctionDecl)
@@ -2609,7 +2618,7 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
   for (Decl* p : local) // (the requires-expression's own parameters: `sizeof(t)` of `requires(T t)`)
     if (p && p->kind == NodeKind::ParamDecl)
       own.push(static_cast<ParamDecl*>(p)->name, p);
-  TypeContext ctx{lexicalScopeOf(f), &own, &s, f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
+  TypeContext ctx = contextOf(f, own, &s);
   if (e->kind == NodeKind::NameExpr)
   {
     auto* n = static_cast<NameExpr*>(e);
@@ -2687,7 +2696,7 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
     for (Decl* tp : p->templateParams)
       if (const Ty* t = s.find(tp); !t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
         return std::nullopt;
-  const Ty* t = typeOfSignatureExpression(e, ctx, nullptr, f->file);
+  const Ty* t = typeOfSignatureExpression(e, ctx);
   // An operator has a type whatever its operands are (`Holder<F>::Value == 7` is a bool): an operand that names a member the
   // class its qualifier is for these arguments does not declare (an F whose Holder is a partial specialization without Value)
   // does not form, and with it the whole expression ([temp.constr.atomic] 3: not satisfied). Only such a name, in a class
@@ -2789,7 +2798,7 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
   for (size_t i = bound.pairs.size(); i < n; ++i)
   {
     auto* p = static_cast<TemplateParamDecl*>(v->templateParams[i]);
-    TypeContext dctx{lexicalScopeOf(v), &own, &bound, v->file ? v->file->tokens : nullptr, v->file ? v->file->text : std::string_view()};
+    TypeContext dctx = contextOf(v, own, &bound);
     const Ty* t = p->defaultArg ? templateArgument(p->defaultArg, p, dctx, depth + 1) : nullptr;
     if (!t || !t->isKnown() || (types.isDependent(t) && !dependent))
       return nullptr; // `isX<A>` naming fewer arguments than the template has, and no default
@@ -2950,8 +2959,7 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
   } inProgress(&key);
   LocalStack sourceOwn;
   pushEnclosingTemplateParams(source, sourceOwn);
-  TypeContext vctx{lexicalScopeOf(source), &sourceOwn, &sourceSubst, source->file ? source->file->tokens : nullptr,
-                   source->file ? source->file->text : std::string_view()};
+  TypeContext vctx = contextOf(source, sourceOwn, &sourceSubst);
   vctx.variableTemplate = source;
   const Ty* declared = source->type ? convertType(source->type, vctx, 1) : nullptr;
   // A class object's: as a variable's initializer makes it, its braces given to the class (`template<i32 N> constexpr
@@ -3048,8 +3056,7 @@ auto GlobalScope::Impl::conceptHolds(VariableDecl* concept_, const std::vector<c
       LocalStack own;
       for (Decl* p : concept_->templateParams)
         own.push(static_cast<TemplateParamDecl*>(p)->name, p);
-      TypeContext dctx{lexicalScopeOf(concept_), &own, &cs, concept_->file ? concept_->file->tokens : nullptr,
-                       concept_->file ? concept_->file->text : std::string_view()};
+      TypeContext dctx = contextOf(concept_, own, &cs);
       const Ty* t = templateArgument(param->defaultArg, param, dctx, depth + 1);
       if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
         return std::nullopt;
@@ -3096,9 +3103,8 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
     return std::nullopt;
   OrdinaryLayout ordinary;
   ResolveStats scratch;
-  Walker probe(*this, scratch, *file->tokens, file->text);
+  Walker probe(*this, scratch, file, *file->tokens, file->text);
   probe.file = file;
-  FileOfLookups walkedFile(file);
   probe.scope = lexicalScopeOf(owner);
   probe.activeSubst = &s;
   probe.probing = true;
@@ -3172,7 +3178,7 @@ auto GlobalScope::Impl::resultConstraintHolds(Type* constraint, const Ty* type, 
     return std::nullopt;
   LocalStack own;
   pushEnclosingTemplateParams(owner, own);
-  TypeContext ctx{lexicalScopeOf(owner), &own, &s, owner->file ? owner->file->tokens : nullptr, owner->file ? owner->file->text : std::string_view()};
+  TypeContext ctx = contextOf(owner, own, &s);
   const QualifiedName& name = static_cast<NamedType*>(constraint)->name;
   VariableDecl* concept_ = conceptOf(lookupQualified(name, ctx.scope, &own, 1, &s).decl);
   if (!concept_ || concept_->templateParams.empty())
@@ -3217,7 +3223,7 @@ auto GlobalScope::Impl::signatureNesting() -> SignatureNesting&
   return nesting;
 }
 
-auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed, const ParsedFile* lookupFile, const Ty* objectType, bool substituting) -> const Ty*
+auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed, const Ty* objectType, bool substituting) -> const Ty*
 {
   SignatureNesting& nesting = signatureNesting();
   FunctionDecl* f = ctx.function;
@@ -3236,9 +3242,8 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   InstanceCopier copier(instanceArena());
   Expr* copy = copier.expression(e);
   ResolveStats scratch;
-  Walker probe(*this, scratch, *tokens, text);
+  Walker probe(*this, scratch, privateFileFor(ctx.scope, ctx.locals), *tokens, text);
   probe.file = f ? f->file : nullptr;
-  FileOfLookups walkedFile(f ? f->file : lookupFile);
   probe.scope = ctx.scope;
   probe.activeSubst = ctx.subst;
   probe.substituting = substituting;
@@ -3403,7 +3408,7 @@ auto GlobalScope::Impl::typeConstraintHolds(TemplateParamDecl* p, Decl* owner, c
   // own argument comes first.
   LocalStack own;
   pushEnclosingTemplateParams(owner, own);
-  TypeContext ctx{lexicalScopeOf(owner), &own, &s, owner->file ? owner->file->tokens : nullptr, owner->file ? owner->file->text : std::string_view()};
+  TypeContext ctx = contextOf(owner, own, &s);
   std::vector<const Ty*> rest;
   const NamePart& part = constraintWritten(p)->name.last();
   size_t n = concept_->templateParams.size();
@@ -3536,7 +3541,7 @@ auto GlobalScope::Impl::normalizeConstraint(NormalConstraint& n, const Node* e, 
       if (!concept_)
         break;
       pushFunctionParams(owner, own); // (`IsInt<decltype(x)>` in a requires clause of `f(auto x)`: x, as constraintValue has it)
-      TypeContext ctx{lexicalScopeOf(owner), &own, &s, owner->file ? owner->file->tokens : nullptr, owner->file ? owner->file->text : std::string_view()};
+      TypeContext ctx = contextOf(owner, own, &s);
       std::vector<const Ty*> args;
       size_t count = concept_->templateParams.size();
       for (Node* written : name->name.last().templateArgs)
@@ -3613,7 +3618,7 @@ auto GlobalScope::Impl::associatedConstraints(NormalConstraint& n, Decl* f, cons
     // `template<C<X> T>` is `C<T, X>`: the concept's definition with T and the written arguments.
     LocalStack own;
     pushEnclosingTemplateParams(f, own);
-    TypeContext ctx{lexicalScopeOf(f), &own, &s, f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
+    TypeContext ctx = contextOf(f, own, &s);
     const Ty* self = s.find(p);
     std::vector<const Ty*> args{self ? self : types.param(p)};
     size_t count = concept_->templateParams.size();
@@ -4244,7 +4249,7 @@ auto GlobalScope::Impl::writtenNameNotFormed(FunctionDecl* f, const Subst& s) ->
   LocalStack own;
   for (Decl* p : f->templateParams)
     own.push(static_cast<TemplateParamDecl*>(p)->name, p);
-  TypeContext ctx{lexicalScopeOf(f), &own, &s, f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
+  TypeContext ctx = contextOf(f, own, &s);
   for (NamedType* n : names)
     if (!qualifiedNameForms(n, ctx, 1))
       return n;

@@ -63,7 +63,7 @@
   // the parser read as the call `(uint32)(uint8)` times p, is two casts when both names are types
   // (until 2026-11-30 "codegen does not support the type uint8 used as a value": Unreal's
   // Utf8Iterator). Run by finishIndex.
-  void castFromBinary(BinaryExpr* b, Decl* where)
+  void castFromBinary(const ParsedFile& file, BinaryExpr* b, Decl* where)
   {
     Expr** paren = &b->lhs; // `(long long)(HANDLE) -2`: the parenthesised name under the casts before it
     while ((*paren)->kind == NodeKind::CastExpr)
@@ -79,15 +79,14 @@
       second = static_cast<NameExpr*>(static_cast<CallExpr*>(*paren)->args[0]);
     if (!name)
       return;
-    LocalStack locals;
+    LocalStack locals(&file);
     Scope* scope = lexicalScopeOf(where);
     // The initializer of a variable at a namespace's or a class's scope has the namespace or the class for its place (the
     // parser's currentParent): its names are visible, as C++ looks the name up from inside it. (Until 2026-12-14 from the
     // scope around it, so that `(Handler)&target` in a namespace stayed the bitwise and of a type and a function: oneTBB's
     // MallocLinkTable, `(pointer_to_handler)&scalable_malloc`, code generation's "the type used as a value".)
     if (where && where->ownScope && (where->kind == NodeKind::NamespaceDecl || where->kind == NodeKind::ClassDecl))
-      scope = where->file && where == where->file->libraryNamespace && where->file->privateScope ? where->file->privateScope
-                                                                                                  : where->ownScope;
+      scope = where->ownScope;
     if (where && where->kind == NodeKind::FunctionDecl)
     {
       auto* f = static_cast<FunctionDecl*>(where);
@@ -153,11 +152,12 @@
   // `T C::five(a, m);`, whose names are looked up in it first. The object, or null where the function stands.
   VariableDecl* objectFromFunctionDeclaration(FunctionDecl* f, Scope* scope, Scope* cls = nullptr)
   {
+    const LocalStack ofFile(f->file);
     for (Expr* a : f->objectArgs)
     {
-      Decl* d = cls ? lookupQualified(static_cast<NameExpr*>(a)->name, cls, nullptr, 0).decl : nullptr;
+      Decl* d = cls ? lookupQualified(static_cast<NameExpr*>(a)->name, cls, &ofFile, 0).decl : nullptr;
       if (!d)
-        d = lookupQualified(static_cast<NameExpr*>(a)->name, scope, nullptr, 0).decl;
+        d = lookupQualified(static_cast<NameExpr*>(a)->name, scope, &ofFile, 0).decl;
       bool value = d && ((d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef)) || d->kind == NodeKind::EnumeratorDecl ||
                          d->kind == NodeKind::FunctionDecl);
       if (!value)
@@ -479,8 +479,8 @@
           return;
         }
       }
-    FileOfLookups ofFile(p->file); // (its file's private names first, design.md 15: `template<Kind K>` with a private Kind)
-    Lookup l = lookupQualified(name, scope, nullptr, 0);
+    const LocalStack ofFile(p->file); // (its file's private names first, design.md 15: `template<Kind K>` with a private Kind)
+    Lookup l = lookupQualified(name, scope, &ofFile, 0);
     Decl* d = l.decl;
     if (d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
               (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
@@ -1331,7 +1331,8 @@
     Subst subst;                          // the enclosing instantiation's arguments
     const std::vector<Token>* tokens = nullptr;
     std::string_view text;
-    const ParsedFile* file = nullptr;
+    const ParsedFile* file = nullptr; // where its errors are reported
+    const ParsedFile* writtenIn = nullptr; // whose private names it sees (LocalStack::writtenIn)
     int depth = 0;
   };
   std::mutex lambdaEnvMutex;

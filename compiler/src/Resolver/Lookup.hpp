@@ -17,10 +17,9 @@
   // template over specialisation).
   static Entry pick(const std::vector<Entry>& entries);
 
-  // The private names (design.md 15) of the file a lookup from context is made for: that of the
-  // innermost private scope, class or enum around context, else the thread's (lookupFile: a
-  // namespace's scope is every file's). The file an out-of-line member function is written in, where
-  // locals walk its body (LocalStack::writtenIn).
+  // The private names (design.md 15) of the file a lookup from context is made for: the file locals' code is written in
+  // (LocalStack::writtenIn), else that of the innermost file's view, class or enum around context. A namespace's own scope
+  // is every file's: a lookup from it whose locals name no file sees no file's.
   Scope* privateScopeFor(Scope* context, const LocalStack* locals = nullptr);
   // That file (privateScopeFor's).
   const ParsedFile* privateFileFor(Scope* context, const LocalStack* locals = nullptr);
@@ -28,7 +27,15 @@
   // file's private names (design.md 15) that stand before the namespace s: its top-level ones where s is the global
   // scope (or the scoped library's namespace its top level is in), else those it declares in s's blocks (null: none).
   static Scope* filePrivateScopeIn(const ParsedFile* file, Scope* s);
-  // The scope of file's private names in the namespace s, made with the first of them (by the index, one file a thread).
+  // file's view of the namespace s (ParsedFile::namespaceViews; of the global scope, or of its library's namespace, its
+  // privateScope), made with its first block of it, or with the first declaration it defines in it from outside (by the
+  // index, one file a thread). viewOf: null where it has none.
+  static Scope* namespaceViewMade(ParsedFile& file, Scope* s);
+  static Scope* viewOf(const ParsedFile& file, Scope* s);
+  // d, defined outside the namespace or class s by a qualified name, is a declaration of s's: its parent is s's owner, and
+  // its file has a view of a namespace (lexicalScopeOf).
+  static void declaredIn(Decl* d, Scope* s);
+  // That view as the scope of file's private names in the namespace s, which the first of them makes it: lookups consult it.
   Scope* namespacePrivateScopeMade(ParsedFile& file, Scope* s);
   // own (file's private names in a namespace) made an inline scope of file's private names in the namespace around,
   // where own's namespace is a named inline one of it (made again by finishIndex, for a namespace another file's block
@@ -318,8 +325,8 @@
 
   // An unqualified lookup's answer past the locals, the scope chain's (the classes around the name with their bases, the
   // namespaces and what their using-directives nominate, the file's private names), kept by what it depends on: the name,
-  // the context, the file its lookups are made for (lookupFile, which a namespace's private names follow) and the
-  // locals' writtenIn. One name is looked up from one context again and again: in every instance's walk of a template's
+  // the context and the file it is looked up for (privateFileFor), whose view of a namespace is that namespace here. One
+  // name is looked up from one context again and again: in every instance's walk of a template's
   // body, in each type code generation asks for (Unreal's BlankProgram: 161 M lookups past the locals, 80,216 of them
   // different). Computed as if asked from the top (depth 0, a CachedEvaluation) and its reads replayed to each asker
   // (CollectUses), as the evaluator's cached answers are; one that tripped, that a cycle cut through a computation
@@ -330,9 +337,8 @@
   {
     uint32_t symbol;
     bool qualifierOnly;
-    const Scope* context;
+    Scope* context;
     const ParsedFile* file;
-    const ParsedFile* writtenIn;
     bool operator==(const ChainKey&) const = default;
   };
   struct ChainKeyHash
@@ -342,7 +348,6 @@
       uint64_t h = (uint64_t(k.symbol) << 1 | uint64_t(k.qualifierOnly)) * 0x9E3779B97F4A7C15ull;
       h = (h ^ reinterpret_cast<uintptr_t>(k.context)) * 0xFF51AFD7ED558CCDull;
       h = (h ^ reinterpret_cast<uintptr_t>(k.file)) * 0xC4CEB9FE1A85EC53ull;
-      h = (h ^ reinterpret_cast<uintptr_t>(k.writtenIn)) * 0x9E3779B97F4A7C15ull;
       return size_t(h ^ (h >> 29));
     }
   };

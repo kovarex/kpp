@@ -40,9 +40,8 @@ auto GlobalScope::Impl::runMemberTask(const MemberTask& t) -> void
     auto local = std::make_unique<ResolveStats>();
     local->fileIndex = dw->into->fileIndex;
     local->collectWhy = dw->into->collectWhy;
-    Walker w(*this, *local, *dw->file->tokens, dw->file->text);
+    Walker w(*this, *local, dw->file, *dw->file->tokens, dw->file->text);
     w.file = dw->file;
-    FileOfLookups walkedFile(dw->file);
     w.scope = dw->scope;
     w.thisType = dw->thisType;
     w.locals = dw->locals;
@@ -65,9 +64,8 @@ auto GlobalScope::Impl::runMemberTask(const MemberTask& t) -> void
       return;
     }
     ResolveStats scratch;
-    Walker w(*this, scratch, *ft.def->file->tokens, ft.def->file->text);
+    Walker w(*this, scratch, ft.def->file, *ft.def->file->tokens, ft.def->file->text);
     w.file = ft.def->file;
-    FileOfLookups walkedFile(ft.def->file);
     w.scope = ft.bodyScope;
     w.runFunctionInstance(inst, ft);
     return;
@@ -81,9 +79,8 @@ auto GlobalScope::Impl::runMemberTask(const MemberTask& t) -> void
   if (!c->file || !c->file->tokens)
     return;
   ResolveStats scratch;
-  Walker w(*this, scratch, *c->file->tokens, c->file->text);
+  Walker w(*this, scratch, c->file, *c->file->tokens, c->file->text);
   w.file = c->file;
-  FileOfLookups walkedFile(c->file);
   w.scope = c->ownScope;
   w.instantiationDepth = t.depth;
   Subst subst = substFor(t.classTy);

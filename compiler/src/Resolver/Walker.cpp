@@ -427,8 +427,9 @@ auto GlobalScope::Impl::Walker::alternativeOf(const Ty* descriptor, size_t& inde
   return nullptr;
 }
 
-GlobalScope::Impl::Walker::Walker(Impl& impl, ResolveStats& stats, const std::vector<Token>& tokens, std::string_view text) : impl(impl), types(impl.types), stats(stats), symbols(impl.symbols), tokens(tokens), text(text), scope(&impl.root), tokenScope(&tokens, text)
+GlobalScope::Impl::Walker::Walker(Impl& impl, ResolveStats& stats, const ParsedFile* code, const std::vector<Token>& tokens, std::string_view text) : impl(impl), types(impl.types), stats(stats), symbols(impl.symbols), tokens(tokens), text(text), scope(&impl.root), tokenScope(&tokens, text)
 {
+  locals.writtenIn = code;
   outerOnStack = walkOnStack;
   walkOnStack = this;
 }
@@ -2800,9 +2801,8 @@ auto GlobalScope::Impl::Walker::checkMemberBody(Walker& sub, FunctionDecl* f, co
   ResolveStats mine;
   mine.fileIndex = bodyFile != sub.file ? bodyFile->index : sub.stats.fileIndex;
   mine.collectWhy = sub.stats.collectWhy;
-  Walker member(impl, mine, bodyFile != sub.file ? *bodyFile->tokens : sub.tokens, bodyFile != sub.file ? bodyFile->text : sub.text);
+  Walker member(impl, mine, bodyFile, bodyFile != sub.file ? *bodyFile->tokens : sub.tokens, bodyFile != sub.file ? bodyFile->text : sub.text);
   member.file = bodyFile;
-  FileOfLookups walkedFile(bodyFile);
   member.scope = sub.scope;
   member.thisType = sub.thisType;
   member.activeSubst = &merged;
@@ -3230,16 +3230,22 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
   for (const Subst::Pair& pair : key.pairs)
     if (!defFull.find(pair.param))
       defFull.pairs.push_back(pair);
-  // (the qualifier looked up where the definition is written, not from the walk that asked for the instance: Unreal's
-  // `namespace UE::SharedBuffer::Private { template <typename FOps> template <typename FOtherOps> bool
-  // TBufferOwnerPtr<FOps>::operator==(...) }` asked for by FSharedBuffer's ==, whose scope has no TBufferOwnerPtr: until
-  // 2026-11-28 the body was the asking class's, `this.Owner` its member, "FSharedBuffer::Owner is private")
+  // (the qualifier looked up where the definition is written, in its file and with its own parameters, not from the walk
+  // that asked for the instance: Unreal's `namespace UE::SharedBuffer::Private { template <typename FOps> template <typename
+  // FOtherOps> bool TBufferOwnerPtr<FOps>::operator==(...) }` asked for by FSharedBuffer's ==, whose scope has no
+  // TBufferOwnerPtr: until 2026-11-28 the body was the asking class's, `this.Owner` its member, "FSharedBuffer::Owner is
+  // private")
   Scope* bodyScope = impl.lexicalScopeOf(def);
   if (def->name.parts.size() > 1)
   {
     Scope* asking = std::exchange(scope, bodyScope);
+    LocalStack askingLocals = std::exchange(locals, LocalStack(def->file));
+    for (Decl* p : def->templateParams)
+      if (p->kind == NodeKind::TemplateParamDecl)
+        locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
     bodyScope = semanticScopeFor(def, def->name);
     scope = asking;
+    locals = std::move(askingLocals);
   }
   const Ty* bodyThis = nullptr;
   if (objectType)
@@ -4689,10 +4695,7 @@ auto GlobalScope::Impl::Walker::reachThroughBases(Scope* cls, Scope* target, int
     return 1;
   if (depth > 16 || cls->baseTypes.empty() || !cls->owner)
     return 0;
-  LocalStack params;
-  for (Decl* p : cls->templateParams)
-    params.push(static_cast<TemplateParamDecl*>(p)->name, p);
-  Impl::pushEnclosingTemplateParams(cls->owner->parent, params);
+  LocalStack params = Impl::baseClauseLocals(cls);
   int reached = 0;
   for (Type* b : cls->baseTypes)
   {
@@ -4710,7 +4713,7 @@ auto GlobalScope::Impl::Walker::reachThroughBases(Scope* cls, Scope* target, int
   return reached;
 }
 
-auto GlobalScope::Impl::bareNameOutside(const QualifiedName& name, const Lookup& l, Scope* scope, Decl** onlyMember) -> Lookup
+auto GlobalScope::Impl::bareNameOutside(const QualifiedName& name, const Lookup& l, Scope* scope, const LocalStack* locals, Decl** onlyMember) -> Lookup
 {
   // (the mark is the program's own files only: the stdlib keeps the old meaning until --this-reference is the default, A's plan step 4)
   if (!name.requiresThis || l.found != Found::Member || !l.foundIn || l.foundIn->kind != ScopeKind::Class || !l.foundIn->owner)
@@ -4731,8 +4734,11 @@ auto GlobalScope::Impl::bareNameOutside(const QualifiedName& name, const Lookup&
     if (s->kind == ScopeKind::Class)
       outside = s->parent;
   if (outside)
-    if (Lookup global = lookupUnqualified(symbol, outside, nullptr, 0); global.found != Found::No && global.decl)
+  {
+    const LocalStack ofFile(privateFileFor(scope, locals));
+    if (Lookup global = lookupUnqualified(symbol, outside, &ofFile, 0); global.found != Found::No && global.decl)
       return global; // (a member and a global of one spelling: the global, Q10)
+  }
   if (onlyMember)
     *onlyMember = d;
   return l;
@@ -4741,7 +4747,7 @@ auto GlobalScope::Impl::bareNameOutside(const QualifiedName& name, const Lookup&
 auto GlobalScope::Impl::Walker::bareMemberRule(const Node* n, const QualifiedName& qualified, const Lookup& l, bool called) -> Lookup
 {
   Decl* d = nullptr;
-  Lookup outside = impl.bareNameOutside(qualified, l, scope, &d);
+  Lookup outside = impl.bareNameOutside(qualified, l, scope, &locals, &d);
   // (a requires-expression's probe too: an error, never a requirement silently unmet)
   const ParsedFile* where = file ? file : probedFile;
   if (d && where && !activeSubst && thisRuleNoted.insert(n).second)
@@ -4889,7 +4895,8 @@ auto GlobalScope::Impl::Walker::noteImplicitMember(const Node* n, const Qualifie
         // What the scopes around the class have of the name: what a bare name means once it is never a
         // member (Q10). (A dependent base's member is no bare name's: lookupUnqualified skips them.)
         (void)via;
-        if (impl.lookupUnqualified(symbol, s->parent, nullptr, 0).found != Found::No)
+        const LocalStack ofFile(locals.writtenIn);
+        if (impl.lookupUnqualified(symbol, s->parent, &ofFile, 0).found != Found::No)
           message += " (a bare " + name + " will be the one around the class)";
         break;
       }
@@ -5883,9 +5890,7 @@ auto GlobalScope::Impl::Walker::memberOfInstantiatedBases(const Ty* t, Scope* cl
   if (!cls->owner || instantiatedBaseDepth > 16)
     return std::nullopt;
   Subst own = impl.substFor(t);
-  LocalStack params;
-  for (Decl* p : cls->templateParams)
-    params.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  LocalStack params = Impl::baseClauseLocals(cls);
   ParsedFile* file = cls->owner->file;
   TypeContext ctx{cls->parent, &params, own.pairs.empty() ? nullptr : &own, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
   // Every base is searched: a name two bases declare (members of two different classes) is
@@ -6349,7 +6354,8 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
   {
     // `obj.Base::member`: Base as the object's class sees it, else as the expression's context
     // does (`prototype->Super::addValues(result)` with Super a template parameter).
-    l = impl.lookupQualified(*name, cls, nullptr, 0);
+    const LocalStack ofFile(locals.writtenIn);
+    l = impl.lookupQualified(*name, cls, &ofFile, 0);
     if (l.found == Found::No || !l.decl)
     {
       QualifiedName qualifier = *name;
@@ -10619,12 +10625,12 @@ auto GlobalScope::Impl::Walker::kppDeclSpelling(Decl* d, const std::vector<const
     auto* c = static_cast<ClassDecl*>(d);
     if (d->kind != NodeKind::ClassDecl || !d->templateParams.empty() || !args.empty() || c->name.parts.size() != 1)
       return {};
-    Scope* scope = impl.lexicalScopeOf(c);
     Lookup l;
     Decl* primary = impl.lookupAtDeclaration(c, n.last().symbol, l, 0, false) && l.overloads ? Impl::primaryOf(*l.overloads) : nullptr;
     if (!primary || primary == d || (primary->flags & DF_Specialization))
       return {};
-    TypeContext sctx{scope, nullptr, nullptr, c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
+    LocalStack ofFile;
+    TypeContext sctx = impl.contextOf(c, ofFile, nullptr);
     std::vector<const Ty*> written;
     for (size_t i = 0; i < n.last().templateArgs.size(); ++i)
       written.push_back(impl.templateArgument(n.last().templateArgs[i], Impl::parameterFor(primary, i), sctx, 0));
@@ -12019,7 +12025,6 @@ auto GlobalScope::Impl::Walker::checkPrivateOperatorBypassed(FunctionDecl* f) ->
     uint32_t savedProbeErrors = probeErrors;
     Scope* savedScope = scope;
     const ParsedFile* savedWrittenIn = locals.writtenIn;
-    const ParsedFile* savedLookupFile = lookupFile;
     FunctionDecl* savedChosen = operatorChosen;
     bool savedIsMember = operatorIsMember;
     OperatorCall savedCall = operatorCall;
@@ -12029,7 +12034,6 @@ auto GlobalScope::Impl::Walker::checkPrivateOperatorBypassed(FunctionDecl* f) ->
     probing = true;
     scope = own->parent;
     locals.writtenIn = nullptr;
-    lookupFile = nullptr;
     if (ls->kind == TyKind::Class || (rs && rs->kind == TyKind::Class))
     {
       const Ty* t = arity == 1 ? overloadedOperator(op, ls, nullptr, f->token, 1, false, l)
@@ -12096,7 +12100,6 @@ auto GlobalScope::Impl::Walker::checkPrivateOperatorBypassed(FunctionDecl* f) ->
     probeErrors = savedProbeErrors;
     scope = savedScope;
     locals.writtenIn = savedWrittenIn;
-    lookupFile = savedLookupFile;
     operatorChosen = savedChosen;
     operatorIsMember = savedIsMember;
     operatorCall = savedCall;
@@ -14125,7 +14128,9 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
     // The file's private operators (design.md 15), where the scopes around the code do not pass its private
     // scope: a function's at the file's top level, in a namespace or out of its class's file (until 2026-12-01 none
     // of them, "no operator==", and another file's of a class of that file: kpp/private_operators_of_two_files).
+    // They alone: a global one the scopes around the code hide stays hidden, whatever private names the file has.
     Scope* own = impl.privateScopeFor(scope, &locals);
+    const size_t ownPlace = places.size();
     if (own)
       places.push_back(own);
     // Every place's operators ranked together, as C++ ranks argument-dependent lookup's and
@@ -14148,7 +14153,7 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
       allInstances.entry.resize(all.size(), -1);
     };
     for (size_t i = 0; i < places.size(); ++i)
-      for (Scope* s = places[i]; s; s = s->parent)
+      for (Scope* s = places[i]; s; s = i == ownPlace ? nullptr : s->parent)
       {
         if (s->kind == ScopeKind::Class)
           continue;
@@ -15844,9 +15849,8 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
     // still resolved, on a scratch walk, for the code generator, which finds the pack
     // through them.
     ResolveStats scratch;
-    Walker probe(impl, scratch, tokens, text);
+    Walker probe(impl, scratch, locals.writtenIn, tokens, text);
     probe.file = file;
-    FileOfLookups walkedFile(file);
     probe.scope = scope;
     probe.locals = locals;
     probe.activeSubst = activeSubst;
@@ -17865,13 +17869,13 @@ auto GlobalScope::Impl::Walker::semanticScopeFor(const Decl* d, const QualifiedN
   Lookup l = impl.lookupQualified(qualifier, scope, &locals, 0);
   if (l.scope && l.scope->kind == ScopeKind::Class)
   {
-    if (Scope* special = impl.fullSpecializationScope(qualifier, scope, &locals, file, 0))
+    if (Scope* special = impl.fullSpecializationScope(qualifier, scope, &locals, locals.writtenIn, 0))
       return special; // `int Flag<true>::value() {...}`: the body of the specialisation's member
     // `template <typename T> usize P<T, bool>::g() {...}` (an instance's copy of it too): the partial specialisation's
     // body, which reads its members; the qualifier's lookup gives the primary template's scope, whose members were read
     // until 2026-11-30, silently.
     if (d && !d->templateParams.empty())
-      if (Scope* partial = impl.partialSpecializationScope(qualifier, l, scope, d->templateParams, file))
+      if (Scope* partial = impl.partialSpecializationScope(qualifier, l, scope, d->templateParams, locals.writtenIn))
         return partial;
   }
   return l.scope ? l.scope : scope;
@@ -17972,7 +17976,7 @@ auto GlobalScope::Impl::Walker::checkSuperNamesItsBase(const UsingAliasDecl* sup
   auto* c = static_cast<ClassDecl*>(super->parent);
   if (!c->ownScope || !c->ownScope->parent)
     return;
-  LocalStack params;
+  LocalStack params(c->file); // (as baseClauseLocals)
   std::vector<const Decl*> chain;
   for (const Decl* p = c; p; p = p->parent)
     if (p->kind == NodeKind::FunctionDecl)
@@ -18357,7 +18361,6 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         impl.recordInstanceSubst(f, *activeSubst); // the classes of its body see these arguments
       Scope* saved = scope;
       const Ty* savedThis = thisType;
-      const ParsedFile* savedWrittenIn = locals.writtenIn;
       ++declaredTypes;
       walkType(f->returnType);
       --declaredTypes;
@@ -18372,10 +18375,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       bool friendOfNamespace = (f->flags & DF_Friend) && qualifierScope && qualifierScope->kind == ScopeKind::Namespace;
       if (f->name.parts.size() > 1 && !friendOfNamespace)
       {
-        // An out-of-line member function sees its own file's private names (design.md 15), not its class's
-        // file's: Unreal's `void FFileManagerGeneric::ProcessCommandLineOptions()` in its .cpp names that file's
-        // log category and static helpers, its class is declared in a header.
-        locals.writtenIn = f->file;
+        // (the private names it sees are its own file's, design.md 15, not its class's file's: this walk's code's)
         scope = qualifierScope;
         if (!activeSubst)
           thisType = computeThisType();
@@ -18601,7 +18601,6 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       }
       scope = saved;
       thisType = savedThis;
-      locals.writtenIn = savedWrittenIn;
       break;
     }
     case NodeKind::VariableDecl:
@@ -18614,7 +18613,6 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         walkExpr(v->when);
       bool member = v->parent && v->parent->kind == NodeKind::ClassDecl;
       Scope* saved = scope;
-      const ParsedFile* savedWrittenIn = locals.writtenIn;
       // An out-of-line static member's declaration: in its class's scope, as its declared type is (declContextFor), C++'s
       // for what follows the name (`u8 Pools::table[SIZE] = {0};`, Unreal's FMallocBinned2::MemSizeToPoolIndex; until
       // 2026-11-22 the type was walked outside, "'SIZE' is not declared"), and its own file's private names, as a function's.
@@ -18622,10 +18620,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       // `NewProp_X = {..., offsetof(FFrameRate, X)}` of a Statics struct's own FFrameRate took the global one's layout,
       // found no X there and refused the narrowing of an offset "which is no constant".
       if (v->name.parts.size() > 1)
-      {
-        locals.writtenIn = v->file;
         scope = semanticScopeFor(v, v->name);
-      }
       else if (!member && v->parent && v->parent->kind == NodeKind::NamespaceDecl && v->parent->ownScope)
       {
         // A namespace's variable defined outside it (`i32 a::limit = value();`): finishIndex simplified its name and gave
@@ -18826,7 +18821,6 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       }
       checkAbstractObject(v, deducedLocal ? deducedLocal : declared);
       scope = saved;
-      locals.writtenIn = savedWrittenIn;
       break;
     }
     case NodeKind::ParamDecl: walkParam(static_cast<ParamDecl*>(d)); break;
@@ -19123,8 +19117,7 @@ auto GlobalScope::Impl::checkInstanceUsingDeclarations(const Ty* cls, ClassDecl*
     if (!p.type || mentionsUnknown(p.type))
       return; // (an instance whose arguments the checker does not know decides nothing)
   ResolveStats scratch;
-  Walker w(*this, scratch, *c->file->tokens, c->file->text);
-  FileOfLookups walkedFile(c->file);
+  Walker w(*this, scratch, c->file, *c->file->tokens, c->file->text);
   for (Decl* p : effectiveParams(c))
     if (p->kind == NodeKind::TemplateParamDecl)
       w.locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
@@ -21142,6 +21135,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         env.tokens = &tokens;
         env.text = text;
         env.file = file ? file : lambdaFile;
+        env.writtenIn = locals.writtenIn;
         env.depth = instantiationDepth;
         std::lock_guard lock(impl.lambdaEnvMutex);
         impl.lambdaEnvs[lambdaTy] = std::move(env);
@@ -21371,7 +21365,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       // hand, probed on a scratch walker so that the misses count in no statistic.
       auto* r = static_cast<RequiresExpr*>(e);
       ResolveStats scratch;
-      Walker probe(impl, scratch, tokens, text);
+      Walker probe(impl, scratch, locals.writtenIn, tokens, text);
       probe.scope = scope;
       probe.locals = locals;
       probe.activeSubst = activeSubst;

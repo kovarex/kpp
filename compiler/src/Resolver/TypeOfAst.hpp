@@ -66,6 +66,16 @@
     const Subst* wholePacks = nullptr;
   };
 
+  // The context of d's own code (its signature, its initializer, its body) under subst: where d is (lexicalScopeOf), and the
+  // file it is written in (locals.writtenIn). definition: d's, for the code of that one, which a member's defined out of its
+  // class has in d's scope and in a file of its own.
+  TypeContext contextOf(Decl* d, LocalStack& locals, const Subst* subst, const Decl* definition = nullptr)
+  {
+    const ParsedFile* file = (definition ? definition : d)->file;
+    locals.writtenIn = file;
+    return TypeContext{lexicalScopeOf(d), &locals, subst, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
+  }
+
   // What a mention of template parameter d names, subst binding it to bound: under ctx's pack
   // element (an expansion's pattern), the element of a pack it expands; bound otherwise.
   static const Ty* elementOf(const Decl* d, const Ty* bound, const TypeContext& ctx);

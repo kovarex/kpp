@@ -72,7 +72,11 @@ struct ParsedFile
   // `this` is the object here (design.md 23d, --this-reference; set by the driver): the program's own
   // files and its libraries', not the standard library's (converted when the meaning becomes the default).
   bool thisReference = true;
-  Scope* privateScope = nullptr; // Its `private` top-level names (design.md 15), set by the resolver's index.
+  // The global scope (a scoped library's file: the library's namespace) as this file sees it: a scope of its `private`
+  // top-level names (design.md 15), of none in most files, around which that one is. Every file has one, made by the
+  // resolver's index: what the names a top-level declaration writes are looked up from, so that they are looked up for
+  // this file, whichever file's code asks for the declaration.
+  Scope* privateScope = nullptr;
   // Its code package (design.md "Code packages", set by the driver): its directory's path from its root, the root's name
   // first (`src/entity`), and the root's directory, which tells two roots of one name apart. Empty for the sources the
   // driver writes, which are in none.
@@ -80,8 +84,9 @@ struct ParsedFile
   // The audiences it is in (design.md 15): its package's, whose wider ones are the packages around it and then its
   // library's (set by the resolver's index; a file in no package: its library's).
   const struct Audience* audience = nullptr;
-  // Its `private` names in a namespace (design.md 15), by the namespace's scope: each a scope around them whose parent is
-  // the namespace's, set by the resolver's index.
+  // Each namespace it has a block of as it sees it, by the namespace's scope: likewise a scope of its `private` names there,
+  // whose parent is the namespace's. And those of them that have a name, which a lookup consults at the namespace.
+  std::vector<std::pair<Scope*, Scope*>> namespaceViews;
   std::vector<std::pair<Scope*, Scope*>> namespacePrivateScopes;
   // The library it is a file of (design.md 16; set by the driver): its name, empty for the program's
   // files and the standard library's; for a scoped library also the name's symbol, and the namespace

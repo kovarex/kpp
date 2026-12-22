@@ -262,34 +262,12 @@ inline thread_local const void* reportingUnit = nullptr;
 inline thread_local bool checkingInstanceAsserts = false;
 inline thread_local const Ty* checkedInstance = nullptr; // (the instance it checks then)
 
-// The file this thread's lookups are made for (null: none known): its private names (design.md 15)
-// are found before the global ones. Set by what walks or types a declaration (FileOfLookups).
-inline thread_local const ParsedFile* lookupFile = nullptr;
-
 // How many times a lookup's guard cut it short without cycleCutAt (a declaration's target looked up while it is, a
 // scope's bases, using-directives or `using enum`s resolved while they are, a class's layout asked while it is made): an
 // answer computed across one is the way its asker came, and the scope chains' cache keeps none (Impl::keptChain).
 inline thread_local uint64_t lookupCuts = 0;
 // Set by Impl::keptChain for the lookup that computes a scope chain's answer, which takes it at once.
 inline thread_local bool computingChain = false;
-
-namespace resolver_detail
-{
-  struct FileOfLookups
-  {
-    explicit FileOfLookups(const ParsedFile* file) : saved(lookupFile)
-    {
-      if (file)
-        lookupFile = file;
-    }
-    ~FileOfLookups() { lookupFile = saved; }
-    FileOfLookups(const FileOfLookups&) = delete;
-
-    const ParsedFile* saved;
-    FileOfLookups& operator=(const FileOfLookups&) = delete;
-  };
-}
-using namespace resolver_detail;
 
 // A cached computation's reads, collected (CollectUses): kind 0 is a name (its RecordedName in
 // what's bits), else a use.
@@ -493,6 +471,19 @@ struct CollectUses
   uint64_t savedNumber = collectionNumber;
   size_t savedLimit = collectedLimit;
   CollectUses& operator=(const CollectUses&) = delete;
+};
+
+// A computation whose reads are kept with its own result, which every asker shares (a declaration's type: declaredTypeOf):
+// they are in no collection around it. A later asker of that collection's answer has read the result, as one that finds it
+// kept has, so an answer's reads are the same whoever computed the result first.
+struct CollectNothing
+{
+  CollectNothing() { usesCollector = nullptr; }
+  ~CollectNothing() { usesCollector = saved; }
+  CollectNothing(const CollectNothing&) = delete;
+
+  std::vector<CollectedUse>* saved = usesCollector;
+  CollectNothing& operator=(const CollectNothing&) = delete;
 };
 
 // A cached answer's collected reads, replayed into the asker's unit (and an outer collection).

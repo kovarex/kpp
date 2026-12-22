@@ -289,6 +289,10 @@
 
   // The template parameters of d and of the templates around it, as locals of a context in d.
   static void pushEnclosingTemplateParams(Decl* d, LocalStack& own);
+  // The locals of a class's base clause, whose names are looked up from around the class (its scope's parent): the parameters
+  // of its template and of those around it, and its file (LocalStack::writtenIn), which that scope, the namespace's, does not
+  // tell.
+  static LocalStack baseClauseLocals(const Scope* cls);
 
   // A function's parameters, which its trailing requires clause names (`int g(auto x) requires
   // Small<decltype(x)>`, [dcl.decl] 4): in scope in a constraint, typed by the deduced arguments.
@@ -383,11 +387,9 @@
   // typed under ctx's substitution, with the function's parameters in scope: a copy of it is
   // walked, so that the template's own nodes keep their generic types. Null when it cannot be.
   // Under ctx's elementPacks, typed for that element of them, as the code generator retypes a pack
-  // expansion's pattern (constExpand's). lookupFile: whose private names it sees where ctx names no
-  // function (the file of the function the evaluator runs); objectType: the object `this` is there, if any.
+  // expansion's pattern (constExpand's). objectType: the object `this` is there, if any.
   // substituting: typed under a substitution deduction made, where what does not form is a substitution failure (Walker::formedOnly).
-  const Ty* typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed = nullptr, const ParsedFile* lookupFile = nullptr, const Ty* objectType = nullptr,
-                                      bool substituting = false);
+  const Ty* typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed = nullptr, const Ty* objectType = nullptr, bool substituting = false);
   // How many typeOfSignatureExpression calls this thread is inside of (more than 8: no type), and the level (cachedLevels)
   // the outermost of them was entered at: that bound reached, a cached computation inside the outermost keeps nothing it
   // computed (cycleCutAt). A variable template's value counts its own from 0, as it does the other nestings

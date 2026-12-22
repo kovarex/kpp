@@ -1,0 +1,25 @@
+// spec: what a file defines outside the namespace or class it belongs to, whose blocks another file writes, names its own file's private names (design.md 15), whichever file's code asks: an explicit and a partial specialization's arguments, of a namespace's and of a class's member template, a function template's specialization, a namespace's function and variable, a namespace's and a class's nested class with its base (`super` too), a nested enumeration
+// found reading the lookups (2026-12-21): the names were looked up for the file whose code asked, so that `struct geometry::Inner : Base` derived from the Base of the file that used it ("Inner has no member 'other'"), or for the first file of the namespace
+// factorio: none
+private struct Box { i8 a = 3; };
+private struct Base { i8 value = 8; };
+private using Size = u8;
+private const i32 COUNT = 7;
+private i32 helper(i32 x) { return x + 3000; }
+
+i32 main()
+{
+  std::println(boxOfNamespace(), " ", geometry::Traits<Box>::value * 100 + geometry::Machine::Part<Box>::value * 10 + geometry::id(Box()));
+  std::println(geometry::Traits<BoxOfShapes>::value, " ", geometry::Traits<Pair<i32, BoxOfShapes>>::value, " ",
+               geometry::Traits<Pair<i32, Box>>::value, " ", geometry::Machine::Part<BoxOfShapes>::value);
+  std::println(geometry::id(BoxOfShapes()), " ", geometry::area(), " ", geometry::limit, " ", geometry::Machine().run());
+  std::println(sizeof(geometry::Inner), " ", sizeof(geometry::Inner::Own), " ", geometry::Inner().size, " ", geometry::Inner().other);
+  std::println(sizeof(geometry::Machine::Inner), " ", sizeof(geometry::Machine::Inner::Own), " ", geometry::Machine::Inner().size, " ",
+               geometry::Machine::Inner().other, " ", i32(geometry::Machine::Mode::Second));
+  constexpr i32 id = geometry::id(BoxOfShapes());
+  constexpr i32 run = geometry::Machine().run();
+  constexpr i32 total = i32(sizeof(geometry::Machine::Inner::Own)) * 100 + i32(geometry::Machine::Mode::Second);
+  std::println(id, " ", run, " ", total);
+  std::println(helper(COUNT), " ", sizeof(Base), " ", sizeof(Size));
+  return 0;
+}

@@ -1,0 +1,3 @@
+private(package) using Box = Box<i8>;
+
+i32 belts() { return i32(sizeof(Box)); }

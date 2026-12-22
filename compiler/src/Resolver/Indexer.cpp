@@ -33,10 +33,9 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached) ->
 {
   for (auto& [f, context] : deferredFunctions)
   {
-    FileOfLookups ofFile(f->file);
     QualifiedName qualifier = f->name;
     qualifier.parts.count -= 1;
-    LocalStack params;
+    LocalStack params(f->file);
     for (Decl* p : f->templateParams)
       params.push(static_cast<TemplateParamDecl*>(p)->name, p);
     Lookup l = lookupQualified(qualifier, context, &params, 0);
@@ -88,8 +87,7 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached) ->
       simple.parts.data = f->name.parts.data + (f->name.parts.size() - 1);
       simple.parts.count = 1;
       f->name = simple;
-      if (l.scope->owner)
-        f->parent = l.scope->owner;
+      declaredIn(f, l.scope);
       indexDecl(f, l.scope);
     }
   }
@@ -117,9 +115,8 @@ auto GlobalScope::Impl::declareElaborated(ParsedFile& file, ParsedFile::Elaborat
     if (d->kind == NodeKind::NamespaceDecl)
     {
       around = static_cast<NamespaceDecl*>(d);
-      if (!from && d->ownScope) // (the file's view of it, its private names there first: lexicalScopeOf)
-        if (d == d->file->libraryNamespace || !(from = filePrivateScopeIn(d->file, d->ownScope)))
-          from = d->ownScope;
+      if (!from) // (the file's view of it, as lexicalScopeOf has it)
+        from = around->view ? around->view : d->ownScope;
     }
   }
   Scope* target = around ? around->ownScope : top;
@@ -246,6 +243,7 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
             own->name = ns->nested.parts[k].symbol;
             own->nested.parts = Span<NamePart>{&ns->nested.parts[k], 1};
             own->ownScope = scope;
+            own->view = namespaceViewMade(*ns->file, scope);
             return own;
           });
           if (made)
@@ -262,6 +260,8 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
           in.push_back(target);
       }
       ns->ownScope = target;
+      if (ns->file)
+        ns->view = namespaceViewMade(*ns->file, target);
       // A file's private names in a named namespace (design.md 15) are a scope of the file's own whose parent is the
       // namespace's: the file's view of the namespace, as its top-level private names are its view of the global scope.
       // A package's or a library's names there (design.md 15) are the scope of that audience's names in the namespace, made

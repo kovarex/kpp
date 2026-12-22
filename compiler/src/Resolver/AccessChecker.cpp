@@ -1396,8 +1396,9 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     LocalStack params;
     for (Decl* p : classParams)
       params.push(static_cast<TemplateParamDecl*>(p)->name, p);
-    TypeContext ictx{lexicalScopeOf(v), classParams.empty() ? nullptr : &params, memberArgs, def->file ? def->file->tokens : nullptr,
-                     def->file ? def->file->text : std::string_view()};
+    LocalStack declaredParams = params;
+    TypeContext ictx = contextOf(v, params, memberArgs, def);
+    TypeContext declared = contextOf(v, declaredParams, memberArgs);
     Subst ofClass; // (the record's key: the class's arguments alone)
     if (memberArgs)
       for (Decl* p : classParams)
@@ -1414,7 +1415,7 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
         return known->second;
     }
     Expr* init = constInitializerOf(def, ofClass.empty() ? nullptr : &ofClass);
-    std::optional<ConstValue> value = constInitialize(constDeducedType(v, convertType(v->type, ictx, depth + 1), init), init, ictx, depth + 1);
+    std::optional<ConstValue> value = constInitialize(constDeducedType(v, convertType(v->type, declared, depth + 1), init), init, ictx, depth + 1);
     if (evaluating && value)
       constGlobalValues().emplace(std::move(key), *value);
     return value;

@@ -1,0 +1,40 @@
+// spec: what a declaration names is its own file's (design.md 15): the type, the bases, the initializer, the default arguments, the enumerators' values and the deduced return of another file's declaration never take a private name of the file whose code asks for them first, nor a private(package) name of its package
+// found reading the lookups (2026-12-21): which file's private names a lookup saw was the asking thread's where the declaration's own file had none, so this file's `private using Count = i8;` made limits.kpp's `Count limit()` an i8 function: `function 1 44` for `function 4 300`, and the limits.kpp walk first gave the right answer
+// factorio: none
+private const i32 SIZE = 3;
+private using Count = i8;
+private using Target = i8;
+private i32 pick() { return 1; }
+
+private struct Base
+{
+  i8 small = 1;
+};
+
+private struct Arc
+{
+  i8 small = 2;
+};
+
+i32 main()
+{
+  std::println("function ", sizeof(limit()), " ", limit());
+  std::println("variable ", sizeof(total), " ", total);
+  std::println("alias ", sizeof(Amount));
+  std::println("base ", sizeof(Derived), " ", Derived().b);
+  std::println("class template ", sizeof(Pair<i64>));
+  std::println("default argument ", sized());
+  std::println("default template argument ", sizeof(Many<i32>));
+  std::println("function template ", sizeof(make<i32>()), " ", make<i32>());
+  std::println("constant ", LIMIT);
+  std::println("deduced ", sizeof(deduced()), " ", deduced());
+  std::println("namespace ", sizeof(geo::limit()), " ", geo::limit(), " ", sizeof(geo::Named));
+  std::println("enumerator ", u32(Level::Top), " ", sizeof(Wide));
+  std::println("array ", sizeof(row));
+  std::println("pointer ", sizeof(*pointed()));
+  std::println("lambda ", worker(3));
+  std::println("member ", sizeof(Holder().held()), " ", Holder().held());
+  std::println("package ", belts(), " ", crates());
+  std::println("own ", SIZE + pick(), " ", sizeof(Count), " ", sizeof(Target), " ", sizeof(Base), " ", sizeof(Arc));
+  return 0;
+}

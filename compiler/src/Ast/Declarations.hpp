@@ -87,7 +87,16 @@ struct Decl : Node
 };
 
 struct LambdaExpr;
-struct NamespaceDecl : Decl { uint32_t name = UINT32_MAX; Span<Decl*> decls; bool isInline = false; QualifiedName nested; };
+struct NamespaceDecl : Decl
+{
+  uint32_t name = UINT32_MAX;
+  Span<Decl*> decls;
+  bool isInline = false;
+  QualifiedName nested;
+  // The namespace as this block's file sees it (ParsedFile::namespaceViews): where the names its declarations write are looked
+  // up from (lexicalScopeOf), set by the resolver's index.
+  Scope* view = nullptr;
+};
 struct TemplateParamDecl : Decl { uint32_t name = UINT32_MAX; bool isType = true; bool isPack = false; Type* valueType = nullptr; Node* defaultArg = nullptr; Span<Decl*> innerParams; };
 struct ClassDecl : Decl
 {

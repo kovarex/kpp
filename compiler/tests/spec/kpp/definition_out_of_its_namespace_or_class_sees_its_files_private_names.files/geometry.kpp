@@ -1,0 +1,48 @@
+// The namespace's blocks and its class, and this file's own private names of the names shapes.kpp's have.
+private struct Box { i32 a = 1; };
+private struct Base { i32 value = 5; };
+private using Size = u16;
+private const i32 COUNT = 3;
+private i32 helper(i32 x) { return x + 1000; }
+
+template<typename A, typename B>
+struct Pair
+{
+  A a;
+  B b;
+};
+
+namespace geometry
+{
+  template<typename T>
+  struct Traits
+  {
+    static const i32 value = 1;
+  };
+
+  template<typename T>
+  i32 id(T) { return 1; }
+
+  i32 area(i32 k = 2);
+  extern i32 limit;
+  struct Inner;
+
+  struct Machine
+  {
+    template<typename T>
+    struct Part
+    {
+      static const i32 value = 2;
+    };
+
+    struct Inner;
+    enum class Mode : u8;
+    i32 run();
+  };
+}
+
+i32 boxOfNamespace()
+{
+  return geometry::Traits<Box>::value * 100 + geometry::Machine::Part<Box>::value * 10 + geometry::id(Box()) + helper(COUNT) +
+         i32(sizeof(Base)) + i32(sizeof(Size));
+}

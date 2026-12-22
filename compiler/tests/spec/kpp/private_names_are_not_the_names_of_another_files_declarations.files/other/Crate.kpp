@@ -1,0 +1,6 @@
+using Weight = i32;
+const i32 SLOTS = 50;
+
+Weight heaviest() { return 600; }
+i32 slots(i32 n = SLOTS) { return n; }
+i32 crates() { return i32(sizeof(Weight)) * SLOTS; }

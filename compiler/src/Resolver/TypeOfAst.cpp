@@ -3599,12 +3599,12 @@ auto GlobalScope::Impl::traitObjectValue(const Ty* cls, int depth) -> std::optio
   VariableDecl* def = v->init ? v : variableDefinitionFor(v, &sub);
   if (!def->init)
     return std::nullopt;
-  LocalStack own;
+  LocalStack own, ofDefinition;
   pushEnclosingTemplateParams(v, own);
-  TypeContext vctx{lexicalScopeOf(v), &own, sub.pairs.empty() ? nullptr : &sub, def->file ? def->file->tokens : nullptr,
-                   def->file ? def->file->text : std::string_view()};
-  const Ty* declared = v->type ? convertType(v->type, vctx, depth + 1) : nullptr;
-  return constAsDeclared(constInitValue(def->init, vctx, depth + 1, declared), declared);
+  pushEnclosingTemplateParams(v, ofDefinition);
+  const Subst* bound = sub.pairs.empty() ? nullptr : &sub;
+  const Ty* declared = v->type ? convertType(v->type, contextOf(v, own, bound), depth + 1) : nullptr;
+  return constAsDeclared(constInitValue(def->init, contextOf(v, ofDefinition, bound, def), depth + 1, declared), declared);
 }
 
 auto GlobalScope::Impl::parenthesizedXvalueMember(const Expr* e) -> bool

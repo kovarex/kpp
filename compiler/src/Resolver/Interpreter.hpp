@@ -284,8 +284,7 @@
   // (QualifiedName::requiresThis) and l is a data member, a member function or a static member of a class around the code;
   // then what the name finds outside every class around it, or l with *onlyMember set to the member when that is nothing
   // (the walk's error). The walk and the evaluator both read it.
-  Lookup bareNameOutside(const QualifiedName& name, const Lookup& l, Scope* scope, Decl** onlyMember = nullptr);
-  Lookup bareNameOutside(const NameExpr* n, const Lookup& l, Scope* scope, Decl** onlyMember = nullptr) { return bareNameOutside(n->name, l, scope, onlyMember); }
+  Lookup bareNameOutside(const QualifiedName& name, const Lookup& l, Scope* scope, const LocalStack* locals, Decl** onlyMember = nullptr);
 
   // `(isFundamental<RemoveReference<Ts>> && ...)`, `(Ns + ... + 0)`, `(0 + ... + Ns)`: the pattern,
   // the side that names a pack ctx binds (the two binary folds parse alike), evaluated once per
@@ -373,13 +372,13 @@
   // templates: member function templates too (their own parameters the caller's to bind).
   std::vector<FunctionDecl*> constMembersNamed(const Ty* t, uint32_t symbol, Subst& subst, int depth, bool templates = false);
 
-  // A free function named symbol (a free operator) visible from the scope and the arguments'
+  // A free function named symbol (a free operator) visible from ctx's scope and the arguments'
   // classes' namespaces, the arguments choosing among them (GlobalScope::findFree's search).
   // templates: function templates too, their arguments deduced. classArgs: where the arguments' classes have hidden
   // friends of an instance of a class template, those ranked too, and the instance's arguments for the one chosen
   // (empty for any other); without it no function is chosen there. tiedOut: where none is better than the others they tie
   // with, those (none is chosen).
-  FunctionDecl* constFreeFunction(uint32_t symbol, const std::vector<const Ty*>& argTypes, Scope* scope, bool templates = false, Subst* classArgs = nullptr,
+  FunctionDecl* constFreeFunction(uint32_t symbol, const std::vector<const Ty*>& argTypes, const TypeContext& ctx, bool templates = false, Subst* classArgs = nullptr,
                                   std::vector<FunctionDecl*>* tiedOut = nullptr);
 
   // Set when constCallPlace runs a function (constArguments: a call whose result was no place is

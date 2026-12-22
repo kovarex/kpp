@@ -1,0 +1,63 @@
+// The program's names of the names the main file has private ones of, and what is declared with them.
+const i32 SIZE = 10;
+using Count = i32;
+using Target = i32;
+i32 pick() { return 7; }
+
+struct Base
+{
+  i64 a = 1;
+  i64 b = 2;
+};
+
+struct Arc
+{
+  i64 a = 1;
+  i64 b = 2;
+};
+
+Count limit() { return 300; }
+Count total = 300;
+using Amount = Count;
+
+struct Derived : Base
+{
+  i32 own = 1;
+};
+
+template<typename T>
+struct Pair
+{
+  T first;
+  Arc second;
+};
+
+template<typename T, typename U = Arc>
+struct Many
+{
+  T first;
+  U second;
+};
+
+i32 sized(i32 n = SIZE) { return n; }
+template<typename T> Count make() { return Count(300); }
+const i32 LIMIT = SIZE * 2;
+auto deduced() { return Count(300); }
+
+namespace geo
+{
+  Count limit() { return 300; }
+  using Named = Count;
+}
+
+enum class Level : u32 { Top = u32(SIZE) };
+enum class Wide : Target { One };
+Arc row[SIZE];
+Arc* pointed() { return &row[0]; }
+auto worker = [](i32 n) { return n * SIZE + pick(); };
+
+class Holder
+{
+public:
+  Count held() { return 300; }
+};

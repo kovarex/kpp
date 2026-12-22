@@ -32,6 +32,10 @@ struct LocalStack
   // The symbol of an item that only carries a nameless local's type for this walk (the hidden
   // object of structured bindings, while their get<i> calls are typed: Walker::tupleBindings).
   static constexpr uint32_t hiddenObject = UINT32_MAX - 2;
+  LocalStack() = default;
+  // Code of file's outside any function or template: no locals, that file's private names (writtenIn).
+  explicit LocalStack(const ParsedFile* file) : writtenIn(file) {}
+
   size_t mark() const { return items.size(); }
   void pop(size_t mark) { items.resize(mark); }
   void push(uint32_t symbol, Decl* decl)
@@ -56,9 +60,10 @@ struct LocalStack
 
   std::vector<Item> items;
   std::vector<ClassFrame> classFrames;
-  // The file of the out-of-line member function walked (`int Manager::run() {...}` in another file than
-  // Manager's): its body's names see that file's private names (design.md 15), though its scope is its
-  // class's, which is another file's (privateScopeFor). Null: the scope's file.
+  // The file the code whose names are looked up is written in (privateFileFor), whose private names it sees (design.md 15):
+  // a walk's from its start (Walker::Walker), a declaration's in a context of its own (contextOf). Its scope does not always
+  // tell it: an out-of-line member function's (`int Manager::run() {...}` in another file than Manager's) is its class's,
+  // another file's, and a namespace's is every file's. Null: the file the scope tells.
   const ParsedFile* writtenIn = nullptr;
   // The scope of the enum whose enumerators' values are walked or evaluated: `This` there names the class around the
   // enum (design.md 23c: the enum only in its methods), as the converter writes a static member there.

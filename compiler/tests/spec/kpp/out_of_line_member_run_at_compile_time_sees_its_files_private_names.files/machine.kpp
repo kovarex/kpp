@@ -1,0 +1,48 @@
+// The classes, and their file's own private names of the names their definitions' file has.
+private const i32 SIZE = 3;
+private i32 helper(i32 x) { return x * 1000 + SIZE; }
+
+private struct Box
+{
+  i32 a = 1;
+};
+
+struct Point
+{
+  i32 x = 0;
+};
+
+private bool operator<(Point l, Point r) { return l.x > r.x; }
+
+struct Machine
+{
+  using Count = i16;
+  static const i32 BASE = 100;
+  static i32 twice(i32 x) { return x * 2; }
+  static i32 total();
+  i32 scaled(i32 x) const;
+  static i32 less(Point l, Point r);
+  static usize boxSize();
+  static i32 defaulted(i32 x = SIZE * 100); // (its default is this file's)
+  static const i32 LIMIT;
+  static const i32 WIDTH;
+  static const std::Array<i32, 3> TABLE;
+};
+
+struct Wheel
+{
+  Wheel(i32 turns, i32 size = SIZE);
+
+  i32 turns = 0;
+  i32 size = 0;
+};
+
+template<typename T>
+struct Crate
+{
+  static const i32 BASE = 1000;
+  static i32 count();
+  static const i32 SLOTS;
+};
+
+i32 classFile() { return SIZE + helper(1) + i32(sizeof(Box)) * 10000 + i32(Point{1} < Point{2}) * 100000; }

@@ -56,8 +56,8 @@ GlobalScope::~GlobalScope()
 
 void GlobalScope::indexFile(ParsedFile& file)
 {
-  // A file's private names (design.md 15) are a scope of their own, which the lookups made for the
-  // file reach before the global one (privateScopeFor); every other declaration is global.
+  // A file's private names (design.md 15) are a scope of their own, the file's view of the global scope, which the
+  // lookups made for the file reach first (ParsedFile::privateScope); every other declaration is global.
   // A scoped library's file (design.md 16) is as if its top level were in a namespace of the
   // library's name, which its top-level declarations get for their parent: the library's names are
   // NAME::name to everyone else, and bare inside it.
@@ -110,15 +110,17 @@ void GlobalScope::indexFile(ParsedFile& file)
       impl->programNamespaces.insert(impl->programNamespaces.end(), blocks.begin(), blocks.end());
     }
   }
-  file.privateScope = nullptr;
-  for (Decl* d : file.decls)
-    if (d->filePrivate && !file.privateScope)
-    {
-      file.privateScope = new Scope(ScopeKind::Namespace, top, nullptr, 8);
-      file.privateScope->privateTo = &file;
-      std::lock_guard lock(impl->deferredMutex);
-      impl->privateScopes.push_back({&file, file.privateScope});
-    }
+  file.namespaceViews.clear();
+  file.namespacePrivateScopes.clear();
+  file.privateScope = new Scope(ScopeKind::Namespace, top, nullptr, 1);
+  file.privateScope->privateTo = &file;
+  if (file.libraryNamespace)
+    file.libraryNamespace->view = file.privateScope;
+  if (std::any_of(file.decls.begin(), file.decls.end(), [](const Decl* d) { return d->filePrivate; }))
+  {
+    std::lock_guard lock(impl->deferredMutex);
+    impl->privateScopes.push_back({&file, file.privateScope});
+  }
   // Its package's and its library's names (design.md 15) are the scopes of those audiences' names, which their files' lookups
   // see after their own private ones.
   file.audience = impl->audienceOf(file);
@@ -244,12 +246,12 @@ void GlobalScope::finishIndex()
     pending.swap(impl->deferredQualified);
     for (auto& [d, context] : pending)
     {
-      FileOfLookups ofFile(d->file);
+      const LocalStack ofFile(d->file);
       const QualifiedName& name = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name
                                                                  : static_cast<EnumDecl*>(d)->name;
       QualifiedName qualifier = name;
       qualifier.parts.count -= 1;
-      Lookup l = impl->lookupQualified(qualifier, context, nullptr, 0);
+      Lookup l = impl->lookupQualified(qualifier, context, &ofFile, 0);
       if (!l.scope)
       {
         impl->deferredQualified.push_back({d, context});
@@ -299,8 +301,7 @@ void GlobalScope::finishIndex()
         static_cast<EnumDecl*>(d)->name = simple;
       // Declared where it is found: `class First::Resolver` is First's (its names and its members' are
       // First::Resolver's, a second class's Resolver another), as written inside First.
-      if (l.scope->owner)
-        d->parent = l.scope->owner;
+      Impl::declaredIn(d, l.scope);
       Span<Decl*> outer = l.scope->owner ? Impl::effectiveParams(l.scope->owner) : Span<Decl*>{};
       if (d->kind == NodeKind::ClassDecl && l.scope->owner &&
           (ofPartial ? headerIsSpecializations(static_cast<ClassDecl*>(d), outer)
@@ -320,7 +321,7 @@ void GlobalScope::finishIndex()
   {
     if (!d->file || d->file->isLibrary || d->file->isImported)
       continue;
-    FileOfLookups ofFile(d->file);
+    const LocalStack ofFile(d->file);
     const QualifiedName& name = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name : static_cast<EnumDecl*>(d)->name;
     std::string written = name.global ? "::" : "";
     for (uint32_t k = 0; k < name.parts.size(); ++k)
@@ -331,7 +332,7 @@ void GlobalScope::finishIndex()
     {
       prefix.parts.count = k;
       spelled += (k > 1 ? "::" : "") + std::string(name.parts[k - 1].symbol != UINT32_MAX ? impl->symbols.name(name.parts[k - 1].symbol) : "");
-      if (!impl->lookupQualified(prefix, context, nullptr, 0).scope)
+      if (!impl->lookupQualified(prefix, context, &ofFile, 0).scope)
       {
         impl->reportCheckerError(d->file, d->token, "'" + spelled + "' is not declared (a definition of " + written + " names it as its scope)");
         break;
@@ -404,10 +405,10 @@ void GlobalScope::finishIndex()
   std::stable_sort(impl->memberObjectCandidates.begin(), impl->memberObjectCandidates.end(), byDecl);
   for (auto& [f, context] : impl->memberObjectCandidates)
   {
-    FileOfLookups ofFile(f->file);
+    const LocalStack ofFile(f->file);
     QualifiedName qualifier = f->name;
     qualifier.parts.count -= 1;
-    Lookup l = impl->lookupQualified(qualifier, context, nullptr, 0);
+    Lookup l = impl->lookupQualified(qualifier, context, &ofFile, 0);
     if (VariableDecl* v = impl->objectFromFunctionDeclaration(f, context, l.scope && l.scope->kind == ScopeKind::Class ? l.scope : nullptr))
       impl->deferredVariables.push_back({v, context});
   }
@@ -420,10 +421,9 @@ void GlobalScope::finishIndex()
   {
     if (!v->templateParams.empty())
       templateVariables.emplace_back(v, context);
-    FileOfLookups ofFile(v->file);
     QualifiedName qualifier = v->name;
     qualifier.parts.count -= 1;
-    LocalStack params;
+    LocalStack params(v->file);
     for (Decl* p : v->templateParams)
       params.push(static_cast<TemplateParamDecl*>(p)->name, p);
     Lookup l = impl->lookupQualified(qualifier, context, &params, 0);
@@ -470,8 +470,7 @@ void GlobalScope::finishIndex()
       simple.parts.data = v->name.parts.data + (v->name.parts.size() - 1);
       simple.parts.count = 1;
       v->name = simple;
-      if (l.scope->owner)
-        v->parent = l.scope->owner;
+      Impl::declaredIn(v, l.scope);
       impl->indexDecl(v, l.scope);
     }
   }
@@ -529,7 +528,6 @@ void GlobalScope::finishIndex()
   std::stable_sort(impl->elaboratedFiles.begin(), impl->elaboratedFiles.end(), [](ParsedFile* a, ParsedFile* b) { return a->index < b->index; });
   for (ParsedFile* file : impl->elaboratedFiles)
   {
-    FileOfLookups ofFile(file);
     Impl::TokenScope tokenScope(file->tokens, file->text);
     for (ParsedFile::ElaboratedName& e : file->elaboratedNames)
       impl->declareElaborated(*file, e);
@@ -541,8 +539,8 @@ void GlobalScope::finishIndex()
   std::stable_sort(impl->deferredGuides.begin(), impl->deferredGuides.end(), byDecl);
   for (auto& [g, context] : impl->deferredGuides)
   {
-    FileOfLookups ofFile(g->file);
-    Lookup l = impl->lookupQualified(g->name, context, nullptr, 0);
+    const LocalStack ofFile(g->file);
+    Lookup l = impl->lookupQualified(g->name, context, &ofFile, 0);
     Decl* cls = l.overloads ? Impl::primaryOf(*l.overloads) : l.decl;
     if (!cls || cls->kind != NodeKind::ClassDecl || cls->templateParams.empty() || !g->target)
       continue;
@@ -578,19 +576,13 @@ void GlobalScope::finishIndex()
   // `constexpr Pair<int, Mode> five(a, m);`: an object when a and m are variables.
   std::stable_sort(impl->objectCandidates.begin(), impl->objectCandidates.end(), byDecl);
   for (auto& [f, context] : impl->objectCandidates)
-  {
-    FileOfLookups ofFile(f->file);
     impl->objectFromFunctionDeclaration(f, context);
-  }
   impl->objectCandidates.clear();
   // `(HANDLE) -1`: a cast when HANDLE is a type (every type name is known now, no walk has begun).
   std::stable_sort(impl->castFiles.begin(), impl->castFiles.end(), [](ParsedFile* a, ParsedFile* b) { return a->index < b->index; });
   for (ParsedFile* file : impl->castFiles)
-  {
-    FileOfLookups ofFile(file);
     for (auto& [b, where] : file->castCandidates)
-      impl->castFromBinary(b, where);
-  }
+      impl->castFromBinary(*file, b, where);
   impl->castFiles.clear();
   // `[]<u32 N>`: a lambda's constant parameter of a named type, as a function template's (classifyLambdaTemplateParams).
   std::stable_sort(impl->lambdaFiles.begin(), impl->lambdaFiles.end(), [](ParsedFile* a, ParsedFile* b) { return a->index < b->index; });
@@ -650,7 +642,6 @@ void GlobalScope::finishIndex()
   std::stable_sort(impl->splitDefaultFiles.begin(), impl->splitDefaultFiles.end(), [](ParsedFile* a, ParsedFile* b) { return a->index < b->index; });
   for (ParsedFile* file : impl->splitDefaultFiles)
   {
-    FileOfLookups ofFile(file);
     Impl::TokenScope tokenScope(file->tokens, file->text);
     for (FunctionDecl* f : file->splitDefaults)
       mergeDefaultArguments(f);
@@ -1354,9 +1345,8 @@ void GlobalScope::resolveAll(size_t count, unsigned threads, const std::function
 
 void GlobalScope::resolveFile(ParsedFile& file, const std::vector<Token>& tokens, std::string_view text, ResolveStats& stats)
 {
-  Impl::Walker walker(*impl, stats, tokens, text);
+  Impl::Walker walker(*impl, stats, &file, tokens, text);
   walker.file = &file;
-  FileOfLookups walkedFile(&file);
   if (file.libraryNamespace && file.libraryNamespace->ownScope)
     walker.scope = file.libraryNamespace->ownScope; // a scoped library's top level (design.md 16)
   if (impl->structRuleErrors)
@@ -1449,8 +1439,9 @@ FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*
   size_t argumentDependent = places.size(); // (the places before it argument-dependent lookup's: keepArgumentDependent)
   places.push_back(impl->lexicalScopeOf(context));
   // The private operators of the file context is written in (design.md 15), as the walk has them (the walk's
-  // privateScopeFor: an out-of-line member's file, not its class's).
+  // privateScopeFor: an out-of-line member's file, not its class's): they alone (operatorFunction).
   Scope* own = context && context->file ? context->file->privateScope : nullptr;
+  const size_t ownPlace = places.size();
   if (own)
     places.push_back(own);
   // Every place's functions ranked together, as C++ ranks argument-dependent lookup's and ordinary
@@ -1470,7 +1461,7 @@ FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*
     allInstances.entry.resize(all.size(), -1);
   };
   for (size_t i = 0; i < places.size(); ++i)
-    for (Scope* s = places[i]; s; s = s->parent)
+    for (Scope* s = places[i]; s; s = i == ownPlace ? nullptr : s->parent)
     {
       if (s->kind == ScopeKind::Class)
         continue; // members are not free operators, and do not hide them
@@ -1563,9 +1554,10 @@ std::vector<std::pair<const Ty*, uint32_t>> GlobalScope::explicitInstantiationsO
   for (auto& [named, where] : file.explicitInstantiations)
   {
     // Written at namespace scope: the name looked up from that namespace (the file's top level
-    // when it is in none).
+    // when it is in none), as the file sees it.
     Impl::DeclContext dc;
     dc.scope = where && where->ownScope ? where->ownScope : where ? impl->lexicalScopeOf(where) : &impl->root;
+    dc.params.writtenIn = &file;
     Impl::TokenScope tokenScope(file.tokens, file.text);
     Impl::TypeContext ctx{dc.scope, &dc.params, nullptr, file.tokens, file.text};
     const Ty* t = impl->convertType(named, ctx, 0);
@@ -2504,9 +2496,6 @@ const Ty* GlobalScope::typeOfDeclIn(Decl* d, const TemplateArgs& args)
   if (args.empty())
     return typeOfDecl(d);
   Subst s = toSubst(args);
-  // Code generation asks on threads of no file: the names of an instance's signature are its file's (a private(package)
-  // class template there was a class of no template, `const ?<int8>&`).
-  FileOfLookups ofFile(lookupFile ? nullptr : d->file);
   const Ty* t = impl->declaredTypeOf(d, &s, 0);
   if (d->kind == NodeKind::VariableDecl && d->parent && d->parent->kind == NodeKind::FunctionDecl && Impl::mentionsUnknown(t))
     if (const Ty* cached = d->cachedType.load(std::memory_order_acquire); cached && !Impl::mentionsUnknown(cached) && !impl->containsAuto(cached))
@@ -2930,8 +2919,7 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
     return nullptr;
   Subst subst = impl.bodySubst(f, toSubst(args));
   ResolveStats scratch;
-  Impl::Walker w(impl, scratch, *f->file->tokens, f->file->text);
-  FileOfLookups walkedFile(f->file);
+  Impl::Walker w(impl, scratch, f->file, *f->file->tokens, f->file->text);
   w.retypingElements = retypingElements;
   w.keepConstexprBranches = keepBranches;
   w.retypePath = path;
@@ -3232,10 +3220,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
     w.scope = impl.lexicalScopeOf(v);
     if (v->name.parts.size() > 1)
     {
-      // (and its own file's private names, as the walk of its declaration has them: `template<typename T> const i32
-      // Box<T>::value = helper();` in a file of its own took the class's file's private helper, silently, until 2026-12-02)
       w.scope = w.semanticScopeFor(v, v->name);
-      w.locals.writtenIn = v->file;
     }
     w.activeSubst = &subst;
     if (Decl* cls = Impl::enclosingClassDecl(w.scope))
@@ -3270,8 +3255,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
       copier.keepClosures = closuresKept;
       Expr* copy = copier.expression(source);
       ResolveStats scratch;
-      Impl::Walker w(impl, scratch, *v->file->tokens, v->file->text);
-      FileOfLookups walkedFile(v->file);
+      Impl::Walker w(impl, scratch, v->file, *v->file->tokens, v->file->text);
       setUp(w);
       if (closuresKept)
         impl.indexLambdaBodies(copy, w.scope, &subst); // (the classes its lambdas' bodies declare: `struct Box { T a; };` in one)
@@ -3319,8 +3303,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
   Expr* copy = copier.expression(v->init);
   record->init = copy;
   ResolveStats scratch;
-  Impl::Walker w(impl, scratch, *v->file->tokens, v->file->text);
-  FileOfLookups walkedFile(v->file);
+  Impl::Walker w(impl, scratch, v->file, *v->file->tokens, v->file->text);
   setUp(w);
   w.lambdaFile = v->file; // (its generic lambdas' call operators are walked for each call in v's file: lambdaCopy)
   impl.indexLambdaBodies(copy, w.scope, &subst); // (the classes its lambdas declare: the copy's, as a function instance's are)
@@ -3733,9 +3716,8 @@ void GlobalScope::resolveFunction(FunctionDecl* f, ResolveStats& stats)
     context = shard.map.at(f);
   }
   const ParsedFile* file = f->file;
-  Impl::Walker walker(*impl, stats, *file->tokens, file->text);
+  Impl::Walker walker(*impl, stats, file, *file->tokens, file->text);
   walker.file = file;
-  FileOfLookups walkedFile(file);
   walker.scope = context.scope;
   walker.thisType = context.thisType;
   walker.locals = std::move(context.locals);
@@ -4540,9 +4522,8 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       ResolveStats mine;
       mine.fileIndex = rc.fileIndex;
       mine.collectWhy = rc.collectWhy;
-      Impl::Walker member(*impl, mine, *rc.file->tokens, rc.file->text);
+      Impl::Walker member(*impl, mine, rc.file, *rc.file->tokens, rc.file->text);
       member.file = rc.file;
-      FileOfLookups walkedFile(rc.file);
       member.scope = rc.scope;
       member.thisType = rc.thisType;
       member.activeSubst = &rc.subst;
@@ -4594,9 +4575,8 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       if (!f || !f->tokens)
         return why = "an instance of a changed template without its file", false;
       ResolveStats scratch;
-      Impl::Walker w(*impl, scratch, *f->tokens, f->text);
+      Impl::Walker w(*impl, scratch, f, *f->tokens, f->text);
       w.file = f;
-      FileOfLookups walkedFile(f);
       w.runFunctionInstance(r, task); // (the record keeps a new Recheck, the same)
     }
     // What the body's first return gives is read by the instance's callers only when the function's return type is
@@ -5235,15 +5215,13 @@ bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
   for (FunctionDecl* f : added)
   {
     Scope* scope = containerScope(f->parent, impl->root);
-    // A file's private function (design.md 15) is in its file's private scope, which the file's first private name makes,
-    // as indexFile makes it (the file's view of the global scope: what read the name is walked again from it).
+    // A file's private function (design.md 15) is in its file's private scope, listed with the file's first private name, as
+    // indexFile lists it (the file's view of the global scope: what read the name is walked again from it).
     if (f->filePrivate && f->file && !f->parent)
     {
       ParsedFile& file = *f->file;
-      if (!file.privateScope)
+      if (std::none_of(impl->privateScopes.begin(), impl->privateScopes.end(), [&](const auto& listed) { return listed.first == &file; }))
       {
-        file.privateScope = new Scope(ScopeKind::Namespace, &impl->root, nullptr, 8);
-        file.privateScope->privateTo = &file;
         impl->privateScopes.push_back({&file, file.privateScope});
         std::sort(impl->privateScopes.begin(), impl->privateScopes.end(),
                   [](const auto& a, const auto& b) { return a.first->index < b.first->index; });

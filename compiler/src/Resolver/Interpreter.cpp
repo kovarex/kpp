@@ -1646,7 +1646,7 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       // without them (`Resolve(...)`, a char(&)[1]), so the trait was false for every concept, silently.
       if (!t && s->operand && ctx.subst && !ctx.subst->empty() && mentionsBound(s->operand, *ctx.subst))
       {
-        const Ty* typed = typeOfSignatureExpression(s->operand, ctx, nullptr, nullptr, nullptr, true);
+        const Ty* typed = typeOfSignatureExpression(s->operand, ctx, nullptr, nullptr, true);
         if (!typed || !typed->isKnown() || types.isDependent(typed))
           return std::nullopt; // (no constant, never the generic type)
         t = typed;
@@ -2486,7 +2486,7 @@ auto GlobalScope::Impl::constPatternFor(Expr* pattern, const TypeContext& ctx, c
   if (std::optional<ConstPlace> self = constThisPlace(ctx); self && self->type)
     object = self->readOnly ? types.qualified(self->type, true, self->type->isVolatile) : self->type;
   Expr* typed = nullptr;
-  const Ty* t = typeOfSignatureExpression(pattern, pctx, &typed, constRunningFile(), object);
+  const Ty* t = typeOfSignatureExpression(pattern, pctx, &typed, object);
   return t && t->isKnown() && typed ? typed : pattern;
 }
 
@@ -2645,7 +2645,7 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
     LocalStack own;
     for (Decl* p : f->templateParams)
       own.push(static_cast<TemplateParamDecl*>(p)->name, p);
-    TypeContext pctx{lexicalScopeOf(f), &own, nullptr, f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
+    TypeContext pctx = contextOf(f, own, nullptr);
     // The arguments' types: as the walk types an argument written alone, else (`Math::isNaN(d)`
     // in a function being run, d a binding of the run; an expanded pack's elements) the value's.
     // The run's own locals and parameters are in scope for it, over anything of their names the
@@ -2741,8 +2741,7 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
       // Neither written nor deduced: its default (`template<typename Unused = void>`, a value's
       // `template<class T, int N = 3>`, which `times(4)` was no constant without), which may name
       // the parameters before it.
-      TypeContext dctx{lexicalScopeOf(f), &params, bound.empty() ? nullptr : &bound, f->file ? f->file->tokens : nullptr,
-                       f->file ? f->file->text : std::string_view()};
+      TypeContext dctx = contextOf(f, params, bound.empty() ? nullptr : &bound);
       t = param->isType ? convertType(static_cast<Type*>(param->defaultArg), dctx, depth + 1) : templateArgument(param->defaultArg, param, dctx, depth + 1);
     }
     if (!t || !t->isKnown() || types.isDependent(t))
@@ -2919,7 +2918,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     std::vector<const Ty*> argTypes;
     for (Expr* a : c->args)
     {
-      const Ty* t = l.overloads && l.overloads->size() > 1 && a ? typeOfSignatureExpression(a, ctx, nullptr, nullptr, nullptr, true) : nullptr;
+      const Ty* t = l.overloads && l.overloads->size() > 1 && a ? typeOfSignatureExpression(a, ctx, nullptr, nullptr, true) : nullptr;
       if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
       {
         argTypes.clear();
@@ -3363,8 +3362,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     if (!bound.find(p))
       return std::nullopt; // a member of a class template named with no instance
   pushLocalAliases(f->body ? f->body : (constDefinition(f) ? constDefinition(f)->body : nullptr), params);
-  TypeContext fctx{lexicalScopeOf(f), params.items.empty() ? nullptr : &params, bound.empty() ? nullptr : &bound,
-                   f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
+  TypeContext fctx = contextOf(f, params, bound.empty() ? nullptr : &bound);
   // `size()` called in a member function: on the same object, whose changes stay.
   std::optional<ConstPlace> self = f->parent && f->parent->kind == NodeKind::ClassDecl && !(f->flags & (DF_Static | DF_Constructor)) ? constThisPlace(ctx)
                                                                                                                                       : std::nullopt;
@@ -3641,8 +3639,7 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
   if (!f->templateParams.empty() && !constBindTemplate(f, given, c, values, ctx, depth, bound, params, &categories, &elementTypes))
     return std::nullopt; // a member function template (`emplace_back(Args&&...)`, `value_or(U&&)`): its own parameters deduced
   pushLocalAliases(f->body ? f->body : (constDefinition(f) ? constDefinition(f)->body : nullptr), params);
-  TypeContext fctx{lexicalScopeOf(f), params.items.empty() ? nullptr : &params, bound.empty() ? nullptr : &bound,
-                   f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
+  TypeContext fctx = contextOf(f, params, bound.empty() ? nullptr : &bound);
   // The object, when the evaluation holds it (a local, a constant, a temporary): the function
   // runs on it as `this`, and what it changes in a local stays.
   std::optional<ConstPlace> place;
@@ -3802,7 +3799,7 @@ auto GlobalScope::Impl::constMembersNamed(const Ty* t, uint32_t symbol, Subst& s
   return out;
 }
 
-auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<const Ty*>& argTypes, Scope* scope, bool templates, Subst* classArgs,
+auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<const Ty*>& argTypes, const TypeContext& ctx, bool templates, Subst* classArgs,
                                           std::vector<FunctionDecl*>* tiedOut) -> FunctionDecl*
 {
   // The arguments' classes' friend functions are candidates too; those of a class template's instance ranked under its
@@ -3852,19 +3849,11 @@ auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<con
       associatedNamespaces(t, places, 0, nullptr, &unnamed); // (its bases' and its arguments' too, [basic.lookup.argdep] 2)
     }
   size_t argumentDependent = places.size(); // (the places before it argument-dependent lookup's: keepArgumentDependent)
-  places.push_back(scope);
-  // The private operators of the file the code is written in (design.md 15), as the walk has them: that of the
-  // private scope, class or enum around scope (not the file a walk on this thread reads, which may call this
-  // function from another file).
+  places.push_back(ctx.scope);
+  // The private operators of the file the code is written in (design.md 15), as the walk has them: they alone (operatorFunction).
   // (its top-level ones: a file's private names in a namespace, around code in its blocks, are no operators, design.md 15)
-  Scope* own = nullptr;
-  for (Scope* s = scope; s && !own; s = s->parent)
-    if (s->privateTo)
-      own = s->privateTo->privateScope ? s->privateTo->privateScope : &root;
-    else if (s->owner && s->owner->kind != NodeKind::NamespaceDecl && s->owner->file)
-      own = s->owner->file->privateScope ? s->owner->file->privateScope : &root; // (&root: a file without private names)
-  if (own == &root)
-    own = nullptr;
+  Scope* own = privateScopeFor(ctx.scope, ctx.locals);
+  const size_t ownPlace = places.size();
   if (own)
     places.push_back(own);
   // Every place's functions ranked together, as C++ ranks argument-dependent lookup's and ordinary
@@ -3883,7 +3872,7 @@ auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<con
       all.push_back(Entry{look.decl, nullptr});
   };
   for (size_t i = 0; i < places.size(); ++i)
-    for (Scope* s = places[i]; s; s = s->parent)
+    for (Scope* s = places[i]; s; s = i == ownPlace ? nullptr : s->parent)
     {
       if (s->kind == ScopeKind::Class)
         continue; // members are no free functions, and do not hide them
@@ -3922,8 +3911,7 @@ auto GlobalScope::Impl::constCallPlace(FunctionDecl* f, const Subst& subst, cons
   LocalStack params;
   for (const Subst::Pair& p : subst.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
-  TypeContext fctx{lexicalScopeOf(f), params.items.empty() ? nullptr : &params, subst.empty() ? nullptr : &subst,
-                   f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
+  TypeContext fctx = contextOf(f, params, subst.empty() ? nullptr : &subst);
   const Ty* returns = f->returnType ? convertType(f->returnType, fctx, 1) : nullptr;
   // `decltype(auto) get() { return (value); }` (Tuple's get): a reference result as the walk deduced
   // it for this call (it was no place, so `get<0>(t) = 7` and `tie(a, b) = t` were no constants).
@@ -4039,8 +4027,7 @@ auto GlobalScope::Impl::constCallOn(FunctionDecl* f, const Subst& subst, const s
   LocalStack params;
   for (const Subst::Pair& p : subst.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
-  TypeContext fctx{lexicalScopeOf(f), params.items.empty() ? nullptr : &params, subst.empty() ? nullptr : &subst,
-                   f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
+  TypeContext fctx = contextOf(f, params, subst.empty() ? nullptr : &subst);
   return constRun(f, args, fctx, depth, self, places, categories, selfPlace, returnPlace);
 }
 
@@ -4125,7 +4112,7 @@ auto GlobalScope::Impl::constFreeBeatingInherited(P op, FunctionDecl* member, co
 {
   if (!member || operandTypes.empty() || operatorObjectRank(member, operandTypes[0], nullptr) == 0)
     return nullptr;
-  FunctionDecl* free = constFreeFunction(opSymbols[uint32_t(op)], operandTypes, ctx.scope, true, &args);
+  FunctionDecl* free = constFreeFunction(opSymbols[uint32_t(op)], operandTypes, ctx, true, &args);
   size_t arity = operandTypes.size();
   return free && freeOperatorBeatsMember(free, args, member, memberSubst, operandTypes[0], arity == 2 ? operandTypes[1] : nullptr, arity) ? free : nullptr;
 }
@@ -4537,7 +4524,7 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
         const Ty* at = constOperandType(a, ao);
         const Ty* bt = constOperandType(b, bo);
         Subst deduced; // (a friend's class arguments, or a template's own as bindFree deduces them)
-        if (FunctionDecl* free = constFreeFunction(opSymbols[uint32_t(o)], {at, bt}, ctx.scope, true, &deduced);
+        if (FunctionDecl* free = constFreeFunction(opSymbols[uint32_t(o)], {at, bt}, ctx, true, &deduced);
             free && bindFree(free, a, b, ao, bo, deduced) && freeOperatorBeatsMember(free, deduced, f, subst, at, bt, 2))
         {
           ranked = free;
@@ -4603,9 +4590,9 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
     {
       // (a hidden friend of a class template's instance with its class's arguments, which recorded() does not give)
       std::vector<const Ty*> operandTypes{constOperandType(a, ao), constOperandType(b, bo)};
-      free = constFreeFunction(opSymbols[uint32_t(o)], operandTypes, ctx.scope, true, &freeArgs);
+      free = constFreeFunction(opSymbols[uint32_t(o)], operandTypes, ctx, true, &freeArgs);
       if (free && !bindFree(free, a, b, ao, bo, freeArgs))
-        free = constFreeFunction(opSymbols[uint32_t(o)], operandTypes, ctx.scope, false, &freeArgs);
+        free = constFreeFunction(opSymbols[uint32_t(o)], operandTypes, ctx, false, &freeArgs);
     }
     if (ao == lo && bo == ro)
       verify(o, free, false);
@@ -4651,7 +4638,7 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
         // A free operator<=>, a function template's under what the operands deduce, a friend of a class template's
         // instance under its class's arguments.
         Subst deduced;
-        FunctionDecl* free = constFreeFunction(opSymbols[uint32_t(P::Spaceship)], {constOperandType(a, reversed ? ro : lo), constOperandType(b, reversed ? lo : ro)}, ctx.scope, true, &deduced);
+        FunctionDecl* free = constFreeFunction(opSymbols[uint32_t(P::Spaceship)], {constOperandType(a, reversed ? ro : lo), constOperandType(b, reversed ? lo : ro)}, ctx, true, &deduced);
         if (!free || constDefaulted(free) || !constDefinition(free))
           continue;
         if (!free->templateParams.empty())
@@ -7262,8 +7249,7 @@ auto GlobalScope::Impl::constReferredTo(const ConstTarget& reference, const Ty* 
     LocalStack params;
     for (Decl* t : classParams)
       params.push(static_cast<TemplateParamDecl*>(t)->name, t);
-    TypeContext ictx{lexicalScopeOf(v), classParams.empty() ? nullptr : &params, classParams.empty() ? nullptr : &ofClass,
-                     def->file ? def->file->tokens : nullptr, def->file ? def->file->text : std::string_view()};
+    TypeContext ictx = contextOf(v, params, classParams.empty() ? nullptr : &ofClass, def);
     p = constAddressOf(constInitializerOf(def, classParams.empty() ? nullptr : &ofClass), ictx, depth + 1);
   }
   const Ty* pt = p && p->isAddress() && p->type && p->target && !p->target->storage && p->target->decl && p->target->decl->kind == NodeKind::VariableDecl
@@ -8034,8 +8020,11 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   // Where the lambda is written (its names, its file's tokens), whoever calls it; none of the
   // caller's locals.
   ParsedFile* file = l->closure && l->closure->file ? l->closure->file : nullptr;
-  TypeContext fctx{l->closure ? lexicalScopeOf(l->closure) : ctx.scope, run != l && !instanceParams.items.empty() ? &instanceParams : nullptr,
-                   run != l && !instance.empty() ? &instance : nullptr, file ? file->tokens : ctx.tokens, file ? file->text : ctx.text};
+  if (run == l)
+    instanceParams = LocalStack{};
+  instanceParams.writtenIn = file ? file : privateFileFor(ctx.scope, ctx.locals);
+  TypeContext fctx{l->closure ? lexicalScopeOf(l->closure) : ctx.scope, &instanceParams, run != l && !instance.empty() ? &instance : nullptr,
+                   file ? file->tokens : ctx.tokens, file ? file->text : ctx.text};
   fctx.env = &env;
   // The captures: one by reference, and `this`, referring to the object where it is; a copy, the
   // closure's part where the closure is (what the body changes stays for its next call, a `mutable`
@@ -8275,8 +8264,7 @@ auto GlobalScope::Impl::constCallThrough(const ConstValue& fn, CallExpr* c, cons
   for (const Subst::Pair& p : bound.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
   pushLocalAliases(f->body ? f->body : (constDefinition(f) ? constDefinition(f)->body : nullptr), params);
-  TypeContext fctx{lexicalScopeOf(f), params.items.empty() ? nullptr : &params, bound.empty() ? nullptr : &bound,
-                   f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
+  TypeContext fctx = contextOf(f, params, bound.empty() ? nullptr : &bound);
   return constRun(f, values, fctx, depth, nullptr, &places, &categories);
 }
 
@@ -8333,11 +8321,13 @@ auto GlobalScope::Impl::constEnumConstruct(const Ty* t, const std::vector<ConstV
   if (!def || !def->body || def->params.size() != ctor->params.size() || !ctor->templateParams.empty())
     return none("its body is not where the constant evaluation sees it");
   depth = 0; // as a function's body (constRun): the call guard bounds the chain
-  TypeContext fctx{lexicalScopeOf(ctor), nullptr, nullptr, def->file ? def->file->tokens : nullptr, def->file ? def->file->text : std::string_view()};
+  LocalStack params, declaredParams;
+  TypeContext fctx = contextOf(ctor, params, nullptr, def);
+  TypeContext declared = contextOf(ctor, declaredParams, nullptr); // (the default arguments written in the enum)
   std::vector<ConstBinding> env;
   ConstFrame frame(&env);
   ConstRunning running(def->file);
-  fctx.env = &env;
+  fctx.env = declared.env = &env;
   for (size_t i = 0; i < def->params.size(); ++i)
   {
     auto* p = static_cast<ParamDecl*>(def->params[i]);
@@ -8345,7 +8335,7 @@ auto GlobalScope::Impl::constEnumConstruct(const Ty* t, const std::vector<ConstV
       return none("a parameter pack");
     Expr* defaultValue = p->defaultValue ? p->defaultValue : static_cast<ParamDecl*>(ctor->params[i])->defaultValue;
     const Ty* type = constParameterType(p, fctx, depth + 1);
-    if (!constBindParameter(p, type, i, args, defaultValue, fctx, depth, nullptr, nullptr, env))
+    if (!constBindParameter(p, type, i, args, defaultValue, p->defaultValue ? fctx : declared, depth, nullptr, nullptr, env))
       return std::nullopt;
   }
   size_t self = env.size();
@@ -8413,11 +8403,13 @@ auto GlobalScope::Impl::constEnumMethod(FunctionDecl* f, ConstValue& self, const
     ranOwnBodies.insert(def);
   }
   depth = 0; // as a function's body (constRun): the call guard bounds the chain
-  TypeContext fctx{lexicalScopeOf(f), nullptr, nullptr, def->file ? def->file->tokens : nullptr, def->file ? def->file->text : std::string_view()};
+  LocalStack params, declaredParams;
+  TypeContext fctx = contextOf(f, params, nullptr, def);
+  TypeContext declared = contextOf(f, declaredParams, nullptr); // (the default arguments written in the enum)
   std::vector<ConstBinding> env;
   ConstFrame frame(&env);
   ConstRunning running(def->file);
-  fctx.env = &env;
+  fctx.env = declared.env = &env;
   for (size_t i = 0; i < def->params.size(); ++i)
   {
     auto* p = static_cast<ParamDecl*>(def->params[i]);
@@ -8425,7 +8417,7 @@ auto GlobalScope::Impl::constEnumMethod(FunctionDecl* f, ConstValue& self, const
       return none("a parameter pack");
     Expr* defaultValue = p->defaultValue ? p->defaultValue : static_cast<ParamDecl*>(f->params[i])->defaultValue;
     const Ty* type = constParameterType(p, fctx, depth + 1);
-    if (!constBindParameter(p, type, i, args, defaultValue, fctx, depth, nullptr, nullptr, env))
+    if (!constBindParameter(p, type, i, args, defaultValue, p->defaultValue ? fctx : declared, depth, nullptr, nullptr, env))
       return std::nullopt;
   }
   size_t at = env.size();
@@ -8496,8 +8488,9 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
   for (const Subst::Pair& p : subst.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
   pushLocalAliases(ctor->body, params);
-  TypeContext fctx{lexicalScopeOf(declared ? declared : ctor), params.items.empty() ? nullptr : &params, subst.empty() ? nullptr : &subst,
-                   ctor->file ? ctor->file->tokens : nullptr, ctor->file ? ctor->file->text : std::string_view()};
+  TypeContext fctx = contextOf(declared ? declared : ctor, params, subst.empty() ? nullptr : &subst, ctor);
+  LocalStack declaredParams = params;
+  TypeContext declaredCtx = contextOf(declared ? declared : ctor, declaredParams, fctx.subst); // (the default arguments written in the class)
   // A class template's constructor: its instance's (constInstanceBody).
   if (FunctionDecl* instance = constInstanceBody(ctor, fctx.subst); instance != ctor)
   {
@@ -8508,6 +8501,7 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
   ConstFrame frame(&env);
   ConstRunning running(ctor->file);
   fctx.env = &env;
+  declaredCtx.env = &env;
   for (size_t i = 0; i < ctor->params.size(); ++i)
   {
     auto* p = static_cast<ParamDecl*>(ctor->params[i]);
@@ -8544,7 +8538,7 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
     // an lvalue gets a copy by String's copy constructor (it shared the lvalue's block: "memory
     // freed twice"), which the constructor destroys when it returns (constRunBody).
     const Ty* type = constParameterType(p, fctx, depth + 1);
-    if (!constBindParameter(p, type, i, args, defaultValue, fctx, depth, places, categories, env))
+    if (!constBindParameter(p, type, i, args, defaultValue, p->defaultValue ? fctx : declaredCtx, depth, places, categories, env))
       return std::nullopt;
   }
   // The members' initial values: the bases' in their order, then the data members' in declaration
@@ -11473,8 +11467,7 @@ auto GlobalScope::Impl::constOperatorCall(const ConstValue& object, uint32_t nam
   LocalStack params;
   for (const Subst::Pair& p : subst.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
-  TypeContext fctx{lexicalScopeOf(f), params.items.empty() ? nullptr : &params, subst.empty() ? nullptr : &subst,
-                   f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
+  TypeContext fctx = contextOf(f, params, subst.empty() ? nullptr : &subst);
   std::optional<ConstValue> self = object;
   return constRun(f, values, fctx, depth, &self, &places, &categories);
 }
@@ -11871,6 +11864,19 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
   ConstFrame frame(&env);
   ConstRunning running(def->file);
   fctx.env = &env;
+  // The definition's code, whose names are its file's (design.md 15), which for a member defined out of its class may be another
+  // than its declaration's: the result's type and the default arguments written there are that one's.
+  const TypeContext declared = fctx;
+  LocalStack ofDefinition;
+  if (def->file && def->file != f->file)
+  {
+    if (fctx.locals)
+      ofDefinition = *fctx.locals;
+    ofDefinition.writtenIn = def->file;
+    fctx.locals = &ofDefinition;
+    fctx.tokens = def->file->tokens;
+    fctx.text = def->file->text;
+  }
   for (size_t i = 0; i < def->params.size(); ++i)
   {
     auto* p = static_cast<ParamDecl*>(def->params[i]);
@@ -11901,7 +11907,7 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
       break;
     }
     const Ty* type = constParameterType(p, fctx, depth + 1);
-    if (!constBindParameter(p, type, i, args, defaultValue, fctx, depth, places, categories, env))
+    if (!constBindParameter(p, type, i, args, defaultValue, p->defaultValue ? fctx : declared, depth, places, categories, env))
       return std::nullopt;
   }
   size_t selfAt = env.size();
@@ -11922,7 +11928,7 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
     env.push_back(constBinding(constThisSymbol, **self, (*self)->type));
     env.back().writable = !(f->flags & DF_Const);
   }
-  const Ty* returns = f->returnType ? convertType(f->returnType, fctx, depth + 1) : nullptr;
+  const Ty* returns = f->returnType ? convertType(f->returnType, declared, depth + 1) : nullptr;
   fctx.returnType = returns;
   fctx.returnPlace = returnPlace; // (a reference result asked for as a place: constCallPlace)
   fctx.namedReturn = returnPlace ? nullptr : constNamedReturn(def->body, returns, fctx, depth);
@@ -12324,7 +12330,7 @@ auto GlobalScope::Impl::constEnumUnary(UnaryExpr* u, P op, const TypeContext& ct
     std::vector<const Ty*> argTypes{operand};
     if (postfix)
       argTypes.push_back(types.intType());
-    FunctionDecl* own = constFreeFunction(opSymbols[uint32_t(op)], argTypes, ctx.scope);
+    FunctionDecl* own = constFreeFunction(opSymbols[uint32_t(op)], argTypes, ctx);
     const Ty* ft = own ? declaredTypeOf(own, nullptr, 0) : nullptr;
     if (ft && (ft->kind != TyKind::Function || ft->args.size() != argTypes.size() ||
                types.unqualified(types.stripRef(ft->args[0])) != types.unqualified(types.stripRef(operand))))
@@ -12417,7 +12423,7 @@ auto GlobalScope::Impl::constUndecidedEnumOperator(P op, const std::vector<Const
   }
   // A free one that takes the enumeration as it is (not through a conversion to some class), a template's under the
   // arguments the operands deduce, as enumOperator chooses it.
-  FunctionDecl* f = constFreeFunction(symbol, operandTypes, ctx.scope, true);
+  FunctionDecl* f = constFreeFunction(symbol, operandTypes, ctx, true);
   Subst fnArgs;
   if (!f || enumOperatorCall(f, op, operandTypes) != EnumOperatorCall::Function || !constEnumOperatorArgs(f, operandTypes, fnArgs))
     return std::nullopt; // the built-in operator
@@ -12469,7 +12475,7 @@ auto GlobalScope::Impl::constUndecidedEnumComparison(P op, const ConstValue& l, 
     Subst classArgs;
     std::vector<FunctionDecl*> tied;
     FunctionDecl* free = own && memberOperatorExact(own, Subst{}, first, second, 2) ? nullptr
-                                                                            : constFreeFunction(symbol, {first, second}, ctx.scope, true, &classArgs, &tied);
+                                                                            : constFreeFunction(symbol, {first, second}, ctx, true, &classArgs, &tied);
     if (own)
     {
       int better = free ? compareFreeWithMember(free, classArgs, own, Subst{}, first, second, 2) : -1;

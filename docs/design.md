@@ -2257,11 +2257,15 @@ by one, again at every upstream update.
 - A file's private names are a scope of their own, and those it declares in a namespace one for each namespace. A lookup
   made for the file (from its functions, its global classes' bases and members, its namespaces' functions, and `::name`)
   finds them before the global scope, so they hide a global or standard-library name of the same spelling there, and
-  those of a namespace before the namespace's names (also `geometry::name`). A global class whose base is private to its
-  file (a private class, or what a private using-declaration names) has that base's members wherever it is used. A
-  global template whose body calls its file's private helper calls that helper wherever it is instantiated. A member
-  defined out of line in another file than its class's is that file's function: its body and a static member's
-  out-of-line initializer see the private names of the file they are written in, not the class's file's.
+  those of a namespace before the namespace's names (also `geometry::name`). A name is looked up for the file it is
+  written in, whichever file's code asks: a type, a constant's value, a default argument, a template's body mean the same
+  in every file that uses them, also in one that declares a private name of the spelling. So a global class whose base is
+  private to its file (a private class, or what a private using-declaration names) has that base's members wherever it is
+  used, and a global template whose body calls its file's private helper calls that helper wherever it is instantiated.
+- What a file defines out of its class or namespace is that file's code (a member defined out of line in another file than
+  its class's, `template <> struct std::Hash<Item>`, `i32 geometry::area(Box box)`): its signature, its body and a static
+  member's initializer see the private names of the file they are written in, not those of the class's file, at run time
+  and where a constant expression runs them.
 - Two private declarations of one name in one file (in one namespace) are the usual clash ("top-level names are
   global"); two files' never meet. Naming another file's private name is "'helper' is private to PATH"
   ("'geometry::helper' is private to PATH").
@@ -3983,9 +3987,9 @@ template's type under its arguments; a written type's own parts (a pointee, a te
 depth, only a name leading to another declaration's text does (the parser bounds how deep a written type nests). A
 declaration keeps how much deeper its type's computation nested beside the type (Decl::typeNeeded), and a type under
 a substitution, kept in no declaration, is computed once within the outermost such computation, and a known one is kept
-by the declaration, the arguments and the file its names are looked up for, as a template parameter's default, a class
-instance's bases and a variable template's value are; a static_assert's are kept apart (its layouts are the code
-generator's), and one that needed a layout is not kept. A declaration whose
+by the declaration and the arguments, as a template parameter's default, a class instance's bases and a variable
+template's value are; a static_assert's are kept apart (its layouts are the code generator's), and one that needed a
+layout is not kept. A declaration whose
 type is asked while it is being computed, under the same arguments if any (a C struct's member `UOW UOW;`, the name
 finding the member before the typedef; a class template's member whose return type names its class's next instance's,
 `S<n - 1>::next`, in the template's own check, where `n - 1` is not known), has no type there, at once, and the

@@ -78,12 +78,12 @@ kept answer.
 A class template's member seen through an instance has its declared type under the instance's arguments (a member
 function's signature, a member alias, a data member's type), and that is asked for again and again too: by each walk
 and instance check for the members it uses, by overload resolution for each candidate's signature, by codegen for
-each function it names. It is kept the same way, by the declaration, the arguments and the file its lookups are made
-for, and what computing it read is read again by each asker it answers. A type not known yet, one with `auto` or an
-unknown part, or one whose computation a cycle or a lookup's guard cut short is not kept, nor is the type of a
-declaration in a function (a local's, a local class's member's), and while a static_assert's condition is evaluated
-(where the code generator's exact layout decides a class's size) none is kept or used. A change of the index forgets
-every kept type, and so does a compile server's edit before it walks again.
+each function it names. It is kept the same way, by the declaration and the arguments (its names are looked up for the
+declaration's own file, whoever asks), and what computing it read is read again by each asker it answers. A type not
+known yet, one with `auto` or an unknown part, or one whose computation a cycle or a lookup's guard cut short is not
+kept, nor is the type of a declaration in a function (a local's, a local class's member's), and while a
+static_assert's condition is evaluated (where the code generator's exact layout decides a class's size) none is kept
+or used. A change of the index forgets every kept type, and so does a compile server's edit before it walks again.
 
 ### Inlining trivial functions
 

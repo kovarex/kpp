@@ -110,7 +110,7 @@ auto GlobalScope::Impl::privateFileFor(Scope* context, const LocalStack* locals)
       file = s->privateTo;
     else if (s->owner && s->owner->kind != NodeKind::NamespaceDecl)
       file = s->owner->file;
-  return file ? file : lookupFile;
+  return file;
 }
 
 auto GlobalScope::Impl::privateScopeFor(Scope* context, const LocalStack* locals) -> Scope*
@@ -131,12 +131,40 @@ auto GlobalScope::Impl::filePrivateScopeIn(const ParsedFile* file, Scope* s) -> 
   return nullptr;
 }
 
+auto GlobalScope::Impl::viewOf(const ParsedFile& file, Scope* s) -> Scope*
+{
+  if (file.privateScope && file.privateScope->parent == s)
+    return file.privateScope;
+  for (auto& [ns, view] : file.namespaceViews)
+    if (ns == s)
+      return view;
+  return nullptr;
+}
+
+auto GlobalScope::Impl::namespaceViewMade(ParsedFile& file, Scope* s) -> Scope*
+{
+  if (Scope* made = viewOf(file, s))
+    return made;
+  Scope* view = new Scope(ScopeKind::Namespace, s, nullptr, 1); // (no owner, as the file's view of the global scope)
+  view->privateTo = &file;
+  file.namespaceViews.push_back({s, view});
+  return view;
+}
+
+auto GlobalScope::Impl::declaredIn(Decl* d, Scope* s) -> void
+{
+  if (!s->owner)
+    return;
+  d->parent = s->owner;
+  if (s->kind == ScopeKind::Namespace && d->file)
+    namespaceViewMade(*d->file, s);
+}
+
 auto GlobalScope::Impl::namespacePrivateScopeMade(ParsedFile& file, Scope* s) -> Scope*
 {
   if (Scope* own = filePrivateScopeIn(&file, s))
     return own;
-  Scope* own = new Scope(ScopeKind::Namespace, s, nullptr, 8); // (no owner, as the file's top-level private scope)
-  own->privateTo = &file;
+  Scope* own = namespaceViewMade(file, s);
   file.namespacePrivateScopes.push_back({s, own});
   anyNamespacePrivate.store(true, std::memory_order_relaxed);
   {
@@ -297,29 +325,21 @@ auto GlobalScope::Impl::lexicalScopeOf(Decl* d) -> Scope*
   // "ambiguous" in its super alone. (In a template, implicitSuperOutsideTemplates.)
   if (implicitSuperOutsideTemplates(d))
     return lexicalScopeOf(d->parent);
-  // A declaration in a namespace's block of a file with private names in that namespace is in the file's view of the
-  // namespace, as a top-level one is in its view of the global scope: those names first (design.md 15).
+  // A declaration in a namespace's block is in its file's view of the namespace, a top-level one in its file's view of the
+  // global scope (a scoped library's file: of the library's namespace, design.md 16): the file's private names first (design.md
+  // 15), whichever file's code asks, also where the file has none, and another file, which asks first, has.
   for (Decl* p = d ? d->parent : nullptr; p; p = p->parent)
     if (p->ownScope)
     {
-      if (p == p->file->libraryNamespace && p->file->privateScope)
-        return p->file->privateScope;
-      if (p->kind == NodeKind::NamespaceDecl && !p->file->namespacePrivateScopes.empty())
-        for (auto& [ns, own] : p->file->namespacePrivateScopes)
-          if (ns == p->ownScope)
-            return own;
-      return p->ownScope;
+      auto* ns = p->kind == NodeKind::NamespaceDecl ? static_cast<NamespaceDecl*>(p) : nullptr;
+      if (!ns || !ns->view)
+        return p->ownScope;
+      // One defined outside its namespace (`template <> struct std::Hash<Item> {...}`, `i32 geometry::area() {...}`) has the
+      // namespace's first block for its parent, which another file may have written (declaredIn).
+      Scope* view = d->file && d->file != p->file ? viewOf(*d->file, p->ownScope) : nullptr;
+      return view ? view : ns->view;
     }
-  // A top-level declaration of a file with private names is in the file's view of the global
-  // scope: those names first (design.md 15), whichever file's walk asks. (A scoped library's file
-  // sees its private names before the library's, design.md 16: the namespace above.) One with no
-  // parent in a scoped library's file (a top-level template's parameter) is in the library's
-  // namespace: std::Array's `ContainerSize N` names std's ContainerSize.
-  if (d && d->file && d->file->privateScope)
-    return d->file->privateScope;
-  if (d && d->file && d->file->libraryNamespace && d->file->libraryNamespace->ownScope)
-    return d->file->libraryNamespace->ownScope;
-  return &root;
+  return d && d->file && d->file->privateScope ? d->file->privateScope : &root;
 }
 
 auto GlobalScope::Impl::lookupAt(Scope* lexical, uint32_t symbol, Lookup& out, int depth, bool withUsing) -> bool
@@ -431,13 +451,14 @@ auto GlobalScope::Impl::specializes(ClassDecl* c, Decl* primary) -> bool
   uint32_t symbol = c->name.last().symbol;
   if (static_cast<ClassDecl*>(primary)->name.last().symbol != symbol)
     return false;
-  Scope* from = lexicalScopeOf(c);
-  Scope* home = lexicalScopeOf(primary);
-  bool ofAnAudience = audienceHome(c) || audienceHome(primary); // (a package's or a library's names: those, wherever their files look from)
-  if (from == home && !ofAnAudience)
+  // (one namespace, or a file's view of it: two files' that have no private name of c's are one)
+  auto home = [&](Decl* d)
+  {
+    Scope* s = lexicalScopeOf(d);
+    return s->privateTo && !s->find(symbol) ? s->parent : s;
+  };
+  if (home(c) == home(primary) && !audienceHome(c) && !audienceHome(primary)) // (a package's or a library's names: those, wherever their files look from)
     return true;
-  if (!from || !home || (!from->privateTo && !home->privateTo && !ofAnAudience))
-    return false;
   // (beyond c's file's private names only where they declare none of the name, lookupAt: a file's private template hides the
   // global one its specializations there would otherwise be of)
   Lookup l;
@@ -650,7 +671,10 @@ auto GlobalScope::Impl::scopeOfEntry(const Entry& e, int depth) -> Scope*
     lookingUp.list = &targetsLookedUp;
   }
   if (d->kind == NodeKind::UsingAliasDecl)
-    return scopeOfType(static_cast<UsingAliasDecl*>(d)->type, lexicalScopeOf(d), nullptr, depth + 1);
+  {
+    const LocalStack ofFile(d->file); // (`super` of a class defined outside the class around it, in another file: lexicalScopeOf)
+    return scopeOfType(static_cast<UsingAliasDecl*>(d)->type, lexicalScopeOf(d), &ofFile, depth + 1);
+  }
   if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
     return scopeOfType(static_cast<VariableDecl*>(d)->type, lexicalScopeOf(d), nullptr, depth + 1);
   if (d->kind == NodeKind::UsingNameDecl)
@@ -697,13 +721,9 @@ auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> void
     RecordInto into(&cls->relationDeps);
     noteRelations(cls);
     cls->baseResolver = std::this_thread::get_id();
-    // (written in the class's file, whose private names they see, as its members do (design.md 15): whichever lookup
-    // asks first, from whatever file; until 2026-12-12 a global class's private base was found only when a lookup made
-    // for its file asked first, and `Key` in its members was then a global Key, silently)
-    FileOfLookups ofFile(cls->owner ? cls->owner->file : nullptr);
     std::vector<Scope*> bases;
     std::vector<uint8_t> dependent;
-    LocalStack params;
+    LocalStack params(cls->owner ? cls->owner->file : nullptr); // (as baseClauseLocals)
     for (Decl* p : cls->templateParams)
       params.push(static_cast<TemplateParamDecl*>(p)->name, p);
     LocalStack allParams = params; // (and an enclosing template's: a nested class's base `B<T>` of the outer T)
@@ -763,9 +783,7 @@ auto GlobalScope::Impl::breakBaseCycles(const std::unordered_set<Scope*>& scopes
   {
     if (at->templateParams.empty())
       return true;
-    LocalStack params;
-    for (Decl* d : at->templateParams)
-      params.push(static_cast<TemplateParamDecl*>(d)->name, d);
+    LocalStack params = baseClauseLocals(at);
     for (const ClassDecl::Base& b : static_cast<ClassDecl*>(at->owner)->bases)
       if (b.type && b.type->kind == NodeKind::NamedType)
         if (Lookup l = lookupQualified(static_cast<NamedType*>(b.type)->name, at->parent, &params, 0); l.decl && l.decl->kind == NodeKind::ClassDecl && l.scope == to)
@@ -776,9 +794,7 @@ auto GlobalScope::Impl::breakBaseCycles(const std::unordered_set<Scope*>& scopes
   auto dropWrittenBases = [&](Scope* at, Scope* to)
   {
     auto* def = static_cast<ClassDecl*>(at->owner);
-    LocalStack params;
-    for (Decl* d : at->templateParams)
-      params.push(static_cast<TemplateParamDecl*>(d)->name, d);
+    LocalStack params = baseClauseLocals(at);
     size_t kept = 0;
     for (size_t i = 0; i < def->bases.size(); ++i)
       if (scopeOfType(def->bases[i].type, at->parent, &params, 0) == to)
@@ -902,7 +918,7 @@ auto GlobalScope::Impl::ensureUsingEnums(Scope* cls, int depth) -> void
     std::vector<Scope*> scopes;
     for (UsingNameDecl* u : cls->usingEnums)
     {
-      Lookup l = lookupQualified(u->name, cls, nullptr, depth + 1);
+      Lookup l = lookupQualified(u->name, lexicalScopeOf(u), nullptr, depth + 1);
       if (l.scope)
         scopes.push_back(l.scope);
     }
@@ -1223,7 +1239,7 @@ auto GlobalScope::Impl::lookupTypeName(const NamedType* t, Scope* context, const
   // as clang and MSVC read it; gcc refuses it, -Wchanges-meaning). Anywhere else in the class the name is the member.
   // Until 2026-11-29 "'OnUpdateFunc' is a variable, not a type" (Unreal's TraceLog; language/member_named_like_its_type).
   if (ownMemberOfItsType(l, t))
-    return lookupQualified(t->name, l.decl->parent->ownScope->parent, locals, depth + 1, subst, elementPacks, elementIndex);
+    return lookupQualified(t->name, lexicalScopeOf(l.decl->parent), locals, depth + 1, subst, elementPacks, elementIndex);
   return l;
 }
 
@@ -1277,12 +1293,22 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   const bool chainAsked = computingChain; // (keptChain computing the scope chain's answer: not looked up in it again)
   computingChain = false;
   Lookup out;
+  // The file the name is looked up for (design.md 15), whose private names the search sees: privateFileFor, once.
+  const ParsedFile* fileOfName = nullptr;
+  bool fileKnown = false;
+  auto nameFile = [&]
+  {
+    if (!fileKnown)
+      fileOfName = privateFileFor(context, locals), fileKnown = true;
+    return fileOfName;
+  };
+  auto inImportedC = [&] { return nameFile() && nameFile()->isImported; };
   // `This` in kpp code (design.md 23c): the class lexically around the code, as its injected name would be (a
   // class template's current instance, a base's member its base), or the enum around an enum's method. Nothing
   // may be named `This` there (Walker::checkNotThis); imported C keeps it a name. An enumerator's value is in no
   // method: there the class around the enum (`enum { Value = sizeof(This::test((From*)nullptr)) - 1 }`, as the
   // converter writes a static member; until 2026-11-22 the enum, and Unreal's TPointerIsConvertibleFromTo was no constant).
-  if (symbol == symThisType && !(lookupFile && lookupFile->isImported))
+  if (symbol == symThisType && !inImportedC())
   {
     for (Scope* s = context; s; s = s->parent)
       if ((s->kind == ScopeKind::Class || (s->kind == ScopeKind::Enum && !(locals && locals->enumeratorValuesOf == s))) && s->owner &&
@@ -1302,7 +1328,7 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   // `struct f32` was f32; a member u32 was a bare u32 in its class). Imported C keeps its
   // own (a header's `typedef uint8_t u8;`, kpp's u8 when the two agree: design.md, the imported typedefs), and so does
   // the C++ the converter reads (Monocypher's `size_t i16 = 0;`, which it renames).
-  if (isKppNumberName(symbol) && !converting && !(lookupFile && lookupFile->isImported))
+  if (isKppNumberName(symbol) && !converting && !inImportedC())
     return out;
   // (qualifierOnly) A using-declaration of a scope's name stands for what it names ([namespace.udecl] 1): `using
   // Low::Priority;`, then `Priority::Normal` is Low::Priority's, through a using-declaration of that one's name too. Its
@@ -1513,8 +1539,6 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     }
     return scopes;
   };
-  const ParsedFile* privateFile = nullptr; // (the file whose private names the search sees: privateFileFor, once)
-  bool privateFileKnown = false;
   for (Scope* s = context, *passed = nullptr; s; passed = s, s = s->parent)
   {
     // Past a local class's scope: the locals of the function it is declared in (down to the
@@ -1536,16 +1560,14 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
         (s->kind == ScopeKind::Namespace && !s->privateTo &&
          (anyNamespacePrivate.load(std::memory_order_relaxed) || anyAudience.load(std::memory_order_relaxed))))
     {
-      if (!privateFileKnown)
-        privateFile = privateFileFor(context, locals), privateFileKnown = true;
-      if (Scope* own = filePrivateScopeIn(privateFile, s); own && own != passed)
+      if (Scope* own = filePrivateScopeIn(nameFile(), s); own && own != passed)
       {
         if (lookupInScope(own, symbol, out, depth, false) && found(out))
           return out;
         if (out.absent)
           return absentStop(out);
       }
-      if (eachAudienceScopeIn(privateFile, s, [&](Scope* own) { return (lookupInScope(own, symbol, out, depth, false) && found(out)) || out.absent; }))
+      if (eachAudienceScopeIn(nameFile(), s, [&](Scope* own) { return (lookupInScope(own, symbol, out, depth, false) && found(out)) || out.absent; }))
         return found(out) ? out : absentStop(out);
     }
     if (!usingsTried && s->kind == ScopeKind::Namespace)
@@ -1580,9 +1602,7 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     // code only (a converted C++ header's directive, which C++ has in the translation units that read the header).
     if (s == &root || anyNamespacePrivate.load(std::memory_order_relaxed))
     {
-      if (!privateFileKnown)
-        privateFile = privateFileFor(context, locals), privateFileKnown = true;
-      if (Scope* mine = filePrivateScopeIn(privateFile, s); mine && !mine->usingDirectives.empty())
+      if (Scope* mine = filePrivateScopeIn(nameFile(), s); mine && !mine->usingDirectives.empty())
       {
         ensureUsing(mine, depth);
         if (mine->usingState.load(std::memory_order_acquire) == 2)
@@ -1602,23 +1622,15 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       Lookup one;
       bool hit = false;
       if (u != &root && !u->library && anyNamespacePrivate.load(std::memory_order_relaxed))
-      {
-        if (!privateFileKnown)
-          privateFile = privateFileFor(context, locals), privateFileKnown = true;
-        if (Scope* mine = filePrivateScopeIn(privateFile, u))
+        if (Scope* mine = filePrivateScopeIn(nameFile(), u))
           hit = lookupInScope(mine, symbol, one, depth + 1, false) && found(one);
-      }
       // (and its packages' and its library's names there, design.md 15)
       if (!hit && u != &root && !u->library && anyAudience.load(std::memory_order_relaxed))
-      {
-        if (!privateFileKnown)
-          privateFile = privateFileFor(context, locals), privateFileKnown = true;
-        hit = eachAudienceScopeIn(privateFile, u, [&](Scope* theirs)
+        hit = eachAudienceScopeIn(nameFile(), u, [&](Scope* theirs)
         {
           one = Lookup{};
           return lookupInScope(theirs, symbol, one, depth + 1, false) && found(one);
         });
-      }
       if (!hit)
       {
         one = Lookup{};
@@ -1649,7 +1661,9 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
 
 auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalStack* locals, bool qualifierOnly) -> Lookup
 {
-  ChainKey key{symbol, qualifierOnly, context, lookupFile, locals ? locals->writtenIn : nullptr};
+  ChainKey key{symbol, qualifierOnly, context, privateFileFor(context, locals)};
+  if (context && context->privateTo && context->privateTo == key.file)
+    key.context = context->parent; // (the file's private names there stand before the namespace's for it: one answer)
   size_t hash = ChainKeyHash()(key);
   KeptShard<ChainAnswer>& shard = chainShards[(hash >> 52) % std::size(chainShards)];
   auto same = [&key](const ChainAnswer& a) { return a.key == key; };
@@ -1665,11 +1679,9 @@ auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalSt
   if (!evaluation.ok)
     return Lookup{};
   uint64_t cuts = lookupCuts;
-  // (the locals' part in it: the file whose private names an out-of-line member's body sees)
-  LocalStack writtenIn;
-  writtenIn.writtenIn = key.writtenIn;
+  const LocalStack ofFile(key.file);
   computingChain = true;
-  Lookup found = lookupUnqualified(symbol, context, &writtenIn, 0, qualifierOnly);
+  Lookup found = lookupUnqualified(symbol, key.context, &ofFile, 0, qualifierOnly);
   if (!evaluation.tripped() && !evaluation.cutFromOutside() && lookupCuts == cuts)
     shard.keep(std::make_unique<ChainAnswer>(ChainAnswer{key, hash, found, collected.uses, evaluation.needed()}), same);
   return found;
@@ -1759,7 +1771,23 @@ auto GlobalScope::Impl::lookupPastAlias(Decl* alias, uint32_t symbol, int depth)
       if (lookupMember(b, symbol, out, depth + 1))
         return out;
   }
-  return lookupUnqualified(symbol, s->parent, nullptr, depth + 1);
+  if (Scope* ns = s->privateTo ? s->parent : nullptr)
+  {
+    // (a namespace's, which its file sees through its view of it: around a private alias are the names of the namespace that
+    // a wider audience sees, design.md 15, `private using Count = Count;`)
+    const Audience* own = audienceOfDecl(alias);
+    if (alias->filePrivate || own)
+    {
+      for (const Audience* a = own ? own->wider : alias->file->audience; a; a = a->wider)
+        if (Scope* theirs = a->scopeIn(ns); theirs && lookupInScope(theirs, symbol, out, depth + 1, false))
+          return out;
+      if (lookupInScope(ns, symbol, out, depth + 1))
+        return out;
+    }
+    s = ns;
+  }
+  const LocalStack ofFile(alias->file);
+  return lookupUnqualified(symbol, s->parent, &ofFile, depth + 1);
 }
 
 namespace
@@ -2275,7 +2303,7 @@ auto GlobalScope::Impl::specializationPatterns(ClassDecl* c, Decl* primary, std:
     own.push(static_cast<TemplateParamDecl*>(p)->name, p);
     ownParams.pairs.push_back({p, types.param(p)});
   }
-  TypeContext sctx{lexicalScopeOf(c), &own, nullptr, c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
+  TypeContext sctx = contextOf(c, own, nullptr);
   for (size_t i = 0; i < part.templateArgs.size(); ++i)
   {
     Node* a = part.templateArgs[i];
@@ -2331,8 +2359,7 @@ auto GlobalScope::Impl::appendDefaultPatterns(Decl* primary, std::vector<const T
     if (enclosing)
       for (const Subst::Pair& p : enclosing->pairs)
         s.pairs.push_back(p);
-    TypeContext dctx{lexicalScopeOf(holder), &own, &s, holder->file ? holder->file->tokens : nullptr,
-                     holder->file ? holder->file->text : std::string_view()};
+    TypeContext dctx = contextOf(holder, own, &s);
     const Ty* t = defaultArgument(p, holder, dctx, depth + 1);
     if (!t || !t->isKnown())
     {
@@ -2551,7 +2578,7 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
     LocalStack own;
     for (Decl* p : c->templateParams)
       own.push(static_cast<TemplateParamDecl*>(p)->name, p);
-    TypeContext sctx{lexicalScopeOf(c), &own, &s, c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
+    TypeContext sctx = contextOf(c, own, &s);
     for (size_t i : deferred)
     {
       // (the earlier parameters' arguments the instance's, which the patterns before matched)
@@ -2586,7 +2613,7 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
       LocalStack own;
       for (Decl* p : c->templateParams)
         own.push(static_cast<TemplateParamDecl*>(p)->name, p);
-      TypeContext sctx{lexicalScopeOf(c), &own, &s, c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
+      TypeContext sctx = contextOf(c, own, &s);
       for (Type* d : forming)
         if (const Ty* t = convertType(d, sctx, depth + 1); !t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t) || namesMissingMember(t))
           return false;
@@ -2798,7 +2825,8 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
     if (c->templateParams.empty())
     {
       // `template<> struct is_optional<int>`: the written arguments, then the primary's defaults.
-      TypeContext sctx{lexicalScopeOf(c), nullptr, nullptr, c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
+      LocalStack ofFile;
+      TypeContext sctx = contextOf(c, ofFile, nullptr);
       std::vector<const Ty*> full;
       EarlierArguments earlier; // (`template<> struct S<int, special>` of `template<class T, void (*F)(T)>`)
       for (size_t i = 0; i < part.templateArgs.size(); ++i)
@@ -2965,7 +2993,7 @@ auto GlobalScope::Impl::lookupQualified(const QualifiedName& name, Scope* contex
     l.decl = en, l.overloads = nullptr, l.scope = nullptr;
   // Required `this.` (design.md 23c): here, for every reader of a marked name, the walk, the evaluator, a template
   // argument or a constant the parser read as a type (`Box<limit>`, `sizeof(limit)`).
-  return name.requiresThis ? bareNameOutside(name, l, context) : l;
+  return name.requiresThis ? bareNameOutside(name, l, context, locals) : l;
 }
 
 auto GlobalScope::Impl::lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_t symbol, Lookup& out, int depth, const LocalStack* locals) -> bool
@@ -3063,7 +3091,8 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
   {
     if (!local && outsideTemplates(alias))
       return declaredTypeOf(alias, nullptr, depth + 1);
-    return convertType(plainAliasType(alias), TypeContext{local ? context : lexicalScopeOf(alias), local ? locals : nullptr, under}, depth + 1);
+    const LocalStack ofFile(alias->file);
+    return convertType(plainAliasType(alias), TypeContext{local ? context : lexicalScopeOf(alias), local ? locals : &ofFile, under}, depth + 1);
   };
   for (size_t i = 0; i < name.parts.size(); ++i)
   {
@@ -3410,7 +3439,9 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       }
       // `using Kind = Token::Special;` (a local alias, say), then `Kind::None`: the rest of the
       // name inside the type the alias stands for.
-      if (Scope* inside = scopeOfType(aliased, step.found == Found::Local ? context : lexicalScopeOf(alias), locals, depth + 1))
+      const LocalStack ofFile(alias->file);
+      if (Scope* inside = step.found == Found::Local ? scopeOfType(aliased, context, locals, depth + 1)
+                                                     : scopeOfType(aliased, lexicalScopeOf(alias), &ofFile, depth + 1))
       {
         current = inside;
         currentTy = nullptr;
@@ -3427,7 +3458,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       if ((!subst || (aliasedUnderSubst && types.isDependent(aliasedUnderSubst))) && step.found != Found::Local && aliased &&
           aliased->kind == NodeKind::NamedType)
       {
-        Lookup target = lookupQualified(static_cast<NamedType*>(aliased)->name, lexicalScopeOf(alias), nullptr, depth + 1);
+        Lookup target = lookupQualified(static_cast<NamedType*>(aliased)->name, lexicalScopeOf(alias), &ofFile, depth + 1);
         if (target.found == Found::Dependent && target.decl && target.decl->kind == NodeKind::TemplateParamDecl)
           return target;
       }
