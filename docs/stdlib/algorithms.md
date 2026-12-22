@@ -13,15 +13,16 @@ it needs:
   sorts and heaps.
 
 An iterator type says its category in `iterator_category` (`InputIteratorTag`,
-`ForwardIteratorTag`, `BidirectionalIteratorTag`, `RandomAccessIteratorTag`, `OutputIteratorTag`;
-each tag derives from the one before), read through `IteratorTraits<It>` together with
+`ForwardIteratorTag`, `BidirectionalIteratorTag`, `RandomAccessIteratorTag`, `ContiguousIteratorTag`,
+each derived from the one before, and `OutputIteratorTag`), read through `IteratorTraits<It>` together with
 `value_type`, `difference_type`, `pointer` and `reference`; a class may take the five from `Iterator<Category, T>`
 (std::iterator, deprecated in C++), its base. Pointers are random access iterators
 of their element type. The library's iterators: Vector, String, StringView, Array and Span use
 pointers; Deque's are random access; Map, Set, MultiMap, MultiSet, List, FastMap and FastSet's
-are bidirectional; HashMap, HashSet and ForwardList's are forward; `backInserter(c)` and
-`inserter(c, it)` give output iterators (BackInsertIterator and InsertIterator, with std's
-`container_type` and prefix and postfix `++`, both doing nothing, so that `*out++ = x` appends).
+are bidirectional; HashMap, HashSet and ForwardList's are forward; `backInserter(c)`, `frontInserter(c)`
+and `inserter(c, it)` give output iterators (BackInsertIterator, FrontInsertIterator and InsertIterator,
+with std's `container_type` and prefix and postfix `++`, both doing nothing, so that `*out++ = x`
+appends, puts x at the front or inserts it).
 `DefaultSentinel` (std::default_sentinel_t), and `defaultSentinel` its value, is the end of a range
 whose iterator knows itself where the range ends: the range's `end()` returns one, and the
 iterator's `bool operator==(const DefaultSentinel&) const` says whether it is at the end, which a

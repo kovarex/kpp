@@ -1,0 +1,73 @@
+// spec: isSwappable<T>, isSwappableWith<T, U>, isNothrowSwappable and isNothrowSwappableWith (std::is_swappable_v and its kin) and their classes: whether `swap(a, b)` compiles with the library's swap or one of the types' namespaces, and whether it may throw; the library's swap takes a T with a move constructor and a move assignment, and two arrays of one length swap element by element; prints as clang does with std's
+// found by the Blender conversion (2026-12-22): oneTBB's _concurrent_unordered_base.h: "'std::is_nothrow_swappable' is not declared"
+struct Unmovable
+{
+  Unmovable() = default;
+  Unmovable(const Unmovable&) = delete;
+  Unmovable& operator=(const Unmovable&) = delete;
+};
+
+struct Unassignable
+{
+  i32 x = 0;
+  Unassignable() = default;
+  Unassignable(Unassignable&& other) noexcept : x(other.x) {}
+  Unassignable& operator=(Unassignable&&) = delete;
+};
+
+struct Throwing
+{
+  i32 x = 0;
+  Throwing() = default;
+  Throwing(Throwing&& other) noexcept(false) : x(other.x) {}
+  Throwing& operator=(Throwing&& other) noexcept(false) { this.x = other.x; return this; }
+};
+
+namespace shapes
+{
+  // Not movable, but with a swap of its namespace.
+  struct Handle
+  {
+    i32 id = 0;
+    Handle() = delete;
+    implicit Handle(i32 id) : id(id) {}
+    Handle(const Handle&) = delete;
+    Handle& operator=(const Handle&) = delete;
+  };
+  void swap(Handle& a, Handle& b) noexcept
+  {
+    i32 id = a.id;
+    a.id = b.id;
+    b.id = id;
+  }
+
+  struct Left { i32 x; };
+  struct Right { i32 x; };
+  void swap(Left& a, Right& b) { std::swap(a.x, b.x); }
+  void swap(Right& a, Left& b) { std::swap(a.x, b.x); }
+  struct OneWay { i32 x; };
+  void swap(OneWay& a, Left& b) { std::swap(a.x, b.x); }
+}
+
+template <typename T>
+struct Table
+{
+  static constexpr bool noexceptSwap = std::IsNothrowSwappable<T>::value;
+};
+
+i32 main()
+{
+  std::println(i32(std::isSwappable<i32>), " ", i32(std::isSwappable<std::String>), " ", i32(std::isSwappable<std::Vector<i32>>), " ", i32(std::isSwappable<Unmovable>), " ", i32(std::isSwappable<Unassignable>));
+  std::println(i32(std::isSwappable<const i32>), " ", i32(std::isSwappable<void>), " ", i32(std::isSwappable<i32&>), " ", i32(std::isSwappable<i32*>));
+  std::println(i32(std::isSwappable<i32[3]>), " ", i32(std::isSwappable<Unmovable[3]>), " ", i32(std::isSwappable<shapes::Handle[2][3]>));
+  std::println(i32(std::isNothrowSwappable<i32>), " ", i32(std::isNothrowSwappable<Throwing>), " ", i32(std::isNothrowSwappable<shapes::Handle>), " ", i32(std::isNothrowSwappable<Throwing[2]>));
+  std::println(i32(std::isSwappableWith<shapes::Left&, shapes::Right&>), " ", i32(std::isSwappableWith<shapes::OneWay&, shapes::Left&>), " ", i32(std::isSwappableWith<i32, i32>));
+  std::println(i32(std::IsSwappable<Throwing>::value), " ", i32(Table<Throwing>::noexceptSwap), " ", i32(Table<std::String>::noexceptSwap));
+  i32 a[2][2] = {{1, 2}, {3, 4}}, b[2][2] = {{5, 6}, {7, 8}};
+  std::swap(a, b);
+  std::println(a[0][0], " ", a[1][1], " ", b[0][1], " ", b[1][0]);
+  shapes::Handle h[2] = {shapes::Handle(1), shapes::Handle(2)}, g[2] = {shapes::Handle(3), shapes::Handle(4)};
+  std::swap(h, g);
+  std::println(h[0].id, " ", h[1].id, " ", g[0].id, " ", g[1].id);
+  return 0;
+}

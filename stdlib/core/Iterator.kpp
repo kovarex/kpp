@@ -5,6 +5,7 @@ struct OutputIteratorTag {};
 struct ForwardIteratorTag : InputIteratorTag {};
 struct BidirectionalIteratorTag : ForwardIteratorTag {};
 struct RandomAccessIteratorTag : BidirectionalIteratorTag {};
+struct ContiguousIteratorTag : RandomAccessIteratorTag {};
 
 // The end of a range whose iterator knows itself where the range ends (std::default_sentinel_t): the
 // range's end() returns a DefaultSentinel, and the iterator's `bool operator==(DefaultSentinel) const`
@@ -158,6 +159,43 @@ protected: // as the standard's container
 
 template<typename Container>
 BackInsertIterator<Container> backInserter(Container& c) { return BackInsertIterator<Container>(c); }
+
+// FrontInserter: an output iterator that push_front's into a container.
+template<typename Container>
+class FrontInsertIterator
+{
+public:
+  using container_type = Container;
+  using value_type = void;
+  using difference_type = i64;
+  using pointer = void;
+  using reference = void;
+  using iterator_category = OutputIteratorTag;
+
+  FrontInsertIterator(Container& c) : container(&c) {}
+
+  FrontInsertIterator<Container>& operator=(const typename Container::value_type& value)
+  {
+    this.container->push_front(value);
+    return this;
+  }
+
+  FrontInsertIterator<Container>& operator=(typename Container::value_type&& value)
+  {
+    this.container->push_front(move(value));
+    return this;
+  }
+
+  FrontInsertIterator<Container>& operator*() { return this; }
+  FrontInsertIterator<Container>& operator++() { return this; }
+  FrontInsertIterator<Container> operator++(i32) { return this; }
+
+protected: // as the standard's container
+  Container* container;
+};
+
+template<typename Container>
+FrontInsertIterator<Container> frontInserter(Container& c) { return FrontInsertIterator<Container>(c); }
 
 // Inserter: an output iterator that insert's at a position.
 template<typename Container>

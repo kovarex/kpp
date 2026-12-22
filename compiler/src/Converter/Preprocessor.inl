@@ -2999,7 +2999,17 @@
     {"prev_permutation", "std::prevPermutation"}, {"minmax_element", "std::minmaxElement"}, {"search_n", "std::searchN"},
     {"remove_copy", "std::removeCopy"}, {"remove_copy_if", "std::removeCopyIf"}, {"replace_copy", "std::replaceCopy"},
     {"replace_copy_if", "std::replaceCopyIf"}, {"reverse_copy", "std::reverseCopy"}, {"rotate_copy", "std::rotateCopy"},
-    {"unique_copy", "std::uniqueCopy"}, {"swap_ranges", "std::swapRanges"}, {"shuffle", "std::shuffle"}, {"sample", "std::sample"}};
+    {"unique_copy", "std::uniqueCopy"}, {"swap_ranges", "std::swapRanges"}, {"shuffle", "std::shuffle"}, {"sample", "std::sample"},
+    // <type_traits>', <iterator>'s and <memory>'s (Blender's libraries, 2026-12-22: Eigen's, abseil's, oneTBB's and json.hpp's)
+    {"rank", "std::Rank"}, {"rank_v", "std::rank"}, {"extent", "std::Extent"}, {"extent_v", "std::extent"},
+    {"is_swappable", "std::IsSwappable"}, {"is_swappable_v", "std::isSwappable"},
+    {"is_swappable_with", "std::IsSwappableWith"}, {"is_swappable_with_v", "std::isSwappableWith"},
+    {"is_nothrow_swappable", "std::IsNothrowSwappable"}, {"is_nothrow_swappable_v", "std::isNothrowSwappable"},
+    {"is_nothrow_swappable_with", "std::IsNothrowSwappableWith"}, {"is_nothrow_swappable_with_v", "std::isNothrowSwappableWith"},
+    {"add_pointer_t", "std::AddPointer"}, {"add_rvalue_reference_t", "std::AddRvalueReference"},
+    {"contiguous_iterator_tag", "std::ContiguousIteratorTag"},
+    {"front_inserter", "std::frontInserter"}, {"front_insert_iterator", "std::FrontInsertIterator"},
+    {"move_if_noexcept", "std::moveIfNoexcept"}, {"assume_aligned", "std::assumeAligned"}};
 
   // The C standard library's names (ISO C's headers, which C++ has as <cctype>, <cmath>, <cstdio>, ...): a std:: name
   // stdNames has not, which kpp's library declares as C's, global (clib/, core/Memory.kpp) or a C import does, so

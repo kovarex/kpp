@@ -144,3 +144,11 @@ namespace filesystem
 {
   void swap(path& a, path& b) noexcept { a.swap(b); }
 }
+
+// Two arrays of one length: each element with the other's of its place (std::swap's of T[N]).
+template<typename T, usize N> requires isSwappable<T>
+void swap(T (&a)[N], T (&b)[N]) noexcept(isNothrowSwappable<T>)
+{
+  for (usize i = 0; i < N; ++i)
+    swap(a[i], b[i]);
+}

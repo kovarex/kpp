@@ -183,7 +183,8 @@ Swapping two containers exchanges their contents in O(1) with the same rule. Eac
 member `swap(other)` (the containers, String, Optional, Pair, the smart pointers, Thread, UniqueLock,
 SharedLock, filesystem::path) has a free `swap(a, b)` that calls it, as C++'s std has, noexcept as the
 member is: more specialized than the generic `swap<T>`, so a program's own `template<typename T> void
-swap(T&, T&)` beside it leaves `swap(vectorA, vectorB)` the container's, not ambiguous.
+swap(T&, T&)` beside it leaves `swap(vectorA, vectorB)` the container's, not ambiguous. The generic one takes a T that
+its move constructor and move assignment can move, and two arrays of one length swap element by element, as C++'s do.
 
 ## What throws nothing
 
@@ -251,7 +252,13 @@ declval<U>()` is well-formed, a requires-expression), InvokeResult (std::invoke_
 AddVolatile, conjunction and disjunction (std::conjunction_v, disjunction_v), Conjunction and Disjunction
 (std::conjunction and std::disjunction, the classes: derived from the first B whose `::value` is false, for Disjunction
 true, or from the last B, as C++'s are, the B after it not instantiated) and CommonType (std::common_type_t: `c ?
-a : b`'s type, decayed); core/UtilityExt.kpp addressOf (std::addressof: past a class's unary operator&) and launder.
+a : b`'s type, decayed); AddRvalueReference; rank and extent, with their classes Rank and Extent (std::rank_v, std::extent_v<T, I>:
+the number of an array type's dimensions, and the length of its dimension I, 0 for one without a length); isSwappable<T>,
+isSwappableWith<T, U>, isNothrowSwappable and isNothrowSwappableWith, with their classes (std::is_swappable_v and its kin:
+whether `swap(a, b)` compiles, the swap being the library's or one of the types' namespaces, and whether it may throw);
+core/UtilityExt.kpp addressOf (std::addressof: past a class's unary operator&), launder, moveIfNoexcept
+(std::move_if_noexcept: `move(x)`, but a const T& where T's move constructor may throw and T can be copied) and
+assumeAligned (std::assume_aligned: the pointer as it is, kpp's optimizer making no use of the promise).
 core/Concepts.kpp has the concepts ConvertibleTo and EqualityComparable (std::convertible_to: isConvertible<From, To>;
 std::equality_comparable: `a == b` and `a != b` well-formed), which a type-constraint names (`{ a.base() } ->
 std::ConvertibleTo<i64>`, `template <std::EqualityComparable T>`), so they are concepts: a type-constraint names no

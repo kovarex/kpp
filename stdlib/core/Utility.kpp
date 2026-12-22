@@ -212,7 +212,7 @@ void relocateIfNoexcept(T* destination, T* source, i64 count)
 }
 
 // noexcept when T's move construction and move assignment are (std::swap's).
-template<typename T>
+template<typename T> requires isMoveConstructible<T> && isMoveAssignable<T>
 void swap(T& a, T& b) noexcept(isNothrowMoveConstructible<T> && isNothrowMoveAssignable<T>)
 {
   T tmp = move(a);

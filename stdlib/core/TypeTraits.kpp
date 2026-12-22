@@ -276,6 +276,9 @@ template<typename T>
 using AddLvalueReference = T&;
 
 template<typename T>
+using AddRvalueReference = T&&;
+
+template<typename T>
 using AddVolatile = volatile T;
 
 // std::conjunction_v and std::disjunction_v: whether every (any) B::value holds; true (false) for none. Every
@@ -442,3 +445,42 @@ using BoolConstant = IntegralConstant<bool, B>;
 // these.
 
 template<typename T> constexpr usize alignmentOf = alignof(T);
+
+// The number of dimensions of an array type, 0 for any other type (std::rank_v); and the length of its dimension I, 0 for
+// one without a length and where T has no such dimension (std::extent_v). Rank and Extent are the classes, with that
+// ::value (std::rank, std::extent).
+template<typename T>
+constexpr usize rank = 0;
+template<typename T>
+constexpr usize rank<T[]> = 1 + rank<T>;
+template<typename T, usize N>
+constexpr usize rank<T[N]> = 1 + rank<T>;
+template<typename T, u32 I = 0>
+constexpr usize extent = 0;
+template<typename T, u32 I>
+constexpr usize extent<T[], I> = I == 0 ? 0 : extent<T, I - 1>;
+template<typename T, usize N, u32 I>
+constexpr usize extent<T[N], I> = I == 0 ? N : extent<T, I - 1>;
+template<typename T>
+struct Rank : IntegralConstant<usize, rank<T>> {};
+template<typename T, u32 I = 0>
+struct Extent : IntegralConstant<usize, extent<T, I>> {};
+
+// Whether swap(t, u) and swap(u, t) compile for a T and a U (std::is_swappable_with_v), swap being the library's and those of
+// the arguments' namespaces, and whether neither throws; and the same of two objects of type T (std::is_swappable_v).
+template<typename T, typename U>
+constexpr bool isSwappableWith = requires { swap(declval<T>(), declval<U>()); swap(declval<U>(), declval<T>()); };
+template<typename T, typename U>
+constexpr bool isNothrowSwappableWith = requires { { swap(declval<T>(), declval<U>()) } noexcept; { swap(declval<U>(), declval<T>()) } noexcept; };
+template<typename T>
+constexpr bool isSwappable = requires { swap(declval<T&>(), declval<T&>()); };
+template<typename T>
+constexpr bool isNothrowSwappable = requires { { swap(declval<T&>(), declval<T&>()) } noexcept; };
+template<typename T, typename U>
+struct IsSwappableWith : BoolConstant<isSwappableWith<T, U>> {};
+template<typename T, typename U>
+struct IsNothrowSwappableWith : BoolConstant<isNothrowSwappableWith<T, U>> {};
+template<typename T>
+struct IsSwappable : BoolConstant<isSwappable<T>> {};
+template<typename T>
+struct IsNothrowSwappable : BoolConstant<isNothrowSwappable<T>> {};
