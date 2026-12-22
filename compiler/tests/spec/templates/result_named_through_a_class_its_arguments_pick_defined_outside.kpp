@@ -1,0 +1,72 @@
+// spec: a member function defined outside its class template is the one declared with the same type also where the type is a member of a class that computed arguments pick, `typename Unsigned<sizeof(T)>::Type`, `Normalized::Type` with `using Normalized = Choose<Traits<D>::columns == 1, D, i64>;`, as C++ compares the two as written ([temp.over.link] 5, [temp.dep.type]): in the result and in a parameter, through an alias of the class, one of the class named through itself, and one of an alias
+// found checking the converted Lyra (2026-12-22): Eigen's hnormalized and rotation and Unreal's TFloatAsUint "matched no declaration": the definition's type was the primary template's member
+template<i32 N> struct Unsigned;
+template<> struct Unsigned<4> { using Type = u32; };
+template<> struct Unsigned<8> { using Type = u64; };
+template<typename T>
+struct Bits
+{
+  using UintType = typename Unsigned<i32(sizeof(T))>::Type;
+  static UintType all();
+  static void set(UintType& bits, UintType value);
+};
+template<typename T> typename Bits<T>::UintType Bits<T>::all() { return ~UintType(0); }
+template<typename T> void Bits<T>::set(typename Bits<T>::UintType& bits, typename Bits<T>::UintType value) { bits = value; }
+
+template<typename T> struct Traits { static constexpr i32 columns = i32(sizeof(T)); };
+template<typename T, i32 N> struct Block { T value = 0; i32 width() const { return N; } };
+template<typename T> struct Block<T, 0> { i32 width() const { return -1; } };
+template<bool B, typename A, typename C> struct Choose { using Type = A; };
+template<typename A, typename C> struct Choose<false, A, C> { using Type = C; };
+template<typename D>
+class Matrix
+{
+public:
+  static const i32 minusOne = 5;
+  using Start = Block<const D, Traits<D>::columns == 1 ? This::minusOne : 1>;
+  using Normalized = Choose<Traits<D>::columns == 1, const Start, i64>;
+  using Again = Normalized::Type;
+  const Normalized::Type normalized() const;
+  const typename Matrix::Start start() const;
+  Again again() const;
+  typename Choose<Traits<D>::columns == 1, i8, i16>::Type written() const;
+  i32 take(const Normalized::Type& value) const;
+};
+template<typename D>
+const typename Matrix<D>::Normalized::Type Matrix<D>::normalized() const { return {}; }
+template<typename D>
+const typename Matrix<D>::Start Matrix<D>::start() const { return Start(); }
+template<typename D>
+typename Matrix<D>::Again Matrix<D>::again() const { return {}; }
+template<typename D>
+typename Choose<Traits<D>::columns == 1, i8, i16>::Type Matrix<D>::written() const { return {}; }
+template<typename D>
+i32 Matrix<D>::take(const typename Matrix<D>::Normalized::Type& value) const { return i32(sizeof(value)); }
+
+enum Mode : i32 { Isometry, Affine };
+template<typename S, i32 M>
+class Transform
+{
+public:
+  using Linear = Block<S, 2>;
+  using Rotation = typename Choose<i32(M) == Isometry, const S, const Linear>::Type;
+  Rotation rotation() const;
+};
+template<typename S, i32 M>
+typename Transform<S, M>::Rotation Transform<S, M>::rotation() const { return {}; }
+i32 main()
+{
+  u32 small = 0;
+  u64 large = 0;
+  Bits<f32>::set(small, 5);
+  Bits<f64>::set(large, 6);
+  std::println(Bits<f32>::all(), " ", Bits<f64>::all(), " ", small, " ", large);
+  Matrix<i8> a;
+  Matrix<i32> b;
+  std::println(a.normalized().width(), " ", b.normalized(), " ", a.start().width(), " ", b.start().width());
+  std::println(a.again().width(), " ", b.again(), " ", sizeof(a.written()), " ", sizeof(b.written()), " ", a.take(Block<const i8, 5>{}), " ", b.take(1));
+  Transform<i64, Isometry> c;
+  Transform<i64, Affine> d;
+  std::println(c.rotation(), " ", d.rotation().width());
+  return 0;
+}

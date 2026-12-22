@@ -3082,6 +3082,14 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         // type it names under Derived<i64>'s arguments (until 2026-11-30 its base's parameter).
         const Ty* qualifier = nullptr;
         Subst qs = qualifierSubst(n->name, ctx, depth, l.foundIn, &qualifier);
+        // `Normalized::Type` with `using Normalized = Choose<B, T, i64>;`: as `typename Choose<B, T, i64>::Type` above, the
+        // member of whichever class the arguments pick; the current instantiation's own is its class's, as substitute has
+        // it. Until 2026-12-22 the primary's, T, so that a member function declared with such a type matched no definition
+        // (Eigen's `const typename HNormalizedReturnType::Type hnormalized() const`).
+        if (qualifier && qualifier->kind == TyKind::Class && qualifier->decl && !n->name.last().hasTemplateArgs && types.isDependent(qualifier) &&
+            (qualifier->decl->attributes & ATTR_Specialized) && !(qualifier->decl->flags & DF_Specialization) &&
+            qualifier != selfType(qualifier->decl) && !partialSpecializationSelf(qualifier, depth + 1))
+          return types.dependentMember(types.unqualified(qualifier), n->name.last().symbol);
         if (!qs.empty())
         {
           if (ctx.subst)
@@ -6257,6 +6265,16 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
           for (int step = 0; step < 16 && r && r->kind == TyKind::DependentMember; ++step)
           {
             const Ty* in = ownType(r->inner);
+            // (an instance with an argument that is not known: no class to enter, as the qualifier's above. Until 2026-12-22 the
+            // primary's member: `typename Base<T>::UintType Base<T>::bits()` with `using UintType = typename
+            // Unsigned<sizeof(T)>::Type;` was the primary's Type, and matched no declaration in Base)
+            if (in && in->kind == TyKind::Class && !types.isDependent(in))
+              in = resolveSpecialization(in, depth + 1);
+            if (in && !in->isKnown())
+            {
+              r = types.qualified(types.dependentMember(in, uint32_t(r->value)), r->isConst, r->isVolatile);
+              break;
+            }
             if (!in || in->kind != TyKind::Class || !in->decl ||
                 (types.isDependent(in) && in != selfType(in->decl) && (in->decl->attributes & ATTR_Specialized)))
               break;
