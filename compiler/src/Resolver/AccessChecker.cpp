@@ -2379,6 +2379,60 @@ auto GlobalScope::Impl::cachedNestingFits(Nesting needed) -> bool
   return true;
 }
 
+auto GlobalScope::Impl::constantNamedAlone(Decl* d, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
+{
+  // (Until 2026-12-22 each asker computed it again: a builder whose functions' default template arguments ask its enumerators
+  // of each other's calls, Unreal's TNetSerializerBuilder, typed one of them 470,000 times for 5 instances.)
+  Decl* of = d && d->templateParams.empty() && (d->kind == NodeKind::EnumeratorDecl || d->kind == NodeKind::VariableDecl) ? d->parent : nullptr;
+  bool own = of && (of->kind == NodeKind::ClassDecl || of->kind == NodeKind::EnumDecl);
+  for (Decl* p = of; own && p; p = p->parent)
+    own = p->kind != NodeKind::FunctionDecl; // (a local class's may be made of the function's arguments)
+  const Span<Decl*> params = own ? effectiveParams(of) : Span<Decl*>{};
+  if (params.empty())
+    return constValueOfDecl(d, ctx, depth);
+  Subst whole, ofClass;
+  const Subst* around = withPacksWhole(ctx, whole, &params);
+  std::vector<const void*> key{d, exactLayoutOnly ? &inStaticAssert : nullptr};
+  for (Decl* p : params)
+  {
+    const Ty* t = around ? around->find(p) : nullptr;
+    if (t && t->isKnown() && !types.isDependent(t) && !mentionsUnknown(t))
+      ofClass.pairs.push_back({p, t});
+    key.push_back(t);
+  }
+  if (ofClass.pairs.size() == params.size())
+    return memberConstant(d, ctx, ofClass);
+  // In the template's own code, which does not know the arguments, it has a value where it needs none of them. That is asked
+  // for as often, so each answer, none too, is kept for as long as the outermost of these evaluations runs (and nests its own
+  // signatures: SignaturesOfItsOwn).
+  struct Answer
+  {
+    std::optional<ConstValue> value;
+    std::vector<CollectedUse> uses;
+    Nesting needed;
+  };
+  using Answers = std::map<std::vector<const void*>, Answer>;
+  static thread_local Answers* kept = nullptr;
+  Answers mine;
+  Restore outermost(kept);
+  if (!kept)
+    kept = &mine;
+  if (auto it = kept->find(key); it != kept->end())
+  {
+    replayUses(it->second.uses);
+    return cachedNestingFits(it->second.needed) ? it->second.value : std::nullopt;
+  }
+  CollectUses collected;
+  CachedEvaluation evaluation;
+  SignaturesOfItsOwn signatures;
+  if (!evaluation.ok)
+    return std::nullopt;
+  std::optional<ConstValue> v = constValueOfDecl(d, ctx, depth);
+  if (!evaluation.tripped() && !evaluation.cutFromOutside() && !(exactLayoutOnly && layoutNeeded))
+    kept->emplace(std::move(key), Answer{v, collected.uses, evaluation.needed()});
+  return v;
+}
+
 auto GlobalScope::Impl::memberConstant(Decl* d, const TypeContext& ctx, const Subst& classSubst) -> std::optional<ConstValue>
 {
   // (a static_assert evaluated with the code generator's hooks, which lend it a layout, is not kept: its answers hold with them)
