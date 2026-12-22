@@ -16924,13 +16924,20 @@ GlobalScope::Impl::Walker::ElementBinding::ElementBinding(Walker& w, const Lambd
 {
   if (!own)
   {
-    own = &closure.emplace(lambda, *packs, Impl::argumentsOf(whole ? *whole : *subst), w.elementIndex);
+    if (lambda)
+      own = &closure.emplace(lambda, *packs, Impl::argumentsOf(whole ? *whole : *subst), w.elementIndex);
+    else
+      for (Subst::Pair& p : bound.pairs)
+        if (const Ty* all = (whole ? whole : subst)->find(p.param); all && all->kind == TyKind::Pack && w.elementIndex < all->args.size() &&
+                                                                     std::find(packs->begin(), packs->end(), p.param) != packs->end())
+          p.type = all->args[w.elementIndex];
     w.elementPacks = nullptr;
   }
-  for (Subst::Pair& p : bound.pairs)
-    for (const auto& [pack, all] : own->packs)
-      if (p.param == pack)
-        p.type = all->args[own->index];
+  if (own)
+    for (Subst::Pair& p : bound.pairs)
+      for (const auto& [pack, all] : own->packs)
+        if (p.param == pack)
+          p.type = all->args[own->index];
   w.activeSubst = &bound;
   w.expansionWhole = whole ? whole : subst;
   w.inElementPattern = false;
@@ -21763,8 +21770,12 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           impl.reportCheckerError(file, e->token, "`this` in a default argument, which each call evaluates, where `this` is the caller's own object or none "
                                                   "([dcl.fct.default] 8): give the value in an overload without this parameter");
         else if (named && !member && !bodyOf->name.qualified() && !(bodyOf->parent && bodyOf->parent->kind == NodeKind::EnumDecl))
-          impl.reportCheckerError(file, e->token, bodyOf->testCode == 2 ? "`this` in a test without a fixture, which has no object"
-                                                                        : "`this` in " + impl.namePartText(bodyOf->name.last()) + ", a member of no class, which has no object");
+        {
+          const std::string name = impl.namePartText(bodyOf->name.last());
+          impl.reportCheckerError(file, e->token, bodyOf->testCode && name.rfind("__kpp_test_", 0) == 0
+                                                      ? "`this` in a test without a fixture, which has no object"
+                                                      : "`this` in " + name + ", a member of no class, which has no object");
+        }
       }
       return record(e, thisType ? thisType : unknown(Why::Unsupported));
     case NodeKind::HeldExpr: return record(e, static_cast<HeldExpr*>(e)->holder->ty);
@@ -22995,10 +23006,21 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       // `requires { t.save(); }`: true when every requirement is well-typed for the types at
       // hand, probed on a scratch walker so that the misses count in no statistic.
       auto* r = static_cast<RequiresExpr*>(e);
+      // (the parameter packs it names, for the expansion or the fold whose pattern it is in: the requirements are walked as
+      // copies, and the code generator asks the nodes, packsIn)
+      forEachPatternName(r, [&](Node* n) {
+        if (n->kind == NodeKind::NameExpr)
+          if (auto* x = static_cast<NameExpr*>(n); !x->resolved && x->name.alone() && !x->name.parts[0].hasTemplateArgs)
+            x->resolved = packItself(locals.find(x->name.parts[0].symbol));
+      });
+      std::optional<ElementBinding> elementBinding; // (in a pattern that the code generator types for one element: that one's)
+      if (activeSubst && elementPacks && !elementPacks->empty() && inElementPattern && !expansionTrail.empty())
+        elementBinding.emplace(*this, nullptr, nullptr);
       ResolveStats scratch;
       Walker probe(impl, scratch, locals, tokens, text);
       probe.scope = scope;
       probe.activeSubst = activeSubst;
+      probe.expansionWhole = expansionWhole;
       probe.thisType = thisType;
       probe.probing = true;
       probe.probedBody = bodyOf ? bodyOf : probedBody;
@@ -23101,7 +23123,16 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       for (const UndeclaredSeen& u : undeclared)
         reportUndeclared(u.name, u.token, nullptr, u.dependentCall);
       replayingRequirements = false;
-      r->satisfied = satisfied;
+      // The node says it where it is this code's alone: not a template's own, not one that the elements of a pack share (the
+      // walk of an instance, which types the pattern for each) or that names the pack whole.
+      bool decided = !inGenericTemplate() && !expandedPacks;
+      if (decided && activeSubst)
+      {
+        std::vector<Decl*> packs;
+        impl.packsNamedIn(r, *activeSubst, packs, 0, &locals);
+        decided = packs.empty();
+      }
+      r->value = !decided ? int8_t(-1) : int8_t(satisfied);
       return record(e, types.boolType());
     }
     case NodeKind::ParenExpr:

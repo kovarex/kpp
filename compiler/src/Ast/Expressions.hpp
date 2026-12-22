@@ -171,7 +171,10 @@ struct TypeidExpr : Expr { Node* operand; const Ty* operandType = nullptr; Decl*
 // them the built-in one; Function, one calls an operator function, mixed where another does not.
 struct FoldExpr : Expr { Expr* lhs; Expr* rhs; uint32_t op; OperatorCall call = OperatorCall::Undecided; bool mixed = false; };
 // requires(params) { requirements; }: true when every requirement is well-typed for the types at
-// hand; the type checker sets satisfied where the expression is typed (again per instantiation).
+// hand. value: the answer of the walk that typed the node (again per instantiation), 1 or 0; -1 not
+// decided: a template's own walk, code that no walk types (a default template argument, an array's
+// bound), one node for every element of a pack, where whoever asks has it typed for the arguments at
+// hand (GlobalScope::Impl::requirementsMet).
 // resultConstraints: one per requirement, the type-constraint of a compound one (`{ t.size() } ->
 // Integral`), null for none. noexceptRequired: one per requirement, 1 for a compound one written
 // `{ t.size() } noexcept`, whose expression must not be potentially-throwing. nested: the nested
@@ -184,7 +187,7 @@ struct RequiresExpr : Expr
   Span<Type*> resultConstraints;
   Span<uint8_t> noexceptRequired;
   Span<Expr*> nested;
-  bool satisfied = false;
+  int8_t value = -1;
 };
 // holds: the left operand of `a ?: b` or `a?->b`, which the parser writes as a ConditionalExpr of this
 // parenthesis: `(a) ? held : b` and `(a) ? held->b : default`. Evaluated once, as the condition, and

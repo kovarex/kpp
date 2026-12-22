@@ -1429,7 +1429,9 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
         std::optional<bool> b = requirementsHold(static_cast<RequiresExpr*>(e), ctx.variableTemplate, *ctx.subst);
         return b ? std::optional<ConstValue>(ConstValue::integer(*b, types.boolType())) : std::nullopt;
       }
-      return ConstValue::integer(static_cast<RequiresExpr*>(e)->satisfied, types.boolType()); // set where the expression was typed
+      if (std::optional<bool> met = requirementsMet(static_cast<RequiresExpr*>(e), ctx))
+        return ConstValue::integer(*met, types.boolType());
+      return std::nullopt;
     case NodeKind::HeldExpr:
       if (auto it = heldConstants.find(static_cast<HeldExpr*>(e)->holder); it != heldConstants.end())
         return it->second;
@@ -1887,8 +1889,15 @@ auto GlobalScope::Impl::packNamedIn(Node* n, const Subst& s, int depth) -> Decl*
           return d;
       return nullptr;
     }
+    case NodeKind::LambdaExpr: return nullptr; // (a closure of each element, which constExpand does not make)
+    // Any other expression, by the names in it: `noexcept(Ts())`, `requires(Ts x) { x.f(); }`. Until 2026-12-22 none, so a fold
+    // over one was no constant.
     default:
-      return nullptr;
+    {
+      Decl* pack = nullptr;
+      forEachPatternName(n, [&](Node* name) { pack = pack ? pack : packNamedIn(name, s, depth + 1); });
+      return pack;
+    }
   }
 }
 
@@ -2358,7 +2367,12 @@ auto GlobalScope::Impl::constNamesIn(Node* n, std::vector<uint32_t>& out, int de
       constNamesIn(static_cast<ConditionalExpr*>(n)->then, out, depth + 1);
       constNamesIn(static_cast<ConditionalExpr*>(n)->else_, out, depth + 1);
       return;
+    case NodeKind::LambdaExpr: return; // (as packNamedIn)
     default:
+      forEachPatternName(n, [&](Node* name) {
+        if (name->kind == NodeKind::NameExpr)
+          constNamesIn(name, out, depth + 1);
+      });
       return;
   }
 }
@@ -2607,6 +2621,7 @@ auto GlobalScope::Impl::constChoosesPerElement(Expr* pattern, bool operators) ->
   {
     lambda = lambda || n->kind == NodeKind::LambdaExpr;
     chooses = chooses || n->kind == NodeKind::CallExpr || n->kind == NodeKind::FunctionalCastExpr || n->kind == NodeKind::BraceInitExpr ||
+              n->kind == NodeKind::RequiresExpr || n->kind == NodeKind::NoexceptExpr ||
               (operators && (n->kind == NodeKind::UnaryExpr || n->kind == NodeKind::BinaryExpr));
   });
   return chooses && !lambda;

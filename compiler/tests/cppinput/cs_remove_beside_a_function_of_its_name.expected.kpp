@@ -1,0 +1,24 @@
+// cppinput: `std::remove(path)` of one argument is C's of <cstdio>, written `::remove` where a nearer function of the name stands (it was written `remove(path)` there too, which called the function around it without an end, silently), and so is a bare `remove(path)` after `using std::remove;` (Cycles' path_remove)
+namespace files
+{
+bool remove(const std::String& path) { return ::remove(path.c_str()) == 0; }
+bool rename(const std::String& from, const std::String& to) { return ::rename(from.c_str(), to.c_str()) == 0; }
+bool gone(const std::String& path) { return ::remove(path.c_str()) != 0; }
+} // namespace files
+struct File
+{
+  std::String path;
+  bool remove() const { return ::remove(this->path.c_str()) == 0; }
+};
+bool removed(const char* path) { return remove(path) == 0; }
+i32 main()
+{
+  const char* none = "no_such_file_of_this_test";
+  const File file{none};
+  std::print(i32(files::remove(none)), " ", i32(files::rename(none, none)), " ", i32(files::gone(none)), "\n");
+  std::print(i32(file.remove()), " ", i32(removed(none)), "\n");
+  i32 numbers[] = {1, 2, 1, 3};
+  const i32 left = i32(std::remove(numbers, numbers + 4, 1) - numbers);
+  std::print(left, " ", numbers[0], " ", numbers[1], "\n");
+  return 0;
+}

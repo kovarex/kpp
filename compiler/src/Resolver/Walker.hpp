@@ -1107,7 +1107,8 @@
     // While a lambda in a pattern that the code generator types for one element is walked: its packs bound to that element,
     // as forEachElement's walk of the instance binds them, so that what the lambda declares is of the element's types too;
     // an expansion in it takes them whole. own: the lambda's call operator is being emitted (elementClosure), whose element
-    // stays its own while an expansion in its body is typed for another.
+    // stays its own while an expansion in its body is typed for another. No lambda: a requires-expression, whose requirements
+    // are walked on a walker of their own.
     struct ElementBinding
     {
       ElementBinding(Walker& w, const LambdaExpr* lambda, const ElementClosure* own);

@@ -400,6 +400,9 @@
   // template, a constrained function) is well-typed under s, probed on a scratch walker; nullopt
   // while one still depends on a parameter.
   std::optional<bool> requirementsHold(RequiresExpr* r, Decl* owner, const Subst& s);
+  // The value of a requires-expression that is evaluated in ctx: the one its walk recorded, else (RequiresExpr::value) that of
+  // a copy typed there; nullopt while it depends on a parameter or on what ctx does not know.
+  std::optional<bool> requirementsMet(RequiresExpr* r, const TypeContext& ctx);
   // A compound requirement's type-constraint (`{ e } -> C<X>`) for the expression's type: C<type, X>
   // ([expr.prim.req.compound] 1.3.2), the written arguments read where owner is, under s. nullopt
   // when it cannot be told yet (an argument not known); false for a constraint naming no concept.
