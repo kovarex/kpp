@@ -1,0 +1,56 @@
+// spec: a variable template is one object for each arguments, however its name gives them: a cast or an array's element, which read as a type, a pack's elements each for a parameter, a default that names the parameters of the class it is a member of; the address of a function template of such an argument is that instance's too
+// found by the variable templates of Blender's blenlib (2026-12-22): `&width<bool(flag)> == &width<true>`, `&beside<Ns...> == &beside<1, 2, 3>` and `&Bits<u16>::defaulted<> == &Bits<u16>::defaulted<u16>` were false, silently, the arguments read apart from the evaluator's, and `&choose<bool(flag)>` was "codegen does not support emitting the function template choose without its argument W"
+constexpr i32 flag = 4;
+constexpr i32 sizes[3] = {5, 6, 7};
+template<bool W> constexpr i32 width = W ? 1 : 2;
+template<i32 N> constexpr i32 next = N + 1;
+template<bool W> i32 choose() { return W ? 10 : 20; }
+template<i32 N> i32 after() { return N + 1; }
+
+template<i32... Ns> constexpr i32 total = (Ns + ... + 0);
+template<typename... Ts> constexpr i32 bytes = (i32(sizeof(Ts)) + ... + 0);
+template<i32 First, i32... Ns> constexpr i32 beside = First * 100 + (Ns + ... + 0);
+template<typename A, typename B = A> inline i32 kept = i32(sizeof(A)) * 10 + i32(sizeof(B));
+
+template<typename E> struct Bits
+{
+  template<typename U = E> static constexpr i32 defaulted = i32(sizeof(U)) * 10 + i32(sizeof(E));
+  template<i32 N = i32(sizeof(E))> static constexpr i32 counted = N + 100;
+  struct Inner
+  {
+    template<typename U = E, i32 N = i32(sizeof(U)) + 1> static constexpr i32 both = i32(sizeof(U)) * 10 + N;
+    static const i32 *of() { return &This::both<>; }
+  };
+};
+
+i32 at(const i32 &value) { return value; }
+
+template<i32... Ns> void values()
+{
+  std::println(at(total<Ns...>), " ", at(total<4, Ns...>), " ", at(total<Ns..., 5>), " ", at(beside<Ns...>), " ", at(beside<7, Ns...>));
+  std::println(&total<Ns...> == &total<1, 2, 3>, " ", &total<4, Ns...> == &total<4, 1, 2, 3>, " ", &beside<Ns...> == &beside<1, 2, 3>, " ",
+               &beside<7, Ns...> == &beside<1, 2, 3>);
+}
+
+template<typename... Ts> void types()
+{
+  std::println(at(bytes<Ts...>), " ", at(bytes<i32, Ts...>), " ", &bytes<Ts...> == &bytes<i8, i16>, " ", &kept<Ts...> == &kept<i8, i16>);
+}
+
+i32 main()
+{
+  const i32 *a = &width<bool(flag)>, *b = &width<true>;
+  std::println(*a, " ", a == b, " ", at(next<sizes[1]>), " ", &next<sizes[1]> == &next<6>);
+  i32 (*c)() = &choose<bool(flag)>;
+  i32 (*d)() = &choose<true>;
+  i32 (*e)() = &after<sizes[2]>;
+  std::println(c(), " ", c == d, " ", e(), " ", e == &after<7>);
+  values<1, 2, 3>();
+  types<i8, i16>();
+  std::println(at(total<>), " ", &kept<i32> == &kept<i32, i32>, " ", at(kept<i32>), " ", at(kept<i8, i16>));
+  std::println(at(Bits<u16>::defaulted<>), " ", &Bits<u16>::defaulted<> == &Bits<u16>::defaulted<u16>, " ",
+               &Bits<u16>::defaulted<> == &Bits<u32>::defaulted<>, " ", at(Bits<u16>::counted<>), " ", &Bits<u16>::counted<> == &Bits<u16>::counted<2>);
+  std::println(at(Bits<u16>::Inner::both<>), " ", *Bits<u16>::Inner::of(), " ", Bits<u16>::Inner::of() == &Bits<u16>::Inner::both<u16, 3>, " ",
+               at(Bits<u64>::Inner::both<u8>));
+  return 0;
+}

@@ -56,70 +56,22 @@ auto codegen::Emitter::valueParamType(Decl* param, Node* arg, Decl* context, con
   return types.intType();
 }
 
-auto codegen::Emitter::variableTemplateArgs(NameExpr* n, VariableDecl* v, Node* at) -> TemplateArgs
+auto codegen::Emitter::variableTemplateArgs(NameExpr* n, VariableDecl* v, const Ty* holder, Node* at) -> TemplateArgs
 {
-  TemplateArgs args, none;
-  Decl* context = constContext ? constContext : typingContext();
-  const NamePart& last = n->name.last();
-  std::vector<const Ty*> packElements;
-  size_t count = v->templateParams.size();
-  auto* lastParam = count ? static_cast<TemplateParamDecl*>(v->templateParams[count - 1]) : nullptr;
-  for (size_t i = 0; i < last.templateArgs.size(); ++i)
-  {
-    Node* arg = last.templateArgs[i];
-    Decl* param = i < count ? v->templateParams[i] : lastParam && lastParam->isPack ? lastParam : nullptr;
-    const Ty* t = nullptr;
-    if (arg->kind == NodeKind::NamedType && param && !static_cast<TemplateParamDecl*>(param)->isType)
-      t = global.templateArgumentIn(arg, param, context, currentArgs ? *currentArgs : none, &args); // `tally<Color::Red>`: a name the parser read as a type
-    else if (uint8_t(arg->kind) <= uint8_t(NodeKind::PackType))
-      t = global.typeOfAstIn(static_cast<Type*>(arg), context, currentArgs ? *currentArgs : none);
-    else if (std::optional<int64_t> c = requiredInteger(static_cast<Expr*>(arg)))
-    {
-      if (const Ty* of = valueParamType(param, arg, context, currentArgs ? *currentArgs : none))
-        t = types.valueType(of, *c);
-    }
-    else if (param && !static_cast<TemplateParamDecl*>(param)->isType)
-      t = global.templateArgumentIn(arg, param, context, currentArgs ? *currentArgs : none, &args); // `takes<Code{7}>`: an object, the value an instance takes
-    if (!t || !t->isKnown())
-      unsupported(at, "an argument of " + writtenName(v) + " that is not a type or a constant");
-    if (lastParam && lastParam->isPack && i + 1 >= count)
-      packElements.push_back(t);
-    else if (i < count)
-      args.pairs.push_back({v->templateParams[i], t});
-    else
-      unsupported(at, "more arguments than " + writtenName(v) + " has parameters");
-  }
-  if (lastParam && lastParam->isPack)
-    args.pairs.push_back({lastParam, types.pack(Span<const Ty*>{packElements.data(), uint32_t(packElements.size())})});
-  // Fill in default arguments for parameters not covered by the written arguments.
-  for (size_t i = args.pairs.size(); i < count; ++i)
-  {
-    auto* param = static_cast<TemplateParamDecl*>(v->templateParams[i]);
-    if (param->defaultArg)
-    {
-      const Ty* t = nullptr;
-      if (param->isType && uint8_t(param->defaultArg->kind) <= uint8_t(NodeKind::PackType))
-        t = global.typeOfAstIn(static_cast<Type*>(param->defaultArg), v, args); // `class U = T`: the parameters before it
-      else
-      {
-        ParsedFile* saved = currentFile;
-        ConstContextScope inTemplate(*this, v);
-        ArgsScope withArgs(*this, &args);
-        currentFile = v->file ? v->file : currentFile;
-        std::optional<int64_t> c = requiredInteger(static_cast<Expr*>(param->defaultArg));
-        currentFile = saved;
-        if (const Ty* of = c ? valueParamType(param, param->defaultArg, v, args) : nullptr)
-          t = types.valueType(of, *c);
-      }
-      if (t && t->isKnown())
-      {
-        args.pairs.push_back({param, t});
-        continue;
-      }
-    }
-    unsupported(at, "the variable template " + writtenName(v) + " used without all its arguments");
-  }
-  return args;
+  // (Until 2026-12-22 read here apart from the evaluator's, which gives the value: `width<bool(flag)>` had an object beside
+  // `width<true>`'s, and a member's default that names the class's parameter one beside that of the argument written, so that
+  // the addresses of one variable differed, silently.)
+  TemplateArgs none, own;
+  bool layoutFailed = false;
+  Restore requiredRestore(requiredConstant);
+  requiredConstant = true;
+  const bool known = global.variableTemplateArgs(n, v, holder, currentFile, constContext ? constContext : typingContext(), currentArgs ? *currentArgs : none,
+                                                 foldHooks(at, layoutFailed), own);
+  if (!known && layoutFailed)
+    throw Unsupported{}; // (the failed layout reported itself)
+  if (!known)
+    unsupported(at, "the variable template " + writtenName(v) + " of arguments that are not types and constants it takes");
+  return own;
 }
 
 auto codegen::Emitter::foldArith() -> ConstArith

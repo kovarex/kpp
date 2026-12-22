@@ -2778,8 +2778,10 @@ std::optional<ConstValue> GlobalScope::evaluateEnumerator(Decl* enumerator, cons
   return impl->constValueOfDecl(enumerator, ctx, 0, s.empty() ? nullptr : &s);
 }
 
-std::optional<ConstValue> GlobalScope::evaluateInitializer(const Ty* t, Expr* e, ParsedFile* file, Decl* context, const TemplateArgs& args,
-                                                           const ConstHooks& hooks)
+// What use gives of the context of the expression e, written in context (its tokens file's) under args, as typeOfAstIn makes it
+// for a type written there, with the code generator's hooks lent.
+template<typename Impl, typename Use>
+static auto inExpressionContext(Impl* impl, Expr* e, ParsedFile* file, Decl* context, const TemplateArgs& args, const ConstHooks& hooks, const Use& use)
 {
   struct Lent
   {
@@ -2788,22 +2790,7 @@ std::optional<ConstValue> GlobalScope::evaluateInitializer(const Ty* t, Expr* e,
 
     const ConstHooks* saved = Impl::constHooks();
   };
-  if (!e)
-  {
-    // `constexpr P p;`, a global no initializer initializes: default-initialized, as a local is (a
-    // user-provided default constructor run, members from their defaults); one nothing sets is
-    // unset, which static storage holds as zero (constantText). Thread B's init-order bug: built
-    // at startup, p read zero in a dynamic initializer that ran first.
-    if (!t)
-      return std::nullopt;
-    if (!file)
-      file = context ? context->file : nullptr;
-    Impl::TokenScope tokenScope(file ? file->tokens : nullptr, file ? file->text : std::string_view());
-    Lent lent(hooks);
-    return impl->constEmpty(t, false, 0);
-  }
-  // The context as typeOfAstIn makes it for a type written there.
-  Impl::DeclContext dc;
+  typename Impl::DeclContext dc;
   impl->declContextFor(context, dc);
   if (context && (context->kind == NodeKind::ClassDecl || context->kind == NodeKind::EnumDecl) && context->ownScope)
     dc.scope = context->ownScope;
@@ -2837,15 +2824,57 @@ std::optional<ConstValue> GlobalScope::evaluateInitializer(const Ty* t, Expr* e,
       }
     impl->collectLambdaBodyAliases(context, e->token, dc.params);
   }
-  Impl::TokenScope tokenScope(file ? file->tokens : nullptr, file ? file->text : std::string_view());
-  Impl::TypeContext ctx{dc.scope, &dc.params, s.empty() ? nullptr : &s, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
+  typename Impl::TokenScope tokenScope(file ? file->tokens : nullptr, file ? file->text : std::string_view());
+  typename Impl::TypeContext ctx{dc.scope, &dc.params, s.empty() ? nullptr : &s, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
   if (!args.elementPacks.empty())
   {
     ctx.elementPacks = &args.elementPacks;
     ctx.elementIndex = args.elementIndex;
   }
   Lent lent(hooks);
-  return t ? impl->constInitialize(t, e, ctx, 0) : impl->constValue(e, ctx, 0);
+  return use(ctx);
+}
+
+std::optional<ConstValue> GlobalScope::evaluateInitializer(const Ty* t, Expr* e, ParsedFile* file, Decl* context, const TemplateArgs& args,
+                                                           const ConstHooks& hooks)
+{
+  struct Lent
+  {
+    explicit Lent(const ConstHooks& h) { Impl::constHooks() = &h; }
+    ~Lent() { Impl::constHooks() = saved; }
+
+    const ConstHooks* saved = Impl::constHooks();
+  };
+  if (!e)
+  {
+    // `constexpr P p;`, a global no initializer initializes: default-initialized, as a local is (a
+    // user-provided default constructor run, members from their defaults); one nothing sets is
+    // unset, which static storage holds as zero (constantText). Thread B's init-order bug: built
+    // at startup, p read zero in a dynamic initializer that ran first.
+    if (!t)
+      return std::nullopt;
+    if (!file)
+      file = context ? context->file : nullptr;
+    Impl::TokenScope tokenScope(file ? file->tokens : nullptr, file ? file->text : std::string_view());
+    Lent lent(hooks);
+    return impl->constEmpty(t, false, 0);
+  }
+  return inExpressionContext(impl, e, file, context, args, hooks,
+                             [&](const auto& ctx) { return t ? impl->constInitialize(t, e, ctx, 0) : impl->constValue(e, ctx, 0); });
+}
+
+bool GlobalScope::variableTemplateArgs(NameExpr* n, VariableDecl* v, const Ty* owner, ParsedFile* file, Decl* context, const TemplateArgs& args,
+                                       const ConstHooks& hooks, TemplateArgs& own)
+{
+  Subst chosen, bound, classes;
+  if (owner)
+    classes = impl->substFor(owner);
+  bool known = inExpressionContext(impl, n, file, context, args, hooks, [&](const auto& ctx)
+  { return impl->variableTemplateSource(v, n->name.last(), ctx, 0, false, chosen, nullptr, &bound, owner ? &classes : nullptr) != nullptr; });
+  own.pairs.clear();
+  for (const Subst::Pair& p : bound.pairs)
+    own.pairs.push_back({p.param, p.type});
+  return known;
 }
 
 std::optional<ConstValue> GlobalScope::variableTemplateValueFor(VariableDecl* source, const std::vector<std::pair<Decl*, const Ty*>>& args,

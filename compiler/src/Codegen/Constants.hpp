@@ -19,10 +19,10 @@
     // (GlobalScope::templateArgumentIn); null when that is not known.
     const Ty* valueParamType(Decl* param, Node* arg, Decl* context, const TemplateArgs& args);
 
-    // The arguments of a variable template's use (`canBuild<String, const char*>`): the written
-    // ones, read where the use is written (a function, or another variable template's
-    // initializer), a trailing pack taking the rest; then the defaults, read in the template.
-    TemplateArgs variableTemplateArgs(NameExpr* n, VariableDecl* v, Node* at);
+    // The arguments of a variable template's use (`canBuild<String, const char*>`), v's or of the instance holder's member v:
+    // the written ones, read where the use is written (a function, or another variable template's
+    // initializer), a trailing pack taking the rest; then the defaults, read in the template (GlobalScope::variableTemplateArgs).
+    TemplateArgs variableTemplateArgs(NameExpr* n, VariableDecl* v, const Ty* holder, Node* at);
 
     // The code generator's constants (design.md, "Compile-time evaluation"): the checker's
     // evaluator (GlobalScope::evaluate) with this code generator's hooks: signed arithmetic wraps,

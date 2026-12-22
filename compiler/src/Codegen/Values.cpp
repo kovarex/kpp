@@ -1156,9 +1156,10 @@ auto codegen::Emitter::scalarConstantOf(std::optional<ConstValue> value, const T
 
 auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node* at) -> std::string
 {
+  const Ty* holder = staticMemberClass(v, n, at, nullptr);
   std::string spelled;
   std::vector<const Ty*> named; // (the types its name holds: Shared::VariableObject)
-  for (const auto& pair : variableTemplateArgs(n, v, at).pairs)
+  for (const auto& pair : variableTemplateArgs(n, v, holder, at).pairs)
   {
     append(spelled, (spelled.empty() ? "" : ", "), irString(pair.second));
     named.push_back(pair.second);
@@ -1166,7 +1167,6 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
   // A member variable template of a class template: an object for each instance of the class too, named by the instance
   // as a static member of one is (globalForOnce). Until 2026-12-01 `Wrapper<1>::val<2>` and `Wrapper<2>::val<2>` were one
   // object, "Wrapper::val<2>", holding the value of whichever module named it first: `*&Wrapper<2>::val<2>` read 3 for 4.
-  const Ty* holder = staticMemberClass(v, n, at, nullptr);
   if (holder)
     named.push_back(holder);
   std::string name = "@\"" + (holder ? irString(holder) + "::" + sym(v->name.last().symbol) : withSpecialisationArgs(qualifiedName(v), v)) + "<" + spelled + ">\"";

@@ -1027,6 +1027,12 @@ public:
   std::optional<ConstValue> evaluateEnumerator(Decl* enumerator, const Ty* enumType, const ConstHooks& hooks);
   std::optional<ConstValue> evaluateInitializer(const Ty* t, Expr* init, ParsedFile* file, Decl* context, const TemplateArgs& args,
                                                 const ConstHooks& hooks);
+  // The arguments that the name n, written in context (its tokens file's) under args, gives the parameters of the variable
+  // template v, a member of an instance of owner (or null), as the evaluator takes them: those it writes, a pack's elements
+  // each its own (`total<4, Ns...>`), a value the parser read as a type (`width<bool(flag)>`), and for the rest the defaults,
+  // which may name the classes' parameters. False where one is not known.
+  bool variableTemplateArgs(NameExpr* n, VariableDecl* v, const Ty* owner, ParsedFile* file, Decl* context, const TemplateArgs& args,
+                            const ConstHooks& hooks, TemplateArgs& own);
   // The value of variable template definition source (the primary or the specialisation that arguments picked) for the
   // arguments of its parameters (and of the classes' around a member template), as the evaluator takes it where code names
   // it (ConstHooks::variable gave both): kept, or computed again with what it reads now.

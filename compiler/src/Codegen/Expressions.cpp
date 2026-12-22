@@ -89,8 +89,8 @@ auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr*
       }
     }
     else if (Decl* param = f->templateParams.empty() ? nullptr : f->templateParams[std::min(i, f->templateParams.size() - 1)];
-             arg->kind == NodeKind::NamedType && param && !static_cast<TemplateParamDecl*>(param)->isType)
-      t = global.templateArgumentIn(arg, param, typingContext(), currentArgs ? *currentArgs : none, &fargs); // `&bytes<Color::Red>`: a name the parser read as a type
+             arg->kind != NodeKind::PackType && param && !static_cast<TemplateParamDecl*>(param)->isType)
+      t = global.templateArgumentIn(arg, param, typingContext(), currentArgs ? *currentArgs : none, &fargs); // `&bytes<Color::Red>`, `&choose<bool(flag)>`: a name, a cast that the parser read as a type
     else
       t = global.typeOfAstIn(static_cast<Type*>(arg), typingContext(), currentArgs ? *currentArgs : none);
     if (packAt < f->templateParams.size() && i >= packAt)
