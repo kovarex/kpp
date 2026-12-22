@@ -50,7 +50,11 @@ build.kpp's own description: the libraries named in quotes in its text, which ar
 processes of a level share out the machine's threads, two at least for each, since a small build.kpp gains nothing from
 more, and on POSIX kpp goes on once a process says it is done, beside the operating system's taking back of its memory.
 projectlib writes the description's lines with String's append rather than `<<`, whose pieces cost the interpreter more
-calls. The description and the libraries' are kept in build\kpp, so an edit build makes none of this again.
+calls. A thread of the interpreter keeps its last answers of what a run asks at every step: a class's layout, the body
+a call runs, the types of its parameters and of its result. With each answer goes how deep its computation nested, so
+that a run meets the bounds on nesting as if nothing were kept. (A compile server's runs, which record what they read,
+ask for the bodies and the types each time.) The description and the libraries' are kept in build\kpp, so an edit build
+makes none of this again.
 
 ### The front end in parallel
 

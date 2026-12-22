@@ -2086,7 +2086,7 @@ auto GlobalScope::Impl::constCastValue(Type* type, Expr* operand, const TypeCont
                                  want->inner && have->inner && types.unqualified(want->inner) == types.unqualified(have->inner));
     if (same)
       return v;
-    if (std::optional<std::vector<size_t>> base = want->kind == TyKind::Class && have->kind == TyKind::Class ? constBasePath(have, want, 0) : std::nullopt)
+    if (std::optional<ConstPath> base = want->kind == TyKind::Class && have->kind == TyKind::Class ? constBasePath(have, want, 0) : std::nullopt)
     {
       Expr* source = nullptr;
       if (!v->target && constPolymorphic(have) && constCategory(operand, source) == 0)

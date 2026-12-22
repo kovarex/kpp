@@ -364,10 +364,10 @@
 
   // The path from an object of class from to its base subobject of class to (`OptionalMapPosition`
   // given where a `MapPosition` is wanted: slicing), or nullopt when to is no base of from.
-  std::optional<std::vector<size_t>> constBasePath(const Ty* from, const Ty* to, int depth);
+  std::optional<ConstPath> constBasePath(const Ty* from, const Ty* to, int depth);
   // `Right::x` of an object: the path to the part of the qualifier's class, moving objectType to
   // it (the empty path, objectType as it is, for no such qualifier: a base there twice needs it).
-  std::vector<size_t> constQualifierPath(const Ty*& objectType, const QualifiedName& name, const TypeContext& ctx, int depth);
+  ConstPath constQualifierPath(const Ty*& objectType, const QualifiedName& name, const TypeContext& ctx, int depth);
 
   // The candidates a class offers for a member function or operator named symbol, its own or a
   // base's, and the arguments of the class they are found in for an object of type t.
@@ -542,7 +542,7 @@
 
   // The path from an object of class t to its part of the class f is a member of, the instance whose arguments subst binds (of
   // several bases of one template, that one: `struct Rank<N> : Rank<N - 1>`), empty where t is that class; nullopt when t has none.
-  std::optional<std::vector<size_t>> constSelfPart(FunctionDecl* f, const Subst* subst, const Ty* t);
+  std::optional<ConstPath> constSelfPart(FunctionDecl* f, const Subst* subst, const Ty* t);
   // The object a pointer points at: where the run holds it, or a variable of static storage (or a part of one); nullopt for another.
   std::optional<ConstPlace> constPointeePlace(const ConstValue& p, int depth);
   // The function a virtual call of f on the object at `at` runs in its place ([class.virtual] 2): the override in the most derived of
@@ -570,7 +570,7 @@
   std::optional<ConstPlace> constDynamicPart(ConstPlace whole, const Ty* want, int depth);
   static std::vector<ConstPlace>& constDyingPlaces();
   // The base of t that cls declares (t itself, path empty), the path to it in t's parts appended.
-  const Ty* constBaseDeclaring(const Ty* t, const Decl* cls, std::vector<size_t>& path, int depth);
+  const Ty* constBaseDeclaring(const Ty* t, const Decl* cls, ConstPath& path, int depth);
 
 
   // The binding a member function or constructor runs with as `this`: the object it works on.
@@ -628,6 +628,17 @@
   {
     return constLayouts[(uint64_t(reinterpret_cast<uintptr_t>(t)) >> 4) * 0x9E3779B97F4A7C15ull >> 58];
   }
+  // A thread's last answers of constLayoutOf, in front of the shards, whose lock the evaluator took at every step into an
+  // object. A layout the shards hold is its type's until forgetCachedAnswers, which nothing runs beside: that, and another
+  // resolver (whose types may have these addresses), makes a new number.
+  struct KnownConstLayout
+  {
+    uint64_t number = 0;
+    const Ty* type = nullptr;
+    const ConstClassLayout* layout = nullptr;
+  };
+  static inline std::atomic<uint64_t> constLayoutNumbers{0};
+  uint64_t constLayoutsNumber = ++constLayoutNumbers;
   std::mutex constLayoutsMutex; // (uncachedConstLayouts)
   // Layouts computed through a cut from outside (CachedEvaluation::cutFromOutside): their asker's, kept alive, kept by no type.
   std::vector<std::shared_ptr<ConstClassLayout>> uncachedConstLayouts;
@@ -635,21 +646,21 @@
 
   // The parts to follow from an object of class t to its data member field (through the bases it
   // is declared in), or nullopt.
-  std::optional<std::vector<size_t>> constFieldPath(const Ty* t, Decl* field, int depth);
+  std::optional<ConstPath> constFieldPath(const Ty* t, Decl* field, int depth);
   // The path from an object of class t to the data member a pointer to member names, in its part of the class the pointer names it of.
-  std::optional<std::vector<size_t>> constFieldPath(const Ty* t, const ConstTarget& member);
+  std::optional<ConstPath> constFieldPath(const Ty* t, const ConstTarget& member);
 
   // The value at path inside v, or nullopt when a part on the way is no object or is unset.
-  std::optional<ConstValue> constPart(const ConstValue& v, const std::vector<size_t>& path);
+  std::optional<ConstValue> constPart(const ConstValue& v, const ConstPath& path);
   // The part of the object v at index, an object of its own where that is a base's (ConstValue::basePart).
   ConstValue constPartAt(const ConstValue& v, size_t index);
   // The base's part of v at path as a new object: `Shape shape = square;` (slicing).
-  std::optional<ConstValue> constSliced(const ConstValue& v, const std::vector<size_t>& path);
+  std::optional<ConstValue> constSliced(const ConstValue& v, const ConstPath& path);
 
   // v with the part at path replaced by part: new parts along the path, the rest shared. Parts no
   // other value shares (the binding's own) are written in place: an element written into a long
   // array costs no copy of the array.
-  static bool constSetPart(ConstValue& v, const std::vector<size_t>& path, size_t from, const ConstValue& part);
+  static bool constSetPart(ConstValue& v, const ConstPath& path, size_t from, const ConstValue& part);
 
   // The type an argument of this value has, for choosing a constructor or an operator.
   const Ty* constTypeOfValue(const ConstValue& v);
@@ -898,7 +909,7 @@
   const Ty* constInstanceOf(Decl* d, const QualifiedName& name, const TypeContext& ctx, int depth);
 
   // The type of the part of an object of type t that path leads to.
-  const Ty* constPartType(const Ty* t, const std::vector<size_t>& path, size_t count, int depth);
+  const Ty* constPartType(const Ty* t, const ConstPath& path, size_t count, int depth);
 
   // The declaration's type of what an Address names, its arguments applied.
   const Ty* constTargetType(const ConstTarget& t, int depth);
@@ -1057,7 +1068,7 @@
 
     std::vector<ConstBinding>* env = nullptr; // by index: the locals may grow meanwhile
     size_t index = 0;
-    std::vector<size_t> path;
+    ConstPath path;
     const Ty* type = nullptr; // the part's type, which a stored value is converted to
     bool readOnly = false;    // reached through something const (a reference to const)
     bool mutablePart = false; // a mutable member's (or within one), which a const path does not make read-only
@@ -1229,6 +1240,11 @@
   // its size (its bits), or n bytes of elements of one type along two arrays (copied as if through
   // a buffer). Anything else is no constant: the evaluator has no bytes, only typed values.
   std::optional<ConstValue> constMemcpy(const ConstValue& to, const ConstValue& from, const ConstValue& count, int depth);
+  // n numbers standing one after another in one array, copied into another at once (a String's characters): an element at a
+  // time, each is a walk from its object to it. False, having done nothing, where they are not that.
+  bool constCopyNumbers(const ConstValue& to, const ConstValue& from, size_t n, int depth);
+  // The array that a place (one constResolve gave) is an element of; null when it is none.
+  const ConstValue* constArrayAround(const ConstPlace& p);
 
   // `memcmp(a, b, n)` of chars (or other bytes) through any pointer the evaluation holds (a string
   // literal's, its own arrays', a constant's): the first difference's sign, as unsigned bytes.

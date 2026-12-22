@@ -580,8 +580,6 @@ namespace resolver_detail
     bool twiceQualifier = false;   // twiceOf is the qualifier's class, whose injected class name two bases have (`Box::make()`)
   };
 
-#include "InlineVector.hpp"
-
   // Template parameter -> type, for members seen through an instantiation like Vector<int>.
   struct Subst
   {

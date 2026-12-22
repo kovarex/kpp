@@ -1,14 +1,16 @@
 #pragma once
-// Part of the resolver (GlobalScopeImpl.hpp includes it inside namespace resolver_detail).
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <new>
 #include <type_traits>
 
 // A vector of trivially copyable elements whose first N are held in the object itself: a Subst of
 // N pairs or fewer (most templates have 4 parameters or fewer) is made and copied without the heap,
-// whose lock was a quarter of the resolve phase's waits at -j 32 (A-resolve-profile-plan.md).
+// whose lock was a quarter of the resolve phase's waits at -j 32 (A-resolve-profile-plan.md), and so is the path to a part
+// of a compile-time value (ConstPath).
 template<typename T, uint32_t N>
 class InlineVector
 {
@@ -33,6 +35,8 @@ class InlineVector
   }
 public:
   InlineVector() = default;
+  InlineVector(std::initializer_list<T> list) { append(list.begin(), list.end()); }
+  InlineVector(const T* first, const T* last) { append(first, last); }
   InlineVector(const InlineVector& other) { copyFrom(other); }
   InlineVector(InlineVector&& other) noexcept
   {
@@ -95,12 +99,38 @@ public:
     }
     items[count++] = item;
   }
+  void pop_back() { --count; }
+  // [first, last), of no element of this vector, at its end.
+  void append(const T* first, const T* last)
+  {
+    const uint32_t more = uint32_t(last - first);
+    if (count + more > capacity)
+      grow(count + more);
+    if (more)
+      memcpy(static_cast<void*>(items + count), first, sizeof(T) * more);
+    count += more;
+  }
+  // The same before its first.
+  void prepend(const T* first, const T* last)
+  {
+    const uint32_t more = uint32_t(last - first);
+    if (count + more > capacity)
+      grow(count + more);
+    memmove(static_cast<void*>(items + more), items, sizeof(T) * count);
+    if (more)
+      memcpy(static_cast<void*>(items), first, sizeof(T) * more);
+    count += more;
+  }
+  void prepend(T item) { prepend(&item, &item + 1); }
+  // The first `wanted` elements, all of them there.
+  void truncate(size_t wanted) { count = uint32_t(wanted); }
   void reserve(size_t wanted)
   {
     if (wanted > capacity)
       grow(uint32_t(wanted));
   }
   void clear() { count = 0; }
+  bool operator==(const InlineVector& other) const { return std::equal(begin(), end(), other.begin(), other.end()); }
   bool empty() const { return count == 0; }
   size_t size() const { return count; }
   T* begin() { return items; }

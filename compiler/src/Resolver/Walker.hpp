@@ -2256,6 +2256,103 @@
     return w.instantiateFunction(f, subst, true);
   }
 
+  // What is computed while it lives, for a thread's last answers below to keep: how much deeper it nested
+  // (cachedNestingFits), and whether every asker is given it (CachedEvaluation's conditions), at no step of its budget.
+  struct AnswerNesting
+  {
+    AnswerNesting()
+      : names(nameEvaluations), calls(constCalls()), levels(cachedLevels), outerNames(deepestNames), outerCalls(deepestCalls), outerLevels(deepestLevels),
+        outerCut(cycleCutAt), trips(evaluationTrips), steps(constSteps())
+    {
+      deepestNames = names;
+      deepestCalls = calls;
+      deepestLevels = levels;
+      cycleCutAt = INT_MAX;
+    }
+    ~AnswerNesting()
+    {
+      cycleCutAt = std::min(outerCut, cycleCutAt);
+      deepestNames = std::max(outerNames, deepestNames);
+      deepestCalls = std::max(outerCalls, deepestCalls);
+      deepestLevels = std::max(outerLevels, deepestLevels);
+    }
+    AnswerNesting(const AnswerNesting&) = delete;
+    AnswerNesting& operator=(const AnswerNesting&) = delete;
+
+    Nesting needed() const { return {deepestNames - names, deepestCalls - calls, deepestLevels - levels}; }
+    bool keepable() const { return evaluationTrips == trips && constSteps() == steps && cycleCutAt > levels; }
+
+    int names, calls, levels, outerNames, outerCalls, outerLevels, outerCut;
+    uint64_t trips, steps;
+  };
+
+  // A thread's last answers of constInstanceBody (direct-mapped), by the function and its arguments as given, and the types
+  // of the body's parameters and result, which each run of it converts to (constRunCall): a run calls the same functions
+  // over and over, and the instances' table is asked through a walk of its own. They hold for one generation of that table,
+  // as claimInstance's do; none where what an answer reads is recorded.
+  struct KnownInstanceBody
+  {
+    static constexpr size_t mostPairs = 4, mostParams = 6;
+    struct Signature
+    {
+      const FunctionDecl* of = nullptr; // the declaration whose result's type returns is; none: the types are not known
+      const Ty* returns = nullptr;
+      const Ty* params[mostParams] = {};
+      Nesting needed;
+    };
+    uint64_t generation = 0;
+    const FunctionDecl* def = nullptr;
+    size_t given = 0;
+    Subst::Pair pairs[mostPairs] = {};
+    FunctionDecl* body = nullptr;
+    Nesting needed; // (of finding body)
+    Signature signature;
+
+    bool answers(const FunctionDecl* f, const Subst* subst) const
+    {
+      if (def != f || given != (subst ? subst->pairs.size() : 0) || generation != instanceGeneration.load(std::memory_order_acquire))
+        return false;
+      for (size_t i = 0; i < given; ++i)
+        if (pairs[i].param != subst->pairs[i].param || pairs[i].type != subst->pairs[i].type)
+          return false;
+      return true;
+    }
+  };
+  // This thread's entry for def with subst, whatever it holds now; null: such an answer is not kept.
+  static KnownInstanceBody* instanceBodyEntry(const FunctionDecl* def, const Subst* subst)
+  {
+    const size_t given = subst ? subst->pairs.size() : 0;
+    if (recordingDependencies || given > KnownInstanceBody::mostPairs)
+      return nullptr;
+    constexpr int bits = 9;
+    static thread_local std::unique_ptr<KnownInstanceBody[]> last;
+    if (!last)
+      last = std::make_unique<KnownInstanceBody[]>(size_t(1) << bits);
+    uint64_t hash = uint64_t(reinterpret_cast<uintptr_t>(def)) * 0x9E3779B97F4A7C15ull;
+    for (size_t i = 0; i < given; ++i)
+      hash = (hash ^ hash >> 32 ^ uint64_t(reinterpret_cast<uintptr_t>(subst->pairs[i].type))) * 0x9E3779B97F4A7C15ull;
+    return &last[hash >> (64 - bits)];
+  }
+  static KnownInstanceBody* knownInstanceBody(const FunctionDecl* def, const Subst* subst)
+  {
+    KnownInstanceBody* entry = instanceBodyEntry(def, subst);
+    return entry && entry->answers(def, subst) ? entry : nullptr;
+  }
+  static void keepInstanceBody(const FunctionDecl* def, const Subst* subst, FunctionDecl* body, Nesting needed)
+  {
+    KnownInstanceBody* entry = instanceBodyEntry(def, subst);
+    if (!entry)
+      return;
+    *entry = KnownInstanceBody();
+    entry->generation = instanceGeneration.load(std::memory_order_acquire);
+    entry->def = def;
+    entry->given = subst ? subst->pairs.size() : 0;
+    for (size_t i = 0; i < entry->given; ++i)
+      entry->pairs[i] = subst->pairs[i];
+    entry->body = body;
+    entry->needed = needed;
+  }
+
   // The body a constant evaluation runs for def (a function's definition) under subst: the copy
   // its instance's walk typed, made now or waited for, through the record the checker's instance
   // checks use, never def's own nodes, which its file's walk may not have reached yet (kpp's order
@@ -2269,6 +2366,12 @@
   {
     if (!def->body || !def->file || !def->file->tokens)
       return def;
+    if (KnownInstanceBody* last = knownInstanceBody(def, subst); last && cachedNestingFits(last->needed))
+    {
+      ++instRequests;
+      return last->body;
+    }
+    AnswerNesting nesting;
     Decl* cls = owningClassOf(def);
     Span<Decl*> classParams = cls ? effectiveParams(cls) : Span<Decl*>{};
     if (!subst && (!def->templateParams.empty() || !classParams.empty()))
@@ -2303,6 +2406,8 @@
     w.instantiateFunction(def, own, true, classSubst.empty() ? nullptr : &classSubst, nullptr, &record);
     if (!record || record->state.load(std::memory_order_acquire) != 2 || !record->body)
       return def;
+    if (nesting.keepable())
+      keepInstanceBody(def, subst, record->body, nesting.needed());
     return record->body;
   }
 
