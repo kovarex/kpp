@@ -1,0 +1,82 @@
+// spec: ConditionVariableAny (std::condition_variable_any) waits with any lock that has lock() and unlock(), a SharedLock and a UniqueLock of a SharedMutex, a RecursiveMutex, a program's own: it unlocks it while it waits and has it locked again when a wait returns; the timed waits time out as ConditionVariable's do
+// found by: Blender's `std::condition_variable_any` in GHOST's Vulkan and the window manager's recents, waited on with a std::unique_lock of a shared mutex and of a recursive one
+private class Gate
+{
+public:
+  void lock()
+  {
+    this.mutex.lock();
+    ++this.locked;
+  }
+
+  void unlock()
+  {
+    --this.locked;
+    this.mutex.unlock();
+  }
+
+  i32 locked = 0;
+
+private:
+  std::Mutex mutex;
+};
+
+i32 main()
+{
+  {
+    std::SharedMutex mutex;
+    std::ConditionVariableAny changed;
+    i32 stage = 0;
+    std::Atomic<i32> readers = 0;
+    std::Vector<std::Thread> threads;
+    for (i32 i = 0; i < 4; ++i)
+      threads.push_back(std::Thread([&]() {
+        std::SharedLock<std::SharedMutex> lock(mutex);
+        changed.wait(lock, [&]() -> bool { return stage == 1; });
+        readers.fetchAdd(lock.ownsLock() ? 1 : 100);
+      }));
+    {
+      std::UniqueLock<std::SharedMutex> lock(mutex);
+      stage = 1;
+    }
+    changed.notifyAll();
+    for (std::Thread& thread : threads)
+      thread.join();
+    std::println("readers ", readers.load());
+  }
+  {
+    // A counter handed back and forth: every notify finds the one waiting, or the condition set before the wait.
+    std::RecursiveMutex mutex;
+    std::ConditionVariableAny turn;
+    i32 count = 0;
+    std::Thread other([&]() {
+      for (i32 i = 0; i < 1000; ++i)
+      {
+        std::UniqueLock<std::RecursiveMutex> lock(mutex);
+        turn.wait(lock, [&]() -> bool { return count % 2 == 1; });
+        ++count;
+        turn.notifyOne();
+      }
+    });
+    for (i32 i = 0; i < 1000; ++i)
+    {
+      std::UniqueLock<std::RecursiveMutex> lock(mutex);
+      turn.wait(lock, [&]() -> bool { return count % 2 == 0; });
+      ++count;
+      turn.notify_one();
+    }
+    other.join();
+    std::println("count ", count);
+  }
+  {
+    Gate gate;
+    std::ConditionVariableAny never;
+    gate.lock();
+    std::println(never.waitFor(gate, std::Milliseconds(1)) == std::CvStatus::timeout, " ", gate.locked);
+    std::println(never.wait_until(gate, std::SteadyClock::now(), []() -> bool { return false; }), " ", gate.locked);
+    std::println(never.wait_for(gate, std::Seconds(100), []() -> bool { return true; }), " ", gate.locked);
+    gate.unlock();
+    std::println(gate.locked);
+  }
+  return 0;
+}

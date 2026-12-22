@@ -775,6 +775,99 @@ private:
   platform::Condition condition;
 };
 
+// ConditionVariable for a lock of any class with lock() and unlock() (std::condition_variable_any): a UniqueLock or a
+// SharedLock of any mutex, or a mutex itself. A mutex of its own is held from before the lock is unlocked until the thread
+// waits, and by each notify, so that no notify in between is missed; the waits own it with the variable, which may be
+// destroyed once every waiting thread is notified.
+class ConditionVariableAny
+{
+public:
+  ConditionVariableAny() : own(makeShared<Mutex>()) {}
+  ConditionVariableAny(const ConditionVariableAny&) = delete;
+  ConditionVariableAny& operator=(const ConditionVariableAny&) = delete;
+
+  void notifyOne()
+  {
+    LockGuard<Mutex> guard(*this.own);
+    this.condition.notifyOne();
+  }
+
+  void notifyAll()
+  {
+    LockGuard<Mutex> guard(*this.own);
+    this.condition.notifyAll();
+  }
+
+  void notify_one() { this.notifyOne(); }
+  void notify_all() { this.notifyAll(); }
+
+  // Unlocks lock and blocks until notified (or woken spuriously), then locks it again.
+  template<typename L>
+  void wait(L& lock)
+  {
+    SharedPtr<Mutex> held = this.own;
+    {
+      UniqueLock<Mutex> inner(*held);
+      lock.unlock();
+      this.condition.wait(inner);
+    }
+    lock.lock(); // (not under held: a notify by a thread that has lock would wait for this one)
+  }
+
+  template<typename L, typename Predicate>
+  void wait(L& lock, Predicate ready)
+  {
+    while (!ready())
+      this.wait(lock);
+  }
+
+  template<typename L, typename Clock, typename Dur>
+  CvStatus waitUntil(L& lock, const TimePoint<Clock, Dur>& t)
+  {
+    SharedPtr<Mutex> held = this.own;
+    CvStatus status;
+    {
+      UniqueLock<Mutex> inner(*held);
+      lock.unlock();
+      status = this.condition.waitUntil(inner, t);
+    }
+    lock.lock();
+    return status;
+  }
+
+  // Waits until ready() or until t has passed; returns ready() at the end.
+  template<typename L, typename Clock, typename Dur, typename Predicate>
+  bool waitUntil(L& lock, const TimePoint<Clock, Dur>& t, Predicate ready)
+  {
+    while (!ready())
+      if (this.waitUntil(lock, t) == CvStatus::timeout)
+        return ready();
+    return true;
+  }
+
+  template<typename L, typename Rep, typename Period>
+  CvStatus waitFor(L& lock, const Duration<Rep, Period>& d) { return this.waitUntil(lock, SteadyClock::now() + d); }
+
+  template<typename L, typename Rep, typename Period, typename Predicate>
+  bool waitFor(L& lock, const Duration<Rep, Period>& d, Predicate ready)
+  {
+    return this.waitUntil(lock, SteadyClock::now() + d, move(ready));
+  }
+
+  template<typename L, typename Clock, typename Dur>
+  CvStatus wait_until(L& lock, const TimePoint<Clock, Dur>& t) { return this.waitUntil(lock, t); }
+  template<typename L, typename Clock, typename Dur, typename Predicate>
+  bool wait_until(L& lock, const TimePoint<Clock, Dur>& t, Predicate ready) { return this.waitUntil(lock, t, move(ready)); }
+  template<typename L, typename Rep, typename Period>
+  CvStatus wait_for(L& lock, const Duration<Rep, Period>& d) { return this.waitFor(lock, d); }
+  template<typename L, typename Rep, typename Period, typename Predicate>
+  bool wait_for(L& lock, const Duration<Rep, Period>& d, Predicate ready) { return this.waitFor(lock, d, move(ready)); }
+
+private:
+  SharedPtr<Mutex> own;
+  ConditionVariable condition;
+};
+
 // How an atomic operation orders the memory accesses around it (std::memory_order), with C++'s values. An order
 // C++ gives an operation none of (a load's release) is sequentially consistent, which C++ leaves undefined.
 enum class MemoryOrder
