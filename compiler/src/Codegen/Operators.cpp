@@ -907,21 +907,7 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
         // `T::computeHash(args...)` with T a class deriving from the template that declares it
         // (ComplexExpressionWithOperation<BasisNoise> from ComplexExpression<BasisNoise, 2, 6>):
         // the member of that base instance, with its arguments.
-        // (An instance with no arguments is one too: `V<>::v()` of `template<class... Ts> struct V`, its pack empty;
-        // until 2026-11-08 "V::v of the class template V without its argument Ts".)
-        auto instance = [&](const Ty* t) {
-          if (!t || !isClass(t))
-            return false;
-          if (!t->args.empty())
-            return true;
-          ClassDecl* cd = t->decl && t->decl->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(t->decl) : nullptr;
-          if (!cd || cd->templateParams.empty())
-            return false;
-          for (Decl* p : cd->templateParams)
-            if (!static_cast<TemplateParamDecl*>(p)->isPack)
-              return false;
-          return true;
-        };
+        auto instance = [&](const Ty* t) { return t && isClass(t) && ofInstance(t); };
         const Ty* declaring = q && isClass(q) ? instantiationIn(q, global.owningClass(f), c) : nullptr;
         // (`Overloads<i32, f64>::size(2.5)` of `using Base<Ts>::size...;`: Base<f64>'s, the instance the walk chose
         // (CallExpr::calleeClass), where the qualifier's first instance of Base gave Base<i32>'s, silently)

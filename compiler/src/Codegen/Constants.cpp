@@ -279,8 +279,7 @@ auto codegen::Emitter::enumeratorValue(EnumeratorDecl* en, const Ty* type) -> in
   Restore<bool> requiredRestore(requiredConstant);
   requiredConstant = true;
   // Of an instance (`Tm<3>::value`): as the interpreter computes it from the instance's arguments.
-  const Ty* instance = type ? withCurrentArgs(types.unqualified(types.stripRef(type))) : nullptr;
-  if (instance && instance->kind == TyKind::Enum && !instance->args.empty() && !types.isDependent(instance))
+  if (const Ty* instance = enumInstance(type))
   {
     std::pair<Decl*, const Ty*> key{en, instance};
     if (auto known = instanceEnumerators.find(key); known != instanceEnumerators.end())
