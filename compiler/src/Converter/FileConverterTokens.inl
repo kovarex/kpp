@@ -5925,6 +5925,22 @@
             }
           }
         }
+        if (t.getKind() == TokenKind::Identifier && i + 4 < toks.size() && toks[i + 1].is(P::LParen) && !in.c && spelling(i).size() >= 6 &&
+            spelling(i).substr(spelling(i).size() - 2) == "_C" && !ownMacro(std::string(spelling(i))))
+        {
+          // <stdint.h>'s macros of a constant, `UINT64_C(1) << bit`: the number with the suffix they give it, `1ull`.
+          static const std::map<std::string_view, const char*> suffixOf = {
+            {"INT8_C", ""}, {"INT16_C", ""}, {"INT32_C", ""}, {"UINT8_C", ""}, {"UINT16_C", ""}, {"UINT32_C", "u"},
+            {"INT64_C", "ll"}, {"INTMAX_C", "ll"}, {"UINT64_C", "ull"}, {"UINTMAX_C", "ull"}};
+          uint32_t number = toks[i + 2].is(P::Minus) ? i + 3 : i + 2;
+          if (auto suffix = suffixOf.find(spelling(i)); suffix != suffixOf.end() && toks[number].getKind() == TokenKind::Number && toks[number + 1].is(P::RParen))
+          {
+            replace(t.offset, endOffset(number + 1) - t.offset, (number == i + 2 ? "" : "-") + std::string(spelling(number)) + suffix->second);
+            counts.add("<stdint.h>'s macros of a constant written as the number with its suffix");
+            i = number + 1;
+            continue;
+          }
+        }
         if (t.getKind() == TokenKind::Number)
         {
           // A std::chrono literal (`10ms`, `1.5s`): the library's duration of that count, in double
