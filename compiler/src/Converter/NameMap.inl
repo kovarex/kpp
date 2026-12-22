@@ -1,10 +1,24 @@
 // NameMap.inl: the game's class renames, std names, aliases and scope names.
 // Part of convert.cpp, included where it stood in its anonymous namespace (a file of its own since 2026-11-05, moved without a change).
 
+  // Whether text, without its spaces, is `X::current()` of one of names, qualified or not (`cxx::source_location::current()`).
+  bool currentOfAlias(std::string_view text, const std::set<std::string>& names)
+  {
+    constexpr std::string_view call = "::current()";
+    if (text.size() <= call.size() || text.substr(text.size() - call.size()) != call)
+      return false;
+    text.remove_suffix(call.size());
+    if (!std::all_of(text.begin(), text.end(), [](char c) { return isalnum((unsigned char)c) || c == '_' || c == ':'; }))
+      return false;
+    const size_t colons = text.rfind(':');
+    return names.count(std::string(colons == std::string_view::npos ? text : text.substr(colons + 1))) != 0;
+  }
+
   // Text of the game's C++ carried into the output by hand (a default argument a declaration that
   // goes had, a type written again): std:: names mapped as the token pass maps them
   // (`std::atomic<bool>` is std::Atomic<bool>).
-  std::string mapStdText(std::string value)
+  // (callerLocations: callerLocationAliases')
+  std::string mapStdText(std::string value, const std::set<std::string>* callerLocations = nullptr)
   {
     // `std::source_location::current()`, the default of a declaration that goes (OpenTTD's stdafx.h declares
     // `[[noreturn]] void NOT_REACHED(const std::source_location location = std::source_location::current());`, error.cpp
@@ -15,7 +29,7 @@
     for (char c : value)
       if (!isspace((unsigned char)c))
         bare += c;
-    if (bare == "std::source_location::current()")
+    if (bare == "std::source_location::current()" || (callerLocations && currentOfAlias(bare, *callerLocations)))
       return "caller";
     for (size_t at = value.find("std::"); at != std::string::npos; at = value.find("std::", at))
     {

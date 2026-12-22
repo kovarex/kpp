@@ -2259,6 +2259,19 @@
     // read in an expression (`Scalar * PerpCW(V)`, `Valid && DistanceSquared(A, B)`: nameExprTokens), nor a using-declaration's
     // qualifier (`using Constants::InputNum;`) or a using-directive's namespace, which a removed directive may find (until
     // 2026-12-22 both stayed as they were written, "'Constants' is not declared": Unreal's PCGFilterByIndexTest.cpp).
+    // The last token of `X::current()` where X, qualified or not, is one of the program's aliases of std::source_location and
+    // its name starts at token i; UINT32_MAX for any other token.
+    uint32_t aliasedCallerLocation(uint32_t i) const
+    {
+      if (!callerLocations || callerLocations->empty() || (i > 0 && (toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow))))
+        return UINT32_MAX;
+      for (uint32_t n = toks[i].is(P::ColonColon) ? i + 1 : i;
+           n + 4 < toks.size() && toks[n].getKind() == TokenKind::Identifier && toks[n + 1].is(P::ColonColon); n += 2)
+        if (spelling(n + 2) == "current" && toks[n + 3].is(P::LParen))
+          return toks[n + 4].is(P::RParen) && callerLocations->count(std::string(spelling(n))) ? n + 4 : UINT32_MAX;
+      return UINT32_MAX;
+    }
+
     bool declaredNameAt(uint32_t i) const
     {
       if (i == 0 || nameExprTokens.count(i) || directiveNameAt(i) || (toks[i - 1].is(Kw::using_) && i + 1 < toks.size() && toks[i + 1].is(P::ColonColon)))
@@ -6508,6 +6521,16 @@
               continue;
             }
           }
+        }
+        // `cxx::source_location::current()` through an alias of std::source_location (toml11's `using source_location =
+        // std::source_location;`): the caller's location, as of std's name below. Until 2026-12-22 left as written, a function
+        // that kpp's CallerLocation does not have: "a call that did not resolve".
+        if (uint32_t last = aliasedCallerLocation(i); last != UINT32_MAX)
+        {
+          replace(t.offset, endOffset(last) - t.offset, "caller");
+          counts.add("source_location::current() to caller");
+          i = last;
+          continue;
         }
         // `std::NAME`, or a bare NAME that C++ finds as the library's (stdFoundBare: after `using namespace std;`, a
         // header's `using std::string;`), or one qualified with a namespace whose header's using-declaration or directive

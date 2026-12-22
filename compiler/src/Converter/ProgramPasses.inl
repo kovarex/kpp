@@ -3103,6 +3103,56 @@ static std::string startupAttributeIn(std::string_view written)
   return {};
 }
 
+// The names of the program's aliases of std::source_location (toml11's `using source_location = std::source_location;`, a typedef,
+// an alias of either), whose `current()` is the caller's location, kpp's `caller`; without those that a class of the program has
+// too which declares a `current` of its own.
+static std::set<std::string> callerLocationAliases(const std::vector<ConvertInput>& inputs, const SymbolTable& symbols)
+{
+  auto names = [&](const Type* t, auto& self, int depth) -> bool
+  {
+    while (t && t->kind == NodeKind::ConstType)
+      t = static_cast<const ConstType*>(t)->inner;
+    if (!t || t->kind != NodeKind::NamedType || depth > 8)
+      return false;
+    auto* named = static_cast<const NamedType*>(t);
+    const Decl* d = named->resolved;
+    if (d && d->kind == NodeKind::UsingAliasDecl)
+      return self(static_cast<const UsingAliasDecl*>(d)->type, self, depth + 1);
+    if (d && d->kind == NodeKind::VariableDecl)
+      return (d->flags & DF_Typedef) && self(static_cast<const VariableDecl*>(d)->type, self, depth + 1);
+    const QualifiedName& q = named->name;
+    return (!d || d->kind == NodeKind::UsingNameDecl) && !q.empty() && q.last().symbol != UINT32_MAX && symbols.name(q.last().symbol) == "source_location" &&
+           (q.parts.size() == 1 || d || (q.parts[0].symbol != UINT32_MAX && symbols.name(q.parts[0].symbol) == "std"));
+  };
+  std::set<std::string> out;
+  for (const ConvertInput& in : inputs)
+    if (in.parsed && !in.parsed->isImported && !in.c && in.text.find("source_location") != std::string_view::npos)
+      forEachNode(in.parsed->decls, [&](Node* n)
+      {
+        if (auto* a = static_cast<UsingAliasDecl*>(n); n->kind == NodeKind::UsingAliasDecl && a->templateParams.empty() && a->name != UINT32_MAX &&
+                                                        names(a->type, names, 0))
+          out.insert(std::string(symbols.name(a->name)));
+        if (auto* v = static_cast<VariableDecl*>(n); n->kind == NodeKind::VariableDecl && (v->flags & DF_Typedef) && !v->name.empty() &&
+                                                      v->name.last().symbol != UINT32_MAX && names(v->type, names, 0))
+          out.insert(std::string(symbols.name(v->name.last().symbol)));
+      });
+  if (!out.empty())
+    for (const ConvertInput& in : inputs)
+      if (in.parsed && !in.parsed->isImported && !in.c)
+        forEachNode(in.parsed->decls, [&](Node* n)
+        {
+          auto* c = static_cast<ClassDecl*>(n);
+          if (n->kind == NodeKind::ClassDecl && !c->name.empty() && c->name.last().symbol != UINT32_MAX &&
+              std::any_of(c->members.begin(), c->members.end(), [&](const Decl* m)
+              {
+                const auto* f = static_cast<const FunctionDecl*>(m);
+                return m->kind == NodeKind::FunctionDecl && !f->name.empty() && f->name.last().symbol != UINT32_MAX && symbols.name(f->name.last().symbol) == "current";
+              }))
+            out.erase(std::string(symbols.name(c->name.last().symbol)));
+        });
+  return out;
+}
+
 // The program's object-like macros that have that attribute, `#define AT_START __attribute__((constructor))`, or a macro
 // that has it: each with the attribute.
 static std::map<std::string, std::string> startupMacros(const std::map<std::string, std::string>& macros)

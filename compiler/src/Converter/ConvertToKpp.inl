@@ -3533,13 +3533,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // definition is elsewhere: carry them to the definition's parameters.
   CarriedDefaults carriedDefaults;
   CarriedTemplateDefaults carriedTemplateDefaults;
+  const std::set<std::string> callerLocations = callerLocationAliases(inputs, symbols);
   {
     std::map<ParsedFile*, const ConvertInput*> inputOf;
     for (const ConvertInput& in : inputs)
       if (in.parsed)
         inputOf[in.parsed] = &in;
     // std:: names in carried text, mapped as the token pass maps them.
-    auto mapStd = [&](std::string value) { return mapStdText(std::move(value)); };
+    auto mapStd = [&](std::string value) { return mapStdText(std::move(value), &callerLocations); };
     // The default a template's declaration gives its parameter i, as its file writes it (from the token after the
     // parameter's `=`), its std:: names mapped; none when it gives none or its end is not found.
     auto templateDefaultOf = [&](Decl* declaration, size_t i) -> std::optional<CarriedTemplateDefault>
@@ -5451,6 +5452,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.libraryTypes = &libraryTypes;
     fc.opaqueKept = &opaqueKept;
     fc.programNames = &programNames;
+    fc.callerLocations = &callerLocations;
     if (auto overloads = privateOverloads.find(&in); overloads != privateOverloads.end())
       fc.privateOverloads = overloads->second;
     fc.ownTypes = &ownTypes;
