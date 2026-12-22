@@ -1,0 +1,47 @@
+// spec: a default argument names its function's parameters where nothing is evaluated ([dcl.fct.default] 9), a parameter pack too: `(0 + ... + i32(sizeof(values)))`, `sizeof...(values)`
+constexpr i32 pick(i32 v) { return v; }
+constexpr i32 pick(f64 v) { return 20 * i32(v); }
+constexpr i32 pick(i8 v) { return 300 * i32(v); }
+template<typename... Is> constexpr i32 total(Is... is) { return (0 + ... + is); }
+
+template<typename... Ts> i32 fold(Ts... ts, i32 n = (0 + ... + i32(sizeof(ts)))) { return n * 1000 + (0 + ... + pick(ts)); }
+template<typename... Ts> i32 count(Ts... ts, i32 n = i32(sizeof...(ts))) { return n * 1000 + (0 + ... + pick(ts)); }
+template<typename... Ts> i32 passed(Ts... ts, i32 n = total(i32(sizeof(ts))...)) { return n * 1000 + (0 + ... + pick(ts)); }
+// (a call of the function in its own body, whose parameters are others)
+template<typename... Ts> i32 again(i32 depth, Ts... ts, i32 n = (0 + ... + i32(sizeof(ts))))
+{
+  return depth == 0 ? n : again<i8>(0, i8(1)) * 1000000 + again<Ts...>(depth - 1, ts...) * 1000 + (0 + ... + pick(ts));
+}
+
+template<typename... Ts> struct Row
+{
+  i32 v;
+  Row(Ts... ts, i32 n = (0 + ... + i32(sizeof(ts)))) : v(n * 1000 + (0 + ... + pick(ts))) {}
+  static i32 of(Ts... ts, i32 n = total(i32(sizeof(ts))...)) { return n * 1000 + (0 + ... + pick(ts)); }
+  i32 member(Ts... ts, i32 n = i32(sizeof...(ts))) const { return n * 1000 + (0 + ... + pick(ts)); }
+};
+
+// a lambda's, whose parameters are the pack of the template it is in
+template<typename... Ts> i32 lambda(Ts... ts)
+{
+  auto f = [](Ts... us, i32 n = (0 + ... + i32(sizeof(us)))) { return n * 1000 + (0 + ... + pick(us)); };
+  auto g = [](Ts... us, i32 n = i32(sizeof...(us))) { return n * 1000 + (0 + ... + pick(us)); };
+  return f(ts...) + 100000 * g(ts...);
+}
+
+// called where another pack is expanded
+template<typename... Us> i32 user(Us... us)
+{
+  return fold<i8, f64>(i8(1), 1.0) + (0 + ... + (pick(us) * Row<Us, i8>::of(us, i8(1))));
+}
+
+i32 main()
+{
+  std::println(fold<i8, f64>(i8(1), 1.0), " ", fold<i32>(1), " ", fold<>());
+  std::println(count<i8, f64>(i8(1), 1.0), " ", count<i32>(1), " ", count<>());
+  std::println(passed<i8, f64>(i8(1), 1.0), " ", passed<i32>(1), " ", passed<>());
+  std::println(again<i8, f64>(1, i8(1), 1.0), " ", again<i32>(1, 1));
+  std::println(Row<i8, f64>(i8(1), 1.0).v, " ", Row<i8, f64>::of(i8(1), 1.0), " ", Row<i8, f64>(i8(1), 1.0).member(i8(1), 1.0));
+  std::println(lambda(i8(1)), " ", lambda(1), " ", user(1), " ", user(1.0, 1));
+  return 0;
+}

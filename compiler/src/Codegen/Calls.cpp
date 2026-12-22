@@ -1397,6 +1397,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
     Restore<const Ty*> classRestore(currentClassTy);
     if (classTy)
       currentClassTy = classTy;
+    UnevaluatedPacks packs(*this, params);
     return argumentText(pt, value, value);
   };
   for (const std::string& text : leading)
