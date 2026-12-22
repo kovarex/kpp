@@ -168,6 +168,9 @@ The hash containers (HashMap, HashSet, FastHashMap, FastHashSet) compare with `=
 size, and every entry of one is in the other (a HashMap's with an equal value), in any order.
 Optional's comparisons are on its page.
 
+`isEq(order)`, `isNeq`, `isLt`, `isLteq`, `isGt` and `isGteq` (std::is_eq, is_neq, is_lt, is_lteq, is_gt, is_gteq) say of
+what a `<=>` gave what `order == 0`, `!= 0`, `< 0`, `<= 0`, `> 0` and `>= 0` say; an unordered result is only isNeq.
+
 ## Copies and moves of containers
 
 Copying a container copies every element (O(n)); the copy is independent of the original.

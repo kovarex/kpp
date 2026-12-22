@@ -432,6 +432,15 @@ struct strong_ordering
 using weak_ordering = strong_ordering;
 using partial_ordering = strong_ordering;
 
+// What a comparison gave, asked by name (std::is_eq, is_neq, is_lt, is_lteq, is_gt, is_gteq): `isLt(a <=> b)`, a function
+// for what takes one. An unordered result is none but isNeq.
+constexpr bool isEq(strong_ordering order) noexcept { return order == 0; }
+constexpr bool isNeq(strong_ordering order) noexcept { return !(order == 0); }
+constexpr bool isLt(strong_ordering order) noexcept { return order < 0; }
+constexpr bool isLteq(strong_ordering order) noexcept { return order <= 0; }
+constexpr bool isGt(strong_ordering order) noexcept { return order > 0; }
+constexpr bool isGteq(strong_ordering order) noexcept { return order >= 0; }
+
 // a <=> b where the types have it, else what < says (C++20's synth-three-way): how the containers,
 // Pair, Tuple and Optional order what they hold (docs/stdlib/common.md, "Comparison").
 template<typename T, typename U>

@@ -1,0 +1,17 @@
+// spec: isEq, isNeq, isLt, isLteq, isGt and isGteq (std::is_eq and the others) say of a comparison's result what `== 0` ... `>= 0` say; an unordered one is none but isNeq; each is a constant of a constant
+// found by: nlohmann json in Blender, `return std::is_lt(lhs <=> rhs);`
+private void print(std::strong_ordering order)
+{
+  std::println(std::isEq(order), " ", std::isNeq(order), " ", std::isLt(order), " ", std::isLteq(order), " ", std::isGt(order), " ", std::isGteq(order));
+}
+
+i32 main()
+{
+  print(1 <=> 2);
+  print(2 <=> 2);
+  print(3 <=> 2);
+  print(std::Limits<f64>::quiet_NaN() <=> 1.0);
+  static_assert(std::isLt(1 <=> 2));
+  static_assert(!std::isGteq(1 <=> 2));
+  return 0;
+}
