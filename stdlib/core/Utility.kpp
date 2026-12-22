@@ -27,9 +27,11 @@ constexpr bool isConstantEvaluated() noexcept
 }
 
 // A value of type T where only its type matters (`decltype(declval<T>().str())`): declared, never
-// defined, so a call outside decltype and requires does not link.
+// defined, so a call outside decltype and requires does not link. Of void, which nothing refers to, void.
 template<typename T>
 T&& declval() noexcept;
+template<typename T> requires isVoid<T>
+T declval() noexcept;
 
 // Relocation: moves count objects from source into the unconstructed memory at destination and
 // destroys the originals (move constructor, then destructor), as containers do when they grow or

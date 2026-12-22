@@ -1213,7 +1213,7 @@ the primary template; its specializations (members Pair<bool> gives one's):
   Pair<bool>  src/Pair.kpp:13
   Pair<T*>  src/Pair.kpp:22
 also named Pair (a qualified name gives its members):
-  struct std::Pair  <std>/core/Utility.kpp:267
+  struct std::Pair  <std>/core/Utility.kpp:269
 fields:
   7 T first
   8 T second
@@ -1224,7 +1224,7 @@ methods:
 struct Pair<bool>  src/Pair.kpp:13
 the specialization Pair<bool> of the template at src/Pair.kpp:3
 also named Pair (a qualified name gives its members):
-  struct std::Pair  <std>/core/Utility.kpp:267
+  struct std::Pair  <std>/core/Utility.kpp:269
 fields:
   17 u8 bits = 0
 methods:
@@ -1233,7 +1233,7 @@ methods:
 struct Pair<T*>  src/Pair.kpp:22
 the specialization Pair<T*> of the template at src/Pair.kpp:3
 also named Pair (a qualified name gives its members):
-  struct std::Pair  <std>/core/Utility.kpp:267
+  struct std::Pair  <std>/core/Utility.kpp:269
 fields:
   24 T* first = nullptr
   25 T* second = nullptr
@@ -1243,7 +1243,7 @@ the primary template; its specializations (members Pair<bool> gives one's):
   Pair<bool>  src/Pair.kpp:13
   Pair<T*>  src/Pair.kpp:22
 also named Pair (a qualified name gives its members):
-  struct std::Pair  <std>/core/Utility.kpp:267
+  struct std::Pair  <std>/core/Utility.kpp:269
 fields:
   7 T first
   8 T second
@@ -1278,7 +1278,7 @@ class std::Vector  <std>/core/Vector.kpp:13
   methods: 79
 
 > members std::Pair --what fields
-struct std::Pair  <std>/core/Utility.kpp:267
+struct std::Pair  <std>/core/Utility.kpp:269
 fields:
   269 A first
   270 B second

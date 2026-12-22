@@ -23,12 +23,12 @@ template<typename T> i32 chosen(Num<sizeof(T::Row)>*) { return 1; }
 template<typename T> i32 chosen(...) { return 0; }
 template<typename T> void forms(const char* name)
 {
-  std::println(name, " ", required<T>(), HasRow<T> ? 1 : 0, Detect<T>::value, chosen<T>(nullptr));
+  std::println(name, " ", required<T>(), HasRow<T> ? 1 : 0, argumentForms<T>(), Detect<T>::value, chosen<T>(nullptr));
 }
 template<typename T> void all(const char* name)
 {
   forms<T>(name);
-  std::println(body<T>(), argument<T>(), i32(sizeof(Bound<T>)), defaulted<T>(), claused<T>(), argumentForms<T>());
+  std::println(body<T>(), argument<T>(), i32(sizeof(Bound<T>)), defaulted<T>(), claused<T>());
 }
 template<typename T> i32 held()
 {
@@ -37,7 +37,7 @@ template<typename T> i32 held()
 }
 template<typename T> i32 special()
 {
-  i32 forms = requires { sizeof(Special<T*>::Row); } ? 1 : 0;
+  i32 forms = (requires { sizeof(Special<T*>::Row); } ? 1 : 0) + 2 * (requires { sizeof(Special<T>::Row); } ? 1 : 0);
   return i32(sizeof(Special<T*>::Row)) + 10 * i32(sizeof(Special<T*>::value)) + 100 * Num<sizeof(Special<T*>::Row)>::value + 10000 * forms;
 }
 i32 main()
