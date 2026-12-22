@@ -201,7 +201,8 @@ struct FoldExpr : Expr { Expr* lhs; Expr* rhs; uint32_t op; OperatorCall call = 
 // resultConstraints: one per requirement, the type-constraint of a compound one (`{ t.size() } ->
 // Integral`), null for none. noexceptRequired: one per requirement, 1 for a compound one written
 // `{ t.size() } noexcept`, whose expression must not be potentially-throwing. nested: the nested
-// requirements (`requires sizeof(T) <= 2;`), each a constraint that must hold.
+// requirements (`requires sizeof(T) <= 2;`), each a constraint that must hold. satisfied is the walk's
+// answer: 1 true, 0 false, -1 not decided (a template's own walk).
 struct RequiresExpr : Expr
 {
   Span<Decl*> params;

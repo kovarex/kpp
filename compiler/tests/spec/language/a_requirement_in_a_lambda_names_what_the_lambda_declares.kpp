@@ -1,0 +1,47 @@
+// spec: C++26 [expr.prim.req.nested] 1, [expr.prim.req.compound] 1.3, [basic.lookup.unqual]: a nested requirement and the result's concept of a compound one are asked in a lambda as in a function, of the names in scope there, also of what the lambda declares, wherever the lambda stands
+// found 2026-12-24 with a table of the classes and aliases that lambdas declare, silently: a nested requirement took the program's Cell in a function, a function template and a variable template (function was 221 for 111, variable 222); in a lambda outside of a function's own statements and in a generic one it and the concept of a result were always met (no was 111 for 222, outside 1 for 0)
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename T> concept Small = sizeof(T) < 4;
+template<typename A, typename B> concept Same = std::isSame<A, B>;
+constexpr i32 digits(bool a, bool b, bool c) { return (a ? 1 : 2) * 100 + (b ? 1 : 2) * 10 + (c ? 1 : 2); }
+using Cell = i64;
+
+// Each asks a nested requirement of the alias's size, one of a concept, and the concept of a result.
+i32 inFunction() { return [] { using Cell = i8; return digits(requires { requires sizeof(Cell) < 4; }, requires { requires Small<Cell>; }, requires(Cell c) { { c + 0 } -> Same<i32>; }); }(); }
+constexpr i32 inConstexpr() { return [] { using Cell = i8; return digits(requires { requires sizeof(Cell) < 4; }, requires { requires Small<Cell>; }, requires(Cell c) { { Cell(c) } -> Small; }); }(); }
+i32 global = [] { using Cell = i8; return digits(requires { requires sizeof(Cell) < 4; }, requires { requires Small<Cell>; }, requires(Cell c) { { Cell(c) } -> Small; }); }();
+constexpr i32 constant = [] { using Cell = i8; return digits(requires { requires sizeof(Cell) < 4; }, requires { requires Small<Cell>; }, requires(Cell c) { { Cell(c) } -> Small; }); }();
+i32 globalNo = [] { using Cell = i32; return digits(requires { requires sizeof(Cell) < 4; }, requires { requires Small<Cell>; }, requires(Cell c) { { Cell(c) } -> Small; }); }();
+constexpr i32 constantNo = [] { using Cell = i32; return digits(requires { requires sizeof(Cell) < 4; }, requires { requires Small<Cell>; }, requires(Cell c) { { Cell(c) } -> Small; }); }();
+struct Member { i32 v = [] { using Cell = i32; return digits(requires { requires sizeof(Cell) < 4; }, requires { requires Small<Cell>; }, requires(Cell c) { { Cell(c) } -> Small; }); }(); };
+template<typename T> struct MemberOf { i32 v = [] { using Cell = T; return digits(requires { requires sizeof(Cell) < 4; }, requires { requires Small<Cell>; }, requires(Cell c) { { Cell(c) } -> Small; }); }(); };
+template<typename T> i32 inTemplate() { return [] { using Cell = T; return digits(requires { requires sizeof(Cell) < 4; }, requires { requires Small<Cell>; }, requires(Cell c) { { Cell(c) } -> Small; }); }(); }
+template<typename T> constexpr i32 variable = [] { using Cell = T; return digits(requires { requires sizeof(Cell) < 4; }, requires { requires Small<Cell>; }, requires(Cell c) { { Cell(c) } -> Small; }); }();
+template<typename T> constexpr i32 withoutLambda = digits(requires { requires sizeof(T) < 4; }, requires { requires Small<T>; }, requires(T c) { { T(c) } -> Small; });
+i32 generic(auto x) { return [](auto k) { using Cell = decltype(k); return digits(requires { requires sizeof(Cell) < 4; }, requires { requires Small<Cell>; }, requires(Cell c) { { Cell(c) } -> Small; }); }(x); }
+i32 alias() { using Cell = i8; return digits(requires { requires sizeof(Cell) < 4; }, requires { requires Small<Cell>; }, requires(Cell c) { { Cell(c) } -> Small; }); }
+i32 aliasNo() { using Cell = i32; return digits(requires { requires sizeof(Cell) < 4; }, requires { requires Small<Cell>; }, requires(Cell c) { { Cell(c) } -> Small; }); }
+
+// The parameters and the template parameters of a lambda.
+i32 outside = [] { return requires { requires false; } ? 1 : 0; }();
+i32 outsideResult = []<typename L>(L x) { return requires { { x } -> Same<i64&>; } ? 1 : 0; }(5);
+template<typename T> i32 ofParameters(T t)
+{
+  auto nested = []<typename L>(L) { return requires { requires !Small<L>; }; };
+  auto result = []<typename L>(L x) { return requires { { x } -> Same<i64&>; }; };
+  auto plain = [] { return requires { requires !Small<T>; }; };
+  auto autos = [](auto x) { return requires { requires sizeof(x) == 8; } ? 1 : 2; };
+  return digits(nested(t), result(t), plain()) * 10 + autos(t);
+}
+
+i32 main()
+{
+  std::println("function ", inFunction(), " constexpr ", inConstexpr(), " ", Num<inConstexpr()>::value);
+  std::println("global ", global, " ", constant, " no ", globalNo, " ", constantNo);
+  std::println("member ", Member().v, " ", MemberOf<i8>().v, " ", MemberOf<i32>().v);
+  std::println("template ", inTemplate<i8>(), " ", inTemplate<i32>());
+  std::println("variable ", variable<i8>, " ", variable<i32>, " withoutLambda ", withoutLambda<i8>, " ", withoutLambda<i32>);
+  std::println("generic ", generic(i8(1)), " ", generic(i32(1)));
+  std::println("alias ", alias(), " no ", aliasNo());
+  std::println("outside ", outside, " ", outsideResult, " ofParameters ", ofParameters(i16(1)), " ", ofParameters(i64(1)));
+}

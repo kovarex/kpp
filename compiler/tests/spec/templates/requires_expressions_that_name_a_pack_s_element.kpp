@@ -1,0 +1,44 @@
+// spec: [temp.variadic] 5, [expr.prim.req]: what a requires-expression in a pattern names is the element's: a function parameter (`requires { p.w; }`), a type (`requires { typename P::type; }`), a result constraint, a nested requirement, a lambda's own; in folds, brace lists, template arguments and calls
+// found 2026-12-22 by comparing small programs with clang: `((requires { p.w; } ? 1 : 0) + ...)` was "codegen does not support a fold expression that expands no parameter pack yet", and a constant list of such a pattern no constant
+struct A { i32 v = 1; i8 w = 5; using type = i8; i32 get() const noexcept { return 1; } };
+struct B { i64 v = 2; i16 w = 6; using type = i16; i64 get() const { return 1; } };
+struct C { };
+template<typename T, typename U> concept Same = std::isSame<T, U>;
+template<typename T> concept Big = sizeof(T) >= 2;
+i32 both(A, i32) { return 1; }
+i32 both(B, i32) { return 1; }
+i32 two(A, i32) { return 1; }
+i32 firstOf(A, A, C) { return 1; }
+i32 firstOf(C, A, C) { return 1; }
+template<typename... P> i32 params(P... p) { return ((requires { p.w; } ? 1 : 0) + ... + 0) * 100 + ((requires { both(p, 1); } ? 1 : 0) + ... + 0) * 10 + ((requires { two(p, 1); } ? 1 : 0) + ... + 0); }
+template<typename... P> i32 inner(P... p) { return ((requires { firstOf(p, p...); } ? 1 : 0) + ... + 0) * 10 + ((requires { firstOf(p, C(), p); } ? 1 : 0) + ... + 0); }
+template<typename... P> i32 results() { return ((requires(P p) { { p.w } -> Same<i8&>; } ? 1 : 0) + ... + 0) * 10 + ((requires(P p) { { p.w } -> Same<typename P::type&>; } ? 1 : 0) + ... + 0); }
+template<typename... P> i32 nested() { return ((requires { requires Big<typename P::type>; } ? 1 : 0) + ... + 0) * 100 + ((requires { typename P::type; } ? 1 : 0) + ... + 0) * 10 + ((requires(const P& p) { { p.get() } noexcept; } ? 1 : 0) + ... + 0); }
+template<typename... P> i32 lambdas() { return (([] { return requires(P p) { p.w; } ? 1 : 0; }()) + ... + 0) * 10 + (([](auto x) { return requires { x.w; } ? 1 : 0; }(P())) + ... + 0); }
+template<typename... P> i32 ifs() { i32 n = 0; ([&] { if constexpr (requires(P p) { p.w; }) n += 1; else n += 100; }(), ...); return n; }
+template<typename... P> i32 arrays() { i32 all[] = {(requires(P p) { p.w; } ? 1 : 2)...}; i32 n = 0; for (i32 x : all) n = n * 10 + x; return n; }
+template<typename... P> i32 constants() { constexpr i32 all[] = {(requires(P p) { p.w; } ? 1 : 2)...}; i32 n = 0; for (i32 x : all) n = n * 10 + x; return n; }
+template<i32... N> i32 digits() { i32 n = 0; ((n = n * 10 + N), ...); return n; }
+template<typename... P> i32 arguments() { return digits<(requires(P p) { p.w; } ? 1 : 2)...>(); }
+template<typename... P> i32 calls(P... p) { return digits<(requires { p.w; } ? 1 : 2)...>(); }
+template<bool... B> struct Flags { static constexpr i32 value = i32(sizeof...(B)) * 100 + (0 + ... + i32(B)); };
+// (of an empty pack: no element)
+template<typename... P> i32 flags(P... p) { constexpr i32 n = Flags<requires { p.w; }...>::value; return n + Flags<requires(A p) { p.w; }, (requires { requires requires { p.w; }; } ? true : false)...>::value; }
+template<typename... P> i32 inLambda(P... p) { return [](auto... x) { return Flags<requires { x.w; }...>::value; }(p...); }
+i32 many(auto... x) { i32 n = 0; ((n = n * 10 + x), ...); return n; }
+template<typename... P> i32 passed(P... p) { return many((requires { p.w; } ? 1 : 2)...) + 1000 * many(i32(requires(P q) { q.w; })...); }
+i32 main()
+{
+  std::println(params(A(), B(), C()));
+  std::println(inner(A(), C()));
+  std::println(results<A, B, C>());
+  std::println(nested<A, B, C>());
+  std::println(lambdas<A, B, C>());
+  std::println(ifs<A, C, B>());
+  std::println(arrays<A, B, C>());
+  std::println(constants<A, B, C>());
+  std::println(arguments<A, C, B>());
+  std::println(calls(A(), C(), B()));
+  std::println(passed(C(), A(), B()));
+  std::println(calls(), " ", flags(), " ", flags(C()), " ", flags(A(), C()), " ", inLambda(), " ", inLambda(C(), B()));
+}

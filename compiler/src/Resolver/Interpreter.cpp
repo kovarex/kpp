@@ -1510,15 +1510,23 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       return arg ? constCastOf(arg, t, ctx, depth) : std::nullopt;
     }
     case NodeKind::RequiresExpr:
+    {
       if (ctx.variableTemplate && ctx.subst)
       {
-        // In `hasBegin<Vector<int>>`'s initializer: the requirements for these arguments.
-        std::optional<bool> b = requirementsHold(static_cast<RequiresExpr*>(e), ctx.variableTemplate, *ctx.subst);
+        // In `hasBegin<Vector<int>>`'s initializer: the requirements for these arguments, among the names in scope there, also what
+        // a lambda in it declares. (Until 2026-12-24 among the template's parameters alone: `[] { using Cell = T; return
+        // requires { requires sizeof(Cell) == 4; }; }()` asked of the program's Cell, and a `for constexpr`'s variable, a
+        // parameter or a local was not found, so that such a requirement did not hold, silently.)
+        const LocalStack names = constNames(ctx);
+        TypeContext here = ctx;
+        here.locals = &names;
+        std::optional<bool> b = requirementsHold(static_cast<RequiresExpr*>(e), here);
         return b ? std::optional<ConstValue>(ConstValue::integer(*b, types.boolType())) : std::nullopt;
       }
       if (std::optional<bool> met = requirementsMet(static_cast<RequiresExpr*>(e), ctx))
         return ConstValue::integer(*met, types.boolType());
       return std::nullopt;
+    }
     case NodeKind::HeldExpr:
       // (an object as it is now, a number as it was given)
       if (auto it = constHeldOperands().find(static_cast<HeldExpr*>(e)->holder); it != constHeldOperands().end())
@@ -1715,12 +1723,8 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       // The walk's answer (canThrow); its operand is not evaluated. A template's own walk left it to the
       // arguments at hand (`noexcept(noexcept(a = b))`): a copy typed under them says.
       int8_t value = static_cast<NoexceptExpr*>(e)->value;
-      if (value < 0 && ctx.subst)
-      {
-        Expr* typed = nullptr;
-        typeOfSignatureExpression(e, ctx, &typed);
-        value = typed ? static_cast<NoexceptExpr*>(typed)->value : int8_t(-1);
-      }
+      if (ctx.subst && (value < 0 || ctx.elementPacks || ctx.wholePacks)) // (one of a pattern: for this element of its packs)
+        value = decidedFor(e, ctx);
       if (value < 0)
         return std::nullopt;
       return ConstValue::integer(value, types.boolType());
@@ -2376,9 +2380,9 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
   }
   // `if constexpr (has_get_entity<OwnerType>)`: a concept for these arguments, not the value its
   // requires-expression was last typed to.
-  if (n->name.parts.size() == 1 && n->name.parts[0].hasTemplateArgs)
+  if (n->name.last().hasTemplateArgs)
     if (VariableDecl* concept_ = conceptOf(l.decl))
-      return boolean(conceptValue(concept_, n->name.parts[0], ctx, 1));
+      return boolean(conceptValue(concept_, n->name.last(), ctx, 1));
   // `hasBegin<Vector<int>>`, `bytes<T>` under an instantiation: a variable template for these
   // arguments, not its initializer as written.
   if (n->name.last().hasTemplateArgs)
@@ -10855,8 +10859,13 @@ auto GlobalScope::Impl::constCallLambda(LambdaExpr* l, CallExpr* c, const TypeCo
     return std::nullopt;
   std::vector<ConstBinding> env;
   ConstFrame frame(&env);
+  LocalStack names = localsOf(ctx); // (its parameters too, which a requirement in its body names: `requires sizeof(n) == 4`)
+  for (Decl* p : l->params)
+    if (p->kind == NodeKind::ParamDecl)
+      names.push(static_cast<ParamDecl*>(p)->name, p);
   TypeContext fctx = ctx; // where the lambda is written: its names, the instance's arguments
-  fctx.env = &env;        // none of the enclosing run's locals: it captures nothing
+  fctx.locals = &names;
+  fctx.env = &env; // none of the enclosing run's locals: it captures nothing
   fctx.returnPlace = returnPlace;
   for (size_t i = 0; i < l->params.size(); ++i)
   {

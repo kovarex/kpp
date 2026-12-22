@@ -1,0 +1,27 @@
+// spec: [expr.prim.id] 4, [temp.names] 9: a concept named through its namespace is a value like a bare one: in a body, an `if constexpr`, another concept, a template argument and an array's length, with default arguments and for a type that it does not hold for
+// found 2026-12-22 by comparing small programs with clang: `ns::Has<T>` for a T without type was "codegen does not support a variable template whose value is not a constant yet"
+struct A { using type = i32; static constexpr i32 count = 3; };
+struct B { };
+namespace ns
+{
+  template<typename T> concept Small = sizeof(T) <= 4;
+  template<typename T> concept Has = sizeof(typename T::type) == 4;
+  template<typename T> concept Counts = T::count > 2;
+  template<typename T> concept Req = requires { typename T::type; T::count; };
+  template<typename T, typename U = typename T::type> concept Def = sizeof(U) == 4;
+  namespace deep { template<typename T> concept Fits = Has<T> && !Small<T[2]>; }
+}
+template<typename T> i32 f() { return i32(ns::Small<T>) * 1000 + i32(ns::Has<T>) * 100 + i32(ns::Counts<T>) * 10 + i32(ns::Req<T>); }
+template<typename T> i32 g() { if constexpr (ns::Counts<T>) return 1; else return 0; }
+template<typename T> i32 h() { if constexpr (ns::deep::Fits<T> || !ns::Has<T>) return 1; else return 0; }
+template<bool N> struct Flag { static constexpr i32 value = N; };
+template<typename T> struct S { static constexpr i32 value = Flag<ns::Has<T>>::value * 10 + Flag<!ns::Req<T>>::value; i32 cells[ns::Counts<T> ? 2 : 3]; };
+i32 main()
+{
+  std::println(f<A>(), " ", f<B>());
+  std::println(g<A>(), g<B>());
+  std::println(h<A>(), h<B>());
+  std::println(S<A>::value, " ", S<B>::value, " ", sizeof(S<A>), sizeof(S<B>));
+  std::println(ns::Has<A>, ns::Has<B>, ns::Req<A>, ns::Req<B>, ns::Def<A>, ns::deep::Fits<A>, ns::deep::Fits<B>);
+
+}

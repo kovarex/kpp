@@ -1,0 +1,46 @@
+// spec: C++26 [temp.variadic] 8, [expr.const]: a requires-expression and a noexcept in the pattern of a fold are asked for each element, in a constant too, where they name a parameter, a local, a capture or a loop's variable of the function that the constant runs
+// found 2026-12-24 with the requirements in lambdas: a pack that only a requires-expression or a noexcept of the pattern names was none ("codegen does not support a fold expression that expands no parameter pack yet"), and in a constant the fold could not be evaluated
+using Cell = i64;
+i64 n = 1;
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<bool B> struct Only { static constexpr i32 value = 1; };
+template<> struct Only<false> {};
+struct Quiet { constexpr void go() const noexcept {} constexpr void only4(i32) const {} void only4(i64) const = delete; void only4(i8) const = delete; };
+template<typename A, typename B> concept Same = std::isSame<A, B>;
+
+// 5 where the requirement holds for the i32 of i8, i32 and i64, 6 where for none.
+template<typename... Ts> constexpr i32 local(Ts... ts) { i8 n = 1; (void)n; return (0 + ... + (requires { requires sizeof(n) + sizeof(Ts) == 5; } ? 1 : 2)); }
+template<typename... Ts> constexpr i32 alias(Ts... ts) { using Cell = i8; return (0 + ... + (requires { requires sizeof(Cell) + sizeof(Ts) == 5; } ? 1 : 2)); }
+template<typename... Ts> constexpr i32 parameter(i8 n, Ts... ts) { return (0 + ... + (requires { requires sizeof(n) + sizeof(Ts) == 5; } ? 1 : 2)); }
+template<typename... Ts> constexpr i32 pack(Ts... n) { return (0 + ... + (requires { requires sizeof(n) + sizeof(Ts) == 8; } ? 1 : 2)); }
+template<typename... Ts> constexpr i32 inner(Ts... ts) { i32 sum = 0; { i8 n = 1; (void)n; sum = (0 + ... + (requires { requires sizeof(n) + sizeof(Ts) == 5; } ? 1 : 2)); } return sum; }
+template<typename... Ts> constexpr i32 counted(Ts... ts) { i32 sum = 0; for (i8 n = 0; n < 1; ++n) sum = (0 + ... + (requires { requires sizeof(n) + sizeof(Ts) == 5; } ? 1 : 2)); return sum; }
+template<typename... Ts> constexpr i32 ranged(Ts... ts) { i32 sum = 0; i8 all[1] = {1}; for (auto n : all) sum = (0 + ... + (requires { requires sizeof(n) + sizeof(Ts) == 5; } ? 1 : 2)); return sum; }
+template<typename... Ts> constexpr i32 lambda(Ts... ts) { return [](i8 n) { return (0 + ... + (requires { requires sizeof(n) + sizeof(Ts) == 5; } ? 1 : 2)); }(1); }
+template<typename... Ts> constexpr i32 copied(Ts... ts) { i8 n = 1; return [n] { return (0 + ... + (requires { requires sizeof(n) + sizeof(Ts) == 5; } ? 1 : 2)) + 0 * n; }(); }
+template<typename... Ts> constexpr i32 made(Ts... ts) { return [n = i8(1)] { return (0 + ... + (requires { requires sizeof(n) + sizeof(Ts) == 5; } ? 1 : 2)) + 0 * n; }(); }
+// The other kinds of requirements, and a noexcept.
+template<typename... Ts> constexpr i32 type(Ts... ts) { i8 n = 1; (void)n; return (0 + ... + (requires { typename Num<Only<sizeof(n) + sizeof(Ts) == 5>::value>; } ? 1 : 2)); }
+template<typename... Ts> constexpr i32 value(Ts... ts) { i8 n = 1; (void)n; return (0 + ... + (requires { Only<sizeof(n) + sizeof(Ts) == 5>::value; } ? 1 : 2)); }
+template<typename... Ts> constexpr i32 result(Ts... ts) { i8 n = 1; (void)n; return (0 + ... + (requires { { n + Ts(1) } -> Same<i32>; } ? 1 : 2)); }
+template<typename... Ts> constexpr i32 member(Ts... ts) { Quiet n; n.go(); return (0 + ... + (requires { n.only4(Ts(1)); } ? 1 : 2)); }
+template<typename... Ts> constexpr i32 quiet(Ts... ts) { Quiet n; n.go(); return (0 + ... + (noexcept(n.go(), Ts(1)) ? 1 : 2)); }
+
+i32 main()
+{
+  std::println("local ", local(i8(1), 1, i64(1)), " ", Num<local(i8(1), 1, i64(1))>::value);
+  std::println("alias ", alias(i8(1), 1, i64(1)), " ", Num<alias(i8(1), 1, i64(1))>::value);
+  std::println("parameter ", parameter(1, i8(1), 1, i64(1)), " ", Num<parameter(1, i8(1), 1, i64(1))>::value);
+  std::println("pack ", pack(i8(1), 1, i64(1)), " ", Num<pack(i8(1), 1, i64(1))>::value);
+  std::println("inner ", inner(i8(1), 1, i64(1)), " ", Num<inner(i8(1), 1, i64(1))>::value);
+  std::println("counted ", counted(i8(1), 1, i64(1)), " ", Num<counted(i8(1), 1, i64(1))>::value);
+  std::println("ranged ", ranged(i8(1), 1, i64(1)), " ", Num<ranged(i8(1), 1, i64(1))>::value);
+  std::println("lambda ", lambda(i8(1), 1, i64(1)), " ", Num<lambda(i8(1), 1, i64(1))>::value);
+  std::println("copied ", copied(i8(1), 1, i64(1)), " ", Num<copied(i8(1), 1, i64(1))>::value);
+  std::println("made ", made(i8(1), 1, i64(1)), " ", Num<made(i8(1), 1, i64(1))>::value);
+  std::println("type ", type(i8(1), 1, i64(1)), " ", Num<type(i8(1), 1, i64(1))>::value);
+  std::println("value ", value(i8(1), 1, i64(1)), " ", Num<value(i8(1), 1, i64(1))>::value);
+  std::println("result ", result(i8(1), 1, i64(1)), " ", Num<result(i8(1), 1, i64(1))>::value);
+  std::println("member ", member(i8(1), 1, i64(1)), " ", Num<member(i8(1), 1, i64(1))>::value);
+  std::println("quiet ", quiet(i8(1), 1, i64(1)), " ", Num<quiet(i8(1), 1, i64(1))>::value);
+}

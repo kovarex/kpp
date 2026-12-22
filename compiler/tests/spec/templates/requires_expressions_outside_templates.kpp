@@ -1,0 +1,25 @@
+// spec: [expr.prim.req], [except.spec] 1: a requires-expression outside a template is a constant wherever one is written: an array's length, a template argument, an enumerator, a static member, an alias, a function's type and its noexcept specification
+// found 2026-12-22 by comparing small programs with clang: `noexcept(requires(A a) { a.w; })` of a function that is no template was read as `noexcept(false)`, and its negation as `noexcept(true)`, silently
+struct A { i32 v = 1; i8 w = 5; };
+template<i32 N> struct Num { static constexpr i32 value = N; };
+struct X
+{
+  i32 cells[requires(A a) { a.w; } ? 2 : 3];
+  Num<requires(A a) { a.w; } ? 5 : 6> member;
+  enum E { one = requires(A a) { a.w; } ? 7 : 8 };
+  static constexpr i32 n = requires(A a) { a.w; } ? 9 : 10;
+  void quiet() noexcept(requires(A a) { a.w; }) { }
+};
+using Alias = Num<requires(A a) { a.w; } ? 11 : 12>;
+i32 global[requires(A a) { a.w; } ? 13 : 14];
+constexpr i32 constant = requires(A a) { a.w; } ? 15 : 16;
+Num<requires(A a) { a.w; } ? 17 : 18> returned() { return {}; }
+i32 exc() noexcept(requires(A a) { a.w; }) { return 1; }
+i32 loud() noexcept(!requires(A a) { a.w; }) { return 1; }
+enum class F { one = requires(A a) { a.w; } ? 7 : 8 };
+i32 main()
+{
+  X x;
+  std::println(sizeof(x.cells) / 4, " ", decltype(x.member)::value, " ", i32(X::one), " ", X::n, " ", noexcept(x.quiet()));
+  std::println(Alias::value, " ", sizeof(global) / 4, " ", constant, " ", decltype(returned())::value, " ", noexcept(exc()), " ", noexcept(loud()), " ", i32(F::one));
+}

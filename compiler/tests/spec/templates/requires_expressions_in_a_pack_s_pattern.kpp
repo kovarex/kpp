@@ -1,0 +1,23 @@
+// spec: [temp.variadic] 5, [expr.prim.req]: a requires-expression in the pattern of a fold is asked for each element: `(requires(P p) { p.w; } && ...)`, `(Num<requires(P p) { p.w; } ? 5 : 6>::value + ...)`, in a function, a variable template and a concept
+// found 2026-12-22 by comparing small programs with clang: `Num<(requires(P& p) { p.w; } ? 5 : 6)>::value + ...` was "codegen does not support a fold expression that expands no parameter pack yet"
+struct A { i32 v = 1; i8 w = 5; };
+struct B { i64 v = 2; i16 w = 6; };
+struct C { };
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename P> i32 one() { return Num<requires(P p) { p.w; } ? 5 : 6>::value; }
+template<typename P> constexpr i32 var = requires(P p) { p.w; } ? 5 : 6;
+template<typename P> i32 body() { return requires(P p) { p.w; } ? 5 : 6; }
+template<typename... P> i32 fold() { return ((requires(P p) { p.w; } ? 5 : 6) + ... + 0); }
+template<typename... P> i32 foldNum() { return (Num<requires(P p) { p.w; } ? 5 : 6>::value + ... + 0); }
+template<typename... P> i32 foldNum2() { return (Num<(requires(P& p) { p.w; } ? 5 : 6)>::value + ... + 0); }
+template<typename... P> constexpr i32 foldVar = ((requires(P p) { p.w; } ? 5 : 6) + ... + 0);
+template<typename... P> constexpr bool all = (requires(P p) { p.w; } && ...);
+template<typename... P> constexpr bool all2 = (requires { P().w; } && ...);
+template<typename... P> concept All = (requires(P p) { p.w; } && ...);
+template<typename... P> i32 count() { return i32(sizeof...(P)) + (all<P...> ? 10 : 0) + (all2<P...> ? 100 : 0) + (All<P...> ? 1000 : 0); }
+i32 main()
+{
+  std::println(one<A>(), one<B>(), one<C>(), " ", var<A>, var<B>, var<C>, " ", body<A>(), body<B>(), body<C>());
+  std::println(fold<A, B>(), " ", fold<A, C>(), " ", foldNum<A, B>(), " ", foldNum<A, C>(), " ", foldNum2<A, B>(), " ", foldNum2<A, C>(), " ", foldVar<A, B>, " ", foldVar<A, C, C>);
+  std::println(count<A, B>(), " ", count<A, C>(), " ", count<C>(), " ", count<>());
+}

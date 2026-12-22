@@ -1,0 +1,52 @@
+// spec: C++26 [basic.scope.block] 1, [expr.prim.lambda] and design.md 8.2: in an instance of a variable template a requires-expression in a lambda names the parameters, locals, captures, aliases and classes of the lambdas around it and the variable of a `for constexpr`, whatever the program has of their names
+// found 2026-12-24 with a table of loops that ask a requirement: a constant asked it with the template's parameters alone in sight, so a parameter, a local or a loop's variable was the program's of that name, or none and the requirement not met, silently: elements was 222 for 212, parameter 2 for 1
+using Cell = i64;
+struct X { i64 a = 0; i64 b = 0; };
+i64 cell = 1;
+i64 n = 1;
+i64 c = 1;
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<bool B> struct Only { static constexpr i32 value = 1; };
+template<> struct Only<false> {};
+
+template<typename T> constexpr i32 parameter = [](T n) { return requires { requires sizeof(n) == 4; } ? 1 : 2; }(1);
+template<typename T> constexpr i32 expression = [](T n) { return requires { requires noexcept(n + 1); requires sizeof(n + n) == 4; requires sizeof(n) == 4; } ? 1 : 2; }(1);
+template<typename T> constexpr i32 named = [] { auto f = [](T n) { return requires { requires sizeof(n) == 4; } ? 1 : 2; }; return f(1); }();
+template<typename T> constexpr i32 deduced = [] { auto f = [](auto n) { return requires { requires sizeof(n) == 4; } ? 1 : 2; }; return f(T(1)); }();
+template<typename T> constexpr i32 ofTemplate = []<typename U>(U u) { return requires { requires sizeof(U) == 4; } ? 1 : 2; }(T(1));
+template<typename T> constexpr i32 local = [] { auto f = [] { T cell = 1; return requires { requires sizeof(cell) == 4; } ? 1 : 2; }; return f(); }();
+template<typename T> constexpr i32 alias = [] { using Cell = T; auto f = [] { return requires { requires sizeof(Cell) == 4; } ? 1 : 2; }; return f(); }();
+template<typename T> constexpr i32 inner = [] { auto f = [] { using Cell = T; return requires { requires sizeof(Cell) == 4; } ? 1 : 2; }; return f(); }();
+template<typename T> constexpr i32 declared = [] { struct X { T v = 1; }; return (requires { requires sizeof(X) == 4; } ? 1 : 2) * 10 + (requires { X().v; } ? 1 : 2); }();
+template<typename T> constexpr i32 referred = [] { T cell = 1; auto f = [&] { return requires { requires sizeof(cell) == 4; } ? 1 : 2; }; return f(); }();
+template<typename T> constexpr i32 copied = [] { T cell = 1; auto f = [cell] { return requires { requires sizeof(cell) == 4; } ? 1 : 2; }; return f(); }();
+template<typename T> constexpr i32 made = [] { auto f = [c = T(1)] { return requires { requires sizeof(c) == 4; } ? 1 : 2; }; return f(); }();
+template<typename T> constexpr i32 around = [](T n) { return [&] { return requires { requires sizeof(n) == 4; } ? 1 : 2; }(); }(1);
+template<typename T> constexpr i32 counted = [] { i32 s = 0; for (T cell = 0; cell < 2; ++cell) s = s * 10 + (requires { requires sizeof(cell) == 4; } ? 1 : 2); return s; }();
+template<typename T> constexpr i32 ranged = [] { i32 s = 0; T all[2] = {1, 2}; for (auto cell : all) s = s * 10 + (requires { requires sizeof(cell) == 4; } ? 1 : 2); return s; }();
+template<typename T> constexpr i32 condition = [] { if (T cell = 1; cell > 0) return requires { requires sizeof(cell) == 4; } ? 1 : 2; return 3; }();
+// kpp's own loop: a nested requirement, a type and a value of each element.
+template<typename T> constexpr i32 elements = [] { i32 s = 0; for constexpr (typename X : types<i8, T, i64>) s = s * 10 + (requires { requires sizeof(X) == 4; } ? 1 : 2); return s; }();
+template<typename T> constexpr i32 values = [] { i32 s = 0; for constexpr (typename X : types<i8, T, i64>) s = s * 10 + (requires { Only<sizeof(X) == 4>::value; } ? 1 : 2); return s; }();
+
+i32 main()
+{
+  std::println("parameter ", parameter<i32>, parameter<i8>, " ", Num<parameter<i32>>::value, Num<parameter<i8>>::value);
+  std::println("expression ", expression<i32>, expression<i8>, " ", Num<expression<i32>>::value, Num<expression<i8>>::value);
+  std::println("named ", named<i32>, named<i8>, " ", Num<named<i32>>::value, Num<named<i8>>::value);
+  std::println("deduced ", deduced<i32>, deduced<i8>, " ", Num<deduced<i32>>::value, Num<deduced<i8>>::value);
+  std::println("ofTemplate ", ofTemplate<i32>, ofTemplate<i8>, " ", Num<ofTemplate<i32>>::value, Num<ofTemplate<i8>>::value);
+  std::println("local ", local<i32>, local<i8>, " ", Num<local<i32>>::value, Num<local<i8>>::value);
+  std::println("alias ", alias<i32>, alias<i8>, " ", Num<alias<i32>>::value, Num<alias<i8>>::value);
+  std::println("inner ", inner<i32>, inner<i8>, " ", Num<inner<i32>>::value, Num<inner<i8>>::value);
+  std::println("declared ", declared<i32>, " ", declared<i8>, " ", Num<declared<i32>>::value, " ", Num<declared<i8>>::value);
+  std::println("referred ", referred<i32>, referred<i8>, " ", Num<referred<i32>>::value, Num<referred<i8>>::value);
+  std::println("copied ", copied<i32>, copied<i8>, " ", Num<copied<i32>>::value, Num<copied<i8>>::value);
+  std::println("made ", made<i32>, made<i8>, " ", Num<made<i32>>::value, Num<made<i8>>::value);
+  std::println("around ", around<i32>, around<i8>, " ", Num<around<i32>>::value, Num<around<i8>>::value);
+  std::println("counted ", counted<i32>, " ", counted<i8>, " ", Num<counted<i32>>::value, " ", Num<counted<i8>>::value);
+  std::println("ranged ", ranged<i32>, " ", ranged<i8>, " ", Num<ranged<i32>>::value, " ", Num<ranged<i8>>::value);
+  std::println("condition ", condition<i32>, condition<i8>, " ", Num<condition<i32>>::value, Num<condition<i8>>::value);
+  std::println("elements ", elements<i32>, " ", elements<i8>, " ", Num<elements<i32>>::value, " ", Num<elements<i8>>::value);
+  std::println("values ", values<i32>, " ", values<i8>, " ", Num<values<i32>>::value, " ", Num<values<i8>>::value);
+}
