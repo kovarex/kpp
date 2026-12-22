@@ -461,10 +461,9 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   noreturn where one definition does and the others are nothing.
 - **The converter and `#pragma pack`.** A class C++ defines under `#pragma pack` (`pack(N)`, `pack()`, `push` and `pop`
   with or without a label and a value, `show`), at any scope, in a function too, is written with the pack in force at
-  its definition: `[[packed(N)]]`, and under pack(1) C's class and a class with bit fields `[[packed]]` (MSVC's units
-  on every target). What the conversion cannot carry is an error: a form it does not read, a pop of a pack another file
-  pushed, an `#include` under a pack or of a header that sets one (`pshpack2.h`), and a pack still in force at the end
-  of a file.
+  its definition: `[[packed(N)]]`, and C's class without bit fields under pack(1) `[[packed]]`. What the conversion
+  cannot carry is an error: a form it does not read, a pop of a pack another file pushed, an `#include` under a pack or
+  of a header that sets one (`pshpack2.h`), and a pack still in force at the end of a file.
 - **setjmp.** A call of an imported setjmp, _setjmp, __sigsetjmp, _setjmpex, _setjmp3, savectx, qsetjmp, vfork or
   getcontext returns twice, and its declaration says so to LLVM (`returns_twice`, as clang marks those names): after a
   longjmp the caller resumes at the call, so LLVM gives no stack slot of a value live across it to another value and

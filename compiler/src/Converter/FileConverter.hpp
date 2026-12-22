@@ -2167,12 +2167,12 @@
         return;
       }
       // A C++ class under pack(1) is [[packed(1)]] too: [[packed]] keeps an alignment written on a member off Windows,
-      // which pack(1) lowers to 1, and gives a member of a class with a required alignment 1 on Windows, where pack(1)
-      // keeps it. A class with bit fields stays [[packed]], whose bit fields have MSVC's units on every target (pack(N)'s
-      // are not laid out off Windows), and so does C's: one text with the platforms whose GCC attribute packs it.
+      // which pack(1) lowers to 1, gives a member of a class with a required alignment 1 on Windows, where pack(1)
+      // keeps it, and lays bit fields out in MSVC's units on every target. C's class is [[packed]], one text with the
+      // platforms whose GCC attribute packs it, but for one with bit fields, whose attribute the conversion keeps there.
       bool bitFields = std::any_of(c->members.begin(), c->members.end(), [](Decl* m)
                                    { return m->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(m)->bitfield; });
-      if (packed > 1 || (packed == 1 && !in.c && !bitFields))
+      if (packed > 1 || (packed == 1 && (!in.c || bitFields)))
       {
         insert(endOffset(k), " [[packed(" + std::to_string(packed) + ")]]");
         counts.add("#pragma pack(N) classes [[packed(N)]]");
