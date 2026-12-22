@@ -4573,9 +4573,10 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   the call operator of a lambda that no function's code holds (one in a namespace-scope constant, or in a class
   template's static member under the arguments of the instance that made it) where the address is written. A lambda
   written in a function has its call operator in that function's code, which a template's instance has only where
-  something uses the instance: a static or a global holding the pointer to one written in another instance's
-  function is set at run time. Not built yet: such a pointer as a constexpr global or static member (an error that
-  says so).
+  something uses the instance: the constant uses the instance whose run made the closure, as a call of it does, so
+  that instance is emitted too. A static or a global holding the pointer to one written in a function of a local
+  class, in a consteval function or in the body of a lambda that is called once the function around it has returned
+  is set at run time. Not built yet: such a pointer as a constexpr global or static member (an error that says so).
 - **Lambdas in a pack expansion.** A lambda in the pattern of a pack expansion or a fold is a closure per element, each
   of a type of its own ([temp.variadic] 5). It is a part of the pattern by what it names of a pack without `...`: a
   capture (`sumOf([&args] { return args * 10; }...)`), which holds its own element, or a name in its body (`([&] {

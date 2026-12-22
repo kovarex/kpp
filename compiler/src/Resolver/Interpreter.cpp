@@ -9452,8 +9452,40 @@ auto GlobalScope::Impl::constClosure(LambdaExpr* l, const Ty* type, const TypeCo
       std::lock_guard lock(closureInstanceMutex);
       closureInstanceArgs.try_emplace(t, std::move(instance));
     }
+    else if (l->captures.empty() && !l->defaultCapture && l->templateParams.empty())
+      noteClosureMaker(l, t);
   }
   return ConstValue::object(t, std::move(parts));
+}
+
+auto GlobalScope::Impl::noteClosureMaker(const LambdaExpr* l, const Ty* closure) -> void
+{
+  const Decl* writer = l->closure ? l->closure->parent : nullptr;
+  if (!writer || writer->kind != NodeKind::FunctionDecl)
+    return;
+  const uint64_t mark = static_cast<const FunctionDecl*>(writer)->instanceMark;
+  const ConstRunOf* run = constRunOf;
+  // (the run of the instance's copy the closure is written in, or of the one a private copy of the code generator's was made
+  // of, which the closures it kept are written in since, rehomeKeptClosure: the same place under the same arguments)
+  while (run && run->body != writer && !(run->body->token == writer->token && run->body->file == writer->file && run->body->instanceMark == mark))
+    run = run->outer;
+  if (!run || !run->arguments || run->arguments->empty() || (run->called->flags & DF_Consteval))
+    return;
+  Decl* cls = owningClassOf(run->called);
+  if (cls && (cls->kind != NodeKind::ClassDecl || declaredInFunction(cls)))
+    return;
+  GlobalScope::ClosureMaker maker;
+  maker.function = run->called;
+  for (Decl* p : run->called->templateParams)
+  {
+    const Ty* t = run->arguments->find(p);
+    if (!t)
+      return;
+    maker.args.push_back({p, t});
+  }
+  maker.classType = run->classType ? types.unqualified(run->classType) : cls ? substitute(selfType(cls), *run->arguments) : nullptr;
+  std::lock_guard lock(closureInstanceMutex);
+  closureMakers.insert_or_assign(closure, std::move(maker));
 }
 
 auto GlobalScope::Impl::constTypedCopyOf(LambdaExpr* l, const Ty* type) -> LambdaExpr*
@@ -10073,6 +10105,7 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
   std::vector<ConstBinding> env;
   ConstFrame frame(&env);
   ConstRunning running(ctor->file);
+  ConstRunOf run(ctor, declared ? declared : definition, &subst, t);
   fctx.env = &env;
   declaredCtx.env = &env;
   for (size_t i = 0; i < ctor->params.size(); ++i)
@@ -13880,6 +13913,7 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
   std::vector<ConstBinding> env;
   ConstFrame frame(&env);
   ConstRunning running(def->file);
+  ConstRunOf run(def, f, given, nullptr);
   fctx.env = &env;
   // The definition's code, whose names are its file's (design.md 15), which for a member defined out of its class may be another
   // than its declaration's: the result's type and the default arguments written there are that one's.

@@ -1,0 +1,87 @@
+// spec: a constant holds the function of a lambda with nothing in its brackets that a function or a constructor of a template's instance makes ([expr.prim.lambda.closure] 8, constexpr since C++17): in what the function returns by its `if constexpr`, in a member that a constructor sets, of each run's own instance where one calls the next, and of a lambda made by a lambda's body; clang's output
+// found converting Blender: blenlib's Any, `template<typename ExtraInfo, typename T> inline AnyTypeInfo<ExtraInfo> info_for_inline = {..., ExtraInfo::template get<T>()};`: until 2026-12-23 "codegen does not support a variable template built at startup (info_for_inline) yet"
+struct Base { i32 value = 0; };
+struct Derived : Base { i32 more = 0; };
+
+// what the instance of a member function template of a class template returns, defined outside its class
+template<typename B> struct Extra
+{
+  B* (*get)(const void* buffer);
+  template<typename S> static constexpr Extra made();
+};
+template<typename B> template<typename S> constexpr Extra<B> Extra<B>::made()
+{
+  if constexpr (std::isBaseOf<B, S>)
+    return {[](const void* buffer) { return static_cast<B*>(const_cast<S*>(static_cast<const S*>(buffer))); }};
+  else
+    return {[](const void* buffer) { return *const_cast<S*>(static_cast<const S*>(buffer)); }};
+}
+template<typename E> struct Info
+{
+  void (*destroy)(void* p);
+  E extra;
+};
+template<typename E, typename T> inline Info<E> info = {std::isTrivial<T> ? nullptr : +[](void* p) { static_cast<T*>(p)->~T(); }, E::template made<T>()};
+
+// of a plain class's member template: a constexpr global, one that is none, a table, a static member of a class template
+struct Adder
+{
+  i32 (*add)(i32 x);
+  template<typename S> static constexpr Adder made() { return {[](i32 x) { return x + i32(sizeof(S)); }}; }
+};
+constexpr Adder one = Adder::made<f64>();
+static_assert(one.add(1) == 9);
+Adder two = Adder::made<i32>();
+constexpr Adder all[] = {Adder::made<u8>(), Adder::made<i16>(), Adder::made<f64>()};
+template<typename T> struct Kept
+{
+  static constexpr Adder adder = Adder::made<T[3]>();
+};
+
+// of constructors: a constructor template's initializer and body, a class template's constructor
+struct Doubling { i32 operator()(i32 x) const { return x * 2; } };
+struct Negating { i32 operator()(i32 x) const { return -x; } };
+struct Erased
+{
+  template<typename F> constexpr Erased(F) : call([](i32 x) { return F()(x); }) { this.twice = [](i32 x) { return F()(F()(x)); }; }
+  i32 (*call)(i32 x);
+  i32 (*twice)(i32 x) = nullptr;
+};
+constexpr Erased doubling = Doubling();
+constexpr Erased negating{Negating()};
+template<typename T> struct Sized
+{
+  constexpr Sized() : size([] { return i32(sizeof(T)); }) {}
+  i32 (*size)();
+};
+constexpr Sized<f64> sized;
+
+// each run's own instance where one calls the next, and a lambda that a lambda makes
+struct Three { i32 (*of[3])(); };
+template<i32 N> constexpr Three counted()
+{
+  Three made = {};
+  if constexpr (N > 0)
+    made = counted<N - 1>();
+  made.of[N] = [] { return N * N + 1; };
+  return made;
+}
+constexpr Three three = counted<2>();
+template<typename T> constexpr auto inner()
+{
+  auto outer = [] { return +[](T x) { return x + T(sizeof(T)); }; };
+  return outer();
+}
+constexpr i64 (*nested)(i64) = inner<i64>();
+
+i32 main()
+{
+  Derived d;
+  d.value = 5;
+  Base* b = &d;
+  std::println(info<Extra<Base>, Derived>.extra.get(&d)->value, " ", info<Extra<Base>, Base*>.extra.get(&b)->value, " ", info<Extra<Base>, Base*>.destroy == nullptr);
+  std::println(one.add(1), " ", two.add(1), " ", all[0].add(1), " ", all[1].add(1), " ", all[2].add(1), " ", Kept<i32>::adder.add(1));
+  std::println(doubling.call(3), " ", doubling.twice(3), " ", negating.call(3), " ", negating.twice(3), " ", sized.size());
+  std::println(three.of[0](), " ", three.of[1](), " ", three.of[2](), " ", nested(1));
+  return 0;
+}

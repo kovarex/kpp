@@ -194,6 +194,11 @@
     // static constexpr local's of a function template's instance). False when it is written elsewhere.
     bool emitCallOperatorWrittenHere(const Ty* t);
 
+    // Uses the instance of a template whose code emits the call operator of a (non-generic) lambda written in it, as a call of
+    // the function does, for a constant that holds the lambda's function (GlobalScope::closureMaker). False where the
+    // interpreter knows of none.
+    bool useClosureMaker(const Ty* t, Node* at);
+
     // Calls a closure value with arguments.
     // The call operator of generic lambda t for its own arguments, one per set of them: named by
     // those arguments and the parameter types they give (a template parameter no parameter

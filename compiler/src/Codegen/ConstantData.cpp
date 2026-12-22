@@ -336,11 +336,12 @@ auto codegen::Emitter::constantText(const ConstValue& v, const Ty* t, Node* at, 
       // which no making of the closure emitted (a constant's is made by no code). Written outside any function, emitted by
       // this use, under the arguments of the template's instance that made the closure if it is in one (the
       // interpreter's); in a function that is no template's, on demand, as a call of a closure made elsewhere has it
-      // (callClosure); in the function being emitted (its static constexpr local's), as its making of the closure would.
-      // One written in a function of another template instance (LuaBinder<T>::callOf<method>()'s, which the game's `static
-      // const FuncWrapper` locals hold), in a lambda's body or in a function of a local class has its call operator emitted
-      // by the code of that function alone, which no text of the constant reaches (a compile server's build would drop it
-      // as unreached): no constant, made at run time, and a constexpr one an error that says why.
+      // (callClosure); in the function being emitted (its static constexpr local's), as its making of the closure would; in a
+      // function or a constructor of another template instance (blenlib's `static ExtraInfo get<T>() { return { [] (const void*
+      // buffer) { ... } }; }`, whose result an inline variable template holds), by that instance's code, which this use asks for
+      // (useClosureMaker; until 2026-12-23 no constant: a const variable was made at run time, a constexpr one an error). One
+      // whose maker the interpreter does not know (in a function of a local class, a consteval one's) is no constant: made at
+      // run time, and a constexpr one an error that says why.
       if (v.kind == ConstValue::Kind::Address && v.target && !v.target->decl && !v.target->storage && v.target->owner &&
           isLambda(v.target->owner) && t->inner && types.unqualified(t->inner)->kind == TyKind::Function)
       {
@@ -351,7 +352,7 @@ auto codegen::Emitter::constantText(const ConstValue& v, const Ty* t, Node* at, 
           emitted = emitOwnCallOperator(closure, v.target->args, at);
         else if (l && l->templateParams.empty())
         {
-          if (!lambdaWriter(l) && !emitCallOperatorWrittenHere(closure))
+          if (!lambdaWriter(l) && !emitCallOperatorWrittenHere(closure) && !useClosureMaker(closure, at))
             emitted = false;
           else
           {
@@ -369,8 +370,8 @@ auto codegen::Emitter::constantText(const ConstValue& v, const Ty* t, Node* at, 
         }
         if (!emitted)
         {
-          notConstantWhy = "the function of a lambda written in an instance of a function template or of a class template's member "
-                           "function, in a lambda's body or in a function of a local class, whose call operator only that function's code emits";
+          notConstantWhy = "the function of a lambda written in a function of a local class, in a consteval function or in a lambda's body that runs "
+                           "outside the function around it, whose call operator only that function's code emits";
           return std::nullopt;
         }
         return lambdaThunk(closure, types.unqualified(t->inner), at);

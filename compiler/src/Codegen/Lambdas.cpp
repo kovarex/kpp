@@ -1570,6 +1570,23 @@ auto codegen::Emitter::emitCallOperatorWrittenHere(const Ty* t) -> bool
   return true;
 }
 
+auto codegen::Emitter::useClosureMaker(const Ty* t, Node* at) -> bool
+{
+  t = types.unqualified(t);
+  std::optional<GlobalScope::ClosureMaker> maker = global.closureMaker(t);
+  if (!maker)
+    return false;
+  // (its class's arguments, then its own, as a call has them)
+  const Ty* classTy = maker->classType ? canonicalClass(maker->classType, at) : nullptr;
+  TemplateArgs args = classTy ? global.classArgsOf(classTy) : TemplateArgs{};
+  args.pairs.insert(args.pairs.end(), maker->args.begin(), maker->args.end());
+  std::string writer = useFunction(maker->function, args, classTy, at);
+  std::string name = closureFor(t, at).functionName;
+  auto lock = sharedLock();
+  sh.constantOperators[name] = std::move(writer);
+  return true;
+}
+
 auto codegen::Emitter::genericOperatorName(const Ty* t, const TemplateArgs& own, const Ty* callTy) -> std::string
 {
   std::string args, params;

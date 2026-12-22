@@ -1176,6 +1176,7 @@ static std::vector<std::string> unreachedOnDemand(Shared& sh, unsigned threads, 
     made += in.size();
   if (!made)
     return {};
+  made += sh.constantOperators.size();
   // Each one's name -> its number: an open table of the numbers, a name placed by the hash taken on the threads (the game has
   // 170,000 of them, and a std::unordered_map of their names took 0.039 s to fill here, on one thread, of the 0.09 s all of this
   // took: its nodes, and each name hashed where its bytes were in no cache).
@@ -1211,6 +1212,23 @@ static std::vector<std::string> unreachedOnDemand(Shared& sh, unsigned threads, 
       continue;
     names.push_back(&name);
     hashes.push_back(hash);
+    table[at] = uint32_t(names.size());
+  }
+  // The call operators whose lambda's function a constant holds (Shared::constantOperators): each a node too, never one of the
+  // answer's, that uses the instance whose code emits it, so that a constant's thunk, which names the operator, reaches it.
+  const size_t functions = names.size();
+  std::vector<const std::string*> operatorWriters;
+  for (const auto& [name, writer] : sh.constantOperators)
+  {
+    const uint64_t hash = NameHash::hash(name.data(), name.size());
+    uint64_t at = hash & mask;
+    while (table[at] && !(hashes[table[at] - 1] == hash && *names[table[at] - 1] == name))
+      at = (at + 1) & mask;
+    if (table[at])
+      continue; // (one that is its own owner)
+    names.push_back(&name);
+    hashes.push_back(hash);
+    operatorWriters.push_back(&writer);
     table[at] = uint32_t(names.size());
   }
   constexpr uint32_t none = UINT32_MAX; // (a text of no function made on demand; a name that is no such function's)
@@ -1384,6 +1402,9 @@ static std::vector<std::string> unreachedOnDemand(Shared& sh, unsigned threads, 
   for (const Found& f : found)
     for (auto [by, name] : f.namedBy)
       uses[by].push_back(name);
+  for (size_t i = 0; i < operatorWriters.size(); ++i)
+    if (uint32_t writer = numberOf(*operatorWriters[i]); writer != none)
+      uses[functions + i].push_back(writer);
   std::vector<char> reached(names.size() + layouts.size(), 0);
   std::vector<uint32_t> work;
   auto reach = [&](uint32_t i)
@@ -1409,7 +1430,7 @@ static std::vector<std::string> unreachedOnDemand(Shared& sh, unsigned threads, 
       if (!reached[names.size() + i])
         unusedAsked->push_back(layouts[i].first);
   std::vector<std::string> unreached;
-  for (size_t i = 0; i < names.size(); ++i)
+  for (size_t i = 0; i < functions; ++i)
     if (!reached[i])
       unreached.push_back(*names[i]);
   std::sort(unreached.begin(), unreached.end());

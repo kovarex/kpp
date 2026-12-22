@@ -468,6 +468,25 @@
   // The function whose body the evaluation is in: a run's (constRun, a constructor's), or the one the walk checks
   // (Walker::immediateFails, a static assertion's); none in a lambda's body run (where it is written is no run's).
   static thread_local const FunctionDecl* constBodyOf;
+  // A run of a function's or a constructor's body: the body, the declaration called, the arguments it runs under (its class's
+  // among them) and a constructor's class; the innermost on this thread (constRunOf) and the ones around it. By them a closure
+  // is known by the function that made it (noteClosureMaker).
+  struct ConstRunOf
+  {
+    ConstRunOf(const FunctionDecl* body, FunctionDecl* called, const Subst* arguments, const Ty* classType)
+      : body(body), called(called), arguments(arguments), classType(classType)
+    {
+      constRunOf = this;
+    }
+    ~ConstRunOf() { constRunOf = outer; }
+
+    const FunctionDecl* body;
+    FunctionDecl* called;
+    const Subst* arguments;
+    const Ty* classType;
+    const ConstRunOf* outer = constRunOf;
+  };
+  static thread_local const ConstRunOf* constRunOf;
   // The walk this thread is in, the innermost (the Walker's constructor and destructor; null outside any): an instance's copy a
   // constant evaluation of the checker runs is that walk's to count (ranInChecker, Walker::constAsker).
   struct Walker;
@@ -1245,6 +1264,9 @@
   // A lambda as a value (`auto twice = [k](int v) { return v * k; };`): its closure, of type type,
   // whose parts are the captures (a copy, or for one by reference and `this` the place's address).
   std::optional<ConstValue> constClosure(LambdaExpr* l, const Ty* type, const TypeContext& ctx, int depth);
+  // Keeps the function whose run makes l's closure, of type closure, for a constant that holds the lambda's function
+  // (closureMakers): l has nothing in its brackets and is written in an instance of a template.
+  void noteClosureMaker(const LambdaExpr* l, const Ty* closure);
   // A closure called: the lambda's body run where it is written, its captures bound by name (a copy
   // read only, one by reference referring to its object), its parameters to the arguments.
   // at: where the closure is (a local), whose captures by copy the body changes there.
