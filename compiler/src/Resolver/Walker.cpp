@@ -4442,6 +4442,8 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
       return impl.containsAuto(t) ? unknown(Why::Auto) : t;
     }
     case NodeKind::EnumeratorDecl:
+      if (const Ty* among = locals.enumeratorValuesOf ? impl.typeAmongItsOwn(d, ctx(), args, 0) : nullptr)
+        return among;
       return impl.declaredTypeOf(d, args, 0); // (of this instance's enum in a class template)
     case NodeKind::FunctionDecl:
     {
@@ -11913,7 +11915,7 @@ auto GlobalScope::Impl::Walker::subscriptsThroughOperator(Type* t) -> Expr*
   Decl* d = l.ambiguousWith ? nullptr : l.decl;
   if (!d || d->when || !((d->kind == NodeKind::ParamDecl && !static_cast<ParamDecl*>(d)->isPack) || (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef))))
     return nullptr;
-  const Ty* element = impl.sizeofOperandType(d, named, activeSubst, &locals, 0);
+  const Ty* element = impl.sizeofOperandType(d, named, activeSubst, ctx(), 0);
   for (size_t k = 0; k < levels && element && element->isKnown() && !types.isDependent(element); ++k)
   {
     element = types.unqualified(types.stripRef(element));

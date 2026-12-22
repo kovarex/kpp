@@ -1681,7 +1681,7 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
           t = variableTemplateType(static_cast<VariableDecl*>(named), static_cast<NamedType*>(s->type)->name.last(), ctx, nullptr,
                                    qualifier.pairs.empty() ? nullptr : &qualifier);
         else
-          t = sizeofOperandType(named, static_cast<NamedType*>(s->type), qualifier.pairs.empty() ? ctx.subst : &qualifier, ctx.locals, depth + 1);
+          t = sizeofOperandType(named, static_cast<NamedType*>(s->type), qualifier.pairs.empty() ? ctx.subst : &qualifier, ctx, depth + 1);
       }
       else if (s->type)
         t = convertType(s->type, ctx, depth + 1);

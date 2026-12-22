@@ -43,6 +43,12 @@
   // `subst` binds them (its parameters where it binds none: the enum as the template writes it).
   const Ty* enumTypeIn(Decl* e, const Subst* subst);
 
+  // The type that d, an enumerator named through the arguments `named`, has where ctx's code is a value of its own enumeration
+  // ([dcl.enum] 5): the fixed underlying type, else the type of the value written for d or for the enumerator before it, a wider
+  // one where that cannot hold d. So `Both = First | 2` is the built-in `|` of two numbers, whatever operators the program
+  // declares for the enumeration. Null elsewhere: there d has the enumeration's type (declaredTypeOf).
+  const Ty* typeAmongItsOwn(Decl* d, const TypeContext& ctx, const Subst* named, int depth);
+
   // A typed union's tag type (`Property::Tag`) for the union type `of`: with that instance's
   // arguments when the union is declared in a class template.
   const Ty* tagTypeOf(ClassDecl* u, const Ty* of);
@@ -111,10 +117,11 @@
   // binding of v, unknown when the object has no such member. (A tuple-like binding names a variable of its own: tupleBindings.)
   const Ty* bindingType(const VariableDecl* v, uint32_t symbol, const Ty* object, const Subst* subst);
 
-  // The type of the variable or parameter d that a sizeof operand's name (sizeofOperandDecl) names: its declared one (of an
-  // `auto` one what a walk deduced, that of locals or the one of d's own nodes), or, of a structured binding, whose declaration
-  // is that of the whole object, the binding's.
-  const Ty* sizeofOperandType(Decl* d, const NamedType* named, const Subst* subst, const LocalStack* locals, int depth);
+  // The type of the variable, parameter or enumerator d that a sizeof operand's name (sizeofOperandDecl) names in ctx's code
+  // under subst: its declared one (of an `auto` one what a walk deduced, that of ctx's locals or the one of d's own nodes), of an
+  // enumerator in its own enumeration's values the one it has there, or, of a structured binding, whose declaration is that of
+  // the whole object, the binding's.
+  const Ty* sizeofOperandType(Decl* d, const NamedType* named, const Subst* subst, const TypeContext& ctx, int depth);
 
   // The classes a base written as b names under ctx: itself, or each element of the pack a base
   // like `Ts...` expands to (`struct Overload : Ts...` with Ts = (F, G) has the bases F and G).
