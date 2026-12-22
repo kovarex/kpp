@@ -1677,6 +1677,7 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
 auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string& name, const Ty* t, Expr* init, Node* at, bool perThread, VariableDecl* definition,
                                              Shared::GlobalBuild build) -> void
 {
+  OwnNodes own(*this); // (before the state is saved, which is put back first)
   FunctionState saved = saveState();
   std::string savedOverride = funcletOverride;
   FunctionDecl* savedFunction = currentFunction;
@@ -1685,8 +1686,6 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
   funcletOverride.clear();
   resetFunctionState();
   currentFunction = nullptr;
-  retypedLambda = nullptr;
-  retypedLambdaTy = nullptr;
   // The initializer's nodes were typed for this global alone, and their walk recorded its choices
   // (design.md 24): a global's own by its file's walk, a class template's static member's or a
   // variable template's by its instance's copy (GlobalScope::instanceInitializer, globalForOnce).
@@ -1758,6 +1757,9 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
   {
     staticTemporaries.clear();
     bool builds = build != Shared::GlobalBuild::ExitOnly;
+    static const TemplateArgs none;
+    if (builds)
+      init = nodesOfInitializer(def, init, currentArgs ? *currentArgs : none);
     std::string object = name; // (a thread_local one's: this thread's, threadLocalAddress)
     if (perThread)
     {

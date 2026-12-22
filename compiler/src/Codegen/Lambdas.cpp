@@ -1067,18 +1067,18 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
   {
     // A generic lambda's call operator that expands a pack, or has a `for constexpr`, is emitted
     // from a private copy of its instance's body, retyped per element (retypeForElement) where no
-    // other thread reads it (a caller reads the instance's own copy: its default arguments). One
+    // other thread reads it (a caller reads the instance's own copy: its default arguments), and so is that of a lambda
+    // written outside any function that is emitted on its own (emitOwnCallOperator). One
     // emitted on its own (a generic lambda's, one on demand) retypes nothing of its caller's.
-    retypedLambda = nullptr;
-    retypedLambdaTy = nullptr;
-    if (!l->templateParams.empty() && genericLambdaRetypedPerElement(l))
+    retyped = {};
+    if (l->templateParams.empty() ? l->ownFunction && retypedPerElement(l->body, *args) : genericLambdaRetypedPerElement(l))
     {
       LambdaExpr* own = global.privateLambdaInstance(t, l, *args);
       if (!own)
-        unsupported(l, "a generic lambda whose environment is not known");
+        unsupported(l, "a lambda whose environment is not known");
       l = own;
-      retypedLambda = own;
-      retypedLambdaTy = t;
+      retyped.lambda = own;
+      retyped.lambdaTy = t;
     }
   }
   bodyNow = l->body;
@@ -1106,7 +1106,7 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
     // typed for these arguments by a walk of its own, which recorded its choices: design.md 24), or
     // from a private copy (typed by privateLambdaInstance's walk, then per element by
     // retypeLambdaFor's). For a lambda emitted on demand codegen chooses.
-    choicesRecorded = !l->templateParams.empty();
+    choicesRecorded = !l->templateParams.empty() || retyped.lambda;
   }
   // In a pack expansion's pattern: what it declares is of the element's types, that of the closure.
   std::optional<ElementClosure> element;
@@ -1532,7 +1532,7 @@ auto codegen::Emitter::emitOwnCallOperator(const Ty* t, const std::vector<std::p
   // named the function emitted before it, kpp/server_lambda_in_a_constant_follows_a_layout_an_inlined_body_and_a_moved_line).
   currentFunction = nullptr;
   NameHome home(*this, lambdaHome(l, info.functionName));
-  emitLambda(l, t, callTy, info.functionName, inTemplate ? &args : nullptr);
+  emitLambda(l, t, callTy, info.functionName, inTemplate || retypedPerElement(l->body, args) ? &args : nullptr);
   return true;
 }
 
@@ -1556,6 +1556,14 @@ auto codegen::Emitter::emitCallOperatorWrittenHere(const Ty* t) -> bool
     if (!sh.closuresEmitted.insert(t).second)
       return true;
   }
+  // The lambda of the body being emitted: a private copy's where an expansion or a `for constexpr` in it retypes the function.
+  // (Until 2026-12-22 the instance's, which stayed as its walk had typed it: `static constexpr i32 (*p)() = [] { return
+  // total(pick(Ts(1))...); };` called one element's pick for all of them, silently.)
+  forEachNode(currentFunction->body, [&](Node* n)
+  {
+    if (n->kind == NodeKind::LambdaExpr && static_cast<LambdaExpr*>(n)->closure == l->closure)
+      l = static_cast<LambdaExpr*>(n);
+  });
   NameHome home(*this, lambdaHome(l, info.functionName));
   emitLambda(l, t, types.function(t->inner ? t->inner : types.voidType(), t->args, false), info.functionName, nullptr);
   return true;
@@ -1677,11 +1685,38 @@ auto codegen::Emitter::callClosure(Value closure, Span<Expr*> callArgs, const st
                         (pd && pd->name != UINT32_MAX ? sym(pd->name) : std::to_string(position + 1)));
     const Ty* pt = callTy->args[position];
     append(sig, ", ", parameterType(pt, at));
+    // Emitted from where the lambda is written, under the arguments of the instance that made its closure, as a function's is
+    // from its declaration (emitCall's defaultArgument). Until 2026-12-22 as the caller's code: `[](i32 n = i32(sizeof(T))) {
+    // return n; }`, made by sizer<i8> and called in other<i64>, took the T of other, silently, and one that names a pack was
+    // no expansion in a function without the pack.
+    const bool caller = pd->defaultValue->kind == NodeKind::CallerExpr;
+    TemplateArgs args;
+    const Ty* enclosing = nullptr;
+    if (!caller && !global.closurePlace(t, args, enclosing))
+      unsupported(at, "the default argument of a lambda whose environment is not known");
     DefaultArgumentScope scope(*this, at, declared->closure && declared->closure->file ? declared->closure->file : currentFile);
-    if (pd->defaultValue->kind == NodeKind::CallerExpr)
-      append(argText, ", ptr ", callerSiteLocation(pt)); // `CallerLocation here = caller`: this call's location, as for a function
-    else
-      argument(pt, pd->defaultValue, pd->defaultValue);
+    if (caller) // `CallerLocation here = caller`: this call's location, as for a function
+    {
+      append(argText, ", ptr ", callerSiteLocation(pt));
+      continue;
+    }
+    if (genericBody)
+      args = instanceArgs;
+    OwnNodes own(*this);
+    const Span<Decl*> params = parametersOfDefault(declared, t, parameter, args);
+    Expr* value = static_cast<ParamDecl*>(params[parameter])->defaultValue;
+    Restore<Decl*> lambdaRestore(lambdaContext);
+    Restore<Decl*> contextRestore(initializerOf);
+    if (declared->closure)
+    {
+      lambdaContext = declared->closure;
+      initializerOf = nullptr;
+    }
+    ArgsScope argsScope(*this, &args);
+    Restore<const Ty*> classRestore(currentClassTy);
+    if (enclosing)
+      currentClassTy = enclosing;
+    argument(pt, value, value);
   }
   sig += ")";
   // The instantiation's operator is emitted after the arguments: a lambda argument's closure

@@ -1,0 +1,73 @@
+// spec: a pack's expansion in a default argument, a data member's default value or a static member's initializer chooses its functions for each element, as one in a function's body does, and the calls of the function whose code uses the value stay those of its own types
+i32 one = 1; // (no constant)
+constexpr i32 pick(i32 v) { return v; }
+constexpr i32 pick(f64 v) { return 20 * i32(v); }
+constexpr i32 pick(i8 v) { return 300 * i32(v); }
+template<typename... Is> constexpr i32 total(Is... is) { return (0 + ... + is); }
+template<typename F> constexpr i32 run(F f) { return f(); }
+template<typename... Fs> constexpr i32 runs(Fs... fs) { return (0 + ... + fs()); }
+
+template<typename... Ts> i32 given(i32 v = (0 + ... + pick(Ts(one)))) { return v; }
+
+template<typename... Ts> struct Taker
+{
+  i32 v;
+  Taker(i32 v = total(pick(Ts(one))...)) : v(v) { }
+  static i32 two(i32 v = total(pick(Ts(one))...), i32 w = (0 + ... + pick(Ts(one + 1)))) { return v * 10000 + w; }
+  i32 inLambda(i32 v = run([] { return total(pick(Ts(one))...); })) const { return v; }
+  i32 operator()(i32 v = total((pick(Ts(one)) * total(pick(Ts(one))...))...)) const { return v; }
+  struct Inner
+  {
+    static i32 shared(i32 v = total(pick(Ts(one))...)) { return v; }
+  };
+};
+
+template<typename... Ts> struct Row
+{
+  i32 sum = (0 + ... + pick(Ts(one)));
+  i32 cells[4] = {pick(Ts(one))..., 7};
+  i32 inLambda = run([] { i32 n = 0; ((n = n * 2 + pick(Ts(one))), ...); return n; });
+  i32 inEach = runs([] { return pick(Ts(one)); }...);
+  i32 all() const { return this.sum + 3 * this.cells[0] + 5 * this.cells[1] + 7 * this.inLambda + 11 * this.inEach; }
+};
+
+template<typename... Ts> struct Built : Row<Ts...>
+{
+  i32 more = total(pick(Ts(one + 1))...);
+  Built() { }
+};
+
+template<typename... Ts> struct Kept
+{
+  static inline i32 sum = total(pick(Ts(one))...);
+  static inline i32 cells[] = {pick(Ts(one))..., 7};
+  static inline i32 inLambda = run([] { return (0 + ... + pick(Ts(one))); });
+};
+
+// each function's own calls are its own types'
+template<typename T> i32 around(T t)
+{
+  i32 n = pick(t) + given<i8, i32>() * 7 + pick(T(t + t));
+  n += Taker<f64, i32>().v + pick(t);
+  Row<i8, f64> row;
+  return n + row.sum + pick(t) + Kept<f64, i8>::sum + pick(T(t + t));
+}
+template<typename... Us> i32 aroundEach(Us... us)
+{
+  return (0 + ... + (pick(us) * 3 + given<i8, i32>() + pick(Us(us + us)) + Row<Us, i32>().all()));
+}
+
+i32 main()
+{
+  std::println(given<i8, i32>(), " ", given<f64>(), " ", given<>(), " ", given<i32, f64, i8>());
+  std::println(Taker<i8, i32>().v, " ", Taker<f64>().v, " ", Taker<i8, i32>::two(), " ", Taker<f64, i8, i32>::two());
+  std::println(Taker<i8, i32>().inLambda(), " ", Taker<f64>().inLambda(), " ", Taker<i8, i32>()(), " ", Taker<f64, i8>()());
+  std::println(Taker<i8, i32>::Inner::shared(), " ", Taker<f64>::Inner::shared());
+  std::println(Row<i8, i32>().all(), " ", Row<f64>().all(), " ", Row<i32, f64, i8>().all());
+  Row<i8, i32> aggregate{5};
+  std::println(aggregate.all(), " ", Built<i8, i32>().more + Built<i8, i32>().all(), " ", Built<f64>().more);
+  std::println(Kept<i8, i32>::sum, " ", Kept<f64>::sum, " ", Kept<i8, i32>::cells[0] + 3 * Kept<i8, i32>::cells[1], " ", Kept<i8, i32>::inLambda);
+  std::println(around(i8(1)), " ", around(1.0), " ", around(1));
+  std::println(aroundEach(i8(1), 1.0, 1), " ", aroundEach(1.0), " ", aroundEach());
+  return 0;
+}

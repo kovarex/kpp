@@ -1,0 +1,40 @@
+// spec: a `for constexpr` in a lambda that a default argument, a data member's default value or a constant holds has the types of each of its elements
+constexpr i32 pick(i32 v) { return v; }
+constexpr i32 pick(f64 v) { return 20 * i32(v); }
+constexpr i32 pick(i8 v) { return 300 * i32(v); }
+template<typename F> i32 run(F f) { return f(); }
+struct Three { i32 a = 1; i8 b = 1; f64 c = 1; };
+struct Two { f64 a = 1; i32 b = 1; };
+
+auto global = [] { Three p; i32 n = 0; for constexpr (auto m : members(Three)) n = n * 2 + pick(p.[m]); return n; };
+constexpr i32 (*pointer)() = [] { Three p; i32 n = 0; for constexpr (auto m : members(Three)) n = n * 2 + pick(p.[m]); return n; };
+i32 given(i32 v = run([] { Three p; i32 n = 0; for constexpr (auto m : members(Three)) n = n * 2 + pick(p.[m]); return n; })) { return v; }
+i32 givenToLambda()
+{
+  auto f = [](i32 v = run([] { Three p; i32 n = 0; for constexpr (auto m : members(Three)) n = n * 2 + pick(p.[m]); return n; })) { return v; };
+  return f();
+}
+
+template<typename T> struct Held
+{
+  i32 v = run([] { T p; i32 n = 0; for constexpr (auto m : members(T)) n = n * 2 + pick(p.[m]); return n; });
+  static constexpr i32 (*sum)() = [] { T p; i32 n = 0; for constexpr (auto m : members(T)) n = n * 2 + pick(p.[m]); return n; };
+};
+template<typename T> i32 inTemplate()
+{
+  static constexpr i32 (*sum)() = [] { T p; i32 n = 0; for constexpr (auto m : members(T)) n = n * 2 + pick(p.[m]); return n; };
+  return sum();
+}
+i32 inFunction()
+{
+  static constexpr i32 (*sum)() = [] { Three p; i32 n = 0; for constexpr (auto m : members(Three)) n = n * 2 + pick(p.[m]); return n; };
+  return sum();
+}
+
+i32 main()
+{
+  std::println(global(), " ", pointer(), " ", given(), " ", givenToLambda(), " ", inFunction());
+  std::println(Held<Three>().v, " ", Held<Two>().v, " ", Held<Three>::sum(), " ", Held<Two>::sum());
+  std::println(inTemplate<Three>(), " ", inTemplate<Two>());
+  return 0;
+}

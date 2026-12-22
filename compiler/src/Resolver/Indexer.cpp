@@ -567,9 +567,11 @@ auto GlobalScope::Impl::indexLambdaBodies(Expr* e, Scope* scope, const Subst* in
     if (!l->ownFunction || !l->body)
       return;
     auto* own = static_cast<FunctionDecl*>(l->ownFunction);
-    if (instance && !instance->empty())
+    // (`struct Box { T a = T(7); };` in Holder<T>'s member default: Holder<i16>'s T. Once: a private copy of the initializer keeps
+    // its closures, which other threads read, GlobalScope::privateInitializer.)
+    if (instance && !instance->empty() && !(own->attributes & ATTR_InstanceCopy))
     {
-      own->attributes |= ATTR_InstanceCopy; // (`struct Box { T a = T(7); };` in Holder<T>'s member default: Holder<i16>'s T)
+      own->attributes |= ATTR_InstanceCopy;
       recordInstanceSubst(own, *instance);
     }
     indexLocalTypes(l->body, scope, own);

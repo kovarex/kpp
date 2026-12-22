@@ -1139,10 +1139,23 @@ public:
   // A copy of such an instance's body (body: lambdaInstance's) no one else has, typed for args (its
   // fullArgs): for an emitter that retypes it in place, once per element of a pack expansion or
   // `for constexpr` in it (retypeLambdaFor), while other threads read the instance's own copy. Not
-  // kept. Null when the lambda's environment is not known.
-  LambdaExpr* privateLambdaInstance(const Ty* lambdaTy, LambdaExpr* body, const TemplateArgs& args);
+  // kept. Null when the lambda's environment is not known. withBody: false for its parameters alone (their default arguments).
+  LambdaExpr* privateLambdaInstance(const Ty* lambdaTy, LambdaExpr* body, const TemplateArgs& args, bool withBody = true);
+  // Where the lambda of type lambdaTy is written, one with default arguments, which are typed and emitted there whoever calls it:
+  // args gets the arguments of the template's instance that made the closure (one in an expansion's pattern: the packs bound to
+  // its element), classType the type of the class around it, or null. False when that is not known.
+  bool closurePlace(const Ty* lambdaTy, TemplateArgs& args, const Ty*& classType);
   // Retypes such a copy for args, as retypeFor retypes a function's (packElement alike).
   void retypeLambdaFor(const Ty* lambdaTy, LambdaExpr* body, const TemplateArgs& args, bool packElement = false);
+  // A copy of init, v's initializer for args (instanceInitializer's, or v's own), no one else has, typed for args: for an
+  // emitter that retypes it in place, once per element of a pack expansion or `for constexpr` in it (retypeInitializerFor),
+  // while other threads read init. Its lambdas keep init's closure types. Not kept.
+  Expr* privateInitializer(VariableDecl* v, Expr* init, const TemplateArgs& args);
+  // Retypes such a copy for args, as retypeFor retypes a function's (packElement alike).
+  void retypeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, bool packElement);
+  // The same of f's default arguments: a copy of f (instanceBody's for args, or a plain function) without its body and
+  // constructor initializers, typed for args, which retypeFor retypes.
+  FunctionDecl* privateDefaultArguments(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType);
   TemplateArgs classArgsOf(const Ty* classType); // Parameters of the class template -> arguments of the type.
   // Overload resolution by conversion ranking among candidates (members: objectType is the
   // object they are called on, classArgs its instantiation). Null if none is viable. nullConstants:
@@ -1319,6 +1332,8 @@ private:
   // checked again; keepBranches: retypeFor's packElement.
   const Ty* typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, const TemplateArgs& args, const Ty* objectType, bool retypingElements = false,
                             bool keepBranches = false, const std::vector<Stmt*>* path = nullptr);
+  // The same of v's initializer: types init, a copy of it, for one instantiation of v (retypingElements, keepBranches alike).
+  void typeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, bool retypingElements = false, bool keepBranches = false);
   // The free function named symbol for these argument types, looked up from the namespaces of the
   // argument classes and enums and from context's (findFreeOperator, findFreeFunction).
   FunctionDecl* findFree(uint32_t symbol, const std::vector<const Ty*>& argTypes, Decl* context);

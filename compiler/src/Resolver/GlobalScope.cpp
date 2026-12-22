@@ -3161,6 +3161,37 @@ static void pushLoopVariables(Locals& locals, const Subst& subst)
       locals.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
 }
 
+// w types what it walks for the element of the packs that args name, where they name one (codegen's forEachPackElement).
+template<typename Walker>
+static void walkForElement(Walker& w, const TemplateArgs& args)
+{
+  if (args.elementPacks.empty())
+    return;
+  w.elementPacks = &args.elementPacks;
+  w.elementIndex = args.elementIndex;
+  w.elementPattern = args.elementPattern;
+  w.patternsAround = &args.patternsAround;
+  w.elementClosure = elementClosures;
+}
+
+// w walks v's initializer in the instance of subst, which outlives it: in v's scope, its template parameters and the loop
+// variables of subst named, `this` the instance's.
+template<typename Impl, typename Walker>
+static void walkInitializerOf(Impl& impl, Walker& w, VariableDecl* v, const Subst& subst)
+{
+  for (Decl* p = v; p; p = p->parent)
+    for (Decl* tp : p->templateParams)
+      w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
+  pushLoopVariables(w.locals, subst);
+  impl.pushEnclosingLocals(v, w.locals); // (a data member's of a class a function template's body declares)
+  w.scope = impl.lexicalScopeOf(v);
+  if (v->name.parts.size() > 1)
+    w.scope = w.semanticScopeFor(v, v->name);
+  w.activeSubst = subst.pairs.empty() ? nullptr : &subst;
+  if (Decl* cls = Impl::enclosingClassDecl(w.scope))
+    w.thisType = impl.thisTypeOf(impl.substitute(impl.selfType(cls), subst));
+}
+
 const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, const TemplateArgs& args, const Ty* objectType, bool retypingElements,
                                        bool keepBranches, const std::vector<Stmt*>* path)
 {
@@ -3173,14 +3204,7 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
   w.retypingElements = retypingElements;
   w.keepConstexprBranches = keepBranches;
   w.retypePath = path;
-  if (!args.elementPacks.empty())
-  {
-    w.elementPacks = &args.elementPacks;
-    w.elementIndex = args.elementIndex;
-    w.elementPattern = args.elementPattern;
-    w.patternsAround = &args.patternsAround;
-    w.elementClosure = elementClosures;
-  }
+  walkForElement(w, args);
   for (Decl* p = f; p; p = p->parent)
     for (Decl* tp : p->templateParams)
       w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
@@ -3527,24 +3551,6 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
     return v->init;
   Impl& impl = *this->impl;
   Subst subst = toSubst(args);
-  // A walker of v's initializer in this instance: in v's scope, its template parameters and the loop variables of subst named,
-  // `this` the instance's.
-  auto setUp = [&](Impl::Walker& w)
-  {
-    for (Decl* p = v; p; p = p->parent)
-      for (Decl* tp : p->templateParams)
-        w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
-    pushLoopVariables(w.locals, subst);
-    impl.pushEnclosingLocals(v, w.locals); // (a data member's of a class a function template's body declares)
-    w.scope = impl.lexicalScopeOf(v);
-    if (v->name.parts.size() > 1)
-    {
-      w.scope = w.semanticScopeFor(v, v->name);
-    }
-    w.activeSubst = &subst;
-    if (Decl* cls = Impl::enclosingClassDecl(w.scope))
-      w.thisType = impl.thisTypeOf(impl.substitute(impl.selfType(cls), subst));
-  };
   // Code generation uses it here (used): a data member's default initializer where it emits a construction that leaves the
   // member to it, a static member's or a variable template's where it emits the variable, which is where C++ instantiates it
   // ([class.base.init] 9, [temp.inst] 3, 7), so it is checked in this instance now, once, as walkDecl checks a plain class's
@@ -3575,7 +3581,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
       Expr* copy = copier.expression(source);
       ResolveStats scratch;
       Impl::Walker w(impl, scratch, LocalStack(v), *v->file->tokens, v->file->text);
-      setUp(w);
+      walkInitializerOf(impl, w, v, subst);
       if (closuresKept)
         impl.indexLambdaBodies(copy, w.scope, &subst); // (the classes its lambdas' bodies declare: `struct Box { T a; };` in one)
       w.file = v->file;
@@ -3621,16 +3627,52 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
   InstanceCopier copier(impl.instanceArena());
   Expr* copy = copier.expression(v->init);
   record->init = copy;
-  ResolveStats scratch;
-  Impl::Walker w(impl, scratch, LocalStack(v), *v->file->tokens, v->file->text);
-  setUp(w);
-  w.lambdaFile = v->file; // (its generic lambdas' call operators are walked for each call in v's file: lambdaCopy)
-  impl.indexLambdaBodies(copy, w.scope, &subst); // (the classes its lambdas declare: the copy's, as a function instance's are)
-  w.walkExpr(copy);
+  typeInitializerFor(v, copy, args);
   markBuilt(record->state);
   into.reset();
   if (checks && lambda)
     check(copy, true);
+  return copy;
+}
+
+void GlobalScope::typeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, bool retypingElements, bool keepBranches)
+{
+  if (!v->file || !v->file->tokens)
+    return;
+  Impl& impl = *this->impl;
+  Subst subst = toSubst(args);
+  ResolveStats scratch;
+  Impl::Walker w(impl, scratch, LocalStack(v), *v->file->tokens, v->file->text);
+  w.retypingElements = retypingElements;
+  w.keepConstexprBranches = keepBranches;
+  walkForElement(w, args);
+  walkInitializerOf(impl, w, v, subst);
+  w.lambdaFile = v->file; // (its generic lambdas' call operators are walked for each call in v's file: lambdaCopy)
+  if (!retypingElements)
+    impl.indexLambdaBodies(init, w.scope, &subst); // (the classes its lambdas declare: the copy's, as a function instance's are)
+  w.walkExpr(init);
+}
+
+Expr* GlobalScope::privateInitializer(VariableDecl* v, Expr* init, const TemplateArgs& args)
+{
+  InstanceCopier copier(impl->instanceArena());
+  copier.keepClosures = true; // its lambdas are init's types
+  Expr* copy = copier.expression(init);
+  typeInitializerFor(v, copy, args);
+  return copy;
+}
+
+void GlobalScope::retypeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, bool packElement)
+{
+  typeInitializerFor(v, init, args, true, packElement);
+}
+
+FunctionDecl* GlobalScope::privateDefaultArguments(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType)
+{
+  InstanceCopier copier(impl->instanceArena());
+  copier.keepClosures = true; // its lambdas are f's types
+  FunctionDecl* copy = copier.declaration(f);
+  typeFunctionFor(f, copy, args, objectType);
   return copy;
 }
 
@@ -3672,12 +3714,26 @@ const Ty* GlobalScope::lambdaInstance(const Ty* lambdaTy, const TemplateArgs& ow
   return callTy;
 }
 
-LambdaExpr* GlobalScope::privateLambdaInstance(const Ty* lambdaTy, LambdaExpr* body, const TemplateArgs& args)
+bool GlobalScope::closurePlace(const Ty* lambdaTy, TemplateArgs& args, const Ty*& classType)
+{
+  Impl::LambdaEnv env;
+  if (!impl->lambdaEnvOf(lambdaTy, env))
+    return false;
+  args = {};
+  args.pairs = Impl::argumentsOf(env.subst);
+  const Ty* self = env.thisType && env.thisType->kind == TyKind::Pointer ? env.thisType->inner : env.thisType;
+  classType = self ? impl->types.unqualified(impl->types.stripRef(self)) : nullptr;
+  return true;
+}
+
+LambdaExpr* GlobalScope::privateLambdaInstance(const Ty* lambdaTy, LambdaExpr* body, const TemplateArgs& args, bool withBody)
 {
   Impl::LambdaEnv env;
   if (!body || !impl->lambdaEnvOf(lambdaTy, env))
     return nullptr;
-  LambdaExpr* copy = InstanceCopier(impl->instanceArena()).lambdaInstance(body);
+  LambdaExpr parameters = *body;
+  parameters.body = nullptr;
+  LambdaExpr* copy = InstanceCopier(impl->instanceArena()).lambdaInstance(withBody ? body : &parameters);
   impl->typeLambdaCopy(copy, env, toSubst(args), nullptr, false);
   return copy;
 }
