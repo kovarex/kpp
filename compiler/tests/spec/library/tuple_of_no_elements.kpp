@@ -1,0 +1,28 @@
+// spec: a Tuple of no elements (std::tuple<>) is what Tuple(), makeTuple(), tie(), forwardAsTuple() and tupleCat() give; any two are equal, its size is 0, apply calls its function with no arguments for one, and tupleCat takes one among other tuples (until 2026-12-22 there was none)
+// found by: Blender's conversion, oneTBB's parallel_invoke and flow graph (std::tuple<> ends a recursion over a pack)
+template<typename F, typename... Args>
+struct Later
+{
+  F f;
+  std::Tuple<Args...> args;
+
+  auto run() { return std::apply(this.f, this.args); }
+};
+template<typename F, typename... Args>
+Later<F, Args...> later(F f, Args... args) { return Later<F, Args...>{f, std::Tuple<Args...>(args...)}; }
+
+i32 main()
+{
+  std::Tuple<> none;
+  auto copy = none;
+  std::println(none == copy, " ", none != copy, " ", none < copy, " ", none <= copy, " ", std::tupleSize<std::Tuple<>>, " ", std::isEmpty<std::Tuple<>>);
+  std::println(std::isSame<decltype(std::Tuple()), std::Tuple<>>, " ", std::isSame<decltype(std::makeTuple()), std::Tuple<>>, " ", std::isSame<decltype(std::tie()), std::Tuple<>>,
+               " ", std::isSame<decltype(std::forwardAsTuple()), std::Tuple<>>, " ", std::isSame<decltype(std::tupleCat()), std::Tuple<>>, " ",
+               std::isSame<decltype(std::tupleCat(none, copy)), std::Tuple<>>);
+  std::println(std::apply([] { return 7; }, none));
+  auto joined = std::tupleCat(none, std::makeTuple(1, 2.5), std::Tuple<>());
+  std::println(std::isSame<decltype(joined), std::Tuple<i32, f64>>, " ", std::get<0>(joined), " ", std::get<1>(joined));
+  std::println(later([] { return 1; }).run(), " ", later([](i32 a, i32 b) { return a - b; }, 9, 4).run());
+  std::println(sizeof(std::Tuple<i32>) == sizeof(i32));
+  return 0;
+}

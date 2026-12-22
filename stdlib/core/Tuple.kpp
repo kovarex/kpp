@@ -1,4 +1,4 @@
-// kpp standard library: Tuple, one or more values of any types together (what std::tuple converts
+// kpp standard library: Tuple, any number of values of any types together (what std::tuple converts
 // to), and what goes with it: get<I>, TupleSize, TupleElement, makeTuple, tie, ignore, forwardAsTuple,
 // apply, tupleCat, and IndexSequence (std::index_sequence). Specified in docs/stdlib/tuple.md.
 
@@ -35,36 +35,29 @@ struct TupleLeaf
   TupleLeaf(U&& v) : value(forward<U>(v)) {}
 };
 
-// What follows a Tuple's last element.
-struct EmptyTuple
-{
-  bool operator==(const EmptyTuple&) const { return true; }
-  strong_ordering operator<=>(const EmptyTuple&) const { return strong_ordering::equal; }
-};
-
-template<typename H, typename... T>
+template<typename... T>
 struct Tuple;
+
+// No elements (std::tuple<>), and what follows the last element of every other Tuple.
+template<>
+struct Tuple<>
+{
+  bool operator==(const Tuple<>&) const { return true; }
+  strong_ordering operator<=>(const Tuple<>&) const { return strong_ordering::equal; }
+};
 
 // Whether a Tuple's move assignment of an element of type T throws nothing (std's is_nothrow_assignable<T&, T>):
 // a reference element assigns what it refers to, by a copy for an lvalue reference.
 template<typename T>
 constexpr bool tupleElementNothrowMoveAssignable = isSame<T, RemoveReference<T>&> ? isNothrowCopyAssignable<RemoveReference<T>> : isNothrowMoveAssignable<RemoveReference<T>>;
 
-// The rest of a Tuple after its first element, a base of it: a Tuple of the others, or EmptyTuple.
-template<typename... T>
-struct TupleRest { using Type = Tuple<T...>; };
-template<>
-struct TupleRest<> { using Type = EmptyTuple; };
-
 // The first element is the leaf TupleLeaf<sizeof...(T), H>, the others are the Tuple<T...> it
-// derives from. (The primary template, not a partial specialization of a Tuple<Types...>: so a
-// Tuple of references and class template argument deduction work, templates/
-// partial_specialization_reference_argument; and so there is no Tuple of no elements.)
+// derives from.
 template<typename H, typename... T>
-struct Tuple : TupleLeaf<i32(sizeof...(T)), H>, TupleRest<T...>::Type
+struct Tuple<H, T...> : TupleLeaf<i32(sizeof...(T)), H>, Tuple<T...>
 {
   using Leaf = TupleLeaf<i32(sizeof...(T)), H>;
-  using Rest = typename TupleRest<T...>::Type;
+  using Rest = Tuple<T...>;
 
   // Every element value-initialized.
   Tuple() {}
@@ -82,13 +75,13 @@ struct Tuple : TupleLeaf<i32(sizeof...(T)), H>, TupleRest<T...>::Type
   // From a Tuple of as many elements of other types, each constructed from the other's: copied,
   // or moved from an rvalue Tuple.
   template<typename UH, typename... UT> requires (sizeof...(UT) == sizeof...(T) && !isSame<Tuple<UH, UT...>, Tuple<H, T...>>)
-  implicit Tuple(const Tuple<UH, UT...>& other) : Leaf(other.template get<0>()), Rest(static_cast<const typename TupleRest<UT...>::Type&>(other))
+  implicit Tuple(const Tuple<UH, UT...>& other) : Leaf(other.template get<0>()), Rest(static_cast<const Tuple<UT...>&>(other))
   {
   }
 
   template<typename UH, typename... UT> requires (sizeof...(UT) == sizeof...(T) && !isSame<Tuple<UH, UT...>, Tuple<H, T...>>)
   implicit Tuple(Tuple<UH, UT...>&& other)
-    : Leaf(other.template getRvalue<0>()), Rest(static_cast<typename TupleRest<UT...>::Type&&>(other))
+    : Leaf(other.template getRvalue<0>()), Rest(static_cast<Tuple<UT...>&&>(other))
   {
   }
 
@@ -150,7 +143,7 @@ struct Tuple : TupleLeaf<i32(sizeof...(T)), H>, TupleRest<T...>::Type
   Tuple<H, T...>& operator=(const Tuple<UH, UT...>& other)
   {
     static_cast<Leaf&>(this).value = other.template get<0>();
-    static_cast<Rest&>(this) = static_cast<const typename TupleRest<UT...>::Type&>(other);
+    static_cast<Rest&>(this) = static_cast<const Tuple<UT...>&>(other);
     return this;
   }
 
@@ -158,7 +151,7 @@ struct Tuple : TupleLeaf<i32(sizeof...(T)), H>, TupleRest<T...>::Type
   Tuple<H, T...>& operator=(Tuple<UH, UT...>&& other)
   {
     static_cast<Leaf&>(this).value = other.template getRvalue<0>();
-    static_cast<Rest&>(this) = static_cast<typename TupleRest<UT...>::Type&&>(other);
+    static_cast<Rest&>(this) = static_cast<Tuple<UT...>&&>(other);
     return this;
   }
 
@@ -338,6 +331,8 @@ TupleCatType<RemoveCvRef<T>, RemoveCvRef<Ts>...> tupleCat(T&& t, Ts&&... ts)
   using R = TupleCatType<RemoveCvRef<T>, RemoveCvRef<Ts>...>;
   return tupleCatGather<R>(tupleCatRefs(forward<T>(t), TupleIndices<T>{}), forward<Ts>(ts)...);
 }
+
+Tuple<> tupleCat() { return Tuple<>(); }
 
 template<typename T, i32... J>
 auto tupleCatRefs(T&& t, IndexSequence<J...>)
