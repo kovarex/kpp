@@ -977,12 +977,14 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
       programFunctionsNow.push_back(currentFunctionName);
       programFunctionFilesNow.push_back(original->file);
     }
-    // A registration the parser wrote (a test's: ATTR_Startup) runs at startup, in its place among the globals' constructors.
-    if ((original->attributes & ATTR_Startup) && currentDepth == 0 && args.empty() && !classTy && nameOverride.empty())
+    // A registration the parser wrote (a test's) runs at startup in its place among the globals' constructors, a function with
+    // GCC's constructor attribute before those of its file, as GCC and clang order them.
+    if (original->runsAtStartup() && currentDepth == 0 && args.empty() && !classTy && nameOverride.empty())
     {
       auto lock = sharedLock();
       if (sh.startupFunctions.insert(currentFunctionName).second) // (once: a server's build emits it again)
-        startups.push_back(Shared::Startup{original->file ? original->file->index : 0, original, nullptr, currentFunctionName});
+        startups.push_back(Shared::Startup{original->file ? original->file->index : 0, original->constructorAttribute ? nullptr : original,
+                                           original->constructorAttribute ? original : nullptr, currentFunctionName});
     }
   }
   try

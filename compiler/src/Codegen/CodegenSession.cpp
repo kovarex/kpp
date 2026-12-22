@@ -3485,7 +3485,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       owners.insert(e.functionName(f, {}, nullptr));
       level.push_back(programFunction(f));
     }
-  // A registration the parser wrote (ATTR_Startup: a test's, added, removed or renamed) changes module 0's list of the
+  // A function run at startup (a test's registration, added, removed or renamed) changes module 0's list of the
   // startup functions (ctorsText): an added one's emission puts it in, a removed one goes here.
   bool startupsChanged = false;
   // A function taken out that an instance's code names through a template argument's value (Shared::functionArguments): the
@@ -3504,7 +3504,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       std::string name = e.functionName(f, {}, nullptr);
       owners.insert(name);
       sh.programFunctions.erase(name); // (an added one's name comes back with its emission)
-      if ((f->attributes & ATTR_Startup) && sh.startupFunctions.erase(name))
+      if (f->runsAtStartup() && sh.startupFunctions.erase(name))
       {
         std::erase_if(sh.startups, [&](const Shared::Startup& s) { return s.function == name; });
         startupsChanged = true;
@@ -3519,7 +3519,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     if (e.isProgramFunction(f))
     {
       level.push_back(programFunction(f));
-      startupsChanged |= (f->attributes & ATTR_Startup) != 0;
+      startupsChanged |= f->runsAtStartup();
       std::string name = e.functionName(f, {}, nullptr);
       mainAdded = mainAdded || name == "@kpp.main" || name == "@kpp.wmain";
     }

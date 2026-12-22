@@ -282,7 +282,8 @@ namespace codegen
     // The startup functions of the globals built at startup, each with where its global is
     // defined (ctorsText runs them in that order).
     // Its declaration (at) is where it is: a global's, that of a function the parser wrote to run at startup (ATTR_Startup: a
-    // test's registration), the explicit instantiation (ExplicitInstantiationDecl) that asks for an instance's static data
+    // test's registration), none for a function with GCC's constructor attribute (member: before its file's globals, in the
+    // order of the definitions), the explicit instantiation (ExplicitInstantiationDecl) that asks for an instance's static data
     // member, then in the order of the members' definitions (member, no other's). By their tokens as they are: a compile
     // server's build moves those of an edited file's kept declarations, and adds and removes the registrations of the tests
     // added and removed (Emitter::ctorsText).

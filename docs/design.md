@@ -48,7 +48,11 @@ Clang's model, one file at a time with every name declared before its use, canno
   clang and gcc build them (C++ leaves their order unspecified, [basic.start.dynamic] 1): `static i32 value = N +
   Sum<N - 1>::value;` gives Sum<100>::value 5050, and a global that names `Late<5>::value` before Late's template in
   its file reads it built; the rest keep the order above (of a cycle of such names, the one first in that order is
-  built last).
+  built last). A function defined with GCC's constructor attribute (`private __attribute__((constructor)) void check()
+  {...}`, `[[gnu::constructor]]`) runs at startup before the globals of its file are built, such functions in the order
+  of their definitions, as GCC and clang run them; one with a priority, on a declaration, a member, a template or a
+  function with parameters is an error, and so are the destructor, cleanup and init_priority attributes, which would run
+  code at another time.
 - **`thread_local`** (a global, a static member or a local) is one object per thread, built by each thread at its
   first use (a local at its first pass), not at startup, and destroyed when the thread ends, the last built first,
   with the temporaries its initializer extended after it (kpp_thread_atexit: on Windows a fiber-local slot's

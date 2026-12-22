@@ -264,6 +264,10 @@ struct FunctionDecl : Decl
   // __returns_twice__)) __intrinsic_setjmpex(jmp_buf _Buf, void *_Ctx);`): a call returns twice, as of the names clang
   // knows (codegen's returnsTwice).
   bool returnsTwice = false;
+  // GCC's constructor attribute on the definition of a function of the program (`static __attribute__((constructor)) void
+  // check()`): run at startup before its file's globals are built.
+  bool constructorAttribute = false;
+  bool runsAtStartup() const { return this->constructorAttribute || (this->attributes & ATTR_Startup) != 0; }
   // `Flow(); ... Flow::Flow() = default;`: a declaration in its class that a definition after it defaults, which the
   // index makes DF_Default too (GlobalScope::settleDefaulted), its body the implicit one's; but it is user-provided, as C++
   // has it ([dcl.fct.def.default] 5): never trivial, its exception specification its own (defaultedWhereDeclared).

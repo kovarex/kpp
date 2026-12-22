@@ -1,0 +1,43 @@
+// spec: functions with GCC's constructor attribute run at startup before the globals of their file are built, in the order of their definitions, as GCC and clang run them (design.md, "Globals")
+// found by Blender's cpucheck library, whose check of the processor is `static __attribute__((constructor)) void cpu_check()`: kpp skipped the attribute, and the function never ran
+class Tracker
+{
+public:
+  Tracker(const char* name) { std::println("built ", name); }
+};
+
+i32 checks = 5;
+
+Tracker first{"first"};
+
+private __attribute__((constructor)) void check() { std::println("check ", ++checks); }
+
+Tracker second{"second"};
+
+namespace registry {
+i32 count = 0;
+
+[[gnu::constructor]] void fill()
+{
+  count += 2;
+  std::println("fill ", ++checks);
+}
+} // namespace registry
+
+[[noreturn]] void stop() { exit(3); }
+
+__attribute__((__constructor__, noinline)) i32 giving()
+{
+  ++registry::count;
+  std::println("giving ", registry::count);
+  return registry::count;
+}
+
+i32 main()
+{
+  std::println("main ", registry::count, " ", checks);
+  std::println("called ", giving());
+  if (checks != 7)
+    stop();
+  return 0;
+}
