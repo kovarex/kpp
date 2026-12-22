@@ -1,0 +1,45 @@
+// spec: a pack's expansion in the pattern of one that is in the pattern of a third calls the functions of its own elements' types, however deep, in expansions and folds, of a function's parameter pack and of a template's
+constexpr i64 pick(i32 v) { return v; }
+constexpr i64 pick(f64 v) { return 20 * i64(v); }
+constexpr i64 pick(i8 v) { return 300 * i64(v); }
+template<typename... Is> constexpr i64 hash(Is... is) { i64 n = 0; ((n = n * 7 + i64(is)), ...); return n; }
+
+template<typename... Ts> i64 third(Ts... ts) { return hash((pick(ts) * hash((pick(ts) + hash(pick(ts)...))...))...); }
+template<typename... Ts> i64 inner(Ts... ts) { return hash(hash(hash(pick(ts)...) + pick(ts)...) + pick(ts)...); }
+template<typename... Ts> i64 around(Ts... ts) { return hash((pick(ts) * hash((pick(ts) + hash(pick(ts)...) + pick(ts))...) + pick(ts))...); }
+template<typename... Ts> i64 folds(Ts... ts) { return (0 + ... + (pick(ts) * (0 + ... + (pick(ts) + (0 + ... + pick(ts)))))); }
+template<typename... Ts> i64 mixed(Ts... ts) { return (0 + ... + (pick(ts) * hash((pick(ts) + (0 + ... + pick(ts)))...))); }
+template<typename... Ts> i64 types(i32 one) { return hash((pick(Ts(one)) * hash((pick(Ts(one)) + hash(pick(Ts(one))...) + i64(sizeof(Ts)))...))...); }
+template<typename... Ts> i64 fourth(Ts... ts)
+{
+  return hash((pick(ts) * hash((pick(ts) + hash((pick(ts) + hash(pick(ts)...) + pick(ts))...) + pick(ts))...) + pick(ts))...);
+}
+template<typename... Ts> i64 lambdas(Ts... ts)
+{
+  return hash([&] { return pick(ts) * hash((pick(ts) + hash(pick(ts)...))...); }()...) +
+         hash((pick(ts) * hash([&] { return pick(ts) + hash(pick(ts)...); }()...))...) +
+         hash((pick(ts) * hash((pick(ts) + hash([&] { return pick(ts); }()...))...))...);
+}
+// two packs, of different lengths
+template<typename... Ts> struct Two
+{
+  template<typename... Us> static i64 of(Us... us)
+  {
+    return hash((pick(us) * hash((pick(Ts(1)) + hash(pick(us)...) + hash(pick(Ts(2))...))...))...);
+  }
+};
+
+i32 main()
+{
+  i32 one = 1;
+  std::println(third(i8(one), one), " ", third(f64(one), i8(one), one + 1), " ", third(one), " ", third());
+  std::println(inner(i8(one), one), " ", inner(f64(one), i8(one), one + 1), " ", inner(one));
+  std::println(around(i8(one), one), " ", around(f64(one), i8(one), one + 1), " ", around(one));
+  std::println(folds(i8(one), one), " ", folds(f64(one), i8(one), one + 1), " ", folds(one));
+  std::println(mixed(i8(one), one), " ", mixed(f64(one), i8(one), one + 1), " ", mixed(one));
+  std::println(types<i8, i32>(one), " ", types<f64, i8, i32>(one), " ", types<i32>(one));
+  std::println(fourth(i8(one), one), " ", fourth(f64(one), i8(one), one + 1), " ", fourth(one));
+  std::println(lambdas(i8(one), one), " ", lambdas(f64(one), i8(one), one + 1), " ", lambdas(one));
+  std::println(Two<i8, i32>::of(i8(one), one, f64(one)), " ", Two<f64>::of(f64(one), i8(one), one + 1), " ", Two<f64, i8, i32>::of(one));
+  return 0;
+}
