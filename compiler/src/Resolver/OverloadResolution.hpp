@@ -548,6 +548,9 @@
   // template, or a class derived from it, nothing converted to it ([temp.deduct.call] 4). written: the declared
   // parameter type, substituted: with the deduced arguments, arg: the argument's type.
   bool deducedClassFits(const Ty* written, const Ty* substituted, const Ty* arg, FunctionDecl* f, const Subst& s, size_t given);
+  // Whether t, the type of parameter p, is an array (or a reference to one) of a length that p writes as an expression,
+  // `T (&)[Traits<T>::size]`, and that t does not know: one that the template's arguments compute.
+  bool computesLength(const Decl* p, const Ty* t);
 
   // Picks the best candidate by C++'s rule (better in one argument, not worse in any); on a tie
   // the non-template, then the first one. Null when no candidate is viable. bindExplicit, when
