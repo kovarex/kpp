@@ -1,0 +1,23 @@
+// spec: a pack that a fold's or an expansion's pattern names behind `::`, its element's static member, function, type or enumerator (`f(Ts::value...)`, `(Ts::get() * ...)`, `(i32(sizeof(typename Ts::Type)) + ...)`, `((Ts::made += Ts::value), ...)`), is expanded, each element its own
+// until 2026-12-22 `f(Ts::value...)` was "a pack expansion that does not name a parameter pack"
+struct A { static constexpr i32 value = 3; static i32 get() { return 5; } using Type = i8; enum { Count = 7 }; static i32 made = 1; };
+struct B { static constexpr i32 value = 4; static i32 get() { return 6; } using Type = f64; enum { Count = 8 }; static i32 made = 2; };
+i32 add3(i32 a, i32 b, i32 c) { return a * 10000 + b * 100 + c; }
+template<class... Ts> i32 values() { return add3(Ts::value...); }
+template<class... Ts> i32 gets() { return add3(Ts::get()...); }
+template<class... Ts> i32 sizes() { return add3(i32(sizeof(typename Ts::Type))...); }
+template<class... Ts> i32 counts() { return add3(i32(Ts::Count)...); }
+template<class... Ts> i32 mades() { return add3(Ts::made...); }
+template<class... Ts> i32 sumOfValues() { return (Ts::value + ... + 0); }
+template<class... Ts> i32 productOfGets() { return (Ts::get() * ...); }
+template<class... Ts> i32 sumOfSizes() { return (i32(sizeof(typename Ts::Type)) + ...); }
+template<class... Ts> i32 sumOfCounts() { return (i32(Ts::Count) + ...); }
+template<class... Ts> i32 differenceOfMades() { return (... - Ts::made); }
+template<class... Ts> i32 changes() { ((Ts::made += Ts::value), ...); return (... + Ts::made); }
+i32 main()
+{
+  std::println(values<A, B, A>(), " ", gets<A, B, A>(), " ", sizes<A, B, A>(), " ", counts<A, B, A>(), " ", mades<A, B, A>());
+  std::println(sumOfValues<A, B, A>(), " ", productOfGets<A, B, A>(), " ", sumOfSizes<A, B, A>(), " ", sumOfCounts<A, B, A>(), " ", differenceOfMades<A, B, A>());
+  std::println(changes<A, B>());
+  return 0;
+}

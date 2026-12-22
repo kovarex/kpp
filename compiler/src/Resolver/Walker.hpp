@@ -968,6 +968,8 @@
     Decl* packParamIn(Node* n, int depth = 0);
     // Calls walk for each of the count elements of the packs given, which activeSubst binds whole and to that element then.
     void forEachElement(const std::vector<Decl*>& packs, size_t count, const std::function<void()>& walk);
+    // Whether a pattern names a pack to expand, a function's (`args`) or a template's (`sizeof(Ts)`), in this instance.
+    bool namesExpandedPack(Expr* pattern);
     // The parameter pack a lambda's capture names without `...` (`[&args]`, `[args]`): one element of it, the lambda a part
     // of an expansion's pattern; null for any other capture (`[&args...]` every element, an init-capture, `this`).
     Decl* capturedElementPack(const LambdaCapture& cap);
@@ -976,8 +978,11 @@
     bool typedForElement(const Node* pattern) const;
     // Which element it is typed for (expansionTrail): elementIndex, or a pattern's around it its own.
     uint32_t elementOf(const Node* pattern) const;
-    // A fold's type from its elements' and its initial value's (null: the walk's older rule decides).
-    const Ty* foldType(FoldExpr* f, const Ty* l, const Ty* r);
+    // The types of a fold's pattern for each element (right: the pattern is on the left, `(args + ... + init)`), null where it
+    // cannot be typed so (outside an instance), and the fold's type from them and from its initial value's: null where the
+    // walk's rule for operands of a class decides.
+    const Ty* foldElements(FoldExpr* f, bool right);
+    const Ty* foldType(FoldExpr* f, const Ty* elements, bool right, const Ty* initType);
     // While an expansion inside a pattern typed for one element is walked: its packs whole.
     struct ElementPacksAside
     {

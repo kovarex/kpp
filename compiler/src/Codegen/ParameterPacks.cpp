@@ -245,8 +245,23 @@ auto codegen::Emitter::typePacksIn(Node* n, std::vector<Decl*>& out, int depth) 
 {
   if (!n || depth > maxExpressionNesting || !currentArgs)
     return;
+  // The template parameter pack of a name's first part (no declaration in its scope may hide a template parameter's name,
+  // [temp.local] 6).
+  auto packCalled = [&](const QualifiedName& name) -> Decl*
+  {
+    if (!name.parts.empty() && !name.global && !name.typeQualifier)
+      for (auto& [p, a] : currentArgs->pairs)
+        if (p && p->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(p)->isPack &&
+            static_cast<TemplateParamDecl*>(p)->name == name.parts[0].symbol && a && a->kind == TyKind::Pack)
+          return p;
+    return nullptr;
+  };
   auto inName = [&](const QualifiedName& name)
   {
+    // (`Ts::value`, `typename Ts::Type`, `Ts::get()`: the pack is the class the member is named through)
+    if (name.parts.size() > 1)
+      if (Decl* d = packCalled(name); d && std::find(out.begin(), out.end(), d) == out.end())
+        out.push_back(d);
     for (const NamePart& part : name.parts)
       for (Node* a : part.templateArgs)
         typePacksIn(a, out, depth + 1);
@@ -283,16 +298,9 @@ auto codegen::Emitter::typePacksIn(Node* n, std::vector<Decl*>& out, int depth) 
       auto* x = static_cast<NameExpr*>(n);
       Decl* d = x->resolved;
       // A name no walk resolved, of a template argument's call or index reading (asCall, asIndex: `get<twice(Is)>`):
-      // the template parameter pack of its name, as the resolver's packNamedIn finds it (no declaration in its scope
-      // may hide a template parameter's name, [temp.local] 6).
-      if (!d && x->name.parts.size() == 1 && !x->name.global && !x->name.typeQualifier)
-        for (auto& [p, a] : currentArgs->pairs)
-          if (p && p->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(p)->isPack &&
-              static_cast<TemplateParamDecl*>(p)->name == x->name.parts[0].symbol && a && a->kind == TyKind::Pack)
-          {
-            d = p;
-            break;
-          }
+      // the template parameter pack of its name, as the resolver's packNamedIn finds it.
+      if (!d && x->name.parts.size() == 1)
+        d = packCalled(x->name);
       if (!named(d))
         inName(x->name);
       return;
