@@ -1,0 +1,19 @@
+// spec: a member function template's default argument that calls a function of its class, `template<i32 N = Holder::several()>`, takes the one whose requires clause holds for that instance of the class, where one instance's body calls the next one's
+// found 2026-12-22 with default_template_arguments_are_each_instances_own: 21003 14003, silently
+template<typename... Ts> struct Holder
+{
+  static constexpr i32 several() requires (sizeof...(Ts) > 1) { return 3; }
+  static constexpr i32 several() requires (sizeof...(Ts) <= 1) { return 7; }
+  template<i32 N = Holder::several()> static i32 given()
+  {
+    if constexpr (sizeof...(Ts) < 3)
+      return N * 1000 + Holder<Ts..., i32>::given();
+    else
+      return N;
+  }
+};
+
+i32 main()
+{
+  std::println(Holder<>::given(), " ", Holder<i8>::given());
+}
