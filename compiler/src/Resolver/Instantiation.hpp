@@ -638,6 +638,9 @@
 
   // The template parameter packs a type names anywhere (`auto C::*...`: C and the invented one).
   static void packParamsIn(const Ty* t, std::vector<Decl*>& out, int depth = 0);
+  // Whether a pack has a known number of elements: not one with an element that names a pack parameter, such as the class's own
+  // `Ts...` in the class template's own code, which stands for all of its elements.
+  bool countedPack(const Ty* pack);
 
   // Deduces f's template parameters from the argument types of a call, including a trailing
   // parameter pack, which binds to the remaining arguments.
