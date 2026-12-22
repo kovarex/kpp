@@ -975,11 +975,11 @@ auto GlobalScope::Impl::isInstanceMember(const Decl* d) -> bool
 }
 
 auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing, bool skipDependentBases,
-                                      bool withTemplateParams) -> bool
+                                      bool withTemplateParams, bool pastOwn) -> bool
 {
   if (depth > maxNestedLevels)
     return false;
-  if (const std::vector<Entry>* entries = s->find(symbol))
+  if (const std::vector<Entry>* entries = pastOwn ? nullptr : s->find(symbol))
   {
     Entry e = pick(*entries);
     out.decl = e.decl;
@@ -991,7 +991,7 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
       withInlineNamespaces(s, symbol, out, true, depth);
     return true;
   }
-  if (Decl* a = s->findAbsent(symbol))
+  if (Decl* a = pastOwn ? nullptr : s->findAbsent(symbol))
   {
     out.absent = a; // (the name is a false `when`'s here: no base's, no using's)
     out.foundIn = s;
@@ -3062,7 +3062,9 @@ auto GlobalScope::Impl::lookupQualified(const QualifiedName& name, Scope* contex
     l.decl = en, l.overloads = nullptr, l.scope = nullptr;
   // Required `this.` (design.md 23c): here, for every reader of a marked name, the walk, the evaluator, a template
   // argument or a constant the parser read as a type (`Box<limit>`, `sizeof(limit)`).
-  return name.requiresThis ? bareNameOutside(name, l, context, locals) : l;
+  return name.requiresThis   ? bareNameOutside(name, l, context, locals)
+         : name.laterMembers ? withoutLaterMembers(name, l, context, locals)
+                             : l;
 }
 
 auto GlobalScope::Impl::lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_t symbol, Lookup& out, int depth, const LocalStack* locals) -> bool

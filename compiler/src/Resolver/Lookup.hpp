@@ -189,10 +189,10 @@
   // A class scope that several classes share: a class template's, or one nested in it (each instance's members are its own).
   static bool sharedByInstances(const Scope* s);
 
-  // Looks a symbol up in one scope: its own entries, using-enums, bases, then (withTemplateParams) a class template's
-  // parameters, which a member of a base hides ([temp.local] 9).
+  // Looks a symbol up in one scope: its own entries (but for pastOwn), using-enums, bases, then (withTemplateParams) a class
+  // template's parameters, which a member of a base hides ([temp.local] 9).
   bool lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing = true, bool skipDependentBases = false,
-                     bool withTemplateParams = true);
+                     bool withTemplateParams = true, bool pastOwn = false);
   // A member of class s, its bases' too: never the class template's parameters, which are no members (a qualified name,
   // `Wrapper<i8>::Value`, a member access, a derived class's lookup; [temp.local] 7, [class.member.lookup] 1).
   bool lookupMember(Scope* s, uint32_t symbol, Lookup& out, int depth)

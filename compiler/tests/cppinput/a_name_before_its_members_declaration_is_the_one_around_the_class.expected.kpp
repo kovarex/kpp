@@ -1,0 +1,146 @@
+// cppinput: a bare name in a class outside the contexts in which the class is complete (an alias, a declared type, a static
+// member's initializer, a static assertion, an enumerator, a default template argument, explicit(...)) finds only the members
+// declared before it ([class.mem.general] 7), else the name around the class: Unreal's TIsReinterpretableRangeType, whose
+// alias `decltype(GetData(...))` names the global GetData, a static GetData following further down
+i32 pick(long) { return 1; }
+char pick(i32) { return 2; }
+f64 pick(char) { return 3; }
+const i32 limit = 7;
+enum class Kind : char { A, B };
+template<typename T> T make();
+template<typename T> i32 taken(const T&) { return 10; }
+
+struct Before
+{
+  using Type = decltype(pick(1));                       // the global pick: char
+  static constexpr i32 bytes = sizeof(pick('a'));       // double
+  static_assert(sizeof(pick(1)) == 1, "the global pick");
+  static_assert(sizeof(Kind) == 1, "the global Kind");
+  enum { Count = limit };                               // 7
+  i32 numbers[limit];                                   // 7
+  Kind kind = Kind::A;                                  // the global one
+  template<typename T = decltype(pick(1))> static i32 size() { return i32(sizeof(T)); }
+  static auto returned(i32 x) -> decltype(pick(x));     // char
+  static i32 within(i32 x) { return pick(x); }          // the member: a function's body
+  i32 kept = pick(1);                                   // the member: a default member initializer
+  static i32 byDefault(i32 x = pick(1)) { return x; }   // the member: a default argument
+  static i32 quiet() noexcept(sizeof(pick(1)) == 4) { return 1; } // the member: a noexcept-specifier
+  static i32 pick(i32) { return 50; }
+  static const i32 limit = 3;
+  using After = decltype(pick(1));                      // the member: int
+  i32 more[limit];                                      // 3
+  static auto returnedAfter(i32 x) -> decltype(pick(x)) { return pick(x); }
+};
+auto Before::returned(i32 x) -> decltype(::pick(x)) { return ::pick(x); }
+
+template<typename T> struct Generic
+{
+  using Type = decltype(taken(make<T>()));              // the global taken: int
+  static constexpr i32 bytes = sizeof(taken(make<T>()));
+  static auto returned(const T& x) -> decltype(taken(x)) { return taken(x) == 0.5 ? 1 : 0; }
+  Generic() = delete;
+  implicit(!(sizeof(taken(make<T>())) == 8)) Generic(i32) {}
+  template<typename U> static f64 taken(const U&) { return 0.5; }
+  using After = decltype(taken(make<T>()));             // the member: double
+  static i32 within(const T& x) { return taken(x) == 0.5 ? 1 : 2; }
+};
+
+struct Outer
+{
+  static i16 own(i32) { return 4; }
+  struct Inner
+  {
+    using Type = decltype(pick(1));                     // the global pick: char
+    using Around = decltype(own(1));                    // Outer's: short
+    static i32 within() { return pick(1); }             // Outer's: 60
+    static f64 own(i32) { return 5; }
+  };
+  static i32 pick(i32) { return 60; }
+  struct Later
+  {
+    using Type = decltype(pick(1));                     // Outer's: int
+  };
+};
+
+struct Base
+{
+  static i16 pick(i32) { return 6; }
+  static const i32 limit = 5;
+};
+struct Derived : Base
+{
+  using Type = decltype(pick(1));                       // the base's, a complete class: short
+  i32 numbers[limit];                                   // 5
+  static i32 within() { return i32(sizeof(pick(1))); }  // the member: double
+  static f64 pick(i32) { return 7; }
+  static const i32 limit = 2;
+  using After = decltype(pick(1));                      // the member: double
+  i32 more[limit];                                      // 2
+};
+
+struct Union
+{
+  static constexpr i32 before = sizeof(pick(1)) + limit; // the global ones: 1 + 7
+  union
+  {
+    i32 pick;
+    char first;
+  };
+  enum { limit = 2 };
+  static constexpr i32 after = limit;                   // 2
+};
+
+// A class's own name before its constructor, a class and its member of one name, a base's before the using-declaration that
+// brings the base's constructors: the class.
+struct Own
+{
+  using Itself = Own;
+  Own* next = nullptr;
+  static constexpr i32 bytes = sizeof(Own*);
+  Own() = delete;
+  implicit Own(i32 x) : value(x) {}
+  i32 value;
+};
+struct node
+{
+  struct node* next;
+  i32 node;
+};
+struct Heir : Own
+{
+  Own* parent = nullptr;
+  static i32 twice(const Own& own) { return own.value * 2; }
+  using Own::Own;
+};
+
+i32 main()
+{
+  Before b{};
+  if (sizeof(Before::Type) != 1 || Before::bytes != 8 || Before::Count != 7 || sizeof(b.numbers) != 7 * sizeof(i32) || sizeof(b.kind) != 1)
+    return 1;
+  if (Before::size() != 1 || sizeof(Before::returned(1)) != 1 || Before::returned(1) != 2)
+    return 2;
+  if (Before::within(1) != 50 || b.kept != 50 || Before::byDefault() != 50)
+    return 3;
+  if (sizeof(Before::After) != 4 || sizeof(b.more) != 3 * sizeof(i32) || Before::returnedAfter(1) != 50)
+    return 4;
+  if (sizeof(Generic<i32>::Type) != 4 || Generic<i32>::bytes != 4 || sizeof(Generic<i32>::returned(1)) != 4 || Generic<i32>::returned(1) != 1)
+    return 5;
+  if (!std::isConvertible<i32, Generic<i32>> || sizeof(Generic<i32>::After) != 8 || Generic<i32>::within(1) != 1)
+    return 6;
+  if (sizeof(Outer::Inner::Type) != 1 || sizeof(Outer::Inner::Around) != 2 || Outer::Inner::within() != 60 || sizeof(Outer::Later::Type) != 4)
+    return 7;
+  Derived d{};
+  if (sizeof(Derived::Type) != 2 || sizeof(d.numbers) != 5 * sizeof(i32) || Derived::within() != 8 || sizeof(Derived::After) != 8 || sizeof(d.more) != 2 * sizeof(i32))
+    return 8;
+  if (Union::before != 8 || Union::after != 2)
+    return 9;
+  Own::Itself own(3);
+  Heir heir(4);
+  heir.parent = &own;
+  struct node first{nullptr, 5};
+  struct node second{&first, 6};
+  if (heir.parent->value != 3 || Heir::twice(heir) != 8 || heir.next || Own::bytes != sizeof(void*) || second.next->node != 5 || second.node != 6)
+    return 10;
+  return 0;
+}

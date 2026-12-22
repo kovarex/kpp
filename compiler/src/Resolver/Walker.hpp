@@ -743,6 +743,10 @@
     // spelling around the class says so: a bare name will be that one.
     // called: the name is a call's, not a value (a value of a set with a static function is the static's: `This::f`).
     void noteImplicitMember(const Node* n, const QualifiedName& qualified, const Lookup& l, bool called);
+    // --this-warnings: a bare name that C++ looks up where its class declares the member of that name only further down
+    // (QualifiedName::laterMembers) and that kpp, whose classes have no such order, would find: the fix is the name with
+    // the scope of what C++ finds, l. Whether the name is such a one (its note made, or none needed).
+    bool noteNameAroundClass(const Node* n, const QualifiedName& qualified, const Lookup& l);
     std::string bareMemberQualifier(const Decl* d, const Lookup& l, bool& isStatic, bool called = true);
     // A bare name no scope around reaches that is a member of a base a class template's instance derives from through its
     // parameters: the bare member rule's message, with its fix; empty for none.

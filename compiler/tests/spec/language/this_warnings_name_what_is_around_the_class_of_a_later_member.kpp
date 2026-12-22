@@ -1,0 +1,40 @@
+// spec: --this-pointer reads a bare name as C++ does where its class is not complete yet (an alias, a declared type, a static member's initializer, an enumerator: [class.mem.general] 7): a member declared further down is not found, the declaration around the class is; --this-warnings gives such a name the scope it needs where kpp's bare name would be the member (a type, an enumerator, a name in a declared type), and nothing where a bare name is the one around the class anyway
+// found converting Unreal's ArrayView.h (2026-12-22): `using NaturalElementType = std::remove_pointer_t<decltype(GetData(DeclVal<RangeType&>()))>;` in a class that declares a static GetData further down: the pass wrote `This::GetData`, and a TArray<TObjectPtr<T>> converted to no TArrayView<T* const>
+// kpp: --this-pointer --this-warnings --diagnostic-columns
+// warning: this_warnings_name_what_is_around_the_class_of_a_later_member.kpp:24:15: warning: limit is a static member that the class declares further down, where C++ finds the limit around it: write `::limit`, not `limit`
+// warning: this_warnings_name_what_is_around_the_class_of_a_later_member.kpp:25:3: warning: Kind is a member type that the class declares further down, where C++ finds the Kind around it: write `::deep::Kind`, not `Kind`
+// warning: this_warnings_name_what_is_around_the_class_of_a_later_member.kpp:26:27: warning: own is a static member: write `Outer::own`, not `own`
+// warning: this_warnings_name_what_is_around_the_class_of_a_later_member.kpp:28:45: warning: pick is a static member (a bare pick will be the one around the class): write `This::pick`, not `pick`
+// warning: this_warnings_name_what_is_around_the_class_of_a_later_member.kpp:33:26: warning: pick is a static member (a bare pick will be the one around the class): write `This::pick`, not `pick`
+const i32 limit = 7;
+i8 pick(i32) { return 2; }
+namespace deep
+{
+  enum class Kind : i8 { A, B };
+  struct Outer
+  {
+    static i16 own(i32) { return 4; }
+    struct Inner;
+  };
+}
+struct deep::Outer::Inner
+{
+  using Picked = decltype(pick(1));
+  static constexpr i32 bytes = i32(sizeof(pick(1)));
+  i32 numbers[limit];
+  Kind kind = deep::Kind::A;
+  using Around = decltype(own(1));
+  static f64 own(i32) { return 5; }
+  static i32 within(i32 value) { return i32(pick(value)); }
+  enum class Kind : i32 { C };
+  static const i32 limit = 3;
+  static f32 pick(i32) { return 50; }
+  static_assert(sizeof(Picked) == 1 && This::bytes == 1 && sizeof(Around) == 2);
+  using After = decltype(pick(1));
+};
+static_assert(sizeof(deep::Outer::Inner::After) == 4 && sizeof(deep::Outer::Inner) == 32);
+i32 main()
+{
+  std::println(deep::Outer::Inner::within(1));
+  return 0;
+}

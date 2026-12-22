@@ -12214,4 +12214,6 @@ void parseFile(std::vector<Token>& tokens, std::string_view text, SymbolTable& s
   parser.parseTranslationUnit();
   if (out.thisReference)
     markRequiredThis(out.decls); // (design.md 23c)
+  else if (dialect == Dialect::KppSource)
+    markLaterMembers(out.decls);
 }

@@ -93,5 +93,10 @@ struct QualifiedName
   // stdlib or imported C, nor in the types in declarations where `this` is no value (a parameter's, a data member's, a
   // leading return type); the walk and the evaluator read this one mark, wherever they meet the name first.
   bool requiresThis = false;
+  // In C++ as the converter wrote it (--this-pointer; markLaterMembers): this bare name stands in a class that is not
+  // complete there ([class.mem.general] 7) and that declares its member of this name only further down, so that it finds
+  // what the scopes around the class have. Bit i: the class i levels out from it, 0 the innermost. (In the padding after
+  // the flags: no larger a name.)
+  uint16_t laterMembers = 0;
   Type* typeQualifier = nullptr; // `decltype(x)::member`: the parts are looked up in the class this type names.
 };

@@ -31,8 +31,9 @@ def converted(path):
     return inside(CONVERSION) or not inside(REPOSITORY)
 
 LOCATION = re.compile(r'^(?P<path>.+?):(?P<line>\d+):(?P<column>\d+): error: (?P<message>.*)$')
-# (--this: required `this.`'s warnings, design.md 23c: a bare member's fix, `this.x` or `This::x`, nothing else)
-THIS_LOCATION = re.compile(r'^(?P<path>.+?):(?P<line>\d+):(?P<column>\d+): warning: (?P<message>.* is a (data member|member function|static member).*)$')
+# (--this: required `this.`'s warnings, design.md 23c: a bare member's fix, `this.x` or `This::x`, and a name's that C++ finds
+# around the class, whose member of that name is declared further down, `::x`; nothing else)
+THIS_LOCATION = re.compile(r'^(?P<path>.+?):(?P<line>\d+):(?P<column>\d+): warning: (?P<message>.* is a (data member|member function|static member|member type|member enumerator).*)$')
 THIS_MODE = False
 TAIL = ' (design.md "Explicit by default")'
 WRITE = re.compile(r'write `(?P<new>.*)`, not `(?P<old>.*)`$')

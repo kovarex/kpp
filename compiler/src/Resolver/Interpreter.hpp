@@ -287,6 +287,9 @@
   // then what the name finds outside every class around it, or l with *onlyMember set to the member when that is nothing
   // (the walk's error). The walk and the evaluator both read it.
   Lookup bareNameOutside(const QualifiedName& name, const Lookup& l, Scope* scope, const LocalStack* locals, Decl** onlyMember = nullptr);
+  // What a bare name of C++ (--this-pointer) means where a class around it declares its member of that name only further down
+  // (QualifiedName::laterMembers), which lookup found as l from scope: what the class's bases and the scopes around it have.
+  Lookup withoutLaterMembers(const QualifiedName& name, Lookup l, Scope* scope, const LocalStack* locals);
 
   // `(isFundamental<RemoveReference<Ts>> && ...)`, `(Ns + ... + 0)`, `(0 + ... + Ns)`: the pattern,
   // the side that names a pack ctx binds (the two binary folds parse alike), evaluated once per

@@ -3084,7 +3084,13 @@ A member is named through the class, so that a new local or global never changes
   and "(a bare x will be the one around the class)" for a name with a global of its spelling, which would silently
   change. Not warned: a name that finds a local or a parameter first, types, enumerators, nested classes, the name a
   member initializer initializes, and a name inside a parameter's, a data member's or a function's leading return
-  type. Each name is listed once per line, whichever walks reached it.
+  type. Each name is listed once per line, whichever walks reached it. `--this-pointer` keeps the order of a class's
+  members too: where the class is not complete ([class.mem.general] 7: outside function bodies, default arguments,
+  default member initializers and noexcept-specifiers) a bare name finds no member declared further down, but its bases'
+  or the declaration around the class. In kpp a class's members have no order, so `--this-warnings` lists such a name
+  where its bare form would be the member, a type or a name in a declared type: "limit is a static member that the class
+  declares further down, where C++ finds the limit around it: write `::limit`, not `limit`". Any other is the one around
+  the class as it stands.
 
 **Dependent bases:** an unqualified name in a class template never finds a member of a base that depends on its
 parameters (`template<class T> struct D : B<T>`): it is what the scopes around the class have, the global, as in C++,

@@ -4733,6 +4733,31 @@ auto GlobalScope::Impl::bareNameOutside(const QualifiedName& name, const Lookup&
   return l;
 }
 
+auto GlobalScope::Impl::withoutLaterMembers(const QualifiedName& name, Lookup l, Scope* scope, const LocalStack* locals) -> Lookup
+{
+  uint32_t symbol = name.parts[0].symbol;
+  LocalStack code = locals ? locals->withoutLocals() : LocalStack::unknown();
+  code.writtenIn = privateFileFor(scope, locals);
+  while (l.found == Found::Member && l.foundIn && l.foundIn->kind == ScopeKind::Class)
+  {
+    unsigned level = 0;
+    Scope* in = scope;
+    for (; in && in != l.foundIn; in = in->parent)
+      level += in->kind == ScopeKind::Class;
+    if (!in || level >= 16 || !(name.laterMembers >> level & 1))
+      return l; // (a base's member, whose class is complete, or one declared before)
+    Lookup around;
+    if (!lookupInScope(l.foundIn, symbol, around, 0, true, true, true, true))
+      around = lookupUnqualified(symbol, l.foundIn->parent, &code, 0);
+    if (around.found == Found::No || !around.decl)
+      return l; // (what its arguments find, or C++'s error)
+    if (around.foundIn == l.foundIn)
+      return around; // (the class's own name, there from its head: `struct stat { struct stat* next; int stat; };`)
+    l = around;
+  }
+  return l;
+}
+
 auto GlobalScope::Impl::Walker::bareMemberRule(const Node* n, const QualifiedName& qualified, const Lookup& l, bool called) -> Lookup
 {
   Decl* d = nullptr;
@@ -4852,6 +4877,8 @@ auto GlobalScope::Impl::Walker::bareMemberQualifier(const Decl* d, const Lookup&
 auto GlobalScope::Impl::Walker::noteImplicitMember(const Node* n, const QualifiedName& qualified, const Lookup& l, bool called) -> void
 {
   const ParsedFile* where = file ? file : probedFile; // (a requires-expression's probe too: what the rule will take)
+  if (qualified.laterMembers && thisWarningsOn() && where && !where->isImported && noteNameAroundClass(n, qualified, l))
+    return;
   if (!thisWarningsOn() || l.found != Found::Member || qualified.parts.size() != 1 || qualified.global || qualified.typeQualifier || !where ||
       where->isImported || declaredTypes > 0 || !l.foundIn || l.foundIn->kind != ScopeKind::Class || !l.foundIn->owner)
     return;
@@ -4894,6 +4921,45 @@ auto GlobalScope::Impl::Walker::noteImplicitMember(const Node* n, const Qualifie
       }
   // The fix last, the form an editor's quick fix reads: a static is no value of the object (design.md 23c).
   noteThisWarning(message + ": write `" + qualifier + old + "`, not `" + old + "`");
+}
+
+auto GlobalScope::Impl::Walker::noteNameAroundClass(const Node* n, const QualifiedName& qualified, const Lookup& l) -> bool
+{
+  if (qualified.parts[0].special || !l.decl || (l.found != Found::Global && l.found != Found::Member))
+    return false;
+  uint32_t symbol = qualified.parts[0].symbol;
+  const LocalStack code = locals.withoutLocals();
+  Lookup inner = impl.lookupUnqualified(symbol, scope, &code, 0);
+  if (inner.found != Found::Member || !inner.decl || inner.decl == l.decl)
+    return false;
+  auto value = [](const Decl* d) { return (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef)) || d->kind == NodeKind::FunctionDecl; };
+  // Where `this.` is required a bare name is no value or function of a class, but the one around every class (design.md 23c).
+  if (value(inner.decl) && declaredTypes == 0)
+  {
+    if (l.found == Found::Global)
+      return true;
+    if (value(l.decl))
+      return false; // (an outer class's member: its own note)
+  }
+  std::string path;
+  if (l.found == Found::Global)
+  {
+    if (std::optional<std::string> spaces = scopePath(l.decl->parent))
+      path = "::" + *spaces;
+  }
+  else
+    for (Scope* s = scope; s && path.empty(); s = s->parent)
+      if (s->kind == ScopeKind::Class && s->owner && s->owner->kind == NodeKind::ClassDecl && reachThroughBases(s, l.foundIn, 0) &&
+          !static_cast<ClassDecl*>(s->owner)->name.empty() && static_cast<ClassDecl*>(s->owner)->name.last().symbol != UINT32_MAX)
+        path = std::string(symbols.name(static_cast<ClassDecl*>(s->owner)->name.last().symbol)) + "::";
+  std::string name(symbols.name(symbol));
+  const char* kind = inner.decl->kind == NodeKind::FunctionDecl ? "member function" : inner.decl->kind == NodeKind::EnumeratorDecl ? "member enumerator"
+                   : value(inner.decl)                          ? (inner.decl->flags & DF_Static ? "static member" : "data member")
+                                                                : "member type";
+  noteThisWarning(Impl::locationOf(file ? file : probedFile, n->token) + ": warning: " + name + " is a " + kind +
+                  " that the class declares further down, where C++ finds the " + name + " around it" +
+                  (path.empty() ? std::string(", which has no name to write here") : ": write `" + path + name + "`, not `" + name + "`"));
+  return true;
 }
 
 auto GlobalScope::Impl::Walker::safeNavigationOptional(const Ty* value, const Expr* at) -> const Ty*
