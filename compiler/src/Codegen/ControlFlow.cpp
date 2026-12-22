@@ -338,16 +338,19 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
       const std::vector<const Expr*> none; // (the elements' lists live for the loop too)
       ExtendingScope extending(*this, none, std::string(), false, 0, holdsList(rt->inner, f) ? base : std::string());
       bool destroyed = needsDestruction(rt->inner, f);
-      for (size_t i = 0; i < b->args.size(); ++i)
+      size_t i = 0;
+      forEachExpanded(b->args, f, [&](Expr* element)
       {
         std::string slot = newTemp();
-        append(fn, "  ", slot, " = getelementptr inbounds ", llType(rt, f), ", ptr ", base, ", i64 0, i64 ", decimal(i), "\n");
+        append(fn, "  ", slot, " = getelementptr inbounds ", llType(rt, f), ", ptr ", base, ", i64 0, i64 ", decimal(i++), "\n");
         partOf(slot, base);
-        initializeFrom(slot, rt->inner, b->args[i], f);
+        initializeFrom(slot, rt->inner, element, f);
         extending.keepInScope();
         if (destroyed)
           scopes.back().push_back({slot, rt->inner});
-      }
+      });
+      if (i != rt->count)
+        unsupported(f, "a range-for over braces of " + std::to_string(i) + " elements that the type checker counted as " + std::to_string(rt->count));
     }
     else if (isArrayBraces(f->range))
     {

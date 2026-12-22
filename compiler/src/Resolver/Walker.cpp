@@ -4550,10 +4550,7 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
       if (l.found == Found::Local)
         if (const Ty* walked = locals.deducedTypeOf(d))
           return walked; // a lambda's parameter as this walk typed it
-      const Ty* t = declaredHere(d);
-      // A function parameter pack in the pattern of one element's expansion: that element.
-      if (static_cast<ParamDecl*>(d)->isPack && elementPacks && !elementPacks->empty() && t && t->kind == TyKind::Pack && elementIndex < t->args.size())
-        t = t->args[elementIndex];
+      const Ty* t = elementHere(d, declaredHere(d));
       if (l.found == Found::Local && static_cast<ParamDecl*>(d)->isPack && t && t->kind != TyKind::Pack && locals.holdsConstCopies(d))
         t = types.qualified(types.stripRef(t), true, types.stripRef(t)->isVolatile); // (the copy that a lambda holds of it)
       return impl.containsAuto(t) ? unknown(Why::Auto) : t;
@@ -21288,11 +21285,21 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
                                                     ", an array without a length (a flexible array member): where it ends is not known");
       if (f->range->kind == NodeKind::BraceInitExpr)
       {
-        // `for (X* kids : {&a, &b})`: an array of the first element's type.
-        auto* b = static_cast<BraceInitExpr*>(f->range);
-        const Ty* first = !b->args.empty() && b->args[0]->ty ? types.decay(b->args[0]->ty) : nullptr;
+        // `for (X* kids : {&a, &b})`: an array of the elements' type, an expansion's among them (`{args..., last}`) each.
+        const std::vector<const Ty*> elements = argTypesOf(static_cast<BraceInitExpr*>(f->range)->args);
+        const Ty* first = !elements.empty() && elements[0] ? types.decay(elements[0]) : nullptr;
         if (first && first->isKnown())
-          range = record(f->range, types.array(first, uint32_t(b->args.size())));
+          range = record(f->range, types.array(first, uint32_t(elements.size())));
+        // One type, as C++ deduces it ([dcl.type.auto.deduct] 4). Until 2026-12-23 the others were converted to the first's:
+        // `for (auto x : {1, 2.5})` had x 1 and 2, silently.
+        auto known = [&](const Ty* t) { return t && t->isKnown() && !t->isBraceList() && !types.isDependent(t) && !Impl::mentionsUnknown(t); };
+        for (const Ty* t : elements)
+          if (const Ty* other = t ? types.decay(t) : nullptr; known(first) && known(other) && other != first)
+          {
+            reportHere(f->range->token, "the elements of a range-for's braces have different types, " + types.toString(first, &symbols) + " and " +
+                                          types.toString(other, &symbols) + ": give them one ([dcl.type.auto.deduct] 4)");
+            break;
+          }
       }
       recordRangeFunctions(f, range);
       auto* v = static_cast<VariableDecl*>(f->var);
@@ -22898,7 +22905,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         if (l.decl && (l.decl->kind == NodeKind::VariableDecl || l.decl->kind == NodeKind::ParamDecl) && !(l.decl->flags & DF_Typedef))
         {
           t->operandDecl = l.decl;
-          t->operandType = declaredHere(l.decl);
+          t->operandType = elementHere(l.decl, declaredHere(l.decl)); // (`((typeid(args) == typeid(i32)) && ...)`: each element's)
         }
         else
           t->operandType = typeOf(static_cast<Type*>(t->operand));

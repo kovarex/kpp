@@ -1,0 +1,25 @@
+// spec: [stmt.ranged] 1, [dcl.type.auto.deduct] 4: the elements of a range-for's braces have one type, as C++ deduces it from them
+// error: range_for_over_braces_of_different_types_is_error.kpp:14: error: the elements of a range-for's braces have different types, int32 and double: give them one
+// error: range_for_over_braces_of_different_types_is_error.kpp:16: error: the elements of a range-for's braces have different types, Base and Derived: give them one
+// error: range_for_over_braces_of_different_types_is_error.kpp:6: error: the elements of a range-for's braces have different types, int32 and int64: give them one
+// found by reading: until 2026-12-23 the others were converted to the first's type: `for (auto x : {1, 2.5})` had x 1 and 2, silently, and an object of a derived class lost what is not its base's
+template<typename... Ts> void all(Ts... args) { for (auto x : {args...}) std::println(x); }
+
+struct Base { i32 a = 1; };
+struct Derived : Base { i32 b = 2; };
+
+i32 main()
+{
+  i32 sum = 0;
+  for (auto x : {1, 2.5})
+    sum += i32(x);
+  for (const Base &each : {Base(), Derived()})
+    sum += each.a;
+  for (f64 x : {1.0, 2.5})
+    sum += i32(x);
+  for (const char *text : {"a", "bcd"})
+    sum += i32(text[0]);
+  all(1, i64(2));
+  all(1, 2);
+  return sum;
+}

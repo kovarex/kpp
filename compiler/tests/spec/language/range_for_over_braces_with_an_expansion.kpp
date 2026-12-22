@@ -1,0 +1,81 @@
+// spec: [stmt.ranged] 1, [temp.variadic] 5: a range-for over braces and an `auto` variable made from them take each element of an expansion in the braces, at run time and in a constant expression; the elements are destroyed after the loop, the last first; clang's output
+// found writing the tests of a requires-expression as a constant, `for (bool b : {requires(Ts x) { x.f(); }..., false})`: until 2026-12-23 "the type bool, bool (a parameter pack) of RangeForStmt"
+i32 copies = 0;
+i32 order = 0;
+
+struct Noisy
+{
+  implicit Noisy(i32 v) : v(v) {}
+  Noisy(const Noisy &other) : v(other.v) { ++copies; }
+  ~Noisy() { order = order * 10 + this.v; }
+  i32 v;
+};
+
+template<typename... Ts> i32 digits(Ts... args)
+{
+  i32 n = 0;
+  for (i32 x : {args...})
+    n = n * 10 + x;
+  for (i32 x : {7, args..., 8, args * 2 ...})
+    n = n * 10 + x;
+  return n;
+}
+template<typename... Ts> i32 objects(Ts... args)
+{
+  i32 n = 0;
+  for (const Noisy &each : {Noisy(9), Noisy(args)...})
+    n = n * 10 + each.v;
+  return n;
+}
+template<i32... I> i32 numbers()
+{
+  i32 n = 0;
+  for (i32 x : {I...})
+    n = n * 10 + x;
+  return n;
+}
+template<typename... Ts> i32 listed(Ts... args)
+{
+  auto list = {args..., 4};
+  i32 n = i32(list.size());
+  for (auto x : list)
+    n = n * 10 + x;
+  return n;
+}
+template<typename... Ts> i32 kinds()
+{
+  i32 n = 0;
+  for (bool is : {std::isSame<Ts, i32>..., true})
+    n = n * 10 + i32(is);
+  return n;
+}
+
+struct Named
+{
+  constexpr implicit Named(i32 v) : v(v) {}
+  constexpr ~Named() {}
+  i32 v;
+};
+
+template<typename... Ts> constexpr i32 inConstant(Ts... args)
+{
+  i32 n = 0;
+  for (i32 x : {args..., 4})
+    n = n * 10 + x;
+  for (const Named &each : {Named(args)..., Named(5)})
+    n = n * 10 + each.v;
+  auto list = {args...};
+  for (i32 x : list)
+    n = n * 10 + x;
+  return n;
+}
+static_assert(inConstant(1, 2) == 12412512);
+constexpr i32 made = inConstant(3);
+
+i32 main()
+{
+  std::println(digits(1, 2), " ", digits(4), " ", numbers<3, 2, 1>(), " ", listed(1, 2), " ", listed(), " ", kinds<i32, f64, i32>());
+  i32 all = objects(1, 2, 3);
+  std::println(all, " ", order, " ", copies, " ", made, " ", inConstant(1, 2));
+  return 0;
+}
