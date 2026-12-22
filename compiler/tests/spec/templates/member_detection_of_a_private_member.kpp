@@ -1,0 +1,137 @@
+// spec: access is checked as a part of the substitution ([temp.deduct] 8): a name that the template may not use, `&T::info`, `T::Id`, `sizeof(T::field)` or `T::info()` of a private or protected member, removes the candidate or the partial specialization, or fails the requirement, as a name that the class does not have does; where the class befriends the template or the class around it, it forms. Written in a signature, through an alias template, in a default template argument, in a constant parameter's type or default
+// found by the Lyra thread (2026-12-22): the question was answered with yes, silently: the access was only checked where the candidate was called
+struct Data { i32 id = 1; };
+struct Friend;
+class Public
+{
+public:
+  static Data info() { return Data(); }
+  i32 size() const { return 1; }
+  i32 field = 2;
+  static constexpr i32 count = 3;
+  using Id = i32;
+  struct Nested { };
+};
+class Private
+{
+  static Data info() { return Data(); }
+  i32 size() const { return 1; }
+  i32 field = 2;
+  static constexpr i32 count = 3;
+  using Id = i32;
+  struct Nested { };
+  friend struct Friend;
+
+public:
+  i32 all() const { return Private::info().id + this.size() + this.field + Private::count + Id(4) + i32(sizeof(Nested)); }
+};
+class Protected
+{
+protected:
+  static Data info() { return Data(); }
+  i32 size() const { return 1; }
+  i32 field = 2;
+  static constexpr i32 count = 3;
+  using Id = i32;
+  struct Nested { };
+};
+class Derived : public Protected { };
+class Opened : public Protected
+{
+public:
+  using Protected::info;
+  using Protected::size;
+  using Protected::field;
+  using Protected::count;
+  using Protected::Id;
+  using Protected::Nested;
+};
+class Hidden : Public { };
+struct One { u8 one = 0; };
+struct Two { u8 many[2] = {}; };
+template<typename T, T> struct Helper;
+template<i32 N> struct Size;
+
+template<typename T> using InfoOf = Helper<Data (*)(), &T::info>;
+template<typename T> using IdOf = typename T::Id;
+
+template<typename T> One info(Helper<Data (*)(), &T::info>*);
+template<typename T> Two info(...);
+template<typename T> One size(Helper<i32 (T::*)() const, &T::size>*);
+template<typename T> Two size(...);
+template<typename T> One field(Size<sizeof(T::field)>*);
+template<typename T> Two field(...);
+template<typename T> One count(Size<T::count>*);
+template<typename T> Two count(...);
+template<typename T> One id(typename T::Id*);
+template<typename T> Two id(...);
+template<typename T> One nested(typename T::Nested*);
+template<typename T> Two nested(...);
+
+template<typename T> auto call(i32) -> decltype(T::info());
+template<typename T> Two call(...);
+template<typename T> auto method(const T* t) -> decltype(t->size());
+template<typename T> Two method(...);
+template<typename T, typename = decltype(T::info())> One defaulted(i32);
+template<typename T> Two defaulted(...);
+template<typename T, Data (*)() = &T::info> One constant(i32);
+template<typename T> Two constant(...);
+template<typename T> One infoAlias(InfoOf<T>*);
+template<typename T> Two infoAlias(...);
+template<typename T> One idAlias(IdOf<T>*);
+template<typename T> Two idAlias(...);
+
+template<typename T, typename = void> struct CallClass { static constexpr bool value = false; };
+template<typename T> struct CallClass<T, std::VoidT<decltype(T::info())>> { static constexpr bool value = true; };
+template<typename T, typename = void> struct IdClass { static constexpr bool value = false; };
+template<typename T> struct IdClass<T, std::VoidT<typename T::Id>> { static constexpr bool value = true; };
+template<typename T, typename = void> constexpr bool fieldVariable = false;
+template<typename T> constexpr bool fieldVariable<T, std::VoidT<decltype(std::declval<T>().field)>> = true;
+template<typename T> concept HasInfo = requires { T::info(); };
+template<typename T> concept HasId = requires { typename T::Id; };
+template<typename T> concept HasSize = requires(const T& t) { t.size(); };
+
+template<typename T> void show(const char* name)
+{
+  std::println(name, ": ", sizeof(info<T>(nullptr)) == 1, " ", sizeof(size<T>(nullptr)) == 1, " ", sizeof(field<T>(nullptr)) == 1, " ",
+               sizeof(count<T>(nullptr)) == 1, " ", sizeof(id<T>(nullptr)) == 1, " ", sizeof(nested<T>(nullptr)) == 1);
+  std::println("  ", !std::isSame<decltype(call<T>(0)), Two>, " ", !std::isSame<decltype(method<T>(nullptr)), Two>, " ",
+               sizeof(defaulted<T>(0)) == 1, " ", sizeof(constant<T>(0)) == 1, " ", sizeof(infoAlias<T>(nullptr)) == 1, " ",
+               sizeof(idAlias<T>(nullptr)) == 1);
+  std::println("  ", CallClass<T>::value, " ", IdClass<T>::value, " ", fieldVariable<T>, " ", HasInfo<T>, " ", HasId<T>, " ", HasSize<T>);
+}
+
+// a friend of the class, whose member templates may name its members
+struct Friend
+{
+  template<typename T> static One info(Helper<Data (*)(), &T::info>*);
+  template<typename T> static Two info(...);
+  template<typename T> static One field(Size<sizeof(T::field)>*);
+  template<typename T> static Two field(...);
+  template<typename T> static One id(typename T::Id*);
+  template<typename T> static Two id(...);
+  template<typename T, typename = decltype(T::info())> static One defaulted(i32);
+  template<typename T> static Two defaulted(...);
+  template<typename T, typename = void> struct Class { static constexpr bool value = false; };
+  template<typename T> struct Class<T, std::VoidT<Helper<Data (*)(), &T::info>>> { static constexpr bool value = true; };
+};
+
+template<typename T> void befriended(const char* name)
+{
+  std::println(name, ": ", sizeof(Friend::info<T>(nullptr)) == 1, " ", sizeof(Friend::field<T>(nullptr)) == 1, " ", sizeof(Friend::id<T>(nullptr)) == 1,
+               " ", sizeof(Friend::defaulted<T>(0)) == 1, " ", Friend::Class<T>::value);
+}
+
+i32 main()
+{
+  show<Public>("Public");
+  show<Private>("Private");
+  show<Protected>("Protected");
+  show<Derived>("Derived");
+  show<Opened>("Opened");
+  show<Hidden>("Hidden");
+  befriended<Public>("befriended Public");
+  befriended<Private>("befriended Private");
+  befriended<Protected>("befriended Protected");
+  return Private().all() - 12;
+}

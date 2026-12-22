@@ -1892,6 +1892,7 @@ auto GlobalScope::Impl::forgetKeptAnswers() -> void
 {
   for (KeptShard<ChainAnswer>& shard : chainShards)
     shard.forget();
+  writtenShard.forget();
   forgetDeclaredAnswers();
 }
 
@@ -2834,8 +2835,11 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
     }
     // So must a constant they give a template or an array (`Has<T, VoidT<char[sizeof(T::field)]>>`, `Has<T, typename
     // Voider<Helper<Data (*)(), &T::info>>::type>`): until 2026-12-22 one that did not form was looked at only where the
-    // pattern itself needed its value, so that such a specialization matched every T, silently.
-    if (std::any_of(part.templateArgs.begin(), part.templateArgs.end(), [](Node* a) { return writesConstant(a); }))
+    // pattern itself needed its value, so that such a specialization matched every T, silently. And so must an alias
+    // template's type (`VoidT<InfoOf<T>>` with `using InfoOf = Helper<Data (*)(), &T::info>`), and a member any of them names
+    // be accessible to the specialization ([temp.deduct] 8): until 2026-12-22 `VoidT<decltype(T::info())>` matched a class
+    // whose info is private, silently.
+    if (writes(c) & WRITES_Forming)
     {
       LocalStack own(c);
       Subst names;
@@ -2845,13 +2849,13 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
         names.pairs.push_back({p, nullptr});
       }
       TypeContext sctx = contextOf(c, own, &s);
-      Node* at = nullptr;
+      FormingNote note;
       Formed formed = Formed::Yes;
       for (Node* a : part.templateArgs)
         if (formed != Formed::No)
-          formed = std::min(formed, constantsForm(a, &names, sctx, depth + 1, &at));
+          formed = std::min(formed, writtenForms(a, c, &names, sctx, depth + 1, &note));
       if (formed == Formed::Undecided)
-        reportCheckerError(c->file, at->token, "this constant of a partial specialization of " + debugName(part.symbol) + " cannot be evaluated for its arguments" +
+        reportCheckerError(c->file, note.undecided->token, "this constant of a partial specialization of " + debugName(part.symbol) + " cannot be evaluated for its arguments" +
                                                  (constWhy().empty() ? std::string() : " (" + constWhy() + ")"));
       if (formed != Formed::Yes)
         return false;

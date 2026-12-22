@@ -115,37 +115,179 @@ static bool mayBeConstant(const Node* a)
   }
 }
 
-auto GlobalScope::Impl::writesConstant(Node* n) -> bool
+auto GlobalScope::Impl::typeWrites(Node* n, Span<Decl*> params, Scope* scope, const LocalStack* own, int depth) -> uint8_t
 {
-  bool found = false;
+  uint8_t found = 0;
+  auto look = [&](Node* x) {
+    if (x->kind == NodeKind::DecltypeType)
+      found |= WRITES_Forming;
+    else if (x->kind == NodeKind::ArrayType)
+      found |= static_cast<ArrayType*>(x)->size && static_cast<ArrayType*>(x)->size->kind != NodeKind::LiteralExpr ? WRITES_Forming : 0;
+    if (x->kind != NodeKind::NamedType)
+      return;
+    auto* named = static_cast<NamedType*>(x);
+    if (qualifierNamesParam(named, params))
+      found |= WRITES_Forming;
+    for (size_t p = 0; p < named->name.parts.size(); ++p)
+    {
+      const NamePart& part = named->name.parts[p];
+      if (!part.hasTemplateArgs)
+        continue;
+      if (std::any_of(part.templateArgs.begin(), part.templateArgs.end(), mayBeConstant))
+        found |= WRITES_Forming;
+      if (part.symbol == UINT32_MAX)
+        continue;
+      if (p + 1 == named->name.parts.size() && isTypeTraitName(part.symbol))
+      {
+        found |= WRITES_Trait;
+        continue;
+      }
+      QualifiedName upTo = named->name;
+      upTo.parts.count = uint32_t(p + 1);
+      Decl* d = throughUsing(lookupQualified(upTo, scope, own, 0).decl, 0);
+      if (d && d->kind == NodeKind::TemplateParamDecl)
+        found |= WRITES_Forming; // (`Op<T>` of a template template parameter: an alias template may be its argument)
+      else if (d && d->kind == NodeKind::UsingAliasDecl && !d->templateParams.empty())
+      {
+        uint8_t of = writes(d, nullptr, depth + 1);
+        found |= of & (WRITES_Trait | WRITES_AliasOfTrait) ? WRITES_AliasOfTrait : 0;
+        found |= of & WRITES_Forming;
+      }
+    }
+  };
   if (n)
-    forEachNode(n, [&](Node* x) {
-      if (found)
-        return;
-      if (x->kind == NodeKind::ArrayType)
-        found = static_cast<ArrayType*>(x)->size && static_cast<ArrayType*>(x)->size->kind != NodeKind::LiteralExpr;
-      else if (x->kind == NodeKind::NamedType)
-        for (const NamePart& part : static_cast<NamedType*>(x)->name.parts)
-          found = found || std::any_of(part.templateArgs.begin(), part.templateArgs.end(), mayBeConstant);
-    });
+    forEachNodeExcept(n, look, [](Node* x) { return x->kind == NodeKind::DecltypeType; });
   return found;
 }
 
-auto GlobalScope::Impl::constantsForm(Node* n, const Subst* naming, const TypeContext& ctx, int depth, Node** at) -> Formed
+auto GlobalScope::Impl::writes(Decl* d, Decl* of, int depth) -> uint8_t
+{
+  uint64_t mixed = uint64_t(reinterpret_cast<uintptr_t>(d)) * 0x9E3779B97F4A7C15ull;
+  const size_t hash = size_t(mixed ^ (mixed >> 32));
+  auto same = [d](const WrittenAnswer& a) { return a.decl == d; };
+  if (const WrittenAnswer* kept = writtenShard.find(hash, same))
+    return kept->writes;
+  if (depth > 8)
+    return WRITES_Forming | WRITES_AliasOfTrait; // (alias templates of alias templates: not followed further, so looked at each time)
+  Decl* owner = of ? of : d;
+  LocalStack own(owner);
+  for (Decl* p : owner->templateParams)
+    own.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  uint8_t found = 0;
+  const uint64_t cuts = lookupCuts;
+  auto look = [&](Node* n) { found |= typeWrites(n, owner->templateParams, lexicalScopeOf(owner), &own, depth); };
+  switch (d->kind)
+  {
+    case NodeKind::FunctionDecl:
+      look(static_cast<FunctionDecl*>(d)->returnType);
+      look(static_cast<FunctionDecl*>(d)->trailingReturn);
+      for (Decl* p : static_cast<FunctionDecl*>(d)->params)
+        if (p && p->kind == NodeKind::ParamDecl)
+          look(static_cast<ParamDecl*>(p)->type);
+      break;
+    case NodeKind::UsingAliasDecl:
+      look(static_cast<UsingAliasDecl*>(d)->type);
+      for (Decl* p : d->templateParams)
+        look(static_cast<TemplateParamDecl*>(p)->defaultArg);
+      break;
+    case NodeKind::TemplateParamDecl:
+    {
+      auto* p = static_cast<TemplateParamDecl*>(d);
+      look(p->defaultArg);
+      look(p->valueType);
+      found |= !p->isType && mayBeConstant(p->defaultArg) ? WRITES_Forming : 0;
+      break;
+    }
+    case NodeKind::ClassDecl:
+      for (Node* a : static_cast<ClassDecl*>(d)->name.last().templateArgs)
+        look(a);
+      break;
+    case NodeKind::VariableDecl:
+      for (Node* a : static_cast<VariableDecl*>(d)->name.last().templateArgs)
+        look(a);
+      break;
+    default: break;
+  }
+  if (answersKept.load(std::memory_order_relaxed) && lookupCuts == cuts)
+    writtenShard.keep(std::make_unique<WrittenAnswer>(WrittenAnswer{d, hash, found}), same);
+  return found;
+}
+
+auto GlobalScope::Impl::aliasTemplateAt(const QualifiedName& name, uint32_t token, size_t part, const TypeContext& ctx, int depth) -> UsingAliasDecl*
+{
+  if (!name.parts[part].hasTemplateArgs)
+    return nullptr;
+  QualifiedName upTo = name;
+  upTo.parts.count = uint32_t(part + 1);
+  Decl* d = lookupQualified(upTo, ctx.scope, ctx.locals, depth, ctx.subst, ctx.elementPacks, ctx.elementIndex).decl;
+  if (d && d->kind == NodeKind::TemplateParamDecl)
+  {
+    const Ty* through = nullptr;
+    const Ty* bound = part == 0 && ctx.subst ? ctx.subst->find(d) : nullptr;
+    d = part == 0 ? (bound ? bound->decl : nullptr) : memberNamedAt(name, token, part, ctx, depth, through); // (`T::template With<U>`)
+  }
+  d = throughUsing(d, depth);
+  return d && d->kind == NodeKind::UsingAliasDecl && !d->templateParams.empty() ? static_cast<UsingAliasDecl*>(d) : nullptr;
+}
+
+auto GlobalScope::Impl::aliasForms(NamedType* named, size_t part, UsingAliasDecl* u, const TypeContext& ctx, int depth, FormingNote* note) -> Formed
+{
+  // (A class template's member may be another one in a specialization, which the conversion finds.)
+  if (!(writes(u) & WRITES_Forming) && !(u->parent && u->parent->kind == NodeKind::ClassDecl))
+    return Formed::Yes;
+  NamedType upTo{};
+  upTo.kind = NodeKind::NamedType;
+  upTo.token = named->token;
+  upTo.name = named->name;
+  upTo.name.parts.count = uint32_t(part + 1);
+  AliasUse use;
+  TypeContext asking = ctx;
+  asking.aliasUse = &use;
+  const Ty* t = convertType(&upTo, asking, depth + 1);
+  u = use.alias;
+  if (u && !use.known)
+    return Formed::Yes; // (nothing tells yet)
+  if (u && (writes(u) & WRITES_Forming))
+  {
+    Subst names;
+    LocalStack own(u);
+    for (Decl* p : u->templateParams)
+    {
+      names.pairs.push_back({p, nullptr});
+      own.push(static_cast<TemplateParamDecl*>(p)->name, p);
+    }
+    TypeContext inside = contextOf(u, own, &use.subst);
+    FormingNote why;
+    Formed formed = depth > 32 ? Formed::Undecided : writtenForms(u->type, u, &names, inside, depth + 1, &why);
+    for (size_t i = named->name.parts[part].templateArgs.size(); i < u->templateParams.size() && formed != Formed::No; ++i)
+      formed = std::min(formed, writtenForms(static_cast<TemplateParamDecl*>(u->templateParams[i])->defaultArg, u, &names, inside, depth + 1, &why));
+    if (formed != Formed::Yes)
+    {
+      if (note)
+        note->why = why.why;
+      if (note && formed == Formed::Undecided)
+        note->undecided = named; // (where the alias is named: its own constant is in the file of the alias)
+      return formed;
+    }
+  }
+  return t && t->isKnown() && !mentionsUnknown(t) && !namesMissingMember(t) ? Formed::Yes : Formed::No;
+}
+
+auto GlobalScope::Impl::writtenForms(Node* n, Decl* code, const Subst* naming, const TypeContext& ctx, int depth, FormingNote* note) -> Formed
 {
   Formed all = Formed::Yes;
   if (!n)
     return all;
   auto in = [&](Node* x) {
     if (all != Formed::No)
-      all = std::min(all, constantsForm(x, naming, ctx, depth, at));
+      all = std::min(all, writtenForms(x, code, naming, ctx, depth, note));
   };
   auto take = [&](Node* value, NamedType* of, size_t part, size_t index, const TypeContext& c) {
     if (all == Formed::No || (naming && !mentionsBound(value, *naming)))
       return;
-    Formed one = constantForms(value, of, part, index, c, depth);
-    if (one == Formed::Undecided && all == Formed::Yes && at)
-      *at = value;
+    Formed one = constantForms(value, code, of, part, index, c, depth, note);
+    if (one == Formed::Undecided && all == Formed::Yes && note)
+      note->undecided = value;
     all = std::min(all, one);
   };
   switch (n->kind)
@@ -168,7 +310,29 @@ auto GlobalScope::Impl::constantsForm(Node* n, const Subst* naming, const TypeCo
           else if (mayBeConstant(a))
             take(a, named, p, i, ctx);
         }
+      if (naming && !mentionsBound(named, *naming))
+        return all;
+      for (size_t p = 0; p < named->name.parts.size() && all != Formed::No; ++p)
+        if (UsingAliasDecl* u = aliasTemplateAt(named->name, named->token, p, ctx, depth))
+        {
+          FormingNote why;
+          Formed one = aliasForms(named, p, u, ctx, depth, &why);
+          if (note && one < all)
+            *note = why;
+          all = std::min(all, one);
+        }
+      if (all != Formed::No && code && !nameAccessible(named->name, named->token, code, naming, ctx, depth, note))
+        return Formed::No;
       return all;
+    }
+    case NodeKind::DecltypeType:
+    {
+      Expr* e = static_cast<DecltypeType*>(n)->expr;
+      if (!e || (naming && !mentionsBound(e, *naming)))
+        return all;
+      all = expressionTypesForm(e, code, naming, ctx, depth, note);
+      // (one of a function's own signature is typed again with the parameters it names, its access checked: convertType)
+      return all == Formed::No || !code || ctx.function || expressionAccessible(e, code, ctx, note) ? all : Formed::No;
     }
     case NodeKind::PointerType: in(static_cast<PointerType*>(n)->pointee); return all;
     case NodeKind::LRefType: in(static_cast<LRefType*>(n)->referenced); return all;
@@ -192,9 +356,9 @@ auto GlobalScope::Impl::constantsForm(Node* n, const Subst* naming, const TypeCo
     case NodeKind::PackType:
     {
       Type* pattern = static_cast<PackType*>(n)->pattern;
-      if (writesConstant(pattern) && !forEachElement(pattern, ctx, [&](const TypeContext& c) {
+      if (!isBarePack(pattern) && !forEachElement(pattern, ctx, [&](const TypeContext& c) {
             if (all != Formed::No)
-              all = std::min(all, constantsForm(pattern, naming, c, depth, at));
+              all = std::min(all, writtenForms(pattern, code, naming, c, depth, note));
           }))
         return Formed::No;
       return all;
@@ -203,14 +367,79 @@ auto GlobalScope::Impl::constantsForm(Node* n, const Subst* naming, const TypeCo
   }
 }
 
-auto GlobalScope::Impl::constantForms(Node* value, NamedType* of, size_t part, size_t index, const TypeContext& ctx, int depth) -> Formed
+auto GlobalScope::Impl::expressionTypesForm(Node* e, Decl* code, const Subst* naming, const TypeContext& ctx, int depth, FormingNote* note) -> Formed
 {
+  Formed all = Formed::Yes;
+  auto expansion = [](Node* x) {
+    auto* u = static_cast<UnaryExpr*>(x);
+    return x->kind == NodeKind::FoldExpr || (x->kind == NodeKind::UnaryExpr && !u->isKeyword && u->postfix && P(u->op) == P::Ellipsis);
+  };
+  std::function<void(Node*, const TypeContext&)> walk = [&](Node* root, const TypeContext& c) {
+    auto ask = [&](Node* type, Node* at) {
+      FormingNote why;
+      Formed one = writtenForms(type, code, naming, c, depth, &why);
+      if (note && one < all)
+      {
+        *note = why;
+        note->undecided = why.undecided == type ? at : why.undecided;
+      }
+      all = std::min(all, one);
+    };
+    auto each = [&](Node* pattern) {
+      if (pattern && all != Formed::No && !forEachElement(static_cast<Type*>(pattern), c, [&](const TypeContext& element) { walk(pattern, element); }))
+        all = Formed::No; // (packs of two lengths)
+    };
+    forEachNodeExcept(root, [&](Node* x) {
+      if (all == Formed::No)
+        return;
+      if (isTypeNode(x))
+        ask(x, x);
+      else if (x->kind == NodeKind::FoldExpr)
+      {
+        each(static_cast<FoldExpr*>(x)->lhs);
+        each(static_cast<FoldExpr*>(x)->rhs);
+      }
+      else if (expansion(x))
+        each(static_cast<UnaryExpr*>(x)->operand);
+      else if (const QualifiedName* name = x->kind == NodeKind::NameExpr ? &static_cast<NameExpr*>(x)->name : nullptr;
+               name && (name->parts.size() > 1 || name->alone()))
+      {
+        // (whole with the arguments of a type or a variable, `InfoOf<T>()`, `countOf<T::count>`: which function's parameters
+        // a function's are for, the call tells)
+        const Decl* d = name->last().hasTemplateArgs
+                          ? throughUsing(lookupQualified(*name, c.scope, c.locals, depth, c.subst, c.elementPacks, c.elementIndex).decl, depth) : nullptr;
+        NamedType written{};
+        written.kind = NodeKind::NamedType;
+        written.token = x->token;
+        written.name = *name;
+        if (!d || d->kind == NodeKind::FunctionDecl)
+          --written.name.parts.count;
+        if (!written.name.parts.empty())
+          ask(&written, x);
+      }
+    }, [&](Node* x) { return isTypeNode(x) || expansion(x) || x->kind == NodeKind::LambdaExpr || x->kind == NodeKind::RequiresExpr; });
+  };
+  walk(e, ctx);
+  return all;
+}
+
+auto GlobalScope::Impl::constantForms(Node* value, Decl* code, NamedType* of, size_t part, size_t index, const TypeContext& ctx, int depth,
+                                      FormingNote* note) -> Formed
+{
+  auto typesForm = [&](Formed formed) {
+    if (formed == Formed::No || isTypeNode(value)) // (a name read as a type: writtenForms looks at it as at one)
+      return formed;
+    std::string why = constWhy();
+    formed = std::min(formed, expressionTypesForm(value, code, nullptr, ctx, depth, note));
+    constWhy() = why;
+    return formed;
+  };
   constWhy().clear();
   if (!of)
   {
-    if (std::optional<int64_t> n = constEval(static_cast<Expr*>(value), ctx))
-      return *n > 0 ? Formed::Yes : Formed::No;
-    return expressionForms(value, types.sizeType(), false, ctx, depth);
+    std::optional<int64_t> n = constEval(static_cast<Expr*>(value), ctx);
+    Formed formed = n ? (*n > 0 ? Formed::Yes : Formed::No) : expressionForms(value, types.sizeType(), false, ctx, depth);
+    return formed != Formed::No && !constantAccessible(value, nullptr, code, ctx, depth, note) ? Formed::No : typesForm(formed);
   }
   // The parameter it is given to, and the arguments that parameter's type may name (`Check<T, &T::size>` of
   // `template<typename U, i32 (U::*)() const> struct Check`): those written before it, and an enclosing class's.
@@ -226,6 +455,8 @@ auto GlobalScope::Impl::constantForms(Node* value, NamedType* of, size_t part, s
   else if (primary && primary->kind == NodeKind::ClassDecl && l.overloads)
     if (Decl* p = primaryOf(*l.overloads))
       primary = p;
+  if (Decl* p = primary && primary->kind == NodeKind::VariableDecl ? primaryVariableTemplate(l) : nullptr)
+    primary = p;
   auto* param = static_cast<TemplateParamDecl*>(parameterFor(primary, index));
   if (param ? param->isType || !param->innerParams.empty() : uint8_t(value->kind) <= uint8_t(NodeKind::PackType))
     return Formed::Yes; // (given to a type's parameter: qualifiedNameForms tells)
@@ -240,7 +471,8 @@ auto GlobalScope::Impl::constantForms(Node* value, NamedType* of, size_t part, s
     earlier.add(parameterFor(primary, k), templateArgument(written[k], parameterFor(primary, k), ctx, depth, earlier.get()));
   constWhy().clear();
   const Ty* made = templateArgument(value, param, ctx, depth, earlier.get());
-  return argumentForms(value, made, param, earlier.get(), ctx, depth);
+  Formed formed = argumentForms(value, made, param, earlier.get(), ctx, depth);
+  return formed != Formed::No && !constantAccessible(value, made, code, ctx, depth, note) ? Formed::No : typesForm(formed);
 }
 
 auto GlobalScope::Impl::argumentForms(Node* value, const Ty* made, Decl* param, const Subst* earlier, const TypeContext& ctx, int depth, std::string* mismatch) -> Formed
@@ -494,16 +726,18 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
     }
     for (size_t i = 0; i < fixed; ++i)
       ok = ok && wellFormedArgument(written[i], dctx);
-    // (and each constant they give a template or an array, as a class's partial specialization's: matchPatterns)
-    for (size_t i = 0; i < fixed && ok; ++i)
-      if (Node* at = nullptr; writesConstant(written[i]))
-        if (Formed formed = constantsForm(written[i], &names, dctx, 1, &at); formed != Formed::Yes)
-        {
-          if (formed == Formed::Undecided)
-            reportCheckerError(v->file, at->token, "this constant of a partial specialization of " + debugName(primary->name.last().symbol) +
-                                                     " cannot be evaluated for its arguments" + (constWhy().empty() ? std::string() : " (" + constWhy() + ")"));
-          ok = false;
-        }
+    // (and so must what they write, as a class's partial specialization's: matchPatterns)
+    if (ok && (writes(v) & WRITES_Forming))
+    {
+      FormingNote note;
+      Formed formed = Formed::Yes;
+      for (size_t i = 0; i < fixed && formed != Formed::No; ++i)
+        formed = std::min(formed, writtenForms(written[i], v, &names, dctx, 1, &note));
+      if (formed == Formed::Undecided)
+        reportCheckerError(v->file, note.undecided->token, "this constant of a partial specialization of " + debugName(primary->name.last().symbol) +
+                                                             " cannot be evaluated for its arguments" + (constWhy().empty() ? std::string() : " (" + constWhy() + ")"));
+      ok = formed == Formed::Yes;
+    }
     // Its constrained template parameters' constraints and its requires clause, for the arguments deduced, as a class's
     // partial specialization's ([temp.spec.partial.match] 2, matchSpecialization): until 2026-11-10 never checked (the
     // requires clause was dropped), so `template<Integral T> constexpr int v<T> = 1;` matched a double, silently.

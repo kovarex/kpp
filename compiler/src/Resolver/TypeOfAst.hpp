@@ -39,6 +39,14 @@
     // of its name the scope declares.
     Decl* decl = nullptr;
   };
+  // An alias template where a written name names it, its parameters bound to what the name gives them. known: none of that is
+  // dependent.
+  struct AliasUse
+  {
+    UsingAliasDecl* alias = nullptr;
+    Subst subst;
+    bool known = false;
+  };
   struct TypeContext
   {
     Scope* scope;
@@ -64,6 +72,8 @@
     // One element of a type's pack expansion (convertType's PackType, `Element<Types, sizeof...(Types)>...`):
     // subst binds the packs to the element, this binds them whole, for `sizeof...` to count.
     const Subst* wholePacks = nullptr;
+    // Set to the alias template that the name converted names, where it names one (typeOfTypeDecl): what aliasForms asks.
+    AliasUse* aliasUse = nullptr;
   };
 
   // The context of d's own code (its signature, its initializer, its body) under subst: where d is (lexicalScopeOf), d itself
@@ -113,24 +123,62 @@
   // `VoidT<T::type>*` holds T::type, `typename AlwaysVoid<T::type>::type` and `EnableIf<T::big>::type` too, `T::type*` none
   // (the type itself names it, and namesMissingMember sees it).
   static void qualifiedNamesInArguments(Node* n, std::vector<NamedType*>& out, bool inArguments = false, int depth = 0);
-  // Whether the constants form that type n writes as template arguments (`Helper<Data (*)(), &T::info>`, `Size<sizeof(T::field)>`,
-  // `Size<T::count>`) or as an array's length (`char (*)[sizeof(T::field)]`), anywhere in it, also where the type drops them
-  // (`VoidT<Size<T::count>>`), under ctx, which binds every parameter: a constant that has no type (`&T::info` where T has no
-  // info), whose type does not convert to its parameter's (an `i32 (*)()` is no `Data (*)()`) or whose value its parameter
-  // cannot hold is C++'s substitution failure ([temp.deduct] 8). Undecided: one has a type that converts and no value the
-  // compiler found, which tells nothing, so an error where the answer decides (at: that constant; constWhy: the reason).
-  // naming: only the constants that name one of its parameters; null: each.
+  // Whether what type n writes forms under ctx, which binds every parameter, C++'s substitution failure if it does not
+  // ([temp.deduct] 8), anywhere in it, also where the type drops it (`VoidT<Size<T::count>>`):
+  // - a constant given to a template (`Helper<Data (*)(), &T::info>`, `Size<sizeof(T::field)>`, `Size<T::count>`) or an array's
+  //   length (`char (*)[sizeof(T::field)]`): one that has no type (`&T::info` where T has no info), whose type does not
+  //   convert to its parameter's (an `i32 (*)()` is no `Data (*)()`) or whose value its parameter cannot hold does not.
+  //   Undecided: it has a type that converts and no value the compiler found, which tells nothing, so an error where the
+  //   answer decides.
+  // - an alias template's type under the arguments written for it (`InfoOf<T>*` with `using InfoOf = Helper<Data (*)(),
+  //   &T::info>`): one that does not form, or that writes such a constant or name, does not (aliasForms).
+  // - a member named through a class that a parameter decides (`typename T::Id`), or in such a constant or a decltype: one
+  //   that code may not access does not. code: the declaration that writes n, a function template, a partial specialization
+  //   or an alias template; null: the access of n's own names is checked otherwise.
+  // - all of it in the types that a decltype's or a constant's expression writes too (expressionTypesForm).
+  // naming: only what names one of its parameters; null: each.
   enum class Formed : uint8_t { No, Undecided, Yes };
-  Formed constantsForm(Node* n, const Subst* naming, const TypeContext& ctx, int depth, Node** at = nullptr);
+  // Beside the answer: the constant that is undecided (constWhy: the reason), or why n does not form, where that is known
+  // ("Secret::info is private").
+  struct FormingNote
+  {
+    Node* undecided = nullptr;
+    std::string why;
+  };
+  Formed writtenForms(Node* n, Decl* code, const Subst* naming, const TypeContext& ctx, int depth, FormingNote* note = nullptr);
+  // The same of the types that expression e writes (`static_cast<InfoOf<T>*>(nullptr)`, `sizeof(InfoOf<T>)`, the qualifier of
+  // `InfoOf<T>::value`), for each element where it expands a pack; a lambda and a requires-expression in it are none of its
+  // parts ([temp.deduct] 9, [expr.prim.req] 5).
+  Formed expressionTypesForm(Node* e, Decl* code, const Subst* naming, const TypeContext& ctx, int depth, FormingNote* note);
   // The same of one constant: value, the argument index of part `part` of the name of; an array's length where of is null.
-  Formed constantForms(Node* value, NamedType* of, size_t part, size_t index, const TypeContext& ctx, int depth);
+  Formed constantForms(Node* value, Decl* code, NamedType* of, size_t part, size_t index, const TypeContext& ctx, int depth, FormingNote* note);
+  // The same of alias template u's type, which the parts of named up to `part` name.
+  Formed aliasForms(NamedType* named, size_t part, UsingAliasDecl* u, const TypeContext& ctx, int depth, FormingNote* note);
+  // The alias template that the parts of name up to `part`, which has template arguments, name under ctx, also as the argument
+  // of a template template parameter; null for none.
+  UsingAliasDecl* aliasTemplateAt(const QualifiedName& name, uint32_t token, size_t part, const TypeContext& ctx, int depth);
   // The same of a constant written for a template's parameter param (null: not known here): made is what templateArgument
   // makes of it, earlier the arguments before it. mismatch: "int32()* does not convert to Data()*", where that is why not.
   Formed argumentForms(Node* value, const Ty* made, Decl* param, const Subst* earlier, const TypeContext& ctx, int depth, std::string* mismatch = nullptr);
   // The same of an expression whose value is to be converted to target (null: not known here); known: it has a value.
   Formed expressionForms(Node* value, const Ty* target, bool known, const TypeContext& ctx, int depth, std::string* mismatch = nullptr);
-  // Whether type n writes such a constant at all.
-  static bool writesConstant(Node* n);
+  // What the types that a declaration writes hold, kept per declaration until an index change (writes): one that may not form
+  // though each parameter has its argument (writtenForms); a type trait's name; an alias template of one, itself or through
+  // another (`Pres<A, U>*` with `using Pres = std::EnableIf<...>`), typed again under the deduced arguments as EnableIf
+  // written in the signature is.
+  static constexpr uint8_t WRITES_Forming = 1, WRITES_Trait = 2, WRITES_AliasOfTrait = 4;
+  struct WrittenAnswer
+  {
+    const Decl* decl;
+    size_t hash;
+    uint8_t writes;
+  };
+  // Of a function template's result and parameters, an alias template's type and defaults, the arguments of a partial
+  // specialization, and the default and type of template parameter d of `of`.
+  uint8_t writes(Decl* d, Decl* of = nullptr, int depth = 0);
+  // Of type n, where names are looked up from scope and own, params the parameters around it.
+  uint8_t typeWrites(Node* n, Span<Decl*> params, Scope* scope, const LocalStack* own, int depth);
+  KeptShard<WrittenAnswer> writtenShard;
 
   // The specialisation of a variable template a use with these arguments (one per parameter of
   // the primary) takes its value from, as C++ chooses it: the matching partial and full

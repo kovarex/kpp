@@ -1083,7 +1083,7 @@ auto GlobalScope::Impl::staticMemberInstance(const Lookup& l, const QualifiedNam
   return instance && instance->kind == TyKind::Class && !types.isDependent(instance) && !mentionsUnknown(instance) ? instance : types.unknown();
 }
 
-auto GlobalScope::Impl::applyAliasTemplate(const Ty* bound, const std::vector<const Ty*>& written, int depth) -> const Ty*
+auto GlobalScope::Impl::applyAliasTemplate(const Ty* bound, const std::vector<const Ty*>& written, int depth, AliasUse* use) -> const Ty*
 {
   // An alias template bound to a template template parameter (templateArgument): its type with these arguments, the
   // classes it is declared in under the arguments the binding carries.
@@ -1115,6 +1115,8 @@ auto GlobalScope::Impl::applyAliasTemplate(const Ty* bound, const std::vector<co
       return types.unknown(); // (an alias template's default arguments: not taken here)
     s.pairs.push_back({params[i], args[i]});
   }
+  if (use)
+    *use = AliasUse{alias, s, std::none_of(args.begin(), args.end(), [&](const Ty* a) { return a && types.isDependent(a); })};
   TypeContext actx = contextOf(alias, own, &s);
   return convertType(alias->type, actx, depth + 1);
 }
@@ -2803,6 +2805,8 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         }
         if (argFails && argsKnown && args.size() >= lastPart.templateArgs.size())
           return types.unknown();
+        if (ctx.aliasUse)
+          *ctx.aliasUse = AliasUse{u, s, argsKnown};
         // As a declared type is (declaredTypeOf): as if asked from the top, a level of its own.
         CachedEvaluation level;
         if (!level.ok)
@@ -3240,7 +3244,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           Span<const Ty*> span{args.data(), uint32_t(args.size())};
           if (ctx.subst)
             if (const Ty* sub = ctx.subst->find(l.decl); sub && sub->kind == TyKind::Class && sub->decl && sub->decl->kind == NodeKind::UsingAliasDecl)
-              return applyAliasTemplate(sub, args, depth); // `Predicate<T>` with Predicate bound to an alias template
+              return applyAliasTemplate(sub, args, depth, ctx.aliasUse); // `Predicate<T>` with Predicate bound to an alias template
           if (ctx.subst)
             if (const Ty* sub = ctx.subst->find(l.decl); sub && sub->kind == TyKind::Class && sub->decl && !sub->args.empty())
               return types.unknown(); // bound to an instance, not a template: what a template template parameter takes is
@@ -3299,6 +3303,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           // (and an expansion's element's: an expansion in them expands the packs whole, `TProperties::mixin<Typedef<TBaseType,
           // TTag, TProperties...>, TBaseType>...` of OpenTTD's StrongType::Typedef, whose TProperties are class templates)
           c2.wholePacks = ctx.wholePacks;
+          c2.aliasUse = ctx.aliasUse;
           // The member's arguments written here are converted in ctx, not under the qualifier's arguments that qs binds
           // first: named in the class's own template, `Box<i32>::With<T>` in Box<i8>'s member is With<i8> of Box<i32>, and
           // `Lookup::With<Ts>` in a pattern typed for one element With<bool> of Lookup<bool, i64, i16>. Until 2026-12-02 T was
@@ -3328,6 +3333,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           c2.elementPacks = ctx.elementPacks;
           c2.elementIndex = ctx.elementIndex;
           c2.wholePacks = ctx.wholePacks;
+          c2.aliasUse = ctx.aliasUse;
           return typeOfTypeDecl(l.decl, l, n->name.last(), c2, depth);
         }
       }
@@ -5645,14 +5651,14 @@ auto GlobalScope::Impl::packDeducible(FunctionDecl* f, Decl* pack) -> bool
   return false;
 }
 
-auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Node** undecided) -> bool
+auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, FormingNote* note) -> bool
 {
   LocalStack own(f);
   for (Decl* p : f->templateParams)
     own.push(static_cast<TemplateParamDecl*>(p)->name, p);
   std::vector<Decl*> defaulted; // (the parameters this call gives their defaults)
   std::vector<NamedType*> inDefaults; // (the qualified names those defaults write in template argument lists)
-  std::vector<Node*> writing; // (the defaults, types, that write a constant in one: constantsForm)
+  std::vector<TemplateParamDecl*> writing; // (those whose default may not form though it has a type: writtenForms)
   // C++: a pack nothing deduces is empty ([temp.arg.explicit] 4: `assignIf<Index + 1, Tail...>(widget)` with Tail empty names
   // `assignIf<Index + 1>`, whose `template<size_t Index, class Head, class... Tail>` has an empty Tail), one before other
   // parameters too (`template<typename... Ts, typename F = Call<Ts...>>`), whose defaults may name it: before those. One a
@@ -5674,8 +5680,8 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Node*
     s.pairs.push_back({d, t});
     defaulted.push_back(d);
     qualifiedNamesInArguments(p->defaultArg, inDefaults);
-    if (p->isType && writesConstant(p->defaultArg))
-      writing.push_back(p->defaultArg);
+    if (writes(p, f) & WRITES_Forming)
+      writing.push_back(p);
   }
   // A constant parameter's type under the arguments, a defaulted one's too, must form ([temp.deduct] 7, 8):
   // `EnableIfT<(sizeof(T) > 2), int> = 0` (or `typename EnableIf<...>::type = 0`) names no type for a char, so
@@ -5702,23 +5708,24 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Node*
         return false;
   }
   // So must a constant that a default, or a constant parameter's type below, gives a template or an array (`typename =
-  // Helper<Data (*)(), &T::info>`, `typename = VoidT<char[sizeof(T::field)]>`): until 2026-12-22 such a template was a
-  // candidate whatever T was, the class's argument unknown.
+  // Helper<Data (*)(), &T::info>`, `typename = VoidT<char[sizeof(T::field)]>`), and the type of an alias template there, and
+  // what they name must be accessible to f (writtenForms): until 2026-12-22 such a template was a candidate whatever T was,
+  // the class's argument unknown.
   auto form = [&](Node* written, const TypeContext& ctx) {
     Subst names;
     for (Decl* p : f->templateParams)
       names.pairs.push_back({p, nullptr});
-    Node* at = nullptr;
-    Formed formed = constantsForm(written, &names, ctx, 1, &at);
-    if (formed == Formed::Undecided && undecided && !*undecided)
-      *undecided = at;
+    FormingNote why;
+    Formed formed = writtenForms(written, f, &names, ctx, 1, &why);
+    if (note && formed != Formed::Yes && !note->undecided)
+      *note = why;
     return formed;
   };
   if (givenConcrete && !writing.empty())
   {
     TypeContext ctx = contextOf(f, own, &s);
-    for (Node* d : writing)
-      if (form(d, ctx) == Formed::No)
+    for (TemplateParamDecl* p : writing)
+      if (form(p->defaultArg, ctx) == Formed::No || (!p->isType && !constantAccessible(p->defaultArg, s.find(p), f, ctx, 1, note)))
         return false;
   }
   if (concrete)
@@ -5742,8 +5749,8 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Node*
           before.pairs.push_back(q);
       TypeContext ctx = contextOf(f, own, &before);
       const Ty* t = convertType(p->valueType, ctx, 0);
-      Formed formed = writesConstant(p->valueType) ? form(p->valueType, ctx) : Formed::Yes;
-      if (formed == Formed::Undecided && undecided)
+      Formed formed = writes(p, f) & WRITES_Forming ? form(p->valueType, ctx) : Formed::Yes;
+      if (formed == Formed::Undecided && note)
         return true; // (`EnableIf<(limit<T>() > 2), int>::type = 0`: nothing tells whether it is a candidate)
       if (formed == Formed::No || !t || !t->isKnown() || mentionsUnknown(t) || namesMissingMember(t))
         return false;

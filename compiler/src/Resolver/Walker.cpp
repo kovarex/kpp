@@ -4493,6 +4493,11 @@ auto GlobalScope::Impl::Walker::noteNamingClass(Node* n, const QualifiedName& na
     for (const Entry& entry : *l.overloads)
       if ((owner = mayDepend(entry.decl)))
         break;
+  // (in a requirement or a signature a public member too: of a base that is not accessible through the class naming it, it
+  // is no member there, Impl::mayName. Until 2026-12-22 `requires { T::info(); }` was met by a T whose base with the public
+  // info is private, silently.)
+  if (!owner && (probing || substituting))
+    owner = impl.owningClassOf(l.decl->kind == NodeKind::EnumeratorDecl && l.decl->parent ? l.decl->parent : l.decl);
   if (!owner || inCodeOf(scope, owner->ownScope))
     return;
   NamedType written{};

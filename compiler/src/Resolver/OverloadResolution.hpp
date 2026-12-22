@@ -225,21 +225,14 @@
   bool namesMissingMember(const Ty* t, int depth = 0);
   // Whether t names a member of a class (`typename X<...>::type`), anywhere in it.
   bool namesDependentMember(const Ty* t, int depth = 0);
-  // Whether function template f's result or a parameter's type names an alias template whose type names a type trait
-  // (isTypeTraitName), itself or through another alias template: `Pres<A, U>*` with `using Pres = std::EnableIf<...>`,
-  // typed again under the deduced arguments as EnableIf written in the signature is. Kept per declaration.
-  bool signatureNamesTraitAlias(FunctionDecl* f);
-  bool aliasNamesTrait(Decl* alias, int depth);
-  std::mutex traitAliasMutex;
-  std::unordered_map<const Decl*, bool> traitAliasAnswers;
   // The first qualified name that function template f's result and parameter types write in a template argument list,
   // with a qualifier that names one of f's template parameters (`VoidT<T::type>*`, `typename AlwaysVoid<typename
   // T::type>::type`), that names nothing under the deduced arguments s (qualifiedNameForms), though the type it is written
   // in drops it ([temp.deduct] 8, CWG 1558): f is then no candidate. Null when each names something.
   NamedType* writtenNameNotFormed(FunctionDecl* f, const Subst& s);
-  // Whether the constants form that function template f's result and parameter types write and that name one of its template
-  // parameters (constantsForm), under the deduced arguments s: where one does not, f is no candidate.
-  Formed signatureConstantsForm(FunctionDecl* f, const Subst& s, Node** at = nullptr);
+  // Whether what function template f's result and parameter types write and that names one of its template parameters forms
+  // (writtenForms) under the deduced arguments s: where it does not, f is no candidate.
+  Formed signatureForms(FunctionDecl* f, const Subst& s, FormingNote* note = nullptr);
   // The error of a constant of f's type or of a default template argument, undecided under s (constWhy: the reason).
   std::string undecidedConstant(FunctionDecl* f, const Subst& s);
   bool convertsByOperator(const Ty* a, const Ty* param, int depth, int baseDepth = 0, bool allowExplicit = false, bool rvalues = false);

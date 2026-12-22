@@ -124,11 +124,30 @@
   // It also converts a derived class's object, reference or pointer to a base only where that base is accessible, and a value
   // by a user-defined conversion only through a function that code may call (convertsOnlyAccessibly):
   // `std::isAssignable<FCbFieldView, const FCbObjectView&>` is false, FCbObjectView's FCbFieldView a protected base.
+  // from: the declaration whose code it is, where fn is null (a class's own, whose file an audience asks for); why: set to
+  // what is denied, "Secret::info is private".
   bool namesOnlyAccessible(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self, const NamingClasses& through,
-                           const ProbedOperatorCalls* probed = nullptr);
+                           const ProbedOperatorCalls* probed = nullptr, const Decl* from = nullptr, std::string* why = nullptr);
+  // Whether code (writtenForms), under ctx's arguments, may access what the names in expression e name, e typed anew; the
+  // members that the parts of written name n name through a class that naming's parameters decide (null: any class), its last
+  // part's too unless that names functions; and constant value of a template's or an array's, made its value if known. note:
+  // why not.
+  bool expressionAccessible(Expr* e, Decl* code, const TypeContext& ctx, FormingNote* note);
+  bool nameAccessible(const QualifiedName& name, uint32_t token, Decl* code, const Subst* naming, const TypeContext& ctx, int depth, FormingNote* note);
+  bool constantAccessible(Node* value, const Ty* made, Decl* code, const TypeContext& ctx, int depth, FormingNote* note);
+  // Whether that code may name used through class namingType (naming, its scope), a member of it or of a base of it that is
+  // accessible there (accessOf, reachesMember); true for a name through no class. why: as namesOnlyAccessible's.
+  bool mayName(Decl* used, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self, const Ty* namingType, const Decl* from,
+               std::string* why);
+  // The declaration that part `part` of a written name names as a member of the class its qualifier gives under ctx (through:
+  // that class); null where the qualifier is no class (a namespace, an enumeration) or has no such member.
+  Decl* memberNamedAt(const QualifiedName& name, uint32_t token, size_t part, const TypeContext& ctx, int depth, const Ty*& through);
+  // The class whose code ctx's is, under its arguments, for the protected members of a base that they choose; null for none.
+  const Ty* selfUnder(const TypeContext& ctx);
 
-  // The symbol a using-declaration names member by: its name's, an operator's by functionSymbol (its name part has none);
-  // none (UINT32_MAX) for a constructor, which `using Base::Base;` inherits with the base's access.
+  // The symbol a using-declaration names member by: its name's (a type's and an enumerator's too), an operator's by
+  // functionSymbol (its name part has none); none (UINT32_MAX) for a constructor, which `using Base::Base;` inherits with
+  // the base's access.
   uint32_t usingSymbol(Decl* member) const;
   // The using-declarations of a member named symbol (usingSymbol) in the class naming it and in each
   // class between that one and owner, the member's class, with the class declaring each: `class C : public M` naming B's
