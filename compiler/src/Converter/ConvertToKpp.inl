@@ -4166,6 +4166,17 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       return namespaceNominated(name, std::string(), std::move(directives), {&namespaceDirectives}, inlineNamespaces,
                                 [&](const std::string& k) { return k.compare(0, 2, "::") != 0 && namespaceFiles.count(k) != 0; });
     };
+    // A using-declaration at file scope as written, `lib::scale`, as FileConverter::privateUsingName takes them: not std's, an
+    // operator's or an enumeration's ("").
+    auto fileScopeUsing = [&](const Decl* d) -> std::string
+    {
+      const auto* u = static_cast<const UsingNameDecl*>(d);
+      size_t first = !u->name.parts.empty() && u->name.parts[0].symbol == UINT32_MAX ? 1 : 0;
+      if ((u->flags & DF_ExternC) || u->isEnum || u->isPack || u->name.parts.size() < first + 2 || u->name.parts[first].symbol == UINT32_MAX ||
+          symbols.name(u->name.parts[first].symbol) == "std" || u->name.last().special != 0 || u->name.last().symbol == UINT32_MAX)
+        return std::string();
+      return nameText(u->name, symbols);
+    };
     fileScopeKeysOf = [&](size_t h) -> const std::vector<std::string>&
     {
       auto [known, first] = fileScopeKeys.try_emplace(h); // (a header that includes itself in a circle: what is known so far)
@@ -4206,15 +4217,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
               !key.empty() && std::find(reach.fileScope.begin(), reach.fileScope.end(), key) == reach.fileScope.end())
             reach.fileScope.push_back(key);
         }
-        else if (d->kind == NodeKind::UsingNameDecl && !(d->flags & DF_ExternC))
+        else if (d->kind == NodeKind::UsingNameDecl)
         {
-          // (as FileConverter::privateUsingName takes them: not std's, an operator's or an enumeration's)
-          const auto* u = static_cast<const UsingNameDecl*>(d);
-          size_t first = !u->name.parts.empty() && u->name.parts[0].symbol == UINT32_MAX ? 1 : 0;
-          if (!u->isEnum && !u->isPack && u->name.parts.size() >= first + 2 && u->name.parts[first].symbol != UINT32_MAX &&
-              symbols.name(u->name.parts[first].symbol) != "std" && u->name.last().special == 0 && u->name.last().symbol != UINT32_MAX)
-            if (std::string text = nameText(u->name, symbols); std::find(reach.usings.begin(), reach.usings.end(), text) == reach.usings.end())
-              reach.usings.push_back(text);
+          if (std::string text = fileScopeUsing(d); !text.empty() && std::find(reach.usings.begin(), reach.usings.end(), text) == reach.usings.end())
+            reach.usings.push_back(text);
         }
       if (reach.found.empty() && reach.all.empty() && reach.fileScope.empty() && reach.usings.empty())
         continue;
@@ -4326,6 +4332,98 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             same->names.insert(f.names.begin(), f.names.end());
           }
         }
+      }
+    }
+    // A source file's using-directives and using-declarations at file scope reach the files that it includes after them, and
+    // those these include, as C++'s translation unit reads them (DisplaceMeshTool.cpp says `using namespace UE::Geometry;`
+    // and, at its end, `#include "Tests/DisplaceMeshTool_Tests.inl"`, which names UE::Geometry's FIndex3i bare): such a file
+    // writes them private at its start too, where every translation unit that reads it has them before it.
+    {
+      struct Brought
+      {
+        size_t at; // (where its line starts)
+        bool directive;
+        std::string text; // (the ScopeNames key of the namespace, or the using-declaration as written)
+        auto operator<=>(const Brought&) const = default;
+      };
+      auto isSource = [&](size_t k)
+      {
+        std::string ext = inputs[k].path.extension().string();
+        return inputs[k].parsed && !inputs[k].parsed->isImported && !inputs[k].c && (ext == ".cpp" || ext == ".cc" || ext == ".cxx");
+      };
+      std::map<size_t, std::vector<Brought>> broughtBy; // (each source file that includes a file after one of them)
+      for (size_t unit = 0; unit < inputs.size(); ++unit)
+        if (isSource(unit) && inputs[unit].tokens && !includedAt[unit].empty())
+        {
+          size_t last = 0;
+          for (const auto& [header, at] : includedAt[unit])
+            last = std::max(last, at);
+          std::vector<Brought> brought;
+          std::vector<std::string> own;
+          for (Decl* d : inputs[unit].parsed->decls)
+            if ((d->kind == NodeKind::UsingDirectiveDecl || d->kind == NodeKind::UsingNameDecl) && (*inputs[unit].tokens)[d->token].offset < last)
+            {
+              if (d->kind == NodeKind::UsingNameDecl)
+              {
+                if (std::string text = fileScopeUsing(d); !text.empty())
+                  brought.push_back({(*inputs[unit].tokens)[d->token].offset, false, text});
+              }
+              else if (const std::string key = fileScopeNamespace(unit, static_cast<UsingDirectiveDecl*>(d), own); !key.empty())
+              {
+                own.push_back(key);
+                brought.push_back({(*inputs[unit].tokens)[d->token].offset, true, key});
+              }
+            }
+          if (!brought.empty())
+            broughtBy.emplace(unit, std::move(brought));
+        }
+      std::map<size_t, std::set<std::pair<bool, std::string>>> inEveryUnit; // (each file that one of those reads: what all of them bring it)
+      for (const auto& [unit, brought] : broughtBy)
+      {
+        std::vector<bool> seen(inputs.size(), false);
+        seen[unit] = true;
+        std::function<void(size_t, size_t)> read = [&](size_t k, size_t at)
+        {
+          seen[k] = true;
+          std::set<std::pair<bool, std::string>> here;
+          for (const Brought& b : brought)
+            if (b.at < at)
+              here.insert({b.directive, b.text});
+          if (auto [known, first] = inEveryUnit.try_emplace(k, here); !first)
+            std::erase_if(known->second, [&](const auto& b) { return !here.count(b); });
+          for (size_t inc : includedInputs[k])
+            if (!seen[inc])
+              read(inc, at);
+        };
+        for (size_t inc : includedInputs[unit])
+          if (!seen[inc])
+            read(inc, includedAt[unit].count(inc) ? includedAt[unit].at(inc) : 0);
+      }
+      for (const auto& [k, brought] : inEveryUnit)
+      {
+        if (brought.empty() || !inputs[k].parsed || inputs[k].parsed->isImported || inputs[k].c)
+          continue;
+        // (a translation unit that reads it and brings none, the file itself where it is one)
+        std::vector<size_t> readers = {k};
+        std::vector<bool> listed(inputs.size(), false);
+        listed[k] = true;
+        bool alone = true;
+        for (size_t at = 0; alone && at < readers.size(); ++at)
+        {
+          alone = !isSource(readers[at]) || broughtBy.count(readers[at]);
+          if (!isSource(readers[at]) || readers[at] == k)
+            for (size_t by : includersOf[readers[at]])
+              if (!listed[by])
+              {
+                listed[by] = true;
+                readers.push_back(by);
+              }
+        }
+        if (!alone)
+          continue;
+        for (const auto& [directive, text] : brought)
+          if (std::vector<std::string>& list = (directive ? fileScopeDirectives : fileScopeUsings)[&inputs[k]]; std::find(list.begin(), list.end(), text) == list.end())
+            list.push_back(text);
       }
     }
     // (a source file and its own header, Foo.cpp beside Foo.h, are one file in kpp: what the header writes private, of its
