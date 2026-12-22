@@ -228,7 +228,7 @@ auto codegen::Emitter::displayFunctionName(FunctionDecl* f, const TemplateArgs& 
   }
   else
   {
-    q = qualifiedName(f);
+    q = writtenName(f);
     if (f->name.parts.size() > 1)
     {
       // `int M::twice(int) {}` outside its namespace: the name the declaration in M has.

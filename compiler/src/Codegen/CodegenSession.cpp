@@ -2271,7 +2271,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
         sh.stubMessages.emplace(name, where);
     for (auto& [name, f] : sh.undefinedUses)
       if (!sh.definedIn.count(name))
-        sh.stubMessages.emplace(name, e.qualifiedName(f) + " at " + e.programLocationOf(f, f->file) + " (used, but no definition of it was found)");
+        sh.stubMessages.emplace(name, e.writtenName(f) + " at " + e.programLocationOf(f, f->file) + " (used, but no definition of it was found)");
     e.finishStubRuntime();
   }
   // A closure that functions name but whose lambda was never laid out: the function it is written
@@ -2301,7 +2301,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     if (!sh.definedIn.count(name))
     {
       e.currentFile = f->file;
-      e.error(f, e.qualifiedName(f) + " is used, but no definition of it was found (" + name + ")");
+      e.error(f, e.writtenName(f) + " is used, but no definition of it was found (" + name + ")");
     }
   // A lambda's call operator is emitted with the function the lambda is written in; one called
   // that never was is reported, unless that function failed (its own error says why).
@@ -3378,7 +3378,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   for (FunctionDecl* f : removed)
     if (sh.functionArguments.count(f))
     {
-      out.declined = "the function " + e.global.qualifiedName(f) + ", taken out, is a template argument's value that an instance's code names";
+      out.declined = "the function " + e.global.writtenName(f) + ", taken out, is a template argument's value that an instance's code names";
       return out;
     }
   for (FunctionDecl* f : removed)
@@ -3551,7 +3551,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (const Decl* g : changedConstants)
       if (!keptConstantGlobal(sh, e, g, constantLines))
       {
-        out.declined = "the global " + e.global.qualifiedName(const_cast<Decl*>(g)) +
+        out.declined = "the global " + e.global.writtenName(const_cast<Decl*>(g)) +
                        " read an edited function or has an edited initializer, and it has no constructor to emit again";
         return false;
       }

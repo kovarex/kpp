@@ -188,5 +188,8 @@ auto codegen::Emitter::followsUndeclared(const Ty* t) -> bool
 {
   while (t && (t->isReference() || t->kind == TyKind::Pointer))
     t = t->inner;
-  return t && t->decl && (t->decl->attributes & ATTR_Draft) && global.undeclaredReported(global.draftName(t->decl));
+  std::string members; // (of a qualified name: `shop::State`)
+  for (; t && t->kind == TyKind::DependentMember; t = t->inner)
+    members = "::" + sym(uint32_t(t->value)) + members;
+  return t && t->decl && (t->decl->attributes & ATTR_Draft) && global.undeclaredReported(global.draftName(t->decl) + members);
 }

@@ -1,0 +1,18 @@
+private struct State { i32 x = 0; };
+
+i32 opened()
+{
+  State state;
+  return state.x + 1;
+}
+
+namespace shop
+{
+  private struct Till { i32 coins = 0; };
+
+  i32 counted()
+  {
+    Till till;
+    return till.coins + 2;
+  }
+}

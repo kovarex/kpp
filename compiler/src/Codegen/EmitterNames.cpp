@@ -11,6 +11,11 @@ auto codegen::Emitter::qualifiedName(Decl* d) -> const std::string&
   return it->second;
 }
 
+auto codegen::Emitter::shownVariable(VariableDecl* v, const Ty* classTy) -> std::string
+{
+  return classTy ? types.toString(classTy, &symbols) + "::" + sym(v->name.last().symbol) : writtenName(v);
+}
+
 auto codegen::Emitter::declaredInFunction(const Decl* d) -> bool
 {
   for (const Decl* p = d ? d->parent : nullptr; p; p = p->parent)
@@ -61,7 +66,7 @@ auto codegen::Emitter::llType(const Ty* t, Node* at) -> std::string
                            (p && p->isType ? "a type the compiler could not resolve" : "a constant the compiler could not evaluate"), shown);
             }
       unsupported(at, "the type " + types.toString(t, &symbols) + (t->kind == TyKind::Pack ? " (a parameter pack)" : t->kind == TyKind::Param ? " (a template parameter)" : "") +
-                        (at ? std::string(" of ") + nodeKindName(at->kind) : std::string()));
+                        (at ? std::string(" of ") + nodeKindName(at->kind) : std::string()), !followsUndeclared(t));
   }
 }
 

@@ -78,13 +78,13 @@ auto codegen::Emitter::variableTemplateArgs(NameExpr* n, VariableDecl* v, Node* 
     else if (param && !static_cast<TemplateParamDecl*>(param)->isType)
       t = global.templateArgumentIn(arg, param, context, currentArgs ? *currentArgs : none, &args); // `takes<Code{7}>`: an object, the value an instance takes
     if (!t || !t->isKnown())
-      unsupported(at, "an argument of " + qualifiedName(v) + " that is not a type or a constant");
+      unsupported(at, "an argument of " + writtenName(v) + " that is not a type or a constant");
     if (lastParam && lastParam->isPack && i + 1 >= count)
       packElements.push_back(t);
     else if (i < count)
       args.pairs.push_back({v->templateParams[i], t});
     else
-      unsupported(at, "more arguments than " + qualifiedName(v) + " has parameters");
+      unsupported(at, "more arguments than " + writtenName(v) + " has parameters");
   }
   if (lastParam && lastParam->isPack)
     args.pairs.push_back({lastParam, types.pack(Span<const Ty*>{packElements.data(), uint32_t(packElements.size())})});
@@ -114,7 +114,7 @@ auto codegen::Emitter::variableTemplateArgs(NameExpr* n, VariableDecl* v, Node* 
         continue;
       }
     }
-    unsupported(at, "the variable template " + qualifiedName(v) + " used without all its arguments");
+    unsupported(at, "the variable template " + writtenName(v) + " used without all its arguments");
   }
   return args;
 }
@@ -991,7 +991,7 @@ auto codegen::Emitter::callerLocation(const Ty* pt, Node* at) -> std::string
   // lambda first (which varies with the threads' order).
   Decl* writtenIn = lambdaContext ? lambdaContext->parent : nullptr;
   FunctionDecl* named = writtenIn && writtenIn->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(writtenIn) : currentFunction;
-  std::string function = named ? qualifiedName(named) : std::string();
+  std::string function = named ? writtenName(named) : std::string();
   append(fn, "  store ptr ", cStringConstant(programPathOf(currentFile)), ", ptr ", gep(info.name, addr, 0), "\n");
   std::string lineValue = lineOperand(line); // (its load first)
   append(fn, "  store i32 ", lineValue, ", ptr ", gep(info.name, addr, 1), "\n");

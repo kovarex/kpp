@@ -674,7 +674,7 @@ void GlobalScope::finishIndex()
         if (own.empty() || own.last().symbol != f->name.last().symbol)
         {
           Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
-          impl->reportCheckerError(f->file, f->token, qualifiedName(f) + " has no return type: only a constructor has none, and its name is its class's");
+          impl->reportCheckerError(f->file, f->token, writtenName(f) + " has no return type: only a constructor has none, and its name is its class's");
           continue;
         }
       }
@@ -703,7 +703,7 @@ void GlobalScope::finishIndex()
     auto ofThis = [&](const auto& error) { return error.first.file == f->file && error.first.token == f->token; };
     if (!declared && std::none_of(impl->checkerErrorSet.begin(), impl->checkerErrorSet.end(), ofThis))
       impl->reportCheckerError(f->file, f->token,
-                               "the out-of-line definition of " + qualifiedName(f) + " matches no declaration in " + qualifiedName(cls));
+                               "the out-of-line definition of " + writtenName(f) + " matches no declaration in " + writtenName(cls));
   }
   for (FunctionDecl* f : attached)
     settleDefaulted(f);
@@ -789,7 +789,7 @@ void GlobalScope::mergeDefaultArguments(FunctionDecl* f)
   // declaration's template parameters.)
   if (declarations.size() > 1 && (!f->templateParams.empty() || isTemplateContext(f)))
   {
-    impl->reportCheckerError(f->file, f->token, "a redeclaration of the template " + qualifiedName(f) +
+    impl->reportCheckerError(f->file, f->token, "a redeclaration of the template " + writtenName(f) +
                                                     " adds a default argument: give them all on its first declaration");
     return;
   }
@@ -1340,10 +1340,12 @@ bool GlobalScope::checkerErrorWithin(const ParsedFile* file, uint32_t from, uint
 
 bool GlobalScope::undeclaredReported(const std::string& name)
 {
-  std::string said = "'" + name + "' is not declared";
+  // (private to other code, design.md 15: until 2026-12-22 `void reset(State& state) { state.x = 0; }` of another file's
+  // private State was two errors, the second "'x' of ? is no data member")
+  std::string undeclared = "'" + name + "' is not declared", hidden = "'" + name + "' is private to ";
   std::lock_guard lock(impl->checkerErrorsMutex);
   for (const auto& [e, units] : impl->checkerErrorSet)
-    if (e.message.size() >= said.size() && e.message.compare(e.message.size() - said.size(), said.size(), said) == 0)
+    if (e.message.ends_with(undeclared) || e.message.starts_with(hidden))
       return true;
   return false;
 }
@@ -2372,6 +2374,12 @@ std::string GlobalScope::draftName(const Decl* d)
 
 std::string GlobalScope::qualifiedName(Decl* d)
 {
+  // (a member defined out of line, `int Packer::add(int)`, is its class's: private when it is)
+  return filePrivatePrefix(owningClass(d) ? owningClass(d) : d) + writtenName(d);
+}
+
+std::string GlobalScope::writtenName(Decl* d)
+{
   auto own = [&](Decl* x) -> std::string
   {
     switch (x->kind)
@@ -2429,8 +2437,7 @@ std::string GlobalScope::qualifiedName(Decl* d)
         parts.push_back(n);
     }
   }
-  // (a member defined out of line, `int Packer::add(int)`, is its class's: private when it is)
-  std::string result = filePrivatePrefix(owningClass(d) ? owningClass(d) : d);
+  std::string result;
   for (size_t i = parts.size(); i-- > 0;)
     result += parts[i] + "::";
   return result + own(d);
@@ -2496,7 +2503,7 @@ std::vector<std::string> GlobalScope::implicitUses(const std::vector<ParsedFile*
       uint64_t asked = it == records.end() ? 0 : it->second.asked;
       size_t uses = it == records.end() ? 0 : it->second.places.size();
       std::string line = sourceLocation(file->path, starts.line((*file->tokens)[f->token].offset)) + "	" +
-                         ((f->flags & DF_Constructor) ? "constructor" : "conversion") + "	" + qualifiedName(f) + "	uses " + std::to_string(uses) +
+                         ((f->flags & DF_Constructor) ? "constructor" : "conversion") + "	" + writtenName(f) + "	uses " + std::to_string(uses) +
                          "	asked " + std::to_string(asked) + (f->explicitCondition ? "	conditional" : "");
       out.push_back(line);
       if (it != records.end())
@@ -5867,11 +5874,11 @@ bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
     if (d->kind == NodeKind::UsingAliasDecl && static_cast<const UsingAliasDecl*>(d)->name != UINT32_MAX)
     {
       if (d->parent && (d->parent->kind == NodeKind::ClassDecl || d->parent->kind == NodeKind::NamespaceDecl))
-        name = qualifiedName(d->parent) + "::";
+        name = writtenName(d->parent) + "::";
       name += impl->symbols.name(static_cast<const UsingAliasDecl*>(d)->name);
     }
     else
-      name = qualifiedName(const_cast<Decl*>(d));
+      name = writtenName(const_cast<Decl*>(d));
     return Impl::locationOf(d->file, d->token) + ": the walk of " + name;
   };
   // (the one named of several is the first in the program's order, whichever order the units or the threads come in)

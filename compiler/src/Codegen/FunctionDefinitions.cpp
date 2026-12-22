@@ -1266,7 +1266,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
   catch (Unsupported&)
   {
     failedFunctions.push_back(currentFunctionName);
-    failedAt[currentFunctionName] = qualifiedName(original) + " at " + programLocationOf(original, original->file); // what --stub-missing's stub says
+    failedAt[currentFunctionName] = writtenName(original) + " at " + programLocationOf(original, original->file); // what --stub-missing's stub says
   }
   currentArgs = nullptr;
   currentClassTy = nullptr;
@@ -1464,7 +1464,7 @@ auto codegen::Emitter::emitStartupGlobal(VariableDecl* v, const Ty* classTy) -> 
   currentModule = it == fileModule.end() ? 0 : it->second;
   currentFunctionName = "@\"kpp.init." + (classTy ? irString(classTy) + "::" + sym(v->name.last().symbol) : withSpecialisationArgs(qualifiedName(v), v)) + "\"";
   currentRequestedBy.clear();
-  currentContext = "the initializer of " + (classTy ? types.toString(classTy, &symbols) + "::" + sym(v->name.last().symbol) : qualifiedName(v));
+  currentContext = "the initializer of " + shownVariable(v, classTy);
   currentRequestedByContext.clear();
   currentChain.reset();
   currentFile = v->file; // its errors point at its declaration
@@ -1490,7 +1490,7 @@ auto codegen::Emitter::requireConstantSpecialization(VariableDecl* v) -> void
   PreEvaluated value;
   preEvaluateGlobal(v, v, nullptr, value);
   if (!value.scalar && !value.data)
-    unsupported(v, "a variable template built at startup (" + qualifiedName(v) + ")");
+    unsupported(v, "a variable template built at startup (" + writtenName(v) + ")");
 }
 
 auto codegen::Emitter::collectFunctions(Span<Decl*> decls, std::vector<FunctionDecl*>& out) -> void

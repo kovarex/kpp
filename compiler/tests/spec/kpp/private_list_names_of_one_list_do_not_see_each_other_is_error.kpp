@@ -3,7 +3,7 @@
 // error: private_list_names_of_one_list_do_not_see_each_other_is_error.kpp:9: error: 'State' is private to Belt and advance
 // error: private_list_names_of_one_list_do_not_see_each_other_is_error.kpp:10: error: 'State' is private to Belt and advance
 // error: private_list_names_of_one_list_do_not_see_each_other_is_error.kpp:11: error: 'State' is private to Belt and advance
-// error: private_list_names_of_one_list_do_not_see_each_other_is_error.kpp:9: error: 'x' of ? is no data member (in private_list_names_of_one_list_do_not_see_each_other_is_error.kpp@bebe0280_f14db9f0::reset(?&))
+// no-warning: no data member
 private(Belt, advance) struct State { i32 x = 0; };
 private(Belt) void advance(State& state) { ++state.x; }
 private(Belt) void reset(State& state) { state.x = 0; } // error

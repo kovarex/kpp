@@ -2368,7 +2368,9 @@ by one, again at every upstream update.
 - In the IR a private entity's symbols and types carry its file (`inflate.kpp@<its file's tag>::helper`,
   `area.kpp@<its file's tag>::geometry::helper`), so two files' private functions, globals, classes, vtables and
   template instances of one name stay apart. The tag is the one that names the file's lambdas, a hash of its path under
-  its root, unique in the program, the same in every checkout.
+  its root, unique in the program, the same in every checkout. A message, a report and what the program
+  itself prints (`caller.function_name()`, a switch's "invalid value in switch on Color") name the entity as code
+  writes it, `geometry::helper`.
 - The compile server rebuilds in full when a function made private or global is added or removed (the private scope
   comes from a whole index); body edits in a file with private names stay incremental.
 

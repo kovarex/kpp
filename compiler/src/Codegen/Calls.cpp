@@ -103,15 +103,15 @@ auto codegen::Emitter::notAnInstance(FunctionDecl* f, const TemplateArgs& args, 
   };
   for (Decl* p : f->templateParams)
     if (!static_cast<TemplateParamDecl*>(p)->isPack && !usable(boundTo(p)))
-      return "the function template " + qualifiedName(f) + " without its argument " + sym(static_cast<TemplateParamDecl*>(p)->name) +
+      return "the function template " + writtenName(f) + " without its argument " + sym(static_cast<TemplateParamDecl*>(p)->name) +
              (boundTo(p) ? " (" + types.toString(boundTo(p), &symbols) + ")" : std::string());
   if (classTy && !usable(classTy))
-    return qualifiedName(f) + " of " + types.toString(classTy, &symbols) + ", a class not instantiated";
+    return writtenName(f) + " of " + types.toString(classTy, &symbols) + ", a class not instantiated";
   if (!classTy)
     if (Decl* owner = global.owningClass(f); owner && owner->kind == NodeKind::ClassDecl && !(owner->flags & DF_Specialization))
       for (Decl* p : owner->templateParams)
         if (!usable(boundTo(p)))
-          return qualifiedName(f) + " of the class template " + qualifiedName(owner) + " without its argument " + sym(static_cast<TemplateParamDecl*>(p)->name);
+          return writtenName(f) + " of the class template " + writtenName(owner) + " without its argument " + sym(static_cast<TemplateParamDecl*>(p)->name);
   return {};
 }
 
@@ -551,7 +551,7 @@ auto codegen::Emitter::friendClass(FunctionDecl* f, const std::vector<const Ty*>
     return nullptr;
   const Ty* cls = global.hiddenFriendClass(f, argTypes);
   if (!cls)
-    unsupported(at, "a call of " + qualifiedName(f) + ", a friend function of a class template, whose instance the arguments do not name");
+    unsupported(at, "a call of " + writtenName(f) + ", a friend function of a class template, whose instance the arguments do not name");
   return canonicalClass(cls, at);
 }
 
@@ -576,7 +576,7 @@ auto codegen::Emitter::calleeArgs(FunctionDecl* f, const Ty* classTy, CallExpr* 
   if (!f->templateParams.empty())
   {
     if (!call || call->templateArgCount != f->templateParams.size())
-      unsupported(at, "a call to " + qualifiedName(f) + " whose template arguments could not be deduced");
+      unsupported(at, "a call to " + writtenName(f) + " whose template arguments could not be deduced");
     bool hasUnknown = false;
     for (size_t i = 0; i < f->templateParams.size(); ++i)
     {
@@ -1278,7 +1278,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   if (global.closureOfCallOperator(f))
     unsupported(at, "a call of a lambda's call operator by its name, through a class derived from its closure");
   if ((f->flags & DF_Delete) && global.definitionOf(f, args) == f) // a deleted template's explicit specialisation is no deleted function
-    unsupported(at, "a call to the deleted function " + qualifiedName(f));
+    unsupported(at, "a call to the deleted function " + writtenName(f));
   if (global.isExternC(f))
     if (std::optional<Value> v = atomicBuiltin(f, callArgs, at))
       return *v;
@@ -1300,7 +1300,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   if (!(f->flags & DF_Variadic) && leading.size() + callArgs.size() > f->params.size() &&
       std::none_of(f->params.begin(), f->params.end(), [](Decl* p) { return static_cast<ParamDecl*>(p)->isPack; }) &&
       std::none_of(callArgs.begin(), callArgs.end(), [&](Expr* e) { return isPackExpansion(e); }))
-    unsupported(at, "a call to " + qualifiedName(f) + " with " + std::to_string(leading.size() + callArgs.size()) + " arguments, which takes " +
+    unsupported(at, "a call to " + writtenName(f) + " with " + std::to_string(leading.size() + callArgs.size()) + " arguments, which takes " +
                       std::to_string(f->params.size()) + " (and the overload resolution let it through)",
                 std::none_of(callArgs.begin(), callArgs.end(), [&](Expr* e) { return e && holdsCheckerError(e); }));
   // A call whose arguments the checker matched by type (design.md 32) holds a DefaultArgumentExpr for each default
@@ -1370,13 +1370,13 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   {
     auto* pd = static_cast<ParamDecl*>(f->params[i]);
     if (!pd->defaultValue)
-      unsupported(at, "a call to " + qualifiedName(f) + " without an argument for its parameter " +
+      unsupported(at, "a call to " + writtenName(f) + " without an argument for its parameter " +
                         (pd->name != UINT32_MAX ? sym(pd->name) : std::to_string(i + 1)) + " (and the overload resolution let it through)");
     if (!instance)
       instance = args.empty() ? f : global.instanceBody(f, args, classTy);
     Expr* value = i < instance->params.size() ? static_cast<ParamDecl*>(instance->params[i])->defaultValue : nullptr;
     if (!value)
-      unsupported(at, "the default argument of " + qualifiedName(f) + " missing from its instantiation");
+      unsupported(at, "the default argument of " + writtenName(f) + " missing from its instantiation");
     if (instance != f)
       global.defaultArgumentUsed(static_cast<ParamDecl*>(instance->params[i])); // (its errors, which the instance's walk found, count)
     if (value->kind == NodeKind::CallerExpr)
@@ -1670,7 +1670,7 @@ auto codegen::Emitter::defaultedOperation(FunctionDecl* f, const Ty* t, const st
       return orderingObject(memberwiseOrder(thisArg, src, t, at), at);
     }
   }
-  unsupported(at, "the defaulted function " + qualifiedName(f));
+  unsupported(at, "the defaulted function " + writtenName(f));
 }
 
 auto codegen::Emitter::memberwiseEqual(const std::string& a, const std::string& b, const Ty* t, Node* at) -> Value

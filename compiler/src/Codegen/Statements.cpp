@@ -22,7 +22,7 @@ auto codegen::Emitter::refuseOutsideItsFunction(Decl* d, Node* at, bool notConst
   // global from its initializer: `int value = 3; value += 1;` read 3 there, and a local class's
   // member hidden by it (the resolver searched the function's locals first) read the local.
   std::string name = d->kind == NodeKind::ParamDecl ? sym(static_cast<ParamDecl*>(d)->name) : sym(static_cast<VariableDecl*>(d)->name.last().symbol);
-  std::string function = d->parent && d->parent->kind == NodeKind::FunctionDecl ? qualifiedName(d->parent) : std::string("its function");
+  std::string function = d->parent && d->parent->kind == NodeKind::FunctionDecl ? writtenName(d->parent) : std::string("its function");
   fail(at, name + ", a " + (d->kind == NodeKind::ParamDecl ? "parameter" : "local") + " of " + function +
                ", is used outside its function (a member function of a local class, or a lambda that does not capture it), which reads only a constant of it" +
                (notConstant ? ": its value is no constant" : ""));
@@ -124,7 +124,7 @@ auto codegen::Emitter::staticLocalElsewhere(VariableDecl* v, Node* at) -> std::s
   if (FunctionDecl* plain = plainWriter(v))
   {
     if (!nestedNamesOf(plain->body).named.count(v))
-      fail(at, "the static local " + sym(v->name.last().symbol) + " of " + qualifiedName(plain) +
+      fail(at, "the static local " + sym(v->name.last().symbol) + " of " + writtenName(plain) +
                    " is named outside the function's emission, not from a lambda or a local class of it");
     // In the function's terms (staticLocal there): no template arguments, the function the context.
     ArgsScope noArgs(*this, nullptr);

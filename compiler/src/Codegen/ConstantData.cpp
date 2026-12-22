@@ -1108,7 +1108,7 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
       else if (auto it = instanceGlobals.find("@\"" + irString(classTy) + "::" + sym(v->name.last().symbol) + "\""); it != instanceGlobals.end())
         defined = &it->second;
       if (!defined)
-        unsupported(at, "the global " + qualifiedName(v) + " before its definition named it (internal: a cycle of definitions)");
+        unsupported(at, "the global " + shownVariable(v, classTy) + " before its definition named it (internal: a cycle of definitions)");
       name = *defined;
     }
   }
@@ -1138,7 +1138,7 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
       // Every use, the first one like the others, reports the global unusable and why (the
       // same lines whichever use comes first: the others wait for this claim). (A constant local of another function: why it is
       // none, refuseOutsideItsFunction's.)
-      std::string why = isAutomaticLocal(v) ? lastFailure : "a use of the global " + qualifiedName(v) + ", whose definition failed (" + lastFailure + ")";
+      std::string why = isAutomaticLocal(v) ? lastFailure : "a use of the global " + shownVariable(v, classTy) + ", whose definition failed (" + lastFailure + ")";
       {
         auto lock = sharedLock();
         sh.failedGlobals[key] = why;
@@ -1294,7 +1294,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     unsupported(at, "a global of unknown type");
   // (`const auto NOTHING = ((void)0);`: no `@"NOTHING" = external global void`, which clang rejects.)
   if (types.unqualified(t)->kind == TyKind::Void)
-    fail(at, "the variable " + qualifiedName(v) + " is of type void, which holds no value");
+    fail(at, "the variable " + writtenName(v) + " is of type void, which holds no value");
   // A variable of C linkage (declared inside extern "C") has C's name, whatever namespace or
   // library scope it is declared in (design.md 16): http's `extern "C" char** environ`. (A
   // private one keeps its file's prefix, should the parser ever allow it: design.md 15 refuses
@@ -1354,7 +1354,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     return name;
   }
   if (v->builtin)
-    unsupported(at, "the object of the generated member " + qualifiedName(v)); // its value is the compiler's, not an initializer's
+    unsupported(at, "the object of the generated member " + writtenName(v)); // its value is the compiler's, not an initializer's
   std::string init = "zeroinitializer";
   bool constructed = false;
   const Ty* st = types.stripRef(t);

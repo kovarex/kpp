@@ -2835,11 +2835,11 @@ namespace
         .set("range", tokenRange(f, t));
     }
 
-    // A declaration's qualified name as GlobalScope::qualifiedName gives it, with the own name of a type alias, which it
+    // A declaration's qualified name as GlobalScope::writtenName gives it, with the own name of a type alias, which it
     // gives as `?`.
     std::string qualifiedNameShown(const KeptProgram& program, Decl* d)
     {
-      std::string name = program.global->qualifiedName(d);
+      std::string name = program.global->writtenName(d);
       if (!name.empty() && name.back() == '?' && (name.size() == 1 || name[name.size() - 2] == ':'))
         if (uint32_t symbol = symbolOf(d); symbol != UINT32_MAX)
           name.replace(name.size() - 1, 1, program.symbols->name(symbol));
@@ -2867,7 +2867,7 @@ namespace
         {
           const Decl* owner = d->parent;
           super = "\n\n" + code("super") + ", built in: the first base of " +
-                  code(owner ? program.global->qualifiedName(const_cast<Decl*>(owner)) : std::string("its class")) + " (design.md 23f).";
+                  code(owner ? program.global->writtenName(const_cast<Decl*>(owner)) : std::string("its class")) + " (design.md 23f).";
           d = base;
         }
         std::string value = markdownHover ? "```kpp\n" + declarationText(program, d) + "\n```\n" : declarationText(program, d) + "\n";

@@ -43,7 +43,7 @@
       {
         if (c != OperatorCall::Function || !g)
           return std::string(operatorCallName(c));
-        return (m ? "the member " : "the free ") + qualifiedName(g) + " (" + locationOf(g, g->file) + ")";
+        return (m ? "the member " : "the free ") + writtenName(g) + " (" + locationOf(g, g->file) + ")";
       };
       std::string where = currentFunctionName.empty() ? std::string() : " (in " + currentFunctionName + ")";
       error(const_cast<E*>(e), "decision check: codegen calls " + describe(call, f, member) + ", the checker chose " +

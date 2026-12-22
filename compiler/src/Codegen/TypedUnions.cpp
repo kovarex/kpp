@@ -79,11 +79,11 @@ auto codegen::Emitter::boxesAlternative(ClassDecl* u, const TemplateArgs& args, 
     currentFile = saved;
   }
   if (!limit || *limit <= 0)
-    fail(at, "inline(N) of the typed union " + qualifiedName(u) + " is no constant positive number of bytes");
+    fail(at, "inline(N) of the typed union " + writtenName(u) + " is no constant positive number of bytes");
   if (sizeOf(altTy, at) <= uint64_t(*limit))
     return false;
   if (alignOf(altTy, at) > 16)
-    unsupported(at, "an alternative of the typed union " + qualifiedName(u) + " kept on the heap and aligned to more than 16 bytes");
+    unsupported(at, "an alternative of the typed union " + writtenName(u) + " kept on the heap and aligned to more than 16 bytes");
   return true;
 }
 
@@ -206,10 +206,10 @@ auto codegen::Emitter::alternativeForValue(ClassDecl* c, const Ty* t, const Ty* 
       found.push_back(i);
   auto name = [&](size_t i) { return sym(static_cast<EnumeratorDecl*>(static_cast<EnumDecl*>(c->tagEnum)->enumerators[i])->name); };
   if (found.empty())
-    fail(at, "the typed union " + qualifiedName(c) + " has no alternative of type " + types.toString(v, &symbols));
+    fail(at, "the typed union " + writtenName(c) + " has no alternative of type " + types.toString(v, &symbols));
   if (found.size() > 1)
-    fail(at, "a " + types.toString(v, &symbols) + " is ambiguous for the typed union " + qualifiedName(c) + ": its alternatives " +
-                 name(found[0]) + " and " + name(found[1]) + " both have that type (name one: " + qualifiedName(c) + "(" + qualifiedName(c) +
+    fail(at, "a " + types.toString(v, &symbols) + " is ambiguous for the typed union " + writtenName(c) + ": its alternatives " +
+                 name(found[0]) + " and " + name(found[1]) + " both have that type (name one: " + writtenName(c) + "(" + writtenName(c) +
                  "::" + name(found[0]) + ", value), or u[" + name(found[0]) + "] = value)");
   return found[0];
 }
@@ -685,7 +685,7 @@ auto codegen::Emitter::setAlternative(ClassDecl* c, const Ty* t, const std::stri
   if ((ownClass || list) && !movableByConstructor(altTy, at))
   {
     auto* name = static_cast<EnumeratorDecl*>(static_cast<EnumDecl*>(c->tagEnum)->enumerators[index]);
-    std::string u = qualifiedName(c), alternative = sym(name->name);
+    std::string u = writtenName(c), alternative = sym(name->name);
     fail(at, "the alternative " + alternative + " of the typed union " + u + " cannot be assigned: " + types.toString(altTy, &symbols) +
                  " has no copy or move constructor, and the value comes first (build it in place: the union's destructor, then new (&u) " + u + "(" + u +
                  "::" + alternative + ", ...))");
@@ -799,7 +799,7 @@ auto codegen::Emitter::setBoxedAlternative(ClassDecl* c, const Ty* t, const std:
   if (isClass(altTy) && !movableByConstructor(altTy, at))
   {
     auto* name = static_cast<EnumeratorDecl*>(static_cast<EnumDecl*>(c->tagEnum)->enumerators[index]);
-    std::string u = qualifiedName(c), alternative = sym(name->name);
+    std::string u = writtenName(c), alternative = sym(name->name);
     fail(at, "the alternative " + alternative + " of the typed union " + u + " cannot be assigned: " + types.toString(altTy, &symbols) +
                  " has no copy or move constructor, and the value comes first (build it in place: the union's destructor, then new (&u) " + u + "(" + u +
                  "::" + alternative + ", ...))");
@@ -1072,7 +1072,7 @@ auto codegen::Emitter::typedUnionEqual(ClassDecl* c, const std::string& a, const
   // (std::variant's comparison is of the alternative alone; a union with members of its own would compare
   // without them, a silent wrong answer: its own operator decides, design.md 8.5.)
   if (!ownMembers(c, t, at).empty())
-    fail(at, "the typed union " + qualifiedName(c) + " has data members of its own, which the built-in == would leave out: declare its operator== (design.md 8.5)");
+    fail(at, "the typed union " + writtenName(c) + " has data members of its own, which the built-in == would leave out: declare its operator== (design.md 8.5)");
   if (std::optional<Value> ka = typedUnionKey(c, a, t, false, at))
   {
     std::optional<Value> kb = typedUnionKey(c, b, t, false, at);
@@ -1107,7 +1107,7 @@ auto codegen::Emitter::typedUnionOrder(ClassDecl* c, const std::string& a, const
   // (std::variant's comparison is of the alternative alone; a union with members of its own would compare
   // without them, a silent wrong answer: its own operator decides, design.md 8.5.)
   if (!ownMembers(c, t, at).empty())
-    fail(at, "the typed union " + qualifiedName(c) + " has data members of its own, which the built-in <=> would leave out: declare its operator<=> (design.md 8.5)");
+    fail(at, "the typed union " + writtenName(c) + " has data members of its own, which the built-in <=> would leave out: declare its operator<=> (design.md 8.5)");
   if (std::optional<Value> ka = typedUnionKey(c, a, t, true, at))
   {
     std::optional<Value> kb = typedUnionKey(c, b, t, true, at);

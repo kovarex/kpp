@@ -1831,7 +1831,7 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
   {
     std::optional<int64_t> index = constantTag(c, args[0]);
     if (!index || *index < 0 || size_t(*index) >= c->alternatives.size())
-      fail(args[0], "the tag constructing the typed union " + qualifiedName(c) + " is no constant one of its alternatives");
+      fail(args[0], "the tag constructing the typed union " + writtenName(c) + " is no constant one of its alternatives");
     constructTypedUnion(c, t, addr, at, [&]
     {
       if (args.size() == 2 && isPackExpansion(args[1]))
@@ -2234,11 +2234,11 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
             found = j;
         // (the checker's errors, checkDesignatedElements; at the value, so that this one is not shown beside them)
         if (found == members.size())
-          fail(args[k] ? static_cast<Node*>(args[k]) : at, "a designator naming no member of " + qualifiedName(c) + " (" + sym(designator) + ")");
+          fail(args[k] ? static_cast<Node*>(args[k]) : at, "a designator naming no member of " + writtenName(c) + " (" + sym(designator) + ")");
         if (valueOf[found] || !elided[found].empty())
-          fail(args[k] ? static_cast<Node*>(args[k]) : at, "the member " + sym(designator) + " of " + qualifiedName(c) + " is given a value twice in one list: name it once");
+          fail(args[k] ? static_cast<Node*>(args[k]) : at, "the member " + sym(designator) + " of " + writtenName(c) + " is given a value twice in one list: name it once");
         if (info.isUnion && k > argIdx && !within.count(found))
-          fail(args[k] ? static_cast<Node*>(args[k]) : at, "a second value for " + qualifiedName(c) + ", a union, which holds one of its members (" + sym(designator) + ")");
+          fail(args[k] ? static_cast<Node*>(args[k]) : at, "a second value for " + writtenName(c) + ", a union, which holds one of its members (" + sym(designator) + ")");
         if (members[found]->kind == NodeKind::ClassDecl)
         {
           within[found].args.push_back(args[k]);
@@ -2257,7 +2257,7 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
         for (Expr* a : args)
           if (a)
             forEachNode(a, [&](Node* n) { first = std::min(first, n->token); last = std::max(last, n->token); });
-        fail(at, "more values than " + qualifiedName(c) + " has members",
+        fail(at, "more values than " + writtenName(c) + " has members",
              !(at && currentFile && global.checkerErrorIn(checkerChecked) && global.checkerErrorWithin(currentFile, first, last + 1)));
       }
       if (args[k] && args[k]->kind == NodeKind::DefaultArgumentExpr)
@@ -2287,11 +2287,11 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
       part.list.args = {part.args.data(), uint32_t(part.args.size())};
       part.list.designators = {part.designators.data(), uint32_t(part.designators.size())};
       if (valueOf[j] || !elided[j].empty())
-        fail(&part.list, "a member of an anonymous struct or union of " + qualifiedName(c) + " that is given a value of its own in one list");
+        fail(&part.list, "a member of an anonymous struct or union of " + writtenName(c) + " that is given a value of its own in one list");
       valueOf[j] = &part.list;
     }
     if (info.flexible && !valueOf.empty() && valueOf.back())
-      fail(at, "a value for " + qualifiedName(c) + "::" + sym(static_cast<VariableDecl*>(members.back())->name.last().symbol) + ", a flexible array member, which has no elements of its own to initialize");
+      fail(at, "a value for " + writtenName(c) + "::" + sym(static_cast<VariableDecl*>(members.back())->name.last().symbol) + ", a flexible array member, which has no elements of its own to initialize");
     size_t i = 0;
     std::set<size_t> zeroedUnits; // the storage units of bit fields, each zeroed at its first member
     // A union holds one member: the one a value is for (`{.effectTexture = {bitmap}}`), else
@@ -2361,7 +2361,7 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
     if (a)
       forEachNode(a, [&](Node* n) { first = std::min(first, n->token); last = std::max(last, n->token); });
   bool shown = !(at && currentFile && global.checkerErrorIn(checkerChecked) && global.checkerErrorWithin(currentFile, first, last + 1));
-  fail(at, "no constructor of " + qualifiedName(c) + " takes (" + list + ")", shown);
+  fail(at, "no constructor of " + writtenName(c) + " takes (" + list + ")", shown);
 }
 
 auto codegen::Emitter::aggregateMembers(const StructInfo& info, ClassDecl* c) -> std::vector<Decl*>
@@ -3309,7 +3309,7 @@ auto codegen::Emitter::addressOfDecl(Decl* d, Node* e) -> std::string
   }
   if (d->kind == NodeKind::ParamDecl && !packLocals.count(d))
     refuseOutsideItsFunction(d, e); // (its own function's are its locals)
-  unsupported(e, "taking the address of " + qualifiedName(d) + " (" + nodeKindName(d->kind) + (packLocals.count(d) ? ", a parameter pack outside its expansion" : "") + ")");
+  unsupported(e, "taking the address of " + writtenName(d) + " (" + nodeKindName(d->kind) + (packLocals.count(d) ? ", a parameter pack outside its expansion" : "") + ")");
 }
 
 auto codegen::Emitter::memberObject(const Ty* classTy, Decl* d, const std::string& object, Node* e, const BitfieldInfo** bits) -> std::string
@@ -3562,9 +3562,9 @@ auto codegen::Emitter::copyConstruct(const std::string& dst, const std::string& 
   // A declared move assignment deletes it; and a union with a destructor of its own manages its
   // member's lifetime (an Optional's storage), whose bytes a copy would share.
   if (!defaultedCopy && declaresMoveMember(c, t, true, at))
-    unsupported(at, "copying " + qualifiedName(c) + ", which declares a move assignment but no copy constructor");
+    unsupported(at, "copying " + writtenName(c) + ", which declares a move assignment but no copy constructor");
   if (!defaultedCopy && c->keyword == Kw::union_ && findDestructor(c, t, at))
-    unsupported(at, "copying " + qualifiedName(c) + ", a union with a destructor but no copy constructor");
+    unsupported(at, "copying " + writtenName(c) + ", a union with a destructor but no copy constructor");
   // A base's or member's copy constructor deleted deletes this class's implicit one (or a defaulted
   // one) as C++ does: no copy of its bytes (until 2026-11-05 `U b = a;` copied a member T whose
   // `T(const T&) = delete` refused a copy of T alone).
@@ -3882,7 +3882,7 @@ auto codegen::Emitter::assignObject(const std::string& dst, const std::string& s
   if (op)
   {
     if (op->flags & DF_Delete)
-      unsupported(at, "assignment to " + qualifiedName(t->decl) + " through its deleted operator=");
+      unsupported(at, "assignment to " + writtenName(t->decl) + " through its deleted operator=");
     std::string thisArg = dst;
     if (canonicalClass(t, at) != foundIn)
       baseAddress(t, foundIn, dst, thisArg, at);
@@ -3934,9 +3934,9 @@ auto codegen::Emitter::assignObject(const std::string& dst, const std::string& s
   // it), a defaulted one is memberwise anyway (Trigger); a declared move constructor deletes the
   // implicit copy assignment.
   if (!defaulted && !move && declaresMoveMember(classDef(t->decl, at), t, false, at))
-    unsupported(at, "assignment to " + qualifiedName(t->decl) + ", which declares a move constructor but no operator=");
+    unsupported(at, "assignment to " + writtenName(t->decl) + ", which declares a move constructor but no operator=");
   if (!defaulted && classDef(t->decl, at)->keyword == Kw::union_ && findDestructor(classDef(t->decl, at), t, at))
-    unsupported(at, "assignment to " + qualifiedName(t->decl) + ", a union with a destructor but no operator=");
+    unsupported(at, "assignment to " + writtenName(t->decl) + ", a union with a destructor but no operator=");
   // Through its helper (copyHelper) where the member-wise assignment spells out more than a few calls, as its copy.
   if (size_t calls = memberwiseCalls(t, at); calls > 8 && calls != copiedInline)
   {
@@ -4074,7 +4074,7 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
     // `a?->b` when a is not set: `T()`, zeroed and then constructed.
     if (isClass(t))
       if (FunctionDecl* f = findConstructor(t, {}, at); f && (f->flags & DF_Delete))
-        fail(at, "`?->` gives a default value when its object is not set, and " + qualifiedName(classDef(t->decl, at)) + "'s default constructor is deleted");
+        fail(at, "`?->` gives a default value when its object is not set, and " + writtenName(classDef(t->decl, at)) + "'s default constructor is deleted");
     storeZero(t, addr, at);
     if (isClass(t))
       constructInto(addr, t, {}, at);

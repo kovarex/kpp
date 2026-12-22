@@ -12,5 +12,7 @@
 {"jsonrpc":"2.0","id":7,"method":"textDocument/references","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":17,"character":7},"context":{"includeDeclaration":true}}}
 // lift renamed at its name in the label's list.
 {"jsonrpc":"2.0","id":8,"method":"textDocument/rename","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":10,"character":16},"newName":"raise"}}
-{"jsonrpc":"2.0","id":9,"method":"shutdown"}
+// room's hover, where drop calls it: the name as code writes it.
+{"jsonrpc":"2.0","id":9,"method":"textDocument/hover","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":7,"character":46}}}
+{"jsonrpc":"2.0","id":10,"method":"shutdown"}
 {"jsonrpc":"2.0","method":"exit"}

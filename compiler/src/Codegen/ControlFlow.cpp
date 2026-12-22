@@ -498,7 +498,7 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
           const size_t ofClass = calleeArgs.pairs.size();
           global.deduceArgs(callee, {rangeRef}, calleeArgs);
           if (calleeArgs.pairs.size() < ofClass + callee->templateParams.size())
-            unsupported(f, "a call to " + qualifiedName(callee) + " whose template arguments could not be deduced");
+            unsupported(f, "a call to " + writtenName(callee) + " whose template arguments could not be deduced");
         }
         return callFunction(callee, calleeArgs, classTy, "", "", Span<Expr*>{&arg, 1}, f);
       };
@@ -814,7 +814,7 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
         if (d->kind == NodeKind::EnumeratorDecl && !covered.count(enumeratorValue(static_cast<EnumeratorDecl*>(d), condTy)))
           append(missing, (missing.empty() ? "" : ", "), sym(static_cast<EnumeratorDecl*>(d)->name));
       if (!missing.empty())
-        error(sw, "switch on " + qualifiedName(e) + " does not handle " + missing);
+        error(sw, "switch on " + writtenName(e) + " does not handle " + missing);
       invalidL = newLabel("switch.invalid");
     }
   }
@@ -833,7 +833,7 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
   {
     startBlock(invalidL);
     auto [line, column] = lineColumnOf(sw->token);
-    callAssertFailed(line, column, cStringConstant("invalid value in switch on " + qualifiedName(condTy->decl)));
+    callAssertFailed(line, column, cStringConstant("invalid value in switch on " + writtenName(condTy->decl)));
     fn += "  unreachable\n";
     blockTerminated = true;
   }

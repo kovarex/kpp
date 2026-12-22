@@ -1,0 +1,38 @@
+// spec: a type that is private to other code (design.md 15) is an error where it is named, and nothing more is said of what uses it (a parameter's member, a local's, a class with a member of it, a function that takes that class), as of a type that is not declared
+// factorio: none; until 2026-12-22 each use was another error, which said something else: "'x' of ? is no data member", "the type 'State' is not declared", "the layout of Holder: the member state (`State state`) names 'State', which is not declared", "codegen does not support the type ?::Till of NameExpr yet"
+// error: type_private_to_other_code_is_one_error_is_error.kpp:14: error: 'State' is private to
+// error: type_private_to_other_code_is_one_error_is_error.kpp:15: error: 'State' is private to
+// error: type_private_to_other_code_is_one_error_is_error.kpp:19: error: 'State' is private to
+// error: type_private_to_other_code_is_one_error_is_error.kpp:25: error: 'State' is private to
+// error: type_private_to_other_code_is_one_error_is_error.kpp:29: error: 'shop::Till' is private to
+// error: type_private_to_other_code_is_one_error_is_error.kpp:30: error: 'shop::Till' is private to
+// error: type_private_to_other_code_is_one_error_is_error.kpp:31: error: 'shop::Missing' is not declared
+// no-warning: no data member
+// no-warning: 'State' is not declared
+// no-warning: which is not declared
+// no-warning: codegen does not support
+void reset(State& state) { state.x = 0; }
+void resetWhole(State state) { state.x = 0; }
+
+i32 resetLocal()
+{
+  State state;
+  return state.x;
+}
+
+struct Holder
+{
+  State state;
+  i32 y = 0;
+};
+
+void empty(shop::Till& till) { till.coins = 0; }
+void emptyWhole(shop::Till till) { till.coins = 0; }
+void emptyMissing(shop::Missing& till) { till.coins = 0; }
+i32 readHolder(Holder& holder) { return holder.y; }
+
+i32 main()
+{
+  Holder holder;
+  return opened() + shop::counted() + resetLocal() + holder.y;
+}

@@ -1779,7 +1779,7 @@ auto codegen::Emitter::allocationArgs(FunctionDecl* f, const Ty* in, Span<const 
   if (f->templateParams.empty())
     return args;
   if (own.size() != f->templateParams.size()) // (a class's own template, which the type checker refuses)
-    unsupported(at, "a call of " + qualifiedName(f) + " whose template arguments the type checker did not deduce");
+    unsupported(at, "a call of " + writtenName(f) + " whose template arguments the type checker did not deduce");
   for (size_t i = 0; i < own.size(); ++i)
     args.pairs.push_back({f->templateParams[i], withCurrentArgs(own[i])});
   return args;
@@ -2137,7 +2137,7 @@ auto codegen::Emitter::throwFromLibrary(const char* name, Node* at, const std::s
 
 auto codegen::Emitter::missingOperator(Node* at, const Ty* cls, const std::string& name) -> void
 {
-  std::string className = qualifiedName(cls->decl);
+  std::string className = writtenName(cls->decl);
   if (name == "operator+=" && (global.isLibraryClass(cls, "String") || global.isLibraryClass(cls, "WString")))
     fail(at, className + " has no operator+=: `<<` appends to a " + className + " (docs/stdlib/text.md; design.md 14)");
   // A range-for's `__begin != __end` (iteratorLoop): the program's error, C++'s too, not a construct to build.
@@ -2754,7 +2754,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
         {
           global.deduceArgs(chosen, argTypes, fnArgs);
           if (fnArgs.pairs.size() < chosen->templateParams.size() + (classTy ? classTy->args.size() : 0))
-            unsupported(u, "a call to " + qualifiedName(chosen) + " whose template arguments could not be deduced");
+            unsupported(u, "a call to " + writtenName(chosen) + " whose template arguments could not be deduced");
         }
         const Ty* ft;
         Signature s;
@@ -2763,7 +2763,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
           ArgsScope scope(*this, &fnArgs);
           ft = declType(chosen);
           if (!ft || ft->kind != TyKind::Function || ft->args.size() != 2 || ft->args[0]->kind != TyKind::LRef)
-            unsupported(u, "a postfix " + std::string(punctuatorSpelling(op)) + " whose operator function " + qualifiedName(chosen) +
+            unsupported(u, "a postfix " + std::string(punctuatorSpelling(op)) + " whose operator function " + writtenName(chosen) +
                              " takes no reference to the operand and an int");
           s = signatureOf(chosen);
           intType = llType(ft->args[1], u);
@@ -2839,7 +2839,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
         {
           global.deduceArgs(f, {operand}, fnArgs);
           if (fnArgs.pairs.size() < f->templateParams.size() + (classTy ? classTy->args.size() : 0))
-            unsupported(u, "a call to " + qualifiedName(f) + " whose template arguments could not be deduced");
+            unsupported(u, "a call to " + writtenName(f) + " whose template arguments could not be deduced");
         }
         Expr* arg = u->operand;
         return callRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(u), Span<Expr*>{&arg, 1}, u), u);
@@ -3009,7 +3009,7 @@ auto codegen::Emitter::callChosenOperator(Expr* e, FunctionDecl* f, bool member,
     Value object = withCheckedConst(rvalue(operands[0]), operands[0]);
     const Ty* foundIn = isClass(object.ty) ? declaringClass(object.ty, f, e) : nullptr;
     if (!foundIn)
-      unsupported(e, "a call of the operator " + qualifiedName(f) + " the checker chose, on an object of a class that does not declare it");
+      unsupported(e, "a call of the operator " + writtenName(f) + " the checker chose, on an object of a class that does not declare it");
     return callRvalue(memberCall(object, f, foundIn, Span<Expr*>{operands.begin() + 1, uint32_t(operands.size() - 1)}, e, operatorResult(e)), e);
   }
   std::vector<const Ty*> argTypes;
@@ -3021,7 +3021,7 @@ auto codegen::Emitter::callChosenOperator(Expr* e, FunctionDecl* f, bool member,
   {
     global.deduceArgs(f, argTypes, fnArgs);
     if (fnArgs.pairs.size() < f->templateParams.size() + (operands.size() == 1 && classTy ? classTy->args.size() : 0)) // (as unary() and binary() had it)
-      unsupported(e, "a call to " + qualifiedName(f) + " whose template arguments could not be deduced");
+      unsupported(e, "a call to " + writtenName(f) + " whose template arguments could not be deduced");
   }
   return callRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(e), operands, e), e);
 }
@@ -3284,7 +3284,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
         {
           global.deduceArgs(f, {argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types)}, fnArgs);
           if (fnArgs.pairs.size() < f->templateParams.size())
-            unsupported(b, "a call to " + qualifiedName(f) + " whose template arguments could not be deduced");
+            unsupported(b, "a call to " + writtenName(f) + " whose template arguments could not be deduced");
         }
         Expr* args[2] = {b->lhs, b->rhs};
         return callRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(b), Span<Expr*>{args, 2}, b), b);
@@ -3733,7 +3733,7 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
         {
           global.deduceArgs(f, {ra, la}, fnArgs);
           if (fnArgs.pairs.size() < f->templateParams.size())
-            unsupported(b, "a call to " + qualifiedName(f) + " whose template arguments could not be deduced");
+            unsupported(b, "a call to " + writtenName(f) + " whose template arguments could not be deduced");
         }
         Expr* args[2] = {b->rhs, b->lhs};
         return callRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(b), Span<Expr*>{args, 2}, b), b);
@@ -3755,7 +3755,7 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
     {
       global.deduceArgs(f, {fa, sa}, fnArgs);
       if (fnArgs.pairs.size() < f->templateParams.size())
-        unsupported(b, "a call to " + qualifiedName(f) + " whose template arguments could not be deduced");
+        unsupported(b, "a call to " + writtenName(f) + " whose template arguments could not be deduced");
     }
     Expr* args[2] = {first, second};
     return callRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(b), Span<Expr*>{args, 2}, b), b);

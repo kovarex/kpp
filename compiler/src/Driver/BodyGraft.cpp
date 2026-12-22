@@ -2279,9 +2279,9 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     std::string what = d->kind == NodeKind::StaticAssertDecl ? std::string("a static_assert")
                        : d->kind == NodeKind::ExplicitInstantiationDecl ? std::string("an explicit instantiation")
                        : d->kind == NodeKind::UsingNameDecl && !d->parent ? std::string("a using-declaration")
-                       : d->kind == NodeKind::UsingNameDecl ? "a using-declaration in " + kept.global->qualifiedName(d->parent)
-                       : d->kind == NodeKind::VariableDecl  ? "the initializer of " + kept.global->qualifiedName(const_cast<Decl*>(d))
-                                                            : "the walk of " + kept.global->qualifiedName(const_cast<Decl*>(d));
+                       : d->kind == NodeKind::UsingNameDecl ? "a using-declaration in " + kept.global->writtenName(d->parent)
+                       : d->kind == NodeKind::VariableDecl  ? "the initializer of " + kept.global->writtenName(const_cast<Decl*>(d))
+                                                            : "the walk of " + kept.global->writtenName(const_cast<Decl*>(d));
     return what + " (" + (d->file ? kept.files[d->file->index].path.filename().string() : std::string("?")) + ")";
   };
   std::vector<FunctionDecl*> templateBodies; // changed bodies of templates: their instances are checked again

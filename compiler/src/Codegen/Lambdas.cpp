@@ -1279,7 +1279,7 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
     Decl* writtenIn = l->closure ? l->closure->parent : nullptr;
     while (writtenIn && writtenIn->kind != NodeKind::FunctionDecl)
       writtenIn = writtenIn->parent;
-    coverBegin(l, writtenIn ? "a lambda in " + qualifiedName(writtenIn) : std::string("a lambda"));
+    coverBegin(l, writtenIn ? "a lambda in " + writtenName(writtenIn) : std::string("a lambda"));
     statement(l->body);
     if (!blockTerminated)
     {

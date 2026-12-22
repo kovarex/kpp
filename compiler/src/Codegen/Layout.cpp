@@ -370,12 +370,12 @@ auto codegen::Emitter::classDef(Decl* decl, Node* at) -> ClassDecl*
 {
   Decl* def = global.definitionOf(decl);
   if (!def || def->kind != NodeKind::ClassDecl)
-    fail(at, qualifiedName(decl) + " is only declared (no definition in the program), and this use needs its layout");
+    fail(at, writtenName(decl) + " is only declared (no definition in the program), and this use needs its layout");
   auto* c = static_cast<ClassDecl*>(def);
   // An imported C struct the C parser could not read in full: its layout without what it skipped
   // would silently be another than C's.
   if (c->importError)
-    fail(at, qualifiedName(decl) + ": the C import could not read its definition (" + std::string(c->importError) +
+    fail(at, writtenName(decl) + ": the C import could not read its definition (" + std::string(c->importError) +
                  (c->importErrorAt != UINT32_MAX ? " at `" + sym(c->importErrorAt) + "`" : std::string()) + "), and this use needs its layout");
   return c;
 }
@@ -1449,7 +1449,7 @@ auto codegen::Emitter::collectVtables(const Ty* key, ClassDecl* c, const Templat
           for (const Vtable& t : tables)
             for (const VtableSlot& s : t.slots)
               if (s.key == own.key && s.result && !(global.classStartsWith(s.result, own.result) && global.classStartsWith(own.result, s.result)))
-                fail(f, "the override " + qualifiedName(f) + " returns " + types.toString(own.result, &symbols) + ", which derives from " + types.toString(key, &symbols));
+                fail(f, "the override " + writtenName(f) + " returns " + types.toString(own.result, &symbols) + ", which derives from " + types.toString(key, &symbols));
         addToPrimary(own);
       }
     }
@@ -1547,7 +1547,7 @@ auto codegen::Emitter::emitVtables(const Ty* key, StructInfo& info, Node* at) ->
       // `Second* s = &both; s->self()` gave the whole object's address back as the Second)
       ResultMove move = covariantMove(slot, at);
       if (move.bytes && t == 0 && slotKeyed(info, *slot.key) == int(s))
-        unsupported(at, "the covariant override " + qualifiedName(slot.function) + " in " + types.toString(key, &symbols) + ": its slot gives a base of its result, where calls through the class want all of it");
+        unsupported(at, "the covariant override " + writtenName(slot.function) + " in " + types.toString(key, &symbols) + ": its slot gives a base of its result, where calls through the class want all of it");
       if (!samePlace(*slot.ownerPath, table.path) || move.bytes)
       {
         std::string thunk = "@\"thunk." + classIrName(key, info) + "." + std::to_string(t) + "." + std::to_string(s) + "\"";
@@ -1736,7 +1736,7 @@ auto codegen::Emitter::covariantMove(const VtableSlot& slot, Node* at) -> Result
     return {};
   std::optional<uint64_t> offset = baseOffsetIn(whole, part, at);
   if (!offset)
-    unsupported(at, "the override " + qualifiedName(slot.function) + " returns " + types.toString(result, &symbols) + ", which has no base " + types.toString(slot.result, &symbols) + " to give back to the function's callers");
+    unsupported(at, "the override " + writtenName(slot.function) + " returns " + types.toString(result, &symbols) + ", which has no base " + types.toString(slot.result, &symbols) + " to give back to the function's callers");
   return *offset ? ResultMove{*offset, pointer} : ResultMove{};
 }
 
@@ -1757,7 +1757,7 @@ auto codegen::Emitter::adjustingThunk(const std::string& name, const std::string
     s.hasThis = true;
   }
   if (s.variadic)
-    unsupported(at, "the variadic virtual function " + qualifiedName(slot.function) + " reached through another base of " +
+    unsupported(at, "the variadic virtual function " + writtenName(slot.function) + " reached through another base of " +
                         types.toString(slot.owner, &symbols) + " (its thunk cannot pass the arguments on)");
   std::string params, args;
   for (size_t i = 1; i < s.paramTypes.size(); ++i)
@@ -1791,7 +1791,7 @@ auto codegen::Emitter::memberFunctionThunk(const Ty* cls, const Ty* owner, const
     key = methodKey(f);
   }
   if (s.variadic)
-    unsupported(at, "a pointer to the variadic member function " + qualifiedName(f) + " (its thunk cannot pass the arguments on)");
+    unsupported(at, "a pointer to the variadic member function " + writtenName(f) + " (its thunk cannot pass the arguments on)");
   std::string target = slot < 0 ? useFunction(f, global.classArgsOf(owner), owner) : std::string();
   std::string name = sharedThunk("@\"pmf." + irString(cls) + "." + irString(owner) + "::" + key + "\"", s, pathAtNull(path),
                                  target, slot);

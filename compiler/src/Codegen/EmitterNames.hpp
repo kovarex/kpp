@@ -3,8 +3,12 @@
 // stage 2, 2026-11-05, moved without a change).
     // --- names and types ---
 
-    // GlobalScope::qualifiedName, computed once per declaration.
+    // GlobalScope::qualifiedName, computed once per declaration: what the IR's names are made of.
     const std::string& qualifiedName(Decl* d);
+    // GlobalScope::writtenName: what a message shows, and a text of the program's.
+    std::string writtenName(Decl* d) { return global.writtenName(d); }
+    // A variable as a message names it: a static member by its class as types print it (`Table<Bag>::count`).
+    std::string shownVariable(VariableDecl* v, const Ty* classTy);
 
     std::string sym(uint32_t s) const { return s == UINT32_MAX ? "?" : std::string(symbols.name(s)); }
     // A type as IR names print it: every class and enum with its full path (and a local class with

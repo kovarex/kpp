@@ -2799,7 +2799,7 @@ auto GlobalScope::Impl::constCallerLocation(CallerExpr* e) -> std::optional<Cons
   fields.push_back(text(programPath(in->file->path)));
   fields.push_back(ConstValue::integer(int64_t(starts.line(offset)), types.intType(32, true)));
   fields.push_back(ConstValue::integer(int64_t(starts.column(offset)), types.intType(32, true)));
-  fields.push_back(text(outer->qualifiedName(const_cast<FunctionDecl*>(in))));
+  fields.push_back(text(outer->writtenName(const_cast<FunctionDecl*>(in))));
   return ConstValue::object(types.classType(location, {}), std::move(fields));
 }
 

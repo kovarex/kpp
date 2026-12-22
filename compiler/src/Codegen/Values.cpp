@@ -22,7 +22,7 @@ auto codegen::Emitter::conversionOf(const Ty* from, const Ty* to, GlobalScope::C
     FunctionDecl* copied = global.chooseConversion(from, to, kind, false, &copyIn, &copyArgs, false);
     if (copied && (copied != op || copyIn != in))
       unsupported(at, "a conversion of " + types.toString(from, &symbols) + " to bool where a condition (or a direct-initialization) would take " +
-                          qualifiedName(op) + " and a copy-initialization " + qualifiedName(copied) + ", and codegen does not know which this is");
+                          writtenName(op) + " and a copy-initialization " + writtenName(copied) + ", and codegen does not know which this is");
   }
   if (op && !explicitCast && (op->flags & DF_Implicit) && implicitUsesOn() && currentFile && at)
     noteImplicitUse(op->file, op->token, locationOf(at, currentFile, false)); // (a use of the mark, --implicit-uses)
@@ -1113,10 +1113,10 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
     // first, from a constant initializer. One built at startup is refused, never left zero.
     const Ty* t = withCurrentArgs(types.unqualified(types.stripRef(n->ty)));
     if (!t || !t->isKnown() || types.isDependent(t))
-      unsupported(at, "a variable template whose type the checker could not tell (" + qualifiedName(v) + ")");
+      unsupported(at, "a variable template whose type the checker could not tell (" + writtenName(v) + ")");
     std::optional<Value> value = v->init ? variableTemplateConstant(n, t) : std::nullopt;
     if ((v->init && !value) || (!v->init && isClass(t)))
-      unsupported(at, "a variable template built at startup (" + qualifiedName(v) + ")");
+      unsupported(at, "a variable template built at startup (" + writtenName(v) + ")");
     if (declaredNames.claim(name))
     {
       append(decls, "$", name.substr(1), " = comdat any\n");
@@ -1134,7 +1134,7 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
     std::optional<ConstValue> c = foldConst(n);
     std::optional<std::string> text = c && c->isObject() ? constantText(*c, t, at) : std::nullopt;
     if (!text)
-      unsupported(at, "a variable template whose value is not a constant (" + qualifiedName(v) + ", an object of " + types.toString(t, &symbols) + ")");
+      unsupported(at, "a variable template whose value is not a constant (" + writtenName(v) + ", an object of " + types.toString(t, &symbols) + ")");
     if (declaredNames.claim(name))
     {
       append(decls, "$", name.substr(1), " = comdat any\n");
@@ -1606,7 +1606,7 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
   // (as an error names it: the global, not its initializer's LLVM name)
   struct ContextNameRestore { ~ContextNameRestore() { name = std::move(saved); } std::string& name; std::string saved; }
     contextRestore{currentContext, currentContext}, requesterContextRestore{currentRequestedByContext, currentRequestedByContext};
-  currentContext = "the initializer of " + (name.size() > 3 && name.compare(0, 2, "@\"") == 0 ? name.substr(2, name.size() - 3) : name);
+  currentContext = "the initializer of " + shownVariable(v, currentClassTy);
   currentRequestedByContext.clear();
   Restore chainRestore(currentChain);
   currentChain.reset();

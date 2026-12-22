@@ -425,8 +425,8 @@ public:
   // given owner, one of owner's own (an instance's copy's, or one in an element of a `for constexpr` in owner: those its
   // emission reports): the code generator's failure on an expression holding it follows from that error.
   bool checkerErrorWithin(const ParsedFile* file, uint32_t from, uint32_t to, const FunctionDecl* owner = nullptr);
-  // Whether the checker reported "'name' is not declared" somewhere (an undeclared type the code
-  // generator meets in a layout: its own error would only follow from that one).
+  // Whether the checker reported "'name' is not declared" or "'name' is private to ..." somewhere (a type the code
+  // generator then meets in a layout or a parameter: its own error would only follow from that one).
   bool undeclaredReported(const std::string& name);
   // The first part of checkerErrors: the static_asserts of the class template instances named so
   // far. The code generator runs it once its functions are emitted (they name instances of their
@@ -888,7 +888,11 @@ public:
   // finishIndex: an out-of-line definition `= default` (`Flow::Flow() = default;`) makes the declaration in its class defaulted
   // too (DF_Default, FunctionDecl::defaultedOutOfLine), before any walk reads it.
   void settleDefaulted(FunctionDecl* def);
-  std::string qualifiedName(Decl* d);            // `ns::Class::name`
+  // `ns::Class::name`, as the IR names it: what is private to a file or to other code has its audience's tag before it
+  // (filePrivatePrefix, `belt.kpp@6c1f0e2a::limit`), so that two files' are two names.
+  std::string qualifiedName(Decl* d);
+  // The same as code writes it, without the tag: what a message or a text of the program's shows (`caller.function_name()`).
+  std::string writtenName(Decl* d);
   // The name a type name declared nowhere was written with, for the placeholder class the resolver
   // gives it (a draft, ATTR_Draft) so that checking goes on; "?" for any other declaration.
   std::string draftName(const Decl* d);

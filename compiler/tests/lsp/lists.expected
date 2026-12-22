@@ -6,4 +6,5 @@
 {"jsonrpc":"2.0","id":6,"result":[{"uri":"$ROOT/main.kpp","range":{"start":{"line":2,"character":14},"end":{"line":2,"character":18}}},{"uri":"$ROOT/main.kpp","range":{"start":{"line":8,"character":6},"end":{"line":8,"character":10}}},{"uri":"$ROOT/main.kpp","range":{"start":{"line":20,"character":27},"end":{"line":20,"character":31}}}]}
 {"jsonrpc":"2.0","id":7,"result":[{"uri":"$ROOT/main.kpp","range":{"start":{"line":10,"character":15},"end":{"line":10,"character":19}}},{"uri":"$ROOT/main.kpp","range":{"start":{"line":17,"character":6},"end":{"line":17,"character":10}}},{"uri":"$ROOT/main.kpp","range":{"start":{"line":20,"character":44},"end":{"line":20,"character":48}}}]}
 {"jsonrpc":"2.0","id":8,"result":{"changes":{"$ROOT/main.kpp":[{"range":{"start":{"line":10,"character":15},"end":{"line":10,"character":19}},"newText":"raise"},{"range":{"start":{"line":17,"character":6},"end":{"line":17,"character":10}},"newText":"raise"},{"range":{"start":{"line":20,"character":44},"end":{"line":20,"character":48}},"newText":"raise"}]}}}
-{"jsonrpc":"2.0","id":9,"result":null}
+{"jsonrpc":"2.0","id":9,"result":{"contents":{"kind":"plaintext","value":"i32 room(i32 speed)\nfunction room"},"range":{"start":{"line":7,"character":45},"end":{"line":7,"character":49}}}}
+{"jsonrpc":"2.0","id":10,"result":null}

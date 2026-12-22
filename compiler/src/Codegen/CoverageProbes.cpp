@@ -182,7 +182,7 @@ auto codegen::Emitter::coverBegin(Node* at, const std::string& name) -> void
     snprintf(text, sizeof text, "%016" PRIx64, h);
     hash = coverHashes.emplace(currentFile, text).first;
   }
-  std::string shown = !name.empty() ? name : currentFunction ? qualifiedName(currentFunction) : currentFunctionName;
+  std::string shown = !name.empty() ? name : currentFunction ? writtenName(currentFunction) : currentFunctionName;
   if (shown == "__kpp_program_main")
     shown = "main"; // (a --tests build renames the program's main: to the reader it is main)
   coverMap = programPathOf(currentFile) + "\n" + hash->second + "\n" + shown + "\n" + std::to_string(lineOf(at, currentFile)) + "\n";

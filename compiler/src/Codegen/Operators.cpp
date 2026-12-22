@@ -169,7 +169,7 @@ auto codegen::Emitter::verifyRangeFunctions(RangeForStmt* f, bool members, Funct
 {
   if (members == f->rangeMembers && begin == f->begin && end == f->end)
     return;
-  auto name = [&](FunctionDecl* g) { return g ? qualifiedName(g) + " (" + locationOf(g, g->file) + ")" : std::string("none"); };
+  auto name = [&](FunctionDecl* g) { return g ? writtenName(g) + " (" + locationOf(g, g->file) + ")" : std::string("none"); };
   std::string where = currentFunctionName.empty() ? std::string() : " (in " + currentFunctionName + ")";
   error(f, "decision check: codegen's range-for over " + types.toString(range, &symbols) + " calls " + (members ? "the members " : "the free ") +
                name(begin) + " and " + name(end) + ", the checker chose " + (f->rangeMembers ? "the members " : "the free ") + name(f->begin) +
