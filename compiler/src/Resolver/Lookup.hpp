@@ -527,6 +527,10 @@
   std::mutex usingOverloadsMutex;
   std::map<const void*, std::unique_ptr<std::vector<Entry>>> usingOverloads;
   Lookup withNamespaceUsings(const Lookup& l, int depth);
+  // A lookup that a namespace's using-declaration answers (`using lib::Limit;`), as the lookup of what it names, through
+  // another namespace's using-declaration too: a constant, a variable template, a concept, a type; functions as
+  // withNamespaceUsings has them. Any other lookup as it is.
+  Lookup throughNamespaceUsing(const Lookup& l, int depth);
 
   // The namespaces a body's using-directives nominate (LocalStack::usingDirective items), innermost first.
   bool lookupInLocalUsings(uint32_t symbol, const LocalStack& locals, Lookup& out, int depth);

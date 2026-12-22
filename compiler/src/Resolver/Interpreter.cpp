@@ -2106,7 +2106,9 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
   auto boolean = [this](std::optional<bool> b) {
     return b ? std::optional<ConstValue>(ConstValue::integer(*b, types.boolType())) : std::nullopt;
   };
-  Lookup l = lookupQualified(n->name, ctx.scope, ctx.locals, 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+  // (a constant that a namespace has by `using lib::Limit;`: lib's. Until 2026-12-22 the using-declaration, which has no value:
+  // "a static assertion whose condition the compiler cannot evaluate yet", OpenImageIO's TypeFloat in Cycles' namespace ccl)
+  Lookup l = throughNamespaceUsing(lookupQualified(n->name, ctx.scope, ctx.locals, 1, ctx.subst, ctx.elementPacks, ctx.elementIndex), 1);
   // A constant a function's body declares (a local constant, an enumerator of a local enumeration, a static member of a local
   // class), which the walk bound the name to where it is written, is what the name reads, whatever this context's lookup
   // finds instead: the context of a body run here has none of the locals of the functions around it (a member function of a
@@ -2920,7 +2922,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   if ((!d || d->kind == NodeKind::FunctionDecl) && ctx.subst && !ctx.subst->empty() && !callee->name.last().hasTemplateArgs && !c->args.empty() &&
       std::any_of(c->args.begin(), c->args.end(), [&](Expr* a) { return a && mentionsBound(a, *ctx.subst); }))
   {
-    Lookup l = lookupQualified(callee->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+    Lookup l = throughNamespaceUsing(lookupQualified(callee->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex), depth);
     if (callee->name.qualified() && (!l.foundIn || l.foundIn->kind != ScopeKind::Namespace))
       l.overloads = nullptr;
     // (the file's private functions beside the global ones of their name, as the walk has them: privateBesideGlobals)
@@ -3023,7 +3025,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   bool ofThePrimary = d && d->kind == NodeKind::FunctionDecl && callee->name.qualified() && ctx.subst && d->parent && (d->parent->attributes & ATTR_Specialized);
   if (!d || d->kind == NodeKind::TemplateParamDecl || ofThePrimary)
   {
-    Lookup l = lookupQualified(callee->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+    Lookup l = throughNamespaceUsing(lookupQualified(callee->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex), depth);
     d = l.decl || !ofThePrimary ? l.decl : d;
     // Not typed where it is written (a template argument, `Imm<max(a, b)>`): of the
     // functions of the name, the one whose parameters the arguments fill, when one does.
@@ -3172,7 +3174,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     explicitFor(f, given);
     if (!fillsTemplate(f, given))
     {
-      Lookup l = lookupQualified(callee->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+      Lookup l = throughNamespaceUsing(lookupQualified(callee->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex), depth);
       FunctionDecl* fits = nullptr;
       int fitting = 0;
       std::vector<const Ty*> candidateArgs;
@@ -7410,7 +7412,7 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
       }
       Decl* d = n->resolved;
       if (!d || d->kind == NodeKind::TemplateParamDecl)
-        d = lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex).decl;
+        d = throughNamespaceUsing(lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex), depth).decl;
       if (!constStaticStorage(d))
       {
         // `constexpr const Tile& first = tiles[0];` in a function: what it refers to.
@@ -7431,7 +7433,7 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
         // type and value (constVariableInstance). Until 2026-12-01 it was the template: `&v<1> == &v<2>` held, a read
         // through `&v<2>` evaluated the template's initializer with nothing bound, and a member function called on
         // `diagonal<4>` ran on an unset object (constStaticPlace, "a condition the compiler cannot evaluate yet").
-        Lookup l = lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+        Lookup l = throughNamespaceUsing(lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex), depth);
         VariableDecl* primary = primaryVariableTemplate(l);
         Subst chosen, bound;
         if (!primary || !variableTemplateSource(primary, n->name.last(), ctx, depth + 1, false, chosen, nullptr, &bound))
@@ -7780,7 +7782,7 @@ auto GlobalScope::Impl::constOverloadOfType(NameExpr* n, const Ty* want, const T
   if (!n || n->name.empty() || n->name.last().hasTemplateArgs || !want || want->kind != TyKind::Function || types.isDependent(want) ||
       constLocal(n, ctx))
     return std::nullopt;
-  Lookup l = lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+  Lookup l = throughNamespaceUsing(lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex), depth);
   if (!l.overloads || l.overloads->size() < 2)
     return std::nullopt;
   // The plain functions of want's type are one function, however many declarations it has (`extern "C" int
@@ -7829,7 +7831,7 @@ auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, in
     Lookup l;
     if (!d || d->kind == NodeKind::TemplateParamDecl)
     {
-      l = lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+      l = throughNamespaceUsing(lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex), depth);
       d = l.decl;
       if (d && d->kind == NodeKind::FunctionDecl && l.overloads)
       {

@@ -1,0 +1,126 @@
+// spec: a constant, a variable template, a concept, a function and an object with operator() that a namespace has by a using-declaration are what the declaration names, in every constant expression (design.md 15): a static assertion, an array's bound, a template argument, an enumerator, a case label, a constraint; through another namespace's using-declaration too
+// found by Blender's conversion (2026-12-22, Cycles' `using OIIO::TypeFloat;` in namespace ccl, "a static assertion whose condition the compiler cannot evaluate yet")
+namespace lib {
+
+struct Desc
+{
+  i32 a;
+  i32 b = 2;
+  implicit constexpr Desc(i32 x) : a(x) {}
+  constexpr i32 sum() const { return this.a + this.b; }
+  constexpr bool operator==(const Desc& o) const { return this.a == o.a; }
+};
+
+namespace v1 {
+
+constexpr Desc shape = Desc(3);
+constexpr i32 limit = 6;
+const i32 plain = 9;
+constexpr i32 table[] = {4, 5, 6};
+constexpr const i32* at = &table[1];
+constexpr auto add = [](i32 a, i32 b) { return a + b; };
+constexpr i32 twice(i32 x) { return x * 2; }
+template<typename T> constexpr usize bytes = sizeof(T);
+template<typename T> concept Small = sizeof(T) <= 4;
+
+}
+
+namespace mid {
+using v1::limit;
+using v1::shape;
+}
+
+}
+
+template<i32 N> struct Of { static constexpr i32 value = N; };
+template<typename T, usize N = 1> struct Buffer { T data[N]; };
+template<i32 (*F)(i32)> constexpr i32 applied(i32 x) { return F(x); }
+template<const i32* P> constexpr i32 pointed() { return *P; }
+
+namespace app {
+
+using lib::v1::limit;
+using lib::v1::shape;
+using lib::v1::plain;
+using lib::v1::table;
+using lib::v1::at;
+using lib::v1::add;
+using lib::v1::twice;
+using lib::v1::bytes;
+using lib::v1::Small;
+
+static_assert(limit == 6 && plain == 9);
+static_assert(shape.a == 3 && shape.b == 2 && shape.sum() == 5);
+static_assert(shape == lib::Desc(3));
+static_assert(bytes<i64> == 8);
+static_assert(Small<i8> && !Small<i64>);
+static_assert(table[2] == 6 && sizeof(table) == 12 && sizeof(table[0]) == 4 && alignof(shape) == 4);
+static_assert(twice(limit) == 12);
+static_assert(*at == 5 && at == &table[1]);
+static_assert(add(limit, 1) == 7);
+static_assert(applied<twice>(4) == 8 && applied<&twice>(5) == 10);
+static_assert(pointed<&limit>() == 6);
+
+i32 values[limit];
+constexpr i32 next = limit + 1;
+constexpr lib::Desc copy = shape;
+constexpr const lib::Desc& same = shape;
+constexpr i32 (*function)(i32) = twice;
+static_assert(copy.a == 3 && same.sum() == 5 && &same == &shape && function(4) == 8);
+
+struct Holder
+{
+  static constexpr i32 n = limit;
+  static constexpr lib::Desc of = shape;
+  i32 field = limit;
+  i32 array[limit];
+};
+static_assert(Holder::n == 6 && Holder::of.a == 3 && sizeof(Holder) == 28);
+
+enum class Step { First = limit, Second };
+static_assert(i32(Step::Second) == 7);
+
+i32 named(i32 x)
+{
+  switch (x)
+  {
+    case limit: return 1;
+    case plain: return 2;
+    default: return 3;
+  }
+}
+
+template<Small T> constexpr i32 kind(T) { return 1; }
+template<typename T> constexpr i32 kind(T) { return 2; }
+template<typename T> requires (bytes<T> == 8 && !Small<T>) constexpr i32 eight(T) { return limit; }
+i32 abbreviated(Small auto x) { return i32(x) + 1; }
+template<typename T> concept Halved = requires(T t) { { t / 2 } -> Small; };
+static_assert(Halved<i32> && !Halved<i64>);
+
+}
+
+namespace far {
+
+using lib::mid::limit;
+using lib::mid::shape;
+static_assert(limit == 6 && shape.a == 3);
+static_assert(Of<limit>::value == 6 && Of<limit + 1>::value == 7);
+Buffer<i32, limit> buffer;
+template<typename T> constexpr i32 scaled(T x) { return i32(x) * limit; }
+
+}
+
+static_assert(app::limit == 6 && far::limit == 6 && app::shape.sum() == 5 && app::bytes<i16> == 2 && app::Small<i8>);
+static_assert(Of<app::limit>::value == 6 && Of<far::limit>::value == 6 && Of<app::twice(4)>::value == 8);
+using app::limit;
+static_assert(limit == 6);
+
+i32 main()
+{
+  constexpr i32 local = app::limit + limit;
+  i32 bound[app::limit];
+  std::println(sizeof(app::values) / 4, " ", app::next, " ", app::Holder().field, " ", sizeof(app::Holder), " ", app::named(6), app::named(9), app::named(1));
+  std::println(app::kind(i8(1)), app::kind(i64(1)), " ", app::eight(1.5), " ", app::abbreviated(i8(4)), " ", sizeof(far::buffer) / 4, " ", local, " ", sizeof(bound) / 4);
+  std::println(app::shape.a, " ", app::table[1], " ", *app::at, " ", app::add(1, 2), " ", app::plain, " ", app::bytes<i64>, " ", app::Small<i64>, " ", far::scaled(2.5), " ", app::function(3), " ", sizeof(app::table), " ", sizeof(app::table[0]));
+  return 0;
+}

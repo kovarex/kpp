@@ -2601,6 +2601,22 @@ auto GlobalScope::Impl::preferValue(Lookup& l) -> void
     }
 }
 
+auto GlobalScope::Impl::throughNamespaceUsing(const Lookup& l, int depth) -> Lookup
+{
+  Lookup named = l;
+  for (int hops = 0; hops < 8 && named.decl && named.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(named.decl)->isEnum &&
+                     !named.ambiguousWith && named.foundIn && named.foundIn->kind == ScopeKind::Namespace; ++hops)
+  {
+    Lookup target = usingTarget(static_cast<UsingNameDecl*>(named.decl), depth + 1);
+    if (!target.decl)
+      return named;
+    if (target.decl->kind == NodeKind::FunctionDecl)
+      return withNamespaceUsings(named, depth);
+    named = target;
+  }
+  return named;
+}
+
 auto GlobalScope::Impl::withNamespaceUsings(const Lookup& l, int depth) -> Lookup
 {
   if (!l.overloads || !l.foundIn || l.foundIn->kind != ScopeKind::Namespace || depth > 8)

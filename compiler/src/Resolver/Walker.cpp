@@ -4591,7 +4591,9 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
       (l.foundIn->kind == ScopeKind::Namespace || l.foundIn->kind == ScopeKind::Class)) // (`using A::x;` in a class: A's field)
   {
     const LocalStack ofDeclaration(l.decl);
-    Lookup target = impl.lookupQualified(static_cast<UsingNameDecl*>(l.decl)->name, impl.lexicalScopeOf(l.decl), &ofDeclaration, 0);
+    // (through another namespace's using-declaration too, `using lib::mid::limit;` with mid's `using lib::limit;`)
+    Lookup target = impl.throughNamespaceUsing(
+      impl.lookupQualified(static_cast<UsingNameDecl*>(l.decl)->name, impl.lexicalScopeOf(l.decl), &ofDeclaration, 0), 0);
     bool noneInInstance = false;
     bool enumeratorInInstance = false;
     // Named through a class template's instance (`Holder<i32[4]>::counter`, `This::counter` in its code), a class's
@@ -18128,9 +18130,9 @@ auto GlobalScope::Impl::Walker::pushTemplateParams(Span<Decl*> params) -> void
 
 auto GlobalScope::Impl::Walker::reportConstraintNotConcept(const ParsedFile* in, NamedType* t, bool parameter) -> void
 {
-  if (!in || in->isImported || !t || t->name.empty() || !t->resolved || Impl::conceptOf(t->resolved))
+  Decl* d = in && !in->isImported && t && !t->name.empty() ? impl.throughUsing(t->resolved, 0) : nullptr; // (`using lib::Small;`: the concept it names)
+  if (!d || Impl::conceptOf(d))
     return;
-  Decl* d = t->resolved;
   bool templ = !d->templateParams.empty();
   bool type = d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
               (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||

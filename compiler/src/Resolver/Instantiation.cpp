@@ -1056,6 +1056,10 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
       if (Decl* r = static_cast<NamedType*>(arg)->resolved; r && r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef) && r->parent &&
                                                             r->parent->kind == NodeKind::FunctionDecl)
         l = Lookup{Found::Local, r};
+    // (`Buffer<Limit>` with a namespace's `using lib::Limit;`: lib's constant, variable template or function, as constName has it)
+    if (Lookup named = throughNamespaceUsing(l, depth); named.decl != l.decl && named.decl &&
+        ((named.decl->kind == NodeKind::VariableDecl && !(named.decl->flags & DF_Typedef)) || named.decl->kind == NodeKind::EnumeratorDecl || named.decl->kind == NodeKind::FunctionDecl))
+      l = named;
     if (l.decl && l.decl->kind == NodeKind::FunctionDecl) // `BinaryOperation<Add, Functions::add>`
       return functionArgument(l, param, depth, earlier, earlierNames, staticMemberInstance(l, an, ctx, depth + 1));
     bool constant = l.decl && ((l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef)) || l.decl->kind == NodeKind::EnumeratorDecl ||
@@ -1149,7 +1153,8 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
            static_cast<UnaryExpr*>(arg)->operand && static_cast<UnaryExpr*>(arg)->operand->kind == NodeKind::NameExpr)
   {
     // `BinaryOperation<Mul, &Functions::mul>`: the address of a function.
-    Lookup l = lookupQualified(static_cast<NameExpr*>(static_cast<UnaryExpr*>(arg)->operand)->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+    Lookup l = throughNamespaceUsing(
+      lookupQualified(static_cast<NameExpr*>(static_cast<UnaryExpr*>(arg)->operand)->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex), depth);
     // The class a member's qualifier names, of a class template's member: the declaration is every
     // instance's. Null when the member's class is no template, unknown when it says none.
     auto instanceNamed = [&]() -> const Ty*
@@ -2795,7 +2800,7 @@ auto GlobalScope::Impl::sizeofOperandDecl(NamedType* n, const TypeContext& ctx, 
   // makes 8, and a static_assert of it passed for one without the member)
   bool qualifiedUnder = ctx.subst && !ctx.subst->pairs.empty() && (n->name.parts.size() > 1 || n->name.typeQualifier);
   if (Decl* r = n->resolved; r && !qualifiedUnder)
-    return r;
+    return throughUsing(r, 0);
   if (n->name.empty())
     return nullptr;
   const LocalStack* locals = ctx.locals;
@@ -2806,7 +2811,7 @@ auto GlobalScope::Impl::sizeofOperandDecl(NamedType* n, const TypeContext& ctx, 
     locals = &*withParams;
   }
   Lookup l = lookupTypeName(n, ctx.scope, locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
-  return l.ambiguousWith ? nullptr : l.decl;
+  return l.ambiguousWith ? nullptr : throughUsing(l.decl, 0);
 }
 
 // The depth steps where a name leads to another declaration's text, never for a written type's own
@@ -4824,7 +4829,7 @@ auto GlobalScope::Impl::namesComputedValue(const QualifiedName& name, Scope* sco
     return false; // a parameter, a constant or a member of a class that is no template: the substitution keeps it
   if (boolTraitPart(name, scope, locals, depth))
     return true;
-  Lookup l = lookupQualified(name, scope, locals, depth);
+  Lookup l = throughNamespaceUsing(lookupQualified(name, scope, locals, depth), depth);
   return l.decl && ((l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef)) || l.decl->kind == NodeKind::EnumeratorDecl);
 }
 
@@ -4832,7 +4837,7 @@ auto GlobalScope::Impl::valueParameterAt(const QualifiedName& name, size_t part,
 {
   QualifiedName templ = name;
   templ.parts.count = part + 1;
-  Lookup l = lookupQualified(templ, scope, locals, depth);
+  Lookup l = throughNamespaceUsing(lookupQualified(templ, scope, locals, depth), depth);
   if (!l.decl || l.decl->templateParams.empty())
     return false;
   Span<Decl*> params = l.decl->templateParams;

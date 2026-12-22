@@ -44,11 +44,6 @@ lifetimes/r1: a constrained overload set of num
 registry/fs3: filesystem's path not declared bare
 
 # kpp gaps, loud ("codegen does not support ... yet" and the like)
-registry/ch2: a variable template whose value is not a constant
-stdlib-e/tm1: a variable template whose value is not a constant
-stdlib-e/tm24: a variable template whose value is not a constant
-stdlib-e/tm25: a variable template whose value is not a constant
-stdlib-e/tm26: a variable template whose value is not a constant
 stdlib-e/ax1: a call that did not resolve
 stdlib-e/bf1: a call that did not resolve
 stdlib-e/cc1: a call that did not resolve

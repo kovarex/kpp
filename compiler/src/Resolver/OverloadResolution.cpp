@@ -2727,7 +2727,7 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
     }
     // `has_str<T>` with `template<class T> concept has_str = requires(const T& value) { value.str(); };`.
     if (n->name.last().hasTemplateArgs)
-      if (VariableDecl* concept_ = conceptOf(lookupQualified(n->name, ctx.scope, &own, depth + 1).decl))
+      if (VariableDecl* concept_ = conceptOf(throughNamespaceUsing(lookupQualified(n->name, ctx.scope, &own, depth + 1), depth).decl))
         return conceptValue(concept_, n->name.last(), ctx, depth + 1);
   }
   // `sizeof(T) > 0` of a T that has no size, void, a function, an array of unknown bound or a class only declared, which no
@@ -3268,7 +3268,7 @@ auto GlobalScope::Impl::resultConstraintHolds(Type* constraint, const Ty* type, 
   pushEnclosingTemplateParams(owner, own);
   TypeContext ctx = contextOf(owner, own, &s);
   const QualifiedName& name = static_cast<NamedType*>(constraint)->name;
-  VariableDecl* concept_ = conceptOf(lookupQualified(name, ctx.scope, &own, 1, &s).decl);
+  VariableDecl* concept_ = conceptOf(throughNamespaceUsing(lookupQualified(name, ctx.scope, &own, 1, &s), 1).decl);
   if (!concept_ || concept_->templateParams.empty())
     return false;
   std::vector<const Ty*> given{type};
@@ -3471,7 +3471,7 @@ auto GlobalScope::Impl::typeConstraintOf(const TemplateParamDecl* p, Decl* owner
     pushEnclosingTemplateParams(owner, own);
     d = lookupQualified(named->name, lexicalScopeOf(owner), &own, 0).decl;
   }
-  return conceptOf(d);
+  return conceptOf(throughUsing(d, 0)); // (`using lib::Small;` of a namespace: the concept it names)
 }
 
 auto GlobalScope::Impl::constraintWritten(const TemplateParamDecl* p) -> NamedType*
@@ -3629,7 +3629,7 @@ auto GlobalScope::Impl::normalizeConstraint(NormalConstraint& n, const Node* e, 
         break;
       LocalStack own(owner);
       pushEnclosingTemplateParams(owner, own);
-      VariableDecl* concept_ = conceptOf(lookupQualified(name->name, lexicalScopeOf(owner), &own, depth + 1).decl);
+      VariableDecl* concept_ = conceptOf(throughNamespaceUsing(lookupQualified(name->name, lexicalScopeOf(owner), &own, depth + 1), depth).decl);
       if (!concept_)
         break;
       pushFunctionParams(owner, own); // (`IsInt<decltype(x)>` in a requires clause of `f(auto x)`: x, as constraintValue has it)
