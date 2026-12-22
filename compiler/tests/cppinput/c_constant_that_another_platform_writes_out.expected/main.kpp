@@ -1,0 +1,32 @@
+private int first_state = 1;
+
+/* The same of a C file's own macro. */
+if constexpr (config::platform == Platform::Windows)
+{
+  private const auto FIRST_STATE = 1;
+}
+
+if constexpr (config::platform == Platform::Windows)
+{
+  private ONCE once = ONCE_INIT;
+}
+
+if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+{
+  private ONCE once = { 0, 0 };
+}
+
+int main(void)
+{
+  when (config::platform == Platform::Windows) int state = FIRST_STATE;
+  when (config::platform == Platform::Linux || config::platform == Platform::FreeBSD) int state = first_state;
+  if (state != first_state || sizeof(once) < sizeof(long))
+    return 1;
+  switch (state)
+  {
+  case ONCE_DONE:
+    return 0;
+  default:
+    return ONCE_DONE == 2 ? 0 : 2;
+  }
+}

@@ -5693,6 +5693,15 @@
             continue;
           }
         }
+        // C: a constant's name, its own file's or the library's interface's, is marked as a macro written out is
+        // (--convert-marks): another platform's build may define that macro as no number, and write it out here (OpenSSL's
+        // CRYPTO_ONCE_STATIC_INIT, 0 on Windows and pthread.h's PTHREAD_ONCE_INIT elsewhere).
+        if (convertMarks && in.c && t.getKind() == TokenKind::Identifier && !(i > 0 && toks[i - 1].is(P::ColonColon)) && !aliasedFunctionMacroAt(i))
+          if (const std::string name(spelling(i)); cNamedConstant(name) && (cOwnObjectAt(name, t.offset) || objectMacroUseAt(name, t.offset)))
+          {
+            replace(t.offset, t.length, marked(t.offset, name));
+            continue;
+          }
         // A string macro or a macro that is a qualified name is its text wherever it is used: macros
         // know no scopes (the constant the conversion makes of UTF8_BULLET is inside StringUtil's
         // namespace), and only literals concatenate (`"\n" UTF8_BULLET " "`).
