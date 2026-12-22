@@ -6586,7 +6586,7 @@ auto GlobalScope::Impl::constBraceInit(const Ty* t, BraceInitExpr* b, const Type
 auto GlobalScope::Impl::constDesignated(const Ty* t, BraceInitExpr* b, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
 {
   const ConstClassLayout* layout = constLayoutOf(t, depth);
-  if (!layout || !layout->decl || !layout->bases.empty())
+  if (!layout || !layout->decl)
     return std::nullopt;
   struct Given
   {
@@ -6625,6 +6625,13 @@ auto GlobalScope::Impl::constDesignated(const Ty* t, BraceInitExpr* b, const Typ
   if (isUnion && std::count_if(given.begin(), given.end(), [](const Given& g) { return g.whole || !g.within.empty(); }) > 1)
     return std::nullopt;
   std::vector<ConstValue> parts;
+  for (const Ty* base : layout->bases) // (no designator names one)
+  {
+    std::optional<ConstValue> part = constEmpty(base, true, depth + 1);
+    if (!part)
+      return std::nullopt;
+    parts.push_back(*part);
+  }
   for (size_t i = 0; i < given.size(); ++i)
   {
     BraceInitExpr within{};

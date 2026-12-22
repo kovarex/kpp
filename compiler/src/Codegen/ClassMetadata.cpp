@@ -2169,16 +2169,23 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
       return;
     }
     // C++17 aggregate init: base sub-objects consume the first args, then data members; each part
-    // made is destroyed if a later one's initializer throws (InlineParts).
+    // made is destroyed if a later one's initializer throws (InlineParts). A list that names members has no value for a
+    // base ([dcl.init.aggr] 3.1), which stayed zero, its constructor uncalled, until 2026-12-22, silently.
     InlineParts parts(*this, at);
     size_t argIdx = 0;
-    if (!info.bases.empty() && designators.empty())
+    if (!info.bases.empty())
     {
       for (auto& [baseDef, baseFieldIdx] : info.bases)
       {
         std::string baseAddr = gep(info.name, addr, baseFieldIdx);
         const Ty* bt = info.fieldTypes[baseFieldIdx];
-        if (argIdx < args.size() && !initializesWhole(bt, args[argIdx], at))
+        if (!designators.empty())
+        {
+          if (!needsConstruction(bt, at))
+            continue;
+          defaultConstruct(baseAddr, bt, at);
+        }
+        else if (argIdx < args.size() && !initializesWhole(bt, args[argIdx], at))
         {
           // (a base's braces elided: `Der2 d{1, 2, 3}` over `struct Base2 { int u; int v; }` and
           // its own `int w` gives the base 1 and 2, as C++ does)

@@ -1,0 +1,37 @@
+// spec: a list that names members of a class with bases gives its bases no value, and each is initialized as from `{}` ([dcl.init.aggr] 3.1, 5.2): its constructor runs, or its default member initializers, in a variable, an assignment, a temporary, `new` and a constant (the output is clang's)
+// found reading designators of anonymous members (2026-12-22): the bases stayed zero, their constructors uncalled, silently
+struct Counted
+{
+  Counted() : n(5) { std::print("+", this.n, " "); }
+  Counted(const Counted& other) : n(other.n) { std::print("c", this.n, " "); }
+  Counted& operator=(const Counted& other) = default;
+  ~Counted() { std::print("-", this.n, " "); }
+
+  i32 n;
+};
+struct Defaults { i32 first = 3; i32 second; };
+struct Derived : Counted, Defaults { i32 own = 4; i32 last; };
+struct Plain : Defaults { i32 own = 4; i32 last; };
+
+constexpr Plain fixed{.last = 2};
+static_assert(fixed.first == 3 && fixed.second == 0 && fixed.own == 4 && fixed.last == 2);
+
+void show(const Derived& d) { std::println(d.n, " ", d.first, " ", d.second, " ", d.own, " ", d.last); }
+
+i32 main()
+{
+  {
+    Derived a{.last = 6};
+    show(a);
+    a = {.own = 1};
+    show(a);
+    show(Derived{.own = 2, .last = 7});
+    Derived* made = new Derived{.last = 8};
+    show(*made);
+    delete made;
+  }
+  Plain b = {.own = 9};
+  std::println("");
+  std::println(b.first, " ", b.second, " ", b.own, " ", b.last, " ", fixed.first, " ", fixed.last);
+  return 0;
+}
