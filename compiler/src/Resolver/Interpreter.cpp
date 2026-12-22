@@ -1682,6 +1682,12 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
                                    qualifier.pairs.empty() ? nullptr : &qualifier);
         else
           t = sizeofOperandType(named, static_cast<NamedType*>(s->type), qualifier.pairs.empty() ? ctx.subst : &qualifier, ctx.locals, depth + 1);
+        // `Num<sizeof(values)>::value...`: of the element, where the context holds its packs whole. (Until 2026-12-22 of the
+        // pack, "sizeof int32&&, float64&&".)
+        if (t && t->kind == TyKind::Pack)
+          t = ctx.elementPacks && ctx.elementIndex < t->args.size() && namesElement(s, ctx) ? t->args[ctx.elementIndex] : nullptr;
+        if (!t)
+          return std::nullopt;
       }
       else if (s->type)
         t = convertType(s->type, ctx, depth + 1);

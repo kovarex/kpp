@@ -15,6 +15,8 @@
     std::vector<Decl*> templatePacksOf(Decl* param);
     // The function parameter packs, and init-captures', that an init-capture pack's pattern names outside an expansion in it.
     std::vector<Decl*> parameterPacksNamedIn(Node* pattern);
+    // d is a function's parameter pack, or a lambda's init-capture pack.
+    bool isParameterPack(Decl* d);
 
     static void collectPacks(const Ty* t, std::vector<Decl*>& packs, int depth);
 
