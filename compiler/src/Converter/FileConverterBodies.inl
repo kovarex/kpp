@@ -1470,7 +1470,10 @@
           for (Stmt* inner : static_cast<BlockStmt*>(s)->stmts)
             walkStmt(inner, owner);
           break;
-        case NodeKind::ExprStmt: walkExpr(static_cast<ExprStmt*>(s)->expr, owner); break;
+        case NodeKind::ExprStmt:
+          declarationReadAsObject(static_cast<ExprStmt*>(s));
+          walkExpr(static_cast<ExprStmt*>(s)->expr, owner);
+          break;
         case NodeKind::DeclStmt:
           if (hoistLocalFunctionDeclarations(static_cast<DeclStmt*>(s)))
             break;

@@ -1145,6 +1145,53 @@
                                    "{...}`, where it is meant, or remove the declaration");
     }
 
+    // `std::unique_lock<std::mutex>(mutex);`: a statement that can be a declaration is one in C++ ([stmt.ambig] 1), of a
+    // new variable, mutex, which hides the one meant, where kpp, and the parse of the C++ here, make an object of mutex and
+    // drop it (design.md 22). So are `T(x) = value;`, `T(x)(7);`, `T(x)[2];` and `T(x), y;`. An error of the conversion,
+    // never another meaning in silence.
+    void declarationReadAsObject(ExprStmt* s)
+    {
+      if (in.c || !s->expr || s->token >= toks.size())
+        return;
+      Expr* e = s->expr;
+      for (bool peeled = true; peeled && e;) // (to the first declarator, without its initializer, its bounds, its parameters)
+      {
+        peeled = false;
+        if (e->kind == NodeKind::BinaryExpr && !static_cast<BinaryExpr*>(e)->isKeyword &&
+            (P(static_cast<BinaryExpr*>(e)->op) == P::Comma || P(static_cast<BinaryExpr*>(e)->op) == P::Assign))
+          e = static_cast<BinaryExpr*>(e)->lhs, peeled = true;
+        else if (e->kind == NodeKind::IndexExpr)
+          e = static_cast<IndexExpr*>(e)->base, peeled = true;
+        else if (e->kind == NodeKind::CallExpr && static_cast<CallExpr*>(e)->callee &&
+                 (static_cast<CallExpr*>(e)->callee->kind == NodeKind::CallExpr || static_cast<CallExpr*>(e)->callee->kind == NodeKind::FunctionalCastExpr))
+          e = static_cast<CallExpr*>(e)->callee, peeled = true;
+      }
+      Span<Expr*> args;
+      if (e && e->kind == NodeKind::FunctionalCastExpr && !static_cast<FunctionalCastExpr*>(e)->braced)
+        args = static_cast<FunctionalCastExpr*>(e)->args;
+      else if (e && e->kind == NodeKind::CallExpr && static_cast<CallExpr*>(e)->callee && static_cast<CallExpr*>(e)->callee->kind == NodeKind::NameExpr)
+      {
+        // (a name that resolves to nothing is a macro's as soon as a type's)
+        auto* callee = static_cast<NameExpr*>(static_cast<CallExpr*>(e)->callee);
+        if ((callee->resolved || callee->name.parts.size() > 1) && nameIsType(callee))
+          args = static_cast<CallExpr*>(e)->args;
+      }
+      if (args.size() != 1)
+        return;
+      Expr* named = args[0];
+      while (named && named->kind == NodeKind::ParenExpr)
+        named = static_cast<ParenExpr*>(named)->inner;
+      if (!named || named->kind != NodeKind::NameExpr)
+        return;
+      const QualifiedName& name = static_cast<NameExpr*>(named)->name;
+      if (name.parts.size() != 1 || name.global || name.parts[0].hasTemplateArgs || name.parts[0].special != 0 || name.parts[0].symbol == UINT32_MAX)
+        return;
+      std::string declared(symbols.name(name.parts[0].symbol));
+      error(toks[s->token].offset, "C++ declares a variable " + declared + " here: a statement that can be a declaration is one. kpp would make an object of " +
+                                   declared + " and drop it: write the C++ as `T " + declared + ";` where the variable is meant, or `(void)T(" + declared +
+                                   ");` for the object");
+    }
+
     void directInitialization(VariableDecl* v)
     {
       // (C has no `T x(args)` object: its parentheses after a name are a function's, `double
