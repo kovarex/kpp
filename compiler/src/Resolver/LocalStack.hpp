@@ -1,6 +1,8 @@
 #pragma once
 // Part of the resolver: GlobalScopeImpl.hpp includes it inside namespace resolver_detail.
 
+struct Subst;
+
 // Local declarations inside a function body, template parameter lists and lambdas, kept as a
 // stack that is searched backwards.
 struct LocalStack
@@ -27,6 +29,15 @@ struct LocalStack
   {
     size_t floor;
     Scope* classScope;
+  };
+  // The pattern of an expansion or a fold that is walked for one of its elements: how many items stand around it, and the
+  // substitution of the code there, in which the pattern's packs are whole (or are an element of an expansion further out).
+  // What an item around the pattern is of, its type or its value, is by that one and never by the element's, which the
+  // pattern's own code is walked under (substOf). Kept, not referred to: a generic lambda's environment outlives the walk.
+  struct Pattern
+  {
+    size_t around;
+    std::shared_ptr<const Subst> subst;
   };
   // The symbol of an item that is a body's `using namespace N;` (decl the NamespaceDecl whose own scope N is, as the
   // directive's place finds it): no name, a namespace for unqualified lookups to try.
@@ -94,9 +105,31 @@ struct LocalStack
         return items[i].constCopies;
     return false;
   }
+  // The substitution that decl, named in code walked under s, has its type and its value by: that around the pattern which
+  // decl stands outside of, else s. A parameter pack's and a template parameter's is s's, the element the pattern names.
+  // Until 2026-12-22 it was s for every local: `values` of `std::Tuple<Ts...> values` was a Tuple of one element in
+  // `([&] { Ts& value = std::get<I>(values); ... }(), ...)`, a call that did not resolve, and in
+  // `return (same<Ts>(std::get<I>(values)) + ...);`, whose type was then its first element's, silently (Blender's
+  // evaluate_chunked_varray_impl; spec templates/local_around_a_pattern_has_its_packs_whole).
+  const Subst* substOf(const Decl* decl, const Subst* s) const
+  {
+    if (patterns.empty() || !decl || decl->kind == NodeKind::TemplateParamDecl ||
+        (decl->kind == NodeKind::ParamDecl && static_cast<const ParamDecl*>(decl)->isPack))
+      return s;
+    for (size_t i = items.size(); i-- > 0;)
+      if (items[i].decl == decl)
+      {
+        for (const Pattern& p : patterns)
+          if (i < p.around)
+            return p.subst.get();
+        return s;
+      }
+    return s;
+  }
 
   std::vector<Item> items;
   std::vector<ClassFrame> classFrames;
+  std::vector<Pattern> patterns; // (the outermost first)
   // The file the code whose names are looked up is written in (privateFileFor), whose private names it sees (design.md 15):
   // a walk's from its start (Walker::Walker), a declaration's in a context of its own (contextOf). Its scope does not always
   // tell it: an out-of-line member function's (`int Manager::run() {...}` in another file than Manager's) is its class's,

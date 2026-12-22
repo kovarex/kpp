@@ -6234,6 +6234,7 @@
                 error(t.offset, "'" + std::string(spelling(i)) + "' here is, as C++ finds it by an argument, a function of the program beside "
                                 "a member function of its name, which kpp's call would be: write the function's namespace before it");
               counts.add("calls of the program's function found by an argument beside a std using-declaration left bare");
+              keepBare(i);
               continue;
             }
             const bool cRemove = cRemoveAt(i); // (`using std::remove; remove(path);`: C's)
@@ -6430,6 +6431,17 @@
             insert(t.offset, "std::");
             counts.add("bare <cmath> calls written std::");
             continue;
+          }
+          // (`isnan(x)`: the last step writes the library's, cMathNames)
+          if (const std::string name(spelling(i)); !in.c && cMathClassification(name))
+          {
+            if (shadowedAt(name, t.offset, true) || programFunctionFoundAt(name, t.offset) || argumentFoundFunction(name, i))
+            {
+              keepBare(i);
+              continue;
+            }
+            if (leftToArguments(name, i, "std::"))
+              continue;
           }
         }
         if (t.getKind() == TokenKind::Identifier && i + 2 < toks.size() &&

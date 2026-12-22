@@ -3391,7 +3391,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       Subst of;
       if (Decl* r = n->sizeofOperand ? sizeofOperandDecl(n, ctx, depth, &of) : nullptr;
           r && (r->kind == NodeKind::ParamDecl || r->kind == NodeKind::EnumeratorDecl || (r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef))))
-        if (const Ty* vt = sizeofOperandType(r, n, of.pairs.empty() ? ctx.subst : &of, ctx, depth + 1); vt && vt->isKnown() && !containsAuto(vt))
+        if (const Ty* vt = sizeofOperandType(r, n, of.pairs.empty() ? substOf(r, ctx) : &of, ctx, depth + 1); vt && vt->isKnown() && !containsAuto(vt))
           return vt;
       if (const NamePart* part = typeTraitPart(n->name, ctx.scope, ctx.locals, depth))
         if (const Ty* trait = typeTrait(*part, ctx, depth))
@@ -3767,7 +3767,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
               return types.unknown();
             return types.stripRef(ft->inner);
           };
-          const Ty* e = sizeofOperandType(r, named, of.pairs.empty() ? ctx.subst : &of, ctx, depth + 1);
+          const Ty* e = sizeofOperandType(r, named, of.pairs.empty() ? substOf(r, ctx) : &of, ctx, depth + 1);
           // (the subscripts in the order written: the outermost array type is the first, parseArraySuffixes)
           for (Type* level = a; levels > 0 && e && e->isKnown(); --levels, level = static_cast<ArrayType*>(level)->element)
           {
@@ -5222,7 +5222,14 @@ auto GlobalScope::Impl::boundToElement(const Decl* d, const Subst* subst, Elemen
 auto GlobalScope::Impl::contextOfLocal(const Decl* d, const TypeContext& ctx, ElementSubsts& room) -> TypeContext
 {
   TypeContext own = ctx;
-  if (elementClosures && boundToElement(d, ctx.subst, room))
+  if (const Subst* around = substOf(d, ctx); around != ctx.subst)
+  {
+    own.subst = around;
+    own.wholePacks = ctx.locals->patterns.front().subst.get();
+    own.elementPacks = nullptr;
+    own.elementIndex = 0;
+  }
+  else if (elementClosures && boundToElement(d, ctx.subst, room))
   {
     own.subst = &room.element;
     own.wholePacks = &room.whole;
@@ -5373,10 +5380,13 @@ auto GlobalScope::Impl::packsNamedIn(Node* n, const Subst& s, std::vector<Decl*>
       for (Expr* a : static_cast<BraceInitExpr*>(n)->args)
         packsNamedIn(a, s, out, depth + 1);
       break;
-    case NodeKind::LambdaExpr: // (a closure per element: `([&] { count += sizeof(Ts); }(), ...)`)
-      forEachPatternName(static_cast<LambdaExpr*>(n), [&](Node* name) { packsNamedIn(name, s, out, depth + 1); });
+    case NodeKind::LiteralExpr: case NodeKind::ThisExpr: case NodeKind::BuiltinType: case NodeKind::AutoType: break;
+    // A lambda (a closure per element: `([&] { count += sizeof(Ts); }(), ...)`), and whatever else names one in what it holds:
+    // `typeid(Ts)`, `noexcept(Ts())`, `new Ts(args)`, `requires(Ts x) { x.f(); }`, `throw Ts()`. Until 2026-12-22 only the
+    // lambda, so a fold over any other "expands no parameter pack" (typePacksIn, the code generator's, alike).
+    default:
+      forEachPatternName(n, [&](Node* name) { packsNamedIn(name, s, out, depth + 1); });
       break;
-    default: break;
   }
 }
 

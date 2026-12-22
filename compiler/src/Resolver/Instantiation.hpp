@@ -602,8 +602,11 @@
   };
   static bool boundToElement(const Decl* d, const Subst* subst, ElementSubsts& out);
   // ctx for the type or the initializer of d, a declaration of a function's body named where ctx is: ctx itself, or, for one
-  // in such a lambda, the element's and not that of an expansion in the lambda's body which names d.
+  // in such a lambda, the element's and not that of an expansion in the lambda's body which names d; for one around the
+  // pattern that ctx's code is in, that place's (LocalStack::substOf).
   static TypeContext contextOfLocal(const Decl* d, const TypeContext& ctx, ElementSubsts& room);
+  // The substitution of that alone.
+  static const Subst* substOf(const Decl* d, const TypeContext& ctx) { return ctx.locals ? ctx.locals->substOf(d, ctx.subst) : ctx.subst; }
 
   // The parameter packs that s binds to packs and the pattern n names (by name, in its names and
   // template arguments, in types and expressions written in it), each once.

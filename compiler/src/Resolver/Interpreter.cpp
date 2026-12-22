@@ -1683,7 +1683,7 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
           t = variableTemplateType(static_cast<VariableDecl*>(named), static_cast<NamedType*>(s->type)->name.last(), ctx, nullptr,
                                    qualifier.pairs.empty() ? nullptr : &qualifier);
         else
-          t = sizeofOperandType(named, static_cast<NamedType*>(s->type), qualifier.pairs.empty() ? ctx.subst : &qualifier, ctx, depth + 1);
+          t = sizeofOperandType(named, static_cast<NamedType*>(s->type), qualifier.pairs.empty() ? substOf(named, ctx) : &qualifier, ctx, depth + 1);
       }
       else if (s->type)
         t = convertType(s->type, ctx, depth + 1);
@@ -2743,7 +2743,7 @@ auto GlobalScope::Impl::constArguments(Span<Expr*> args, const TypeContext& ctx,
       // (a local of a template's instance, whose type its arguments give and no cache holds: `T items[5];` in
       // `static_assert(std::size(items) == 5)`, until 2026-12-02 "a condition the compiler cannot evaluate yet")
       if (!declared && d && d->kind == NodeKind::VariableDecl && ctx.subst && !ctx.subst->empty())
-        declared = declaredTypeOf(d, ctx.subst, depth + 1);
+        declared = declaredTypeOf(d, substOf(d, ctx), depth + 1);
       if (declared && declared->isKnown() && !(d->flags & DF_Typedef) && !declared->isReference() && a->ty && a->ty->isKnown() &&
           !types.isDependent(a->ty))
         v = ConstValue::unset(a->ty); // (not a reference variable's, whose referent is read to bind it)
@@ -4265,7 +4265,7 @@ auto GlobalScope::Impl::constWholeObject(Expr* e, const TypeContext& ctx) -> boo
   Decl* d = source->kind == NodeKind::NameExpr   ? static_cast<NameExpr*>(source)->resolved
           : source->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(source)->resolved
                                                  : nullptr;
-  const Ty* t = d && (d->kind == NodeKind::ParamDecl || d->kind == NodeKind::VariableDecl) ? declaredTypeOf(d, ctx.subst, 0) : nullptr;
+  const Ty* t = d && (d->kind == NodeKind::ParamDecl || d->kind == NodeKind::VariableDecl) ? declaredTypeOf(d, substOf(d, ctx), 0) : nullptr;
   return t && t->kind == TyKind::Class && t->isKnown() && !types.isDependent(t) && !mentionsUnknown(t);
 }
 
@@ -8527,7 +8527,7 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
       {
         if (!constAutomatic(d))
           return std::nullopt;
-        const Ty* t = declaredTypeOf(d, ctx.subst, depth + 1);
+        const Ty* t = declaredTypeOf(d, substOf(d, ctx), depth + 1);
         ConstDesignated local{{}, t};
         local.target.decl = d;
         // `constexpr const Tile& first = tiles[0];` in a function: what it refers to.
@@ -11994,7 +11994,7 @@ auto GlobalScope::Impl::constOwnLocal(Expr* e, const TypeContext& ctx) -> bool
       // reference, whose `return r;` copies a `const C&` and a `const C&&`; until 2026-11-08 it moved)
       Decl* d = n->resolved;
       if (d && (d->kind == NodeKind::ParamDecl || d->kind == NodeKind::VariableDecl))
-        if (const Ty* t = declaredTypeOf(d, ctx.subst, 0); t && t->isReference())
+        if (const Ty* t = declaredTypeOf(d, substOf(d, ctx), 0); t && t->isReference())
           return false;
       return true;
     }
@@ -12010,7 +12010,7 @@ auto GlobalScope::Impl::constReturnOtherLocal(Expr* e, const Ty* t, const TypeCo
   if (!u || u->kind != TyKind::Class || !bare || bare->kind != NodeKind::NameExpr || !constOwnLocal(bare, ctx))
     return std::nullopt;
   Decl* d = static_cast<NameExpr*>(bare)->resolved;
-  const Ty* declared = d && (d->kind == NodeKind::ParamDecl || d->kind == NodeKind::VariableDecl) ? declaredTypeOf(d, ctx.subst, 0) : nullptr;
+  const Ty* declared = d && (d->kind == NodeKind::ParamDecl || d->kind == NodeKind::VariableDecl) ? declaredTypeOf(d, substOf(d, ctx), 0) : nullptr;
   if (!declared || !declared->isKnown() || types.isDependent(declared) || mentionsUnknown(declared))
     return std::nullopt;
   const Ty* local = types.unqualified(declared);
@@ -12052,7 +12052,7 @@ auto GlobalScope::Impl::constRvalueReferenceLocal(Expr* e, const TypeContext& ct
     {
       if ((*ctx.env)[i].pack)
         return false;
-      const Ty* t = declaredTypeOf(d, ctx.subst, 0);
+      const Ty* t = declaredTypeOf(d, substOf(d, ctx), 0);
       return t && t->kind == TyKind::RRef;
     }
   return false;

@@ -1,0 +1,71 @@
+// spec: [basic.lookup.qual] 1, [namespace.udecl] 1, 16: a member that a class names by a using-declaration is named through that class, and one derived from it, where the base that declares it is the one a type of the template's arguments picks: an enumerator with its value; clang's output
+// found by Eigen (Map, Block and Ref, whose MapBase says `using Base::IsRowMajor;` of `internal::dense_xpr_base<Derived>::type`): until 2026-12-22 `XprType::IsRowMajor` had no value in the code generator, "codegen does not support taking the address of IsRowMajor yet"
+namespace in
+{
+template<typename T> struct traits;
+template<typename T> struct traits<const T> : traits<T> {};
+struct MatrixXpr {};
+struct ArrayXpr {};
+template<typename Derived, typename XprKind = typename traits<Derived>::XprKind> struct dense_xpr_base {};
+}
+template<typename D, i32 A> class Coeffs { public: constexpr i64 rowStride() const { return D::IsRowMajor ? 1 : 2; } };
+template<typename Derived> class Dense : public Coeffs<Derived, 1>
+{
+ public:
+  enum { RowsAt = in::traits<Derived>::Rows, Flags = in::traits<Derived>::Flags, IsRowMajor = i32(Flags) & 1, IsVector = RowsAt == 1 };
+};
+template<typename Derived> class MatrixBase : public Dense<Derived>
+{
+ public:
+  typedef Dense<Derived> Base;
+  using Base::Flags;
+  using Base::IsVector;
+};
+template<typename Derived> class ArrayBase : public Dense<Derived>
+{
+ public:
+  typedef Dense<Derived> Base;
+  using Base::Flags;
+};
+namespace in
+{
+template<typename Derived> struct dense_xpr_base<Derived, MatrixXpr> { typedef MatrixBase<Derived> type; };
+template<typename Derived> struct dense_xpr_base<Derived, ArrayXpr> { typedef ArrayBase<Derived> type; };
+}
+template<typename Derived, i32 Level> class MapBase;
+template<typename Derived> class MapBase<Derived, 0> : public in::dense_xpr_base<Derived>::type
+{
+ public:
+  typedef in::dense_xpr_base<Derived>::type Base;
+  enum { RowsAt = in::traits<Derived>::Rows };
+  using Base::Flags;
+  using Base::IsRowMajor;
+  using Base::IsVector;
+};
+template<typename Derived> class MapBase<Derived, 1> : public MapBase<Derived, 0>
+{
+ public:
+  typedef MapBase<Derived, 0> Base;
+};
+template<typename P> class Map : public MapBase<Map<P>, 1> { public: typedef MapBase<Map, 1> Base; };
+struct Plain {};
+struct Other {};
+namespace in
+{
+template<> struct traits<Plain> { enum { Rows = 3, Flags = 1 }; typedef MatrixXpr XprKind; };
+template<> struct traits<Other> { enum { Rows = 1, Flags = 2 }; typedef MatrixXpr XprKind; };
+template<typename P> struct traits<Map<P>> : traits<P> { enum { Rows = traits<P>::Rows, Flags = traits<P>::Flags }; };
+}
+template<typename D, typename P> struct Eval
+{
+  typedef D XprType;
+  i64 a = 10, b = 20;
+  constexpr i64 row() const noexcept { return XprType::IsRowMajor ? this.a : this.b; }
+};
+i32 main()
+{
+  Eval<Map<Plain>, Plain> one;
+  Eval<Map<Other>, Other> two;
+  std::println(one.row(), " ", two.row(), " ", Map<Plain>().rowStride(), " ", Map<Other>().rowStride());
+  return 0;
+}

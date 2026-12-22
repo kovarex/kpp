@@ -1881,7 +1881,7 @@ auto GlobalScope::Impl::Walker::localTypeAt(size_t i, bool own) -> const Ty*
     return types.unqualified(element); // (`auto` deduces no const)
   // (Of a parameter pack named in a pattern: the element's, to which the walk binds the pack; of a structured binding its
   // object's.)
-  const Ty* t = item->type ? item->type : impl.declaredTypeOf(item->decl, activeSubst, 0);
+  const Ty* t = item->type ? item->type : declaredHere(item->decl);
   return t && t->isKnown() && !impl.containsAuto(t) ? types.stripRef(t) : nullptr;
 }
 
@@ -4438,7 +4438,7 @@ auto GlobalScope::Impl::Walker::hiddenObjectType(VariableDecl* v, uint32_t name)
   const Ty* walked = locals.deducedTypeOf(v, name);
   if (name != UINT32_MAX && walked && walked->isKnown() && !impl.containsAuto(walked))
     return walked;
-  const Ty* t = impl.declaredTypeOf(v, activeSubst, 0);
+  const Ty* t = declaredHere(v);
   if (t && impl.containsAuto(t))
   {
     if (walked)
@@ -4521,7 +4521,7 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
       if (l.found == Found::Local)
         if (const Ty* walked = locals.deducedTypeOf(d); walked && !impl.containsAuto(walked))
           return walked; // the type this walk gave the local (a class of the function's own, under an instance's arguments)
-      const Ty* t = impl.declaredTypeOf(d, args, 0);
+      const Ty* t = own.empty() ? declaredHere(d) : impl.declaredTypeOf(d, args, 0);
       if (impl.containsAuto(t))
       {
         // A local whose initializer was typed already has its deduced type cached by the
@@ -4550,7 +4550,7 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
       if (l.found == Found::Local)
         if (const Ty* walked = locals.deducedTypeOf(d))
           return walked; // a lambda's parameter as this walk typed it
-      const Ty* t = impl.declaredTypeOf(d, activeSubst, 0);
+      const Ty* t = declaredHere(d);
       // A function parameter pack in the pattern of one element's expansion: that element.
       if (static_cast<ParamDecl*>(d)->isPack && elementPacks && !elementPacks->empty() && t && t->kind == TyKind::Pack && elementIndex < t->args.size())
         t = t->args[elementIndex];
@@ -4866,16 +4866,21 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
   // as its value is read (constOfUsingDeclaredMember). Until 2026-12-22 the one it names without them: none where only they
   // pick the class (`typedef typename dense_xpr_base<Derived>::type Base;`, "codegen does not support taking the address of
   // Rows yet"), the primary's where they pick a partial specialization, and an enumerator of the deriving class's arguments.
+  // (Named through a class, `XprType::IsRowMajor` with the same base, none until 2026-12-22 either; its type under that class's
+  // arguments is taken below.)
   const Ty* usingNames = nullptr;
-  if (activeSubst && l.decl && !l.ambiguousWith && l.found == Found::Member && l.foundIn && l.foundIn->kind == ScopeKind::Class &&
-      e->name.parts.size() == 1 && !e->name.typeQualifier && !e->name.last().hasTemplateArgs &&
-      (l.decl->kind == NodeKind::UsingNameDecl || l.decl->kind == NodeKind::EnumeratorDecl || l.decl->kind == NodeKind::VariableDecl))
+  if (const bool alone = e->name.parts.size() == 1;
+      l.decl && !l.ambiguousWith && l.found == Found::Member && l.foundIn && l.foundIn->kind == ScopeKind::Class && !e->name.parts.empty() &&
+      !e->name.typeQualifier && !e->name.last().hasTemplateArgs &&
+      (l.decl->kind == NodeKind::UsingNameDecl ||
+       (alone && (l.decl->kind == NodeKind::EnumeratorDecl || l.decl->kind == NodeKind::VariableDecl))) && (activeSubst || !alone))
   {
     const Ty* named = nullptr;
-    if (const Lookup member = impl.usingDeclaredMember(e->name, l, ctx(), 0, named); declaringClass(member.decl) && member.foundIn)
+    if (const Lookup member = impl.usingDeclaredMember(e->name, l, ctx(), 0, named);
+        declaringClass(member.decl) && member.foundIn && (alone || member.decl->kind != NodeKind::FunctionDecl))
     {
       l = member;
-      usingNames = named;
+      usingNames = alone ? named : nullptr;
     }
   }
   // A name of several functions without template arguments is typed as its first plain function, not as a template declared
@@ -10605,7 +10610,7 @@ auto GlobalScope::Impl::Walker::surelyNotConstant(const Expr* e, int depth) -> b
         return true;
       if (d->kind == NodeKind::VariableDecl && !(d->flags & (DF_Constexpr | DF_Typedef)))
       {
-        const Ty* t = impl.declaredTypeOf(d, activeSubst, 0);
+        const Ty* t = declaredHere(d);
         return t && t->isKnown() && !t->isReference() && !Impl::isConstObject(t);
       }
       return false;
@@ -12082,7 +12087,7 @@ auto GlobalScope::Impl::Walker::subscriptsThroughOperator(Type* t) -> Expr*
   Decl* d = l.ambiguousWith ? nullptr : l.decl;
   if (!d || d->when || !((d->kind == NodeKind::ParamDecl && !static_cast<ParamDecl*>(d)->isPack) || (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef))))
     return nullptr;
-  const Ty* element = impl.sizeofOperandType(d, named, activeSubst, ctx(), 0);
+  const Ty* element = impl.sizeofOperandType(d, named, locals.substOf(d, activeSubst), ctx(), 0);
   for (size_t k = 0; k < levels && element && element->isKnown() && !types.isDependent(element); ++k)
   {
     element = types.unqualified(types.stripRef(element));
@@ -12154,7 +12159,7 @@ auto GlobalScope::Impl::Walker::markTextCapture(LambdaExpr* l, size_t mark) -> v
     for (size_t i = 0; i < mark && i < locals.items.size(); ++i)
       if (locals.items[i].decl == d)
       {
-        const Ty* t = locals.items[i].type ? locals.items[i].type : impl.declaredTypeOf(d, activeSubst, 0);
+        const Ty* t = locals.items[i].type ? locals.items[i].type : declaredHere(d);
         return impl.holdsText(t);
       }
     return false;
@@ -16850,7 +16855,7 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
         captured.emplace_back(d, all);
   });
   std::vector<const Ty*> elements;
-  forEachElement(expanded, n, [&]
+  forEachElement(expanded, n, caller, [&]
   {
     size_t mark = locals.mark();
     for (const auto& [pack, all] : captured)
@@ -16865,10 +16870,12 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
   return types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
 }
 
-auto GlobalScope::Impl::Walker::forEachElement(const std::vector<Decl*>& packs, size_t count, const std::function<void()>& walk) -> void
+auto GlobalScope::Impl::Walker::forEachElement(const std::vector<Decl*>& packs, size_t count, const Subst* around, const std::function<void()>& walk)
+  -> void
 {
   const Subst* whole = activeSubst;
   const Subst* enclosing = expansionWhole;
+  AroundPattern localsAround(*this, around ? around : whole);
   Restore packsRestore(expandedPacks);
   expandedPacks = &packs;
   for (size_t i = 0; i < count; ++i)
@@ -16912,8 +16919,8 @@ auto GlobalScope::Impl::Walker::elementOf(const Node* pattern) const -> uint32_t
 }
 
 GlobalScope::Impl::Walker::ElementBinding::ElementBinding(Walker& w, const LambdaExpr* lambda, const ElementClosure* own)
-  : walker(w), bound(*w.activeSubst), subst(w.activeSubst), whole(w.expansionWhole), packs(w.elementPacks), pattern(w.inElementPattern),
-    branches(w.keepConstexprBranches)
+  : walker(w), around(w, w.activeSubst), bound(*w.activeSubst), subst(w.activeSubst), whole(w.expansionWhole), packs(w.elementPacks),
+    pattern(w.inElementPattern), branches(w.keepConstexprBranches)
 {
   if (!own)
   {
@@ -17142,6 +17149,7 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
       // its packs whole (typeOfExpansion).
       bool was = inElementPattern;
       inElementPattern = true;
+      AroundPattern around(*this, activeSubst);
       ElementPacksWhole packs(*this);
       TrailScope trail(*this, true, elementOf(u->operand)); // (a lambda in it: that element's closure, as typeOfExpansion's)
       const Ty* t = walkExpr(u->operand);
@@ -18110,7 +18118,7 @@ auto GlobalScope::Impl::Walker::constObjectPlaced(Expr* place) -> Decl*
   }
   auto declaredArray = [&](Decl* d)
   {
-    const Ty* t = d ? impl.declaredTypeOf(d, activeSubst, 0) : nullptr;
+    const Ty* t = d ? declaredHere(d) : nullptr;
     return t && t->kind == TyKind::Array;
   };
   for (;;)
@@ -18134,7 +18142,7 @@ auto GlobalScope::Impl::Walker::constObjectPlaced(Expr* place) -> Decl*
     return nullptr;
   if (!addressTaken && !declaredArray(d))
     return nullptr; // (a pointer variable's value is the place, not its own object)
-  const Ty* t = impl.declaredTypeOf(d, activeSubst, 0);
+  const Ty* t = declaredHere(d);
   if (!t || t->kind == TyKind::LRef || t->kind == TyKind::RRef)
     return nullptr; // (a reference names an object declared elsewhere, maybe not const)
   while (t && t->kind == TyKind::Array)
@@ -19069,10 +19077,12 @@ auto GlobalScope::Impl::Walker::walkExpansionPattern(Node* pattern) -> void
     walkNode(pattern);
     return;
   }
+  const Subst* caller = activeSubst;
+  AroundPattern around(*this, caller);
   Restore substitution(activeSubst);
   activeSubst = whole;
   ElementPacksAside aside(*this, true);
-  forEachElement(packs, count, [&] { walkNode(pattern); });
+  forEachElement(packs, count, caller, [&] { walkNode(pattern); });
   Restore quiet(probing);
   Restore errors(probeErrors);
   probing = true;
@@ -19155,7 +19165,7 @@ auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p, bool instanceDefault) ->
   if (elements && !elements->args.empty())
     impl.packsNamedIn(p->type, *activeSubst, packs, 0, &locals);
   if (!packs.empty())
-    forEachElement(packs, elements->args.size(), [&] { walkType(p->type); });
+    forEachElement(packs, elements->args.size(), nullptr, [&] { walkType(p->type); });
   else
     walkType(p->type);
   --declaredTypes;
@@ -22877,7 +22887,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         if (l.decl && (l.decl->kind == NodeKind::VariableDecl || l.decl->kind == NodeKind::ParamDecl) && !(l.decl->flags & DF_Typedef))
         {
           t->operandDecl = l.decl;
-          t->operandType = impl.declaredTypeOf(l.decl, activeSubst, 0);
+          t->operandType = declaredHere(l.decl);
         }
         else
           t->operandType = typeOf(static_cast<Type*>(t->operand));
@@ -22929,6 +22939,11 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           // (no known type of the operators' chain: its first operand's; an empty pack is its initial value)
           if (f->op == uint32_t(P::Comma))
             return record(e, types.voidType());
+          // An operand of no known type: none of the fold's either. Until 2026-12-22 the first operand's was the fold's, so a
+          // function that returned it converted the sum to that, silently.
+          if ((init && !(initType && initType->isKnown())) ||
+              std::any_of(elements->args.begin(), elements->args.end(), [](const Ty* t) { return !t || !t->isKnown(); }))
+            return record(e, unknown(Why::Operator));
           if (initType && (!right || elements->args.empty()))
             return record(e, initType);
           return record(e, elements->args.empty() ? types.voidType() : elements->args[0]);
@@ -22940,9 +22955,13 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       bool rhsPattern = once && !lhsPattern && f->rhs && (f->rhs == elementPattern || namesExpandedPack(f->rhs));
       const Ty* l = nullptr;
       const Ty* r = nullptr;
+      std::optional<AroundPattern> around;
       std::optional<ElementPacksWhole> packs;
       if (once)
+      {
+        around.emplace(*this, activeSubst);
         packs.emplace(*this);
+      }
       {
         TrailScope trail(*this, lhsPattern, elementOf(f->lhs));
         l = walkExpr(f->lhs);
@@ -22952,6 +22971,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         r = walkExpr(f->rhs);
       }
       packs.reset();
+      around.reset();
       inElementPattern = was;
       if (f->op == uint32_t(P::Comma))
         return record(e, types.voidType());

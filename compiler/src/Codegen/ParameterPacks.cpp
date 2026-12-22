@@ -170,7 +170,15 @@ auto codegen::Emitter::packsIn(Node* n, std::vector<Decl*>& out, int depth) -> v
       }
       return;
     }
+    // Those that any other expression names in what it holds, as Walker::packParamIn finds them: `(delete args, ...)`,
+    // `(noexcept(use(args)) && ...)`. Until 2026-12-22 none, "a fold expression that expands no parameter pack".
     default:
+      forEachPatternName(n, [&](Node* name)
+      {
+        Decl* d = name->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(name)->resolved : static_cast<NamedType*>(name)->resolved;
+        if (d && packLocals.count(d) && std::find(out.begin(), out.end(), d) == out.end())
+          out.push_back(d);
+      });
       return;
   }
 }
@@ -433,10 +441,11 @@ auto codegen::Emitter::typePacksIn(Node* n, std::vector<Decl*>& out, int depth) 
     case NodeKind::ArrayType:
       visit(static_cast<ArrayType*>(n)->asIndex);
       return;
-    case NodeKind::LambdaExpr: // (a closure per element: `([&] { count += sizeof(Ts); }(), ...)`)
-      forEachPatternName(static_cast<LambdaExpr*>(n), visit);
-      return;
+    case NodeKind::LiteralExpr: case NodeKind::ThisExpr: case NodeKind::BuiltinType: case NodeKind::AutoType: return;
+    // A lambda (a closure per element: `([&] { count += sizeof(Ts); }(), ...)`), and whatever else names one in what it holds
+    // (GlobalScope::Impl::packsNamedIn).
     default:
+      forEachPatternName(n, visit);
       return;
   }
 }
