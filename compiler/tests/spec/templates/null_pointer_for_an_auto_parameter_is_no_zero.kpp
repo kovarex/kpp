@@ -1,0 +1,22 @@
+// spec: a constant null pointer given to an `auto` parameter is a null pointer of its type, no 0 of an i32: another instance, and decltype of the parameter is the pointer (it was the instance of 0, silently); clang's output
+using Chars = const char*;
+template<auto V>
+struct Tag
+{
+  static constexpr i32 value = 1;
+};
+template<>
+struct Tag<0>
+{
+  static constexpr i32 value = 2;
+};
+constexpr Chars none = nullptr;
+constexpr const void* anywhere = nullptr;
+template<auto V>
+constexpr bool isChars = std::isSame<std::RemoveConst<decltype(V)>, Chars>;
+i32 main()
+{
+  std::println(Tag<none>::value, " ", Tag<(Chars())>::value, " ", Tag<nullptr>::value, " ", Tag<0>::value, " ", Tag<5>::value);
+  std::println(isChars<none>, " ", isChars<(Chars())>, " ", isChars<0>, " ", std::isSame<Tag<none>, Tag<(Chars())>>, " ", std::isSame<Tag<none>, Tag<anywhere>>);
+  return 0;
+}

@@ -1333,7 +1333,9 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
   if (u && (u->isArithmetic() || u->kind == TyKind::Enum))
     v = constArith().convert(*v, u);
   else if (!u || !u->isKnown() || u->kind == TyKind::Auto)
-    of = v->type && (v->type->isArithmetic() || v->type->kind == TyKind::Enum || v->type->kind == TyKind::Nullptr) ? v->type : types.intType(); // (`N<nullptr>` is no N<0>: until 2026-11-07 an int 0, the same instance)
+    // (`N<nullptr>` and a null `const char*`'s are no N<0>)
+    of = v->type && (v->type->isArithmetic() || v->type->kind == TyKind::Enum || v->type->kind == TyKind::Nullptr || v->type->kind == TyKind::Pointer ||
+                     v->type->kind == TyKind::MemberPointer) ? types.unqualified(v->type) : types.intType();
   if (!v)
     return types.unknown();
   if (v->isFloat())
@@ -5774,7 +5776,7 @@ auto GlobalScope::Impl::partialSpecializationScope(const QualifiedName& qualifie
     {
       EarlierArguments earlier = EarlierArguments::of(primary ? primary->templateParams : Span<Decl*>{}, Span<const Ty* const>{patterns.data(), uint32_t(patterns.size())});
       patterns.push_back(templateArgument(c->name.last().templateArgs[i], parameterFor(primary, i), cctx, 0, earlier.get()));
-      same = sameArgument(substitute(patterns.back(), s), written[i]);
+      same = sameArgumentFor(parameterFor(primary, i), substitute(patterns.back(), s), written[i]);
     }
     if (same)
       found.push_back(c);

@@ -548,6 +548,9 @@
   // (`IntegralConstant<bool, isSigned<T>>` folds to a bool true, the specialisation's written
   // `true` is typed by its parameter `T V`: the same argument).
   static bool sameArgument(const Ty* a, const Ty* b);
+  // sameArgument of two arguments for a template's parameter param: an `auto` one's constants are the same only when their
+  // types are too (`Name<Shape::Circle>` is no `Name<Color::Red>`, nor `Name<0>`).
+  bool sameArgumentFor(const Decl* param, const Ty* a, const Ty* b);
 
   // Among a class template's entries, its primary template: the declaration that is no
   // specialisation, its definition when it has one. Null when the program declares none.

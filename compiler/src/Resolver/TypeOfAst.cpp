@@ -165,8 +165,12 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
     if (restPack ? args.size() < fixed : args.size() != written.size())
       continue;
     LocalStack own(v);
+    Subst ownParams; // (each parameter as itself: what a written argument names of them, mentionsBound)
     for (Decl* p : v->templateParams)
+    {
       own.push(static_cast<TemplateParamDecl*>(p)->name, p);
+      ownParams.pairs.push_back({p, types.param(p)});
+    }
     TypeContext sctx = contextOf(v, own, nullptr);
     Match m{v, {}, {}};
     bool ok = true;
@@ -186,6 +190,15 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
       Decl* param = primary->templateParams.empty() ? nullptr : primary->templateParams[std::min(i, primary->templateParams.size() - 1)];
       EarlierArguments earlier = EarlierArguments::of(primary->templateParams, Span<const Ty* const>{m.patterns.data(), uint32_t(m.patterns.size())});
       const Ty* pattern = templateArgument(written[i], param, sctx, 0, earlier.get());
+      // `sized<T, sizeof(T)>`: a value the parameters decide, a non-deduced context, converted once they are deduced, below, as
+      // a class's partial specialization's (specializationPatterns); in the ordering a type of its own (atLeastAsSpecialized).
+      if ((!pattern || !pattern->isKnown()) && !v->templateParams.empty() && written[i] && mentionsBound(written[i], ownParams))
+      {
+        deferred.push_back(i);
+        m.patterns.push_back(types.dependentMember(types.param(v->templateParams[0]),
+                                                   symbols.intern("<argument " + std::to_string(i + 1) + " not deduced>")));
+        continue;
+      }
       m.patterns.push_back(pattern);
       if (!pattern || !pattern->isKnown())
         ok = false;
@@ -204,11 +217,11 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
         for (const Subst::Pair& q : one.pairs)
         {
           if (const Ty* had = m.s.find(q.param))
-            ok = ok && sameArgument(had, q.type);
+            ok = ok && sameArgumentFor(q.param, had, q.type);
           else
             m.s.pairs.push_back(q);
         }
-        if (const Ty* sub = ok ? substitute(pattern, m.s) : nullptr; ok && !sameArgument(sub, args[i]))
+        if (const Ty* sub = ok ? substitute(pattern, m.s) : nullptr; ok && !sameArgumentFor(param, sub, args[i]))
         {
           // A pattern whose value the substitution cannot compute (`EnableIf<(sizeof(T) > 4)>::type`, `EnableIf<T::big>::type`),
           // a non-deduced context: converted anew from its written argument once every parameter is deduced, below, as a
@@ -235,7 +248,7 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
       // (the earlier parameters' arguments the use's, which the patterns before matched)
       EarlierArguments earlier = EarlierArguments::of(primary->templateParams, Span<const Ty* const>{args.data(), uint32_t(i)});
       const Ty* retyped = templateArgument(written[i], param, dctx, 0, earlier.get());
-      ok = ok && retyped && retyped->isKnown() && !types.isDependent(retyped) && sameArgument(retyped, args[i]);
+      ok = ok && retyped && retyped->isKnown() && !types.isDependent(retyped) && sameArgumentFor(param, retyped, args[i]);
     }
     for (size_t i = 0; i < fixed; ++i)
       ok = ok && wellFormedArgument(written[i], dctx);
@@ -250,6 +263,11 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
                                                     " cannot be evaluated for its arguments");
         ok = false;
       }
+    if (ok && v->templateParams.empty())
+    {
+      out = {}; // (an explicit specialization is that instance: no partial one is asked)
+      return v;
+    }
     if (ok)
       matches.push_back(std::move(m));
   }
@@ -275,7 +293,7 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
       {
         if (const Ty* had = t.find(q.param))
         {
-          if (!sameArgument(had, q.type))
+          if (!sameArgumentFor(q.param, had, q.type))
             return false;
         }
         else

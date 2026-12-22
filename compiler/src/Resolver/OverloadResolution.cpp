@@ -4108,7 +4108,7 @@ auto GlobalScope::Impl::deducedClassFits(const Ty* written, const Ty* substitute
     return true;
   bool same = a->decl == p->decl && a->args.size() == p->args.size();
   for (size_t i = 0; same && i < a->args.size(); ++i)
-    same = sameArgument(a->args[i], p->args[i]);
+    same = sameArgumentFor(parameterFor(a->decl, i), a->args[i], p->args[i]);
   if (same)
     return true;
   // (a base the scopes do not link, an instance's that a template parameter names: `Iter<Field>` of `template<class T> class

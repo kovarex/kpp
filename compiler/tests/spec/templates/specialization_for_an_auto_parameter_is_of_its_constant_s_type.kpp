@@ -1,0 +1,114 @@
+// spec: a specialization's constant for an `auto` parameter is that constant of its type, no other of an equal number: `Name<Shape::Circle>`, `Name<Color::Red>`, `Name<0>`, `Name<0u>`, `Name<false>` and `Name<nullptr>` are six arguments (the first declared of them was taken for all, silently), in an explicit and in a partial specialization, in its members' definitions, in a pack, where one parameter stands twice, and in a call's parameter; g++'s output (clang 19 calls partial ones of equal numbers ambiguous)
+enum class Color : u8 { Red, Green };
+enum class Shape { Circle, Square };
+template<auto V>
+struct Name
+{
+  static constexpr i32 value = 1;
+};
+template<>
+struct Name<Color::Red>
+{
+  static constexpr i32 value = 2;
+};
+template<>
+struct Name<Shape::Circle>
+{
+  static constexpr i32 value = 3;
+};
+template<>
+struct Name<0>
+{
+  static constexpr i32 value = 4;
+};
+template<>
+struct Name<1u>
+{
+  static constexpr i32 value = 5;
+};
+template<>
+struct Name<true>
+{
+  static constexpr i32 value = 6;
+};
+template<auto V, typename T>
+struct Pair
+{
+  static i32 of() { return 1; }
+};
+template<typename T>
+struct Pair<Color::Red, T>
+{
+  static i32 of();
+};
+template<typename T>
+struct Pair<Shape::Circle, T>
+{
+  static i32 of();
+};
+template<typename T>
+i32 Pair<Color::Red, T>::of() { return 2; }
+template<typename T>
+i32 Pair<Shape::Circle, T>::of() { return 3; }
+template<auto... V>
+struct List
+{
+  static constexpr i32 value = 1;
+};
+template<>
+struct List<Color::Red, 1>
+{
+  static constexpr i32 value = 2;
+};
+template<>
+struct List<Shape::Circle, 1>
+{
+  static constexpr i32 value = 3;
+};
+template<auto V, auto W>
+struct Same
+{
+  static constexpr bool value = false;
+};
+template<auto V>
+struct Same<V, V>
+{
+  static constexpr bool value = true;
+};
+template<typename T, T V>
+struct Typed
+{
+  static constexpr i32 value = 1;
+};
+template<>
+struct Typed<bool, true>
+{
+  static constexpr i32 value = 2;
+};
+template<auto V>
+struct Tag
+{
+  static i32 size() { return i32(sizeof(V)); }
+};
+i32 taken(Tag<0>) { return 1; }
+i32 taken(Tag<0u>) { return 2; }
+i32 taken(Tag<Color::Red>) { return 3; }
+i32 taken(Tag<Shape::Circle>) { return 4; }
+i32 taken(Tag<nullptr>) { return 5; }
+i32 taken(Tag<false>) { return 6; }
+template<auto V>
+constexpr i32 constant = Name<V>::value;
+constexpr Color first = Color::Red;
+i32 main()
+{
+  std::println(Name<Color::Red>::value, " ", Name<Shape::Circle>::value, " ", Name<0>::value, " ", Name<1u>::value, " ", Name<true>::value);
+  std::println(Name<Color::Green>::value, " ", Name<Shape::Square>::value, " ", Name<0u>::value, " ", Name<1>::value, " ", Name<false>::value, " ", Name<nullptr>::value, " ", Name<'\0'>::value);
+  std::println(constant<first>, " ", constant<(1 < 2)>, " ", constant<(first == Color::Green)>, " ", constant<(sizeof(i32) == 4)>, " ", constant<i32(first)>);
+  std::println(Pair<Color::Red, i32>::of(), " ", Pair<Shape::Circle, i32>::of(), " ", Pair<0, i32>::of());
+  std::println(List<Color::Red, 1>::value, " ", List<Shape::Circle, 1>::value, " ", List<0, 1>::value, " ", List<Color::Red, 1u>::value);
+  std::println(Same<1, 1>::value, " ", Same<1, 1u>::value, " ", Same<Color::Red, Shape::Circle>::value, " ", Same<Color::Red, first>::value);
+  std::println(Typed<bool, true>::value, " ", Typed<bool, (1 < 2)>::value, " ", Typed<i32, 1>::value);
+  std::println(taken(Tag<0>()), " ", taken(Tag<0u>()), " ", taken(Tag<first>()), " ", taken(Tag<Shape::Circle>()), " ", taken(Tag<nullptr>()), " ", taken(Tag<false>()));
+  std::println(Tag<0>::size(), " ", Tag<Color::Red>::size(), " ", Tag<nullptr>::size(), " ", Tag<false>::size(), " ", Tag<0>::size());
+  return 0;
+}

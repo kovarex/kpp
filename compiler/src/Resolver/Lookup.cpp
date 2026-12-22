@@ -2771,6 +2771,15 @@ auto GlobalScope::Impl::sameArgument(const Ty* a, const Ty* b) -> bool
   return floatA == floatB && (!floatA || a->inner->bits == b->inner->bits);
 }
 
+auto GlobalScope::Impl::sameArgumentFor(const Decl* param, const Ty* a, const Ty* b) -> bool
+{
+  if (!sameArgument(a, b))
+    return false;
+  if (a == b || !param || param->kind != NodeKind::TemplateParamDecl || !astMentionsAuto(static_cast<const TemplateParamDecl*>(param)->valueType))
+    return true;
+  return a->inner && b->inner && types.unqualified(a->inner) == types.unqualified(b->inner);
+}
+
 auto GlobalScope::Impl::primaryOf(const std::vector<Entry>& entries) -> Decl*
 {
   Decl* primary = nullptr;
@@ -2973,7 +2982,7 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
             if (!isPack(q.param))
               one.pairs.push_back(q);
           deduceArgument(pattern, args[j], one, 1);
-          if (one.failed || !sameArgument(substitute(pattern, one), args[j]))
+          if (one.failed || !sameArgumentFor(parameterFor(primary, j), substitute(pattern, one), args[j]))
             return false;
           for (size_t k = 0; k < packs.size(); ++k)
           {
@@ -3031,7 +3040,7 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
       {
         if (const Ty* had = s.find(q.param))
         {
-          if (!sameArgument(had, q.type))
+          if (!sameArgumentFor(q.param, had, q.type))
             return false;
         }
         else
@@ -3040,7 +3049,8 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
       // (partial ordering: another specialization's argument, which its own names may enter; `AssignOp<typename D::Scalar,
       // typename X::Scalar>` with X deduced as LU<M, I> is the `AssignOp<typename D::Scalar, typename LU<M, I>::Scalar>` that
       // the other writes. Until 2026-12-22 the two compared as each was, one entered, and the pair was ambiguous)
-      if (const Ty* sub = substitute(pattern, s); !sameArgument(sub, args[i]) && !(types.isDependent(args[i]) && settledType(sub) == settledType(args[i])))
+      if (const Ty* sub = substitute(pattern, s);
+          !sameArgumentFor(parameterFor(primary, i), sub, args[i]) && !(types.isDependent(args[i]) && settledType(sub) == settledType(args[i])))
       {
         // A pattern whose value the substitution cannot compute (`EnableIfT<(sizeof(T) > 2)>`, the member of an
         // EnableIf<sizeof(T) > 2>; for a constant parameter, `IsSame<T, int>::value`, which the template's own
@@ -3053,7 +3063,7 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
         deferred.push_back(i);
       }
     }
-    else if (!sameArgument(pattern, args[i]))
+    else if (!sameArgumentFor(parameterFor(primary, i), pattern, args[i]))
       return false;
   }
   if (defaultsLater)
@@ -3070,7 +3080,7 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
     if (full.size() != args.size())
       return false;
     for (size_t i = n; i < args.size(); ++i)
-      if (!sameArgument(full[i], args[i]))
+      if (!sameArgumentFor(parameterFor(primary, i), full[i], args[i]))
         return false;
   }
   for (Decl* p : c->templateParams)
@@ -3091,7 +3101,7 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
       // (the earlier parameters' arguments the instance's, which the patterns before matched)
       EarlierArguments earlier = EarlierArguments::of(primary ? primary->templateParams : Span<Decl*>{}, Span<const Ty* const>{args.data(), uint32_t(std::min(i, args.size()))});
       const Ty* retyped = templateArgument(part.templateArgs[i], parameterFor(primary, i), sctx, depth + 1, earlier.get());
-      if (!retyped || !retyped->isKnown() || types.isDependent(retyped) || !sameArgument(retyped, args[i]))
+      if (!retyped || !retyped->isKnown() || types.isDependent(retyped) || !sameArgumentFor(parameterFor(primary, i), retyped, args[i]))
         return false;
     }
   }
@@ -3346,7 +3356,7 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
         continue;
       bool same = true;
       for (size_t i = 0; i < args.size() && same; ++i)
-        same = sameArgument(full[i], args[i]);
+        same = sameArgumentFor(parameterFor(primary, i), full[i], args[i]);
       if (same)
         return types.classType(c, {});
       continue;
