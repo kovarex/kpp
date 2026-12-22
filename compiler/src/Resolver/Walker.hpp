@@ -1448,7 +1448,7 @@
     // that the walked constructor gives b to in its own instance, whose type a fix may write as the class template does.
     void refuseBracedArgument(BraceInitExpr* b, const Ty* to, ParamDecl* p, Decl* own = nullptr);
     // Whether braced list b, a function argument for a parameter of type to, must name its type: any but an
-    // InitializerList parameter's and a container's list (rule 1), and not the checker's own text lists.
+    // InitializerList or array parameter's and a container's list (rule 1), and not the checker's own text lists.
     bool bracedArgumentNamesNoType(BraceInitExpr* b, const Ty* to);
     // Whether braced list b builds class t through t's InitializerList constructor marked `implicit` (a container's list).
     bool bracesBuildAContainer(BraceInitExpr* b, const Ty* t);

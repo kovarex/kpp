@@ -10757,15 +10757,17 @@ auto GlobalScope::Impl::Walker::checkConversionMark(FunctionDecl* f) -> void
 auto GlobalScope::Impl::Walker::bracedArgumentNamesNoType(BraceInitExpr* b, const Ty* to) -> bool
 {
   // A function argument's outermost braces name their type, whatever they reach: a constructor, an aggregate, `{}`
-  // (design.md "Explicit by default", rule 1). Not for a parameter that is an InitializerList itself (`max({a, b, c})`)
-  // nor for a container's list (bracesBuildAContainer), nor inside braces, whose nested braces never name one.
+  // (design.md "Explicit by default", rule 1). Not for a parameter that is an InitializerList itself (`max({a, b, c})`) or an
+  // array (`clear({v, v, v, v})` of a `const u32 (&)[4]`, whose type no expression names before braces; until 2026-12-22 an
+  // error without a fix) nor for a container's list (bracesBuildAContainer), nor inside braces, whose nested braces never
+  // name one.
   if (!b || b->text || !to)
     return false; // (the checker's own list of `out << a << b`: no braces written)
   const Ty* t = types.unqualified(types.stripRef(to));
   if (!t || !t->isKnown() || Impl::mentionsUnknown(t) || types.isDependent(t) || t->kind == TyKind::Param || t->kind == TyKind::Pack ||
       t->kind == TyKind::DependentMember)
     return false; // (a template parameter is deduced from no list: another error; or each instance says)
-  return !impl.isInitializerList(t) && !bracesBuildAContainer(b, t);
+  return !impl.isInitializerList(t) && t->kind != TyKind::Array && !bracesBuildAContainer(b, t);
 }
 
 auto GlobalScope::Impl::Walker::bracesBuildAContainer(BraceInitExpr* b, const Ty* t) -> bool

@@ -1534,6 +1534,23 @@ auto GlobalScope::Impl::convertsByConstructor(const Ty* arg, const Ty* p, int de
   return inherits(def, p, 0);
 }
 
+auto GlobalScope::Impl::listTargetsOrder(const Ty* list, const Ty* paramA, const Ty* paramB) -> int
+{
+  const Ty* a = types.unqualified(types.stripRef(paramA));
+  const Ty* b = types.unqualified(types.stripRef(paramB));
+  if (!a->isKnown() || !b->isKnown() || a->kind == TyKind::Class || b->kind == TyKind::Class)
+    return 0;
+  int rankA = listInitRank(list, a, 0), rankB = listInitRank(list, b, 0);
+  if (rankA != rankB)
+    return rankA < rankB ? -1 : 1;
+  if (a->kind != TyKind::Array || b->kind != TyKind::Array || types.unqualified(a->inner) != types.unqualified(b->inner) || a->count == b->count)
+    return 0;
+  // (of an unknown bound: as many as the list has, worse than a written bound of that many)
+  size_t given = list->inner && list->inner->kind == TyKind::Pack ? list->inner->args.size() : 0;
+  size_t countA = a->count ? a->count : given, countB = b->count ? b->count : given;
+  return countA != countB ? (countA < countB ? -1 : 1) : a->count ? -1 : 1;
+}
+
 auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth, bool userDefined) -> int
 {
   if (!arg || !param || !arg->isKnown() || !param->isKnown() || types.isDependent(arg) || types.isDependent(param))
@@ -5474,6 +5491,13 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
         if (listA != listB)
         {
           if (listB)
+            return false;
+          someBetter = true;
+          continue;
+        }
+        if (int order = listTargetsOrder(types.stripRef(argTypes[i]), a.params[i], b.params[i]))
+        {
+          if (order > 0)
             return false;
           someBetter = true;
           continue;
