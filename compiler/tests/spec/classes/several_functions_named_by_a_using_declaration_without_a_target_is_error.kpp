@@ -1,0 +1,20 @@
+// spec: [namespace.udecl] 14, [over.over] 1: the functions that a class has by a using-declaration and its own are one set: its name with no target type, or with one that none of them has, is an error that names them all
+// found 2026-12-22 with the addresses of such functions, which kpp did not support
+// error: several_functions_named_by_a_using_declaration_without_a_target_is_error.kpp:16: error: `Own::get` names several functions (int32() at line 6 and int32(int32) at line 10), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &Own::get;` or `static_cast<R (*)(A)>(&Own::get)`
+// error: several_functions_named_by_a_using_declaration_without_a_target_is_error.kpp:17: error: `Own::make` names several functions (int32() at line 6 and int32(int32) at line 12), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &Own::make;` or `static_cast<R (*)(A)>(&Own::make)`
+// error: several_functions_named_by_a_using_declaration_without_a_target_is_error.kpp:18: error: `Own::make` names several functions (int32() at line 6 and int32(int32) at line 12), and none of them is a int32(int64) ([over.over])
+struct Plain { i32 get() const { return 100; } static i32 make() { return 200; } };
+struct Own : Plain
+{
+  using Plain::get;
+  i32 get(i32 x) const { return 300 + x; }
+  using Plain::make;
+  static i32 make(i32 x) { return 310 + x; }
+};
+i32 main()
+{
+  [[maybe_unused]] auto p = &Own::get;
+  bool same = &Own::make == nullptr;
+  i32 (*q)(i64) = &Own::make;
+  std::println(same, q(1));
+}
