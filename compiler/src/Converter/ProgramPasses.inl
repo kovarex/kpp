@@ -3097,17 +3097,23 @@ std::set<std::string> libraryTypeNames(const std::filesystem::path& libraryDir)
       pos = end + 1;
       if (line.empty() || !isalpha((unsigned char)line[0]))
         continue; // not at the top level
-      size_t at = 0;
       if (line.rfind("template<", 0) == 0)
       {
+        // (the header may go on over several lines, as MersenneTwisterEngine's: the declaration is after its end)
         int depth = 0;
-        for (; at < line.size(); ++at)
-          if (line[at] == '<')
+        size_t close = line.data() - text.data();
+        for (; close < text.size(); ++close)
+          if (text[close] == '<')
             ++depth;
-          else if (line[at] == '>' && --depth == 0)
+          else if (text[close] == '>' && --depth == 0)
             break;
-        ++at;
+        if (close == text.size())
+          break;
+        end = std::min(text.find('\n', close), text.size());
+        line = std::string_view(text).substr(close + 1, end - close - 1);
+        pos = end + 1;
       }
+      size_t at = 0;
       std::string_view first = word(line, at);
       if (first == "using")
       {
