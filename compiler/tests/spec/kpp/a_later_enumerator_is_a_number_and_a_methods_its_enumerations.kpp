@@ -1,0 +1,29 @@
+// spec: an enumerator that a value before its own names (`X = K + 1, Y, K = i64(3)`) is a number of its value's type there, as an earlier one is; in a method of the enumeration it has the enumeration's type; a class's other enumeration names it with that type too
+// found 2026-12-22 with language/enumerators_in_the_values_of_their_own_enumeration_are_numbers: `size(K)` was "no overload of size takes (Scoped)"
+constexpr i32 size(i32) { return 3; }
+constexpr i32 size(i64) { return 5; }
+constexpr i32 size(u8) { return 2; }
+enum Later { X = K + 1, Y, K = i64(3), SizeK = size(K), OfLater = size(Z), Z = i64(7) };
+enum class Scoped { X = K, K = 3, L = size(K), M };
+enum class Dir : u8
+{
+  { North = 1, South = North + 1, East = size(South) }
+  static i32 code() { return i32(sizeof(North)) * 10 + size(North); }
+  i32 plus() const { return i32(this) + i32(North); }
+};
+constexpr i32 size(Dir) { return 7; }
+struct Holder
+{
+  static constexpr i32 base = 3;
+  enum Inner { A = This::base, B = A | 4, C = size(A) };
+  enum { D = A + 1, E = size(D), F = size(A) };
+};
+constexpr i32 size(Holder::Inner) { return 8; }
+
+i32 main()
+{
+  std::println(i32(X), i32(Y), i32(K), i32(SizeK), " ", i32(OfLater), i32(Z));
+  std::println(i32(Scoped::X), i32(Scoped::K), i32(Scoped::L), i32(Scoped::M));
+  std::println(i32(Dir::South), i32(Dir::East), " ", Dir::code(), " ", Dir::South.plus());
+  std::println(i32(Holder::A), i32(Holder::B), i32(Holder::C), i32(Holder::D), i32(Holder::E), i32(Holder::F));
+}

@@ -850,6 +850,10 @@ method declared in the enum and defined after it (`const std::Array<Dir, 2> Dir:
 Dir::code(i32 k) const {...}`) is that member, as a class's is, and a definition that matches no declaration in the
 enum is an error; such a method's body does not name `this` yet (an error).
 
+In the enumeration's own values an enumerator is a number, as in C++ ([dcl.enum] 5): of the fixed underlying type
+(i32 for an enum class without one), else of the type its value has. So `Both = First | 2` calls no `operator|` that
+the program declares for the enumeration.
+
 An enum may declare constructors, as a class does (`Direction() { this = None; }`). Its default constructor makes
 every value of it that has no initializer, wherever kpp would make it zero: a local, a global, a static, a member, an
 array's elements, `E()`, `E{}`, `return {};`, new and new[], a container's new elements, the members of an aggregate
