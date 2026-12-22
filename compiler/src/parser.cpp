@@ -4809,11 +4809,16 @@ namespace
       return makeSpan<Expr*>(mark);
     }
 
-    // Whether the argument at token i starts with what no parameter does, a new-expression or an address, `&`: a
-    // variable's `T x(new U())` (Unreal's VVMSession.cpp `FSession::Session(new FSession());`) and `T x(InPlace,
-    // &UObject::execUndefined)` (ScriptCore.cpp's GNatives) were a function's parameters until 2026-12-20, "expected
-    // parameter type".
-    bool startsNoParameter(int i) const { return at(Kw::new_, i) || (at(P::Amp, i) && (atIdent(i + 1) || at(P::ColonColon, i + 1))); }
+    // Whether the argument at token i starts with what no parameter does, a new-expression, an address, `&`, sizeof or
+    // alignof, or another prefix operator: a variable's `T x(new U())` (Unreal's VVMSession.cpp `FSession::Session(new
+    // FSession());`) and `T x(InPlace, &UObject::execUndefined)` (ScriptCore.cpp's GNatives) were a function's parameters
+    // until 2026-12-20, "expected parameter type", and until 2026-12-22 `T x(PF_R32_FLOAT, sizeof(float))` (Niagara's
+    // DummyUAVFloat) and `T x(Root, ++TrackID)` (MovieScenePreAnimatedStateTests.cpp).
+    bool startsNoParameter(int i) const
+    {
+      return at(Kw::new_, i) || at(Kw::sizeof_, i) || at(Kw::alignof_, i) || at(P::PlusPlus, i) || at(P::MinusMinus, i) || at(P::Plus, i) ||
+             at(P::Minus, i) || at(P::Bang, i) || at(P::Tilde, i) || (at(P::Amp, i) && (atIdent(i + 1) || at(P::ColonColon, i + 1)));
+    }
 
     // At token i: a type named by a name (qualified, with template arguments) with no `*` or `&` after it, then a name
     // that a `,`, `)`, `=` or `[` follows: a parameter's type and name, `int32 count` or `TArray<int32> items`. Not a
@@ -4999,6 +5004,12 @@ namespace
             end = afterBalanced(end);
           expression = end && !(at(P::Comma, end) || at(P::RParen, end) || at(P::Assign, end));
         }
+        // A type, a name and an operator: a product, `ThreadGroupSizeX * LoopCountX * 2` (Unreal's PostProcessMobile.cpp,
+        // `const FIntPoint FMobileAverageLuminanceCS::TexelsPerThreadGroup(...);`, "expected ')' after parameters" until
+        // 2026-12-22)
+        else if (atIdent() && (at(P::Star, 1) || at(P::Slash, 1) || at(P::Percent, 1) || at(P::Plus, 1) || at(P::Minus, 1) || at(P::Dot, 1) ||
+                               at(P::Arrow, 1) || at(P::Shl, 1) || at(P::Pipe, 1) || at(P::Caret, 1) || at(P::Question, 1)))
+          expression = true;
         else
           expression = !(atIdent() || at(P::Star) || at(P::Amp) || at(P::AndAnd) || at(P::Comma) || at(P::RParen) ||
                          at(P::Assign) || at(P::LBracket) || at(P::Ellipsis) || at(Kw::const_) || at(Kw::volatile_));
