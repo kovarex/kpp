@@ -1,0 +1,64 @@
+// spec: a constexpr constructor's `member{pack...}` of an array: the elements from the pack's, beside others, fewer than the array has, none, in an inner list, of a class ([dcl.init.list] 3, [temp.variadic] 5)
+// found converting Blender: abseil's container_internal::Layout, `constexpr explicit LayoutImpl(IntToSize<RuntimeSizeSeq>... sizes) : size_{sizes...} {}`, by which btree_node's kNodeSlots is a constant: until 2026-12-23 "the constexpr variable leaf is no constant"
+struct Two { i32 a; i32 b; };
+template<typename... Ts> constexpr i32 local(Ts... ts)
+{
+  i32 v[4] = {ts...};
+  const i32 w[] = {ts..., 7};
+  Two two = {ts...};
+  return v[0] * 1000 + v[1] * 100 + v[3] * 10 + w[2] + two.b;
+}
+static_assert(local(3, 4) == 3411);
+
+// an array member's elements from a pack: alone, beside others, fewer than the array has, none, of a class, in an inner list
+struct Kept
+{
+  template<typename... Ts> constexpr Kept(Ts... ts) : v{ts...}, w{1, ts..., 2}, two{ts...}, all{{ts...}, {9, 9}}, rows{Two{ts, 1}...} {}
+  i32 v[3];
+  i32 w[4];
+  Two two;
+  Two all[2];
+  Two rows[3];
+};
+constexpr Kept kept{5, 6};
+static_assert(kept.v[1] == 6 && kept.v[2] == 0 && kept.w[0] == 1 && kept.w[2] == 6 && kept.w[3] == 2);
+static_assert(kept.two.b == 6 && kept.all[0].b == 6 && kept.all[1].a == 9 && kept.rows[1].a == 6 && kept.rows[1].b == 1 && kept.rows[2].b == 0);
+constexpr Kept none;
+static_assert(none.v[0] == 0 && none.w[1] == 2 && none.rows[0].b == 0);
+
+// a class template's own pack, one parameter for each index (abseil's Layout: its sizes, some of them in the type)
+template<i32> using Always = usize;
+template<typename Static, typename Given> class Layout;
+template<usize... Fixed, i32... Given>
+class Layout<std::Tuple<std::IntegralConstant<usize, Fixed>...>, std::IndexSequence<Given...>>
+{
+public:
+  constexpr Layout(Always<Given>... sizes) : size{sizes...} {}
+  constexpr usize total() const
+  {
+    usize sum = (Fixed + ... + 0);
+    for (usize s : this.size)
+      sum += s;
+    return sum;
+  }
+private:
+  usize size[sizeof...(Given) > 0 ? sizeof...(Given) : 1];
+};
+template<usize N> using Size = std::IntegralConstant<usize, N>;
+using Row = Layout<std::Tuple<Size<1>, Size<4>>, std::IndexSequence<0, 1>>;
+template<typename T> struct Node
+{
+  static constexpr usize sizeWith(usize n) { return Row(n, 0).total() * sizeof(T); }
+  static constexpr usize slots = This::sizeWith(3);
+};
+static_assert(Node<f64>::slots == 64);
+static_assert(Layout<std::Tuple<>, std::IndexSequence<>>().total() == 0);
+
+i32 main()
+{
+  Kept run(5, 6);
+  std::println(run.v[1], run.v[2], run.w[0], run.w[2], run.w[3], run.two.b, run.all[0].b, run.all[1].a, run.rows[1].a, run.rows[2].b, " ", local(3, 4));
+  std::println(kept.v[1], kept.v[2], kept.w[0], kept.w[2], kept.w[3], kept.two.b, kept.all[0].b, kept.all[1].a, kept.rows[1].a, kept.rows[2].b);
+  std::println(Node<f64>::slots, " ", Node<i16>::sizeWith(7), " ", none.w[1]);
+  return 0;
+}

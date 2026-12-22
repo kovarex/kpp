@@ -1450,6 +1450,9 @@
   std::unordered_map<const Ty*, std::vector<std::pair<Decl*, const Ty*>>> closureInstanceArgs;
   // GlobalScope::closureMaker's answers, by the closure type (noteClosureMaker), under the same mutex.
   std::unordered_map<const Ty*, GlobalScope::ClosureMaker> closureMakers;
+  // The closure types that the interpreter gave closures made under other arguments than the types' own (constClosure: a
+  // lambda in a pattern that is typed once for every element), under the same mutex: a closure of one does not tell which.
+  std::unordered_set<const Ty*> closuresOfSeveral;
 
   // A closure type's call operator as a member function (closureCall, OverloadResolution.hpp): the
   // declaration, the one overload a member lookup of operator() gives, the closure type and its

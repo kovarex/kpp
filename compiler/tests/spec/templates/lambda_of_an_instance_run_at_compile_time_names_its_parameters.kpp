@@ -1,0 +1,75 @@
+// spec: at compile time a lambda written in an instance of a template names the template's parameters in its body and in its parameters' types, called in place, through a variable, through a pointer to function that a constant holds, or by another function ([expr.const] 5)
+// found writing a constant that holds the function of an instance's lambda: `static_assert(one.add(1) == 9)` was "a static assertion whose condition the compiler cannot evaluate yet" until 2026-12-23
+template<typename S> constexpr i32 sized(i32 a)
+{
+  auto f = [](i32 x) { return x + i32(sizeof(S)); };
+  return f(a);
+}
+static_assert(sized<i64>(1) == 9);
+template<typename S> constexpr i32 kept(S a)
+{
+  auto f = [&a](S x) { S b = S(x); return i32(a + b); };
+  return f(4);
+}
+static_assert(kept<i16>(3) == 7);
+template<i32 N> constexpr i32 counted()
+{
+  i32 sum = 0;
+  auto add = [&sum] { for (i32 i = 0; i < N; ++i) sum += i; };
+  add();
+  add();
+  return sum;
+}
+static_assert(counted<4>() == 12);
+template<typename... Ts> constexpr i32 allOf()
+{
+  auto f = [] { return i32(sizeof...(Ts)) * 100 + (i32(sizeof(Ts)) + ...); };
+  return f();
+}
+static_assert(allOf<u8, i16, i64>() == 311);
+
+// given to another function, made in a lambda's body, of a member function of a class template
+template<typename F> constexpr i32 applied(F f, i32 x) { return f(x) + f(x + 1); }
+template<typename S> constexpr i32 passed(i32 x)
+{
+  return applied([](i32 y) { return y * i32(sizeof(S)); }, x);
+}
+static_assert(passed<i16>(3) == 14 && passed<i32>(3) == 28);
+template<typename S> constexpr i32 nested()
+{
+  auto outer = [](i32 x) { auto inner = [x] { return x + i32(sizeof(S)); }; return inner() * 10; };
+  return outer(1) + outer(2);
+}
+static_assert(nested<i64>() == 190);
+template<typename T> struct Held
+{
+  static constexpr i32 (*of)(i32) = [](i32 x) { return x * i32(sizeof(T)); };
+  constexpr i32 run(i32 x) const
+  {
+    auto g = [x](T more) { return This::of(x) + i32(sizeof(T)) + i32(more); };
+    return g(1);
+  }
+};
+static_assert(Held<i16>::of(5) == 10);
+static_assert(Held<i16>().run(5) == 13);
+
+// the functions of two instances' lambdas, one after the other
+struct Pick { i32 (*of)(); };
+template<typename T> constexpr Pick pick() { return {[] { return i32(sizeof(T)); }}; }
+constexpr Pick picks[] = {pick<i8>(), pick<i64>(), pick<i16>()};
+static_assert(picks[0].of() == 1 && picks[1].of() == 8 && picks[2].of() == 2);
+constexpr i32 inTurn()
+{
+  i32 result = 0;
+  for (const Pick &p : picks)
+    result = result * 10 + p.of();
+  return result;
+}
+static_assert(inTurn() == 182);
+
+i32 main()
+{
+  std::println(sized<i64>(1), " ", kept<i16>(3), " ", counted<4>(), " ", allOf<u8, i16, i64>(), " ", passed<i16>(3), " ", nested<i64>());
+  std::println(Held<i16>::of(5), " ", Held<i16>().run(5), " ", inTurn());
+  return 0;
+}
