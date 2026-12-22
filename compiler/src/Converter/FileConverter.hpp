@@ -3701,6 +3701,21 @@
             counts.add("trait class to its value");
           }
         }
+        // `std::unique_ptr<T[]>`, `std::make_unique<T[]>(n)`: the array form is its own class, as the token pass has it
+        // (until 2026-12-22 the uses of OpenImageIO's OIIO_ALLOCATE_STACK_OR_HEAP declared a `std::UniquePtr<u8[]>`)
+        if ((name == "unique_ptr" || name == "make_unique" || name == "make_unique_for_overwrite") && e < text.size() && text[e] == '<')
+          if (size_t end = closingAngle(text, e + 1); end != std::string::npos)
+          {
+            size_t bracket = text.find_last_not_of(" \t", end - 1);
+            size_t open = bracket != std::string::npos && bracket > e + 1 && text[bracket] == ']' ? text.find_last_not_of(" \t", bracket - 1)
+                                                                                                : std::string::npos;
+            if (open != std::string::npos && open > e && text[open] == '[')
+            {
+              text.erase(open, end - open);
+              to = name == "unique_ptr" ? "std::UniqueArray" : name == "make_unique" ? "std::makeUniqueArray" : "std::makeUniqueArrayForOverwrite";
+              counts.add("unique_ptr<T[]> to UniqueArray");
+            }
+          }
         if (!to.empty())
         {
           text.replace(p, e - p, to);
