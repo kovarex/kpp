@@ -1,0 +1,74 @@
+// spec: `std::RemovePointer<T>::Row`, a member of the class or the enumeration that a built-in type trait gives (`std::RemoveReference<T>`, `std::Conditional<c, A, B>`), is found as one named through an alias of that class is: an enumerator, a constant, a function, a class, an alias, in a function's code, in constants and where a requirement, a concept, a partial specialization or an overload asks for it; one that the class does not have makes these not form
+// (a trait is no declaration, so the name was looked up in nothing: every requirement of an enumerator failed, silently, and a type's name or an enumerator in plain code was "not declared")
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename T> struct Same { using Type = T; };
+struct Nothing { };
+enum class Scoped : i16 { Row = 2, Last };
+struct Plain
+{
+  enum Kind : i32 { Row = 5, Last };
+  enum class Inner : i8 { Row = 9 };
+  static constexpr i32 count = 3;
+  static constexpr i32 made(i32 n) { return n + 4; }
+  struct Pool { i32 n = 40; };
+  using Alias = Num<6>;
+};
+template<typename A, i32 M> struct Table
+{
+  enum Kind : i32 { Row = M + i32(sizeof(A)), Last };
+  enum class Inner : i8 { Row = M };
+  static constexpr i32 count = 10 * M;
+  static constexpr i32 made(i32 n) { return n + M; }
+  struct Pool { A n = A(M + 1); };
+  using Alias = Num<M + 2>;
+};
+template<typename A> struct Derived : Table<A, 7> { };
+template<typename T> i32 body()
+{
+  using Of = std::RemovePointer<T>;
+  constexpr i32 row = i32(std::RemovePointer<T>::Row);
+  typename std::RemovePointer<T>::Pool pool{};
+  return row + 100 * i32(pool.n) + 10000 * i32(std::RemovePointer<T>::Inner::Row) + 1000000 * i32(std::RemovePointer<T>::Row == Of::Row);
+}
+template<typename T> i32 values() { return std::RemovePointer<T>::count + 100 * std::RemovePointer<T>::made(1) + 10000 * std::RemovePointer<T>::Alias::value; }
+template<typename T, i32 N = i32(std::RemovePointer<T>::Row)> i32 defaulted() { return N; }
+template<typename T> struct Based : Num<i32(std::RemovePointer<T>::Row)>
+{
+  enum Of : i32 { Next = i32(std::RemovePointer<T>::Row) + 1 };
+  i8 cells[i32(std::RemovePointer<T>::Row)];
+};
+template<typename T> i32 claused() requires (i32(std::RemovePointer<T>::Row) > 8) { return 1; }
+template<typename T> i32 claused() requires (i32(std::RemovePointer<T>::Row) <= 8) { return 2; }
+template<typename C> i32 chosen() { return i32(std::Conditional<(sizeof(C) > 1), Scoped, Plain>::Row) + 10 * i32(std::RemoveReference<C&>::Last); }
+
+template<typename T> i32 named() { return requires { std::RemovePointer<T>::Row; } ? 1 : 0; }
+template<typename T> i32 used() { return requires { i32(std::RemovePointer<T>::Row) + 1; } ? 1 : 0; }
+template<typename T> i32 typed() { return requires { typename Same<decltype(std::RemovePointer<T>::Row)>::Type; } ? 1 : 0; }
+template<typename T> i32 nested() { return requires { typename std::RemovePointer<T>::Pool; } ? 1 : 0; }
+template<typename T> concept HasRow = requires { std::RemovePointer<T>::Row; };
+template<typename T, typename = void> struct Detect { static constexpr i32 value = 0; };
+template<typename T> struct Detect<T, std::VoidT<decltype(std::RemovePointer<T>::Row)>> { static constexpr i32 value = 1; };
+template<typename T> i32 overloaded(decltype(std::RemovePointer<T>::Row)*) { return 1; }
+template<typename T> i32 overloaded(...) { return 0; }
+template<typename T> i32 taken(typename std::RemovePointer<T>::Pool*) { return 1; }
+template<typename T> i32 taken(...) { return 0; }
+
+template<typename T> void print(const char* name)
+{
+  std::println(name, " ", named<T*>(), used<T*>(), typed<T*>(), nested<T*>(), HasRow<T*> ? 1 : 0, Detect<T*>::value, overloaded<T*>(nullptr), taken<T*>(nullptr));
+}
+template<typename T> void all(const char* name)
+{
+  print<T>(name);
+  std::println(body<T*>(), " ", values<T*>(), " ", defaulted<T*>(), " ", Based<T*>::value, " ", i32(Based<T*>::Next), " ", i32(sizeof(Based<T*>)), " ", claused<T*>());
+}
+i32 main()
+{
+  all<Plain>("plain");
+  all<Table<i16, 4>>("instance");
+  all<Derived<i8>>("derived");
+  print<Scoped>("scoped");
+  print<Nothing>("nothing");
+  std::println(chosen<Plain>(), " ", chosen<Scoped>(), " ", chosen<Table<i64, 1>>());
+  std::println(i32(std::RemovePointer<Plain*>::Row), " ", std::RemovePointer<Plain*>::count, " ", std::RemovePointer<Table<i8, 2>*>::made(1));
+}
