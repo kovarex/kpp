@@ -343,10 +343,11 @@ compiler/src/Project/ and projectlib/Project.kpp; tests/project.ps1 in run_tests
   The description is made in parts at once, as many as kpp's threads and at most 8: each part is an evaluation on a
   thread of its own that runs build(project) and then `kppDescribe(project, part, parts)`, the part of describe()'s
   text with its share of the cells, in their order (the lines before the cells in the first part, those after them
-  in the last), and the parts joined in order are describe()'s text, whatever the number of parts. A cell needs
-  nothing of another (configure() has a copy of its own, and build.kpp writes no global). The answer is describe()'s
-  on one thread at any thread count: the parts together, build() counted once, stay within the budget, and when a
-  part fails or they do not, the description is made again on one thread, whose error is the one said.
+  in the last, which have fewer cells for it), and the parts joined in order are describe()'s text, whatever the
+  number of parts. A cell needs nothing of another (configure() has a copy of its own, and build.kpp writes no
+  global). The answer is describe()'s on one thread at any thread count: the parts together, build() counted once,
+  stay within the budget, and when a part fails or they do not, the description is made again on one thread, whose
+  error is the one said.
   Nothing is linked or run. An I/O call in build() is an error naming it: `build.kpp:4: a call to puts, a C function,
   which has no body to run at compile time`. The result is kept, keyed by build.kpp, projectlib, the settings and kpp
   itself.

@@ -1135,29 +1135,50 @@ std::String describe(const Project& project) { return kppDescribe(project, 0, 1)
 std::String kppDescribe(const Project& project, i32 part, i32 parts)
 {
   std::String out;
-  std::String unused; // a later part's copy of the first part's lines
-  std::String& head = part == 0 ? out : unused;
-  kppLine(head, "minimum-kpp", project.minimumKpp);
-  kppLines(head, "solution-file", project.solutionFiles);
-  std::Vector<Configuration> resolved;
-  for (std::StringView builtIn : {"debug", "release", "coverage"})
+  // The configurations: the built-in ones that build.kpp does not name, then its own.
+  std::Vector<Configuration> builtIn;
+  for (std::StringView name : {"debug", "release", "coverage"})
   {
     bool named = false;
     for (const Configuration& c : project.configurations)
-      named = named || c.name == builtIn;
+      named = named || c.name == name;
     if (!named)
     {
-      Configuration c;
-      c.name = builtIn;
-      Configuration& r = resolved.emplace_back();
-      kppResolve(project, c, r, head);
+      Configuration& c = builtIn.emplace_back();
+      c.name = name;
     }
   }
-  for (const Configuration& c : project.configurations)
+  i64 configurations = i64(builtIn.size() + project.configurations.size());
+  // The cells, target by target: this part's are [first, last). The first part has fewer for the configurations' lines and
+  // the last for the C libraries', so that all parts take as long: 8 configurations, or 160 lines of C libraries, count as
+  // a cell (their times in Factorio's).
+  bool implicitTarget = project.executables.empty() && project.kppLibraries.empty();
+  i64 cells = i64(implicitTarget ? 1 : project.executables.size()) * configurations;
+  i64 before = configurations / 8, libraryLines = 0;
+  for (const CLibrary& c : project.cLibraries)
+    libraryLines += i64(c.sources.size() + c.includes.size() + c.defines.size());
+  i64 all = before + cells + libraryLines / 160;
+  i64 first = std::clamp(all * part / parts - before, i64(0), cells);
+  i64 last = std::clamp(all * (part + 1) / parts - before, i64(0), cells);
+  if (part == 0)
   {
-    Configuration& r = resolved.emplace_back(); // (bound first: tests/spec/language/consteval_emplace_back_result_as_reference_argument)
-    kppResolve(project, c, r, head);
+    kppLine(out, "minimum-kpp", project.minimumKpp);
+    kppLines(out, "solution-file", project.solutionFiles);
   }
+  std::Vector<Configuration> resolved; // (a later part's: only those of its cells, the others left empty)
+  std::String unused; // (a later part's errors: the first part has them)
+  resolved.reserve(usize(configurations));
+  auto resolve = [&](const Configuration& c)
+  {
+    i64 fromFirst = (i64(resolved.size()) + configurations - first % configurations) % configurations;
+    Configuration& r = resolved.emplace_back(); // (bound first: tests/spec/language/consteval_emplace_back_result_as_reference_argument)
+    if (part == 0 || fromFirst < last - first)
+      kppResolve(project, c, r, part == 0 ? out : unused);
+  };
+  for (const Configuration& c : builtIn)
+    resolve(c);
+  for (const Configuration& c : project.configurations)
+    resolve(c);
   if (part == 0)
     for (const Configuration& c : resolved)
     {
@@ -1167,10 +1188,6 @@ std::String kppDescribe(const Project& project, i32 part, i32 parts)
       kppArguments(out, c.arguments);
       out.append("end\n");
     }
-  // The cells, target by target: this part's are [first, last).
-  bool implicitTarget = project.executables.empty() && project.kppLibraries.empty();
-  i64 cells = i64(implicitTarget ? 1 : project.executables.size()) * i64(resolved.size());
-  i64 first = cells * part / parts, last = cells * (part + 1) / parts;
   if (implicitTarget && first < last)
   {
     Executable e;
@@ -1181,7 +1198,7 @@ std::String kppDescribe(const Project& project, i32 part, i32 parts)
   }
   if (!implicitTarget)
     for (i64 i = first; i < last; ++i)
-      kppCell(out, project, project.executables[usize(i) / resolved.size()], resolved[usize(i) % resolved.size()]);
+      kppCell(out, project, project.executables[usize(i / configurations)], resolved[usize(i % configurations)]);
   if (part + 1 != parts)
     return out;
   for (const CLibrary& c : project.cLibraries)
