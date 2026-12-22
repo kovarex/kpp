@@ -5264,6 +5264,10 @@ auto GlobalScope::Impl::packsNamedIn(Node* n, const Subst& s, std::vector<Decl*>
     case NodeKind::LRefType: packsNamedIn(static_cast<LRefType*>(n)->referenced, s, out, depth + 1); break;
     case NodeKind::RRefType: packsNamedIn(static_cast<RRefType*>(n)->referenced, s, out, depth + 1); break;
     case NodeKind::ConstType: packsNamedIn(static_cast<ConstType*>(n)->inner, s, out, depth + 1); break;
+    case NodeKind::MemberPointerType: // `Wrap<i32 Ps::*>...`
+      packsNamedIn(static_cast<MemberPointerType*>(n)->classType, s, out, depth + 1);
+      packsNamedIn(static_cast<MemberPointerType*>(n)->pointee, s, out, depth + 1);
+      break;
     case NodeKind::ArrayType:
       packsNamedIn(static_cast<ArrayType*>(n)->element, s, out, depth + 1);
       packsNamedIn(static_cast<ArrayType*>(n)->size, s, out, depth + 1);
@@ -5338,7 +5342,9 @@ auto GlobalScope::Impl::packsNamedIn(Node* n, const Subst& s, std::vector<Decl*>
         packsNamedIn(a, s, out, depth + 1);
       break;
     case NodeKind::LambdaExpr: // (a closure per element: `([&] { count += sizeof(Ts); }(), ...)`)
-      forEachPatternName(static_cast<LambdaExpr*>(n), [&](Node* name) { packsNamedIn(name, s, out, depth + 1); });
+    case NodeKind::NoexceptExpr: case NodeKind::NewExpr: case NodeKind::DeleteExpr: case NodeKind::ThrowExpr: case NodeKind::TypeidExpr:
+    case NodeKind::RequiresExpr:
+      forEachPatternName(n, [&](Node* name) { packsNamedIn(name, s, out, depth + 1); });
       break;
     default: break;
   }
@@ -5466,10 +5472,10 @@ auto GlobalScope::Impl::dependsOn(const Ty* t, Span<Decl*> params) -> bool
           if (p == t->decl)
             return true; // `T[N]`
       return dependsOn(t->inner, params);
-    case TyKind::Pointer: case TyKind::LRef: case TyKind::RRef: case TyKind::MemberPointer:
+    case TyKind::Pointer: case TyKind::LRef: case TyKind::RRef:
     case TyKind::DependentMember:
       return dependsOn(t->inner, params);
-    case TyKind::Function: case TyKind::Class: case TyKind::Lambda:
+    case TyKind::Function: case TyKind::Class: case TyKind::Lambda: case TyKind::MemberPointer: // (`i32 T::*`: its class)
       if (dependsOn(t->inner, params))
         return true;
       for (const Ty* a : t->args)

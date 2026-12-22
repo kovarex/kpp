@@ -1,0 +1,22 @@
+// spec: [temp.variadic] 5: a pack named only in the type of a pointer to a member is expanded for each of its elements: `Wrap<i32 P::*>...`, `Wrap<void (P::*)()>...`, `static_cast<i32 P::*>(&P::v)...` and a function type's parameter `i32 (*)(i32 P::*)`
+// found 2026-12-22 by comparing small programs with clang: such a pattern was taken for one that names no pack and gave one element, whatever the pack's length, silently
+struct A { i32 v = 1; void f() { } i32 g(i32 x) { return x; } };
+struct B { i32 v = 2; void f() { } i32 g(i32 x) { return 2 * x; } };
+template<typename... T> struct List { static constexpr i32 count = i32(sizeof...(T)); };
+template<typename T> struct Wrap { using type = T; };
+template<typename T> i32 one() { return 1; }
+template<typename... T> i32 many(T... t) { return i32(sizeof...(t)); }
+template<typename... P> i32 counted() { return List<Wrap<i32 P::*>...>::count; }
+template<typename... P> i32 functions() { return List<Wrap<void (P::*)()>...>::count; }
+template<typename... P> i32 inner() { return List<typename Wrap<i32 P::*>::type...>::count; }
+template<typename... P> i32 decl() { return List<decltype(static_cast<i32 P::*>(nullptr))...>::count; }
+template<typename... P> i32 values() { return many(static_cast<i32 P::*>(&P::v)...); }
+template<typename... P> i32 casts() { return many((i32 P::*)(&P::v)...); }
+template<typename... P> i32 results() { return List<Wrap<i32 (*)(i32 P::*)>...>::count; }
+template<typename... P> using Members = List<Wrap<i32 P::*>...>;
+i32 main()
+{
+  std::println(counted<A, B>(), " ", functions<A, B>(), " ", inner<A, B>(), " ", decl<A, B>());
+  std::println(values<A, B>(), " ", casts<A, B>(), " ", results<A, B>());
+  std::println(std::isSame<Members<A, B>, List<Wrap<i32 A::*>, Wrap<i32 B::*>>>, " ", Members<A, B, A>::count);
+}

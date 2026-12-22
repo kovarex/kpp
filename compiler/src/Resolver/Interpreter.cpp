@@ -1823,6 +1823,7 @@ auto GlobalScope::Impl::packNamedIn(Node* n, const Subst& s, int depth) -> Decl*
     case NodeKind::LRefType: return first({static_cast<LRefType*>(n)->referenced});
     case NodeKind::RRefType: return first({static_cast<RRefType*>(n)->referenced});
     case NodeKind::ConstType: return first({static_cast<ConstType*>(n)->inner});
+    case NodeKind::MemberPointerType: return first({static_cast<MemberPointerType*>(n)->classType, static_cast<MemberPointerType*>(n)->pointee});
     // (a pack parameter's type a decltype gives, `decltype(bind(declval<Ps>()))... in`: the packs its expression names; until
     // 2026-11-30 none, so `View views[] = {View(in)...}` had no length, "an array whose length is no constant")
     case NodeKind::DecltypeType: return first({static_cast<DecltypeType*>(n)->expr});
@@ -1886,6 +1887,14 @@ auto GlobalScope::Impl::packNamedIn(Node* n, const Subst& s, int depth) -> Decl*
         if (Decl* d = first({a}))
           return d;
       return nullptr;
+    }
+    // (not a lambda's: a constant has no lambda for each element of a pack, `run([] { return pick(Ts(1)); }...)` is an error)
+    case NodeKind::ArrayType: case NodeKind::FunctionType: case NodeKind::NoexceptExpr: case NodeKind::NewExpr: case NodeKind::DeleteExpr:
+    case NodeKind::ThrowExpr: case NodeKind::TypeidExpr: case NodeKind::RequiresExpr:
+    {
+      Decl* pack = nullptr;
+      forEachPatternName(n, [&](Node* name) { pack = pack ? pack : packNamedIn(name, s, depth + 1); });
+      return pack;
     }
     default:
       return nullptr;
