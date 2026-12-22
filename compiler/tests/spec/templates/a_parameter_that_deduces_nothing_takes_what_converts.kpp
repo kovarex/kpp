@@ -1,0 +1,46 @@
+// spec: [temp.deduct.type] 5, [temp.arg.explicit] 4, 6: a parameter whose type names only members of the template's parameters, `Box<typename T::type>*`, `Num<T::number>*`, `List<typename P::type...>*`, deduces nothing, so it takes any argument that converts to it, nullptr and an object with a conversion function among them; and a pack that no parameter deduces is empty where none is given
+// found 2026-12-22 by comparing small programs with clang: `box(A(), nullptr)` with `template<typename T> i32 box(T, Box<typename T::type>*)` called the overload beside it, silently, or no function was found
+struct A { static constexpr i32 number = 3; struct type { }; };
+struct B { static constexpr i32 number = 4; struct type { }; };
+struct None { };
+template<typename T> struct Box { };
+template<i32 N> struct Num { };
+template<typename T, typename U> struct Two { };
+template<i32... Ns> struct Many { };
+template<typename... Ts> struct List { };
+struct Converts { implicit operator Box<A::type>*() const { return nullptr; } implicit operator Num<3>*() const { return nullptr; } };
+template<typename T> i32 box(T, Box<typename T::type>*) { return 1; }
+i32 box(...) { return 0; }
+template<typename T> i32 num(T, const Num<T::number>*) { return 1; }
+i32 num(...) { return 0; }
+template<typename T> i32 nested(T, Box<Box<typename T::type>>**) { return 1; }
+i32 nested(...) { return 0; }
+template<typename T> i32 function(T, i32 (*)(typename T::type)) { return 1; }
+i32 function(...) { return 0; }
+template<typename T> i32 also(T, Two<T, typename T::type>*) { return 1; }
+i32 also(...) { return 0; }
+template<typename T> i32 plain(T, Box<T>*) { return 1; }
+i32 plain(...) { return 0; }
+template<i32 N> i32 length(i32 (*)[N]) { return N; }
+i32 length(...) { return 0; }
+template<typename... P> i32 types(List<typename P::type...>*) { return i32(sizeof...(P)) + 1; }
+template<typename... P> i32 types(...) { return 0; }
+template<typename... P> i32 numbers(Many<P::number...>*) { return i32(sizeof...(P)) + 1; }
+template<typename... P> i32 numbers(...) { return 0; }
+template<typename... P> i32 dropped(std::VoidT<typename P::type...>*) { return i32(sizeof...(P)) + 1; }
+template<typename... P> i32 dropped(...) { return 0; }
+template<typename... P> i32 beside(List<P...>*, List<typename P::type...>*) { return i32(sizeof...(P)) + 1; }
+template<typename... P> i32 beside(...) { return 0; }
+template<typename... P> i32 each(i32, Box<typename P::type>*...) { return i32(sizeof...(P)) + 1; }
+template<typename... P> i32 each(...) { return 0; }
+template<typename... P> i32 defaulted(i32, Many<P::number...>* = nullptr) { return i32(sizeof...(P)) + 1; }
+template<typename... P> i32 defaulted(...) { return 0; }
+i32 main()
+{
+  i32 cells[4] = {};
+  std::println(box(A(), nullptr), box(A(), Converts()), box(A(), (Box<A::type>*)nullptr), box(A(), (Box<i32>*)nullptr), box(None(), nullptr), " ", num(A(), nullptr), num(A(), Converts()), num(B(), Converts()), num(None(), nullptr));
+  std::println(nested(A(), nullptr), nested(None(), nullptr), " ", function(A(), nullptr), function(None(), nullptr), " ", also(A(), nullptr), also(A(), (Two<A, A::type>*)nullptr), " ", plain(A(), nullptr), plain(A(), (Box<A>*)nullptr), " ",
+               length(nullptr), length(&cells));
+  std::println(types<A, B>(nullptr), types<A>(nullptr), types<>(nullptr), types(nullptr), types<A, None>(nullptr), " ", numbers<A, B>(nullptr), numbers(nullptr), numbers<None>(nullptr), " ", dropped<A, B>(nullptr), dropped(nullptr), dropped<A, None>(nullptr));
+  std::println(beside((List<A, B>*)nullptr, nullptr), beside((List<>*)nullptr, nullptr), beside((List<A, None>*)nullptr, nullptr), " ", each<A, B>(1, nullptr, nullptr), each<A, None>(1, nullptr, nullptr), each(1), " ", defaulted<A, B>(1), defaulted<A, None>(1), defaulted(1));
+}
