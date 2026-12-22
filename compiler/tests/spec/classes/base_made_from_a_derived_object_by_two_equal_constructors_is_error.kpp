@@ -1,0 +1,86 @@
+// spec: an object made from one of a class derived from it and from another base takes the constructor that overload resolution picks ([over.match.ctor], [over.match.copy]): its implicit copy constructor and a converting one for the other base take the object equally well ([over.ics.rank] 4.4), so it is ambiguous whatever makes the object: a variable, a list, an argument, a result, a member, an element
+// factorio: none; until 2026-12-22 all but `T t(object)`, `new T(object)` and `static_cast<T>(object)` took the converting constructor, silently
+// error: base_made_from_a_derived_object_by_two_equal_constructors_is_error.kpp:36: error: the construction of Thing from (const Sign&) is ambiguous: more than one constructor takes it as well (Thing's implicit copy or move constructor, which takes the Sign as its base Thing, and one that takes it as another base, [over.ics.rank] 4.4)
+// error: base_made_from_a_derived_object_by_two_equal_constructors_is_error.kpp:40: error: the construction of Thing from (const Sign&) is ambiguous: more than one constructor takes it as well (Thing's implicit copy or move constructor, which takes the Sign as its base Thing, and one that takes it as another base, [over.ics.rank] 4.4)
+// error: base_made_from_a_derived_object_by_two_equal_constructors_is_error.kpp:46: error: the construction of Thing from (const Sign&) is ambiguous: more than one constructor takes it as well (Thing's implicit copy or move constructor, which takes the Sign as its base Thing, and one that takes it as another base, [over.ics.rank] 4.4)
+// error: base_made_from_a_derived_object_by_two_equal_constructors_is_error.kpp:52: error: the construction of Thing from (const Sign&) is ambiguous: more than one constructor takes it as well (Thing's implicit copy or move constructor, which takes the Sign as its base Thing, and one that takes it as another base, [over.ics.rank] 4.4)
+// error: base_made_from_a_derived_object_by_two_equal_constructors_is_error.kpp:56: error: the construction of Thing from (const Sign&) is ambiguous: more than one constructor takes it as well (Thing's implicit copy or move constructor, which takes the Sign as its base Thing, and one that takes it as another base, [over.ics.rank] 4.4)
+// error: base_made_from_a_derived_object_by_two_equal_constructors_is_error.kpp:60: error: the construction of Thing from (const Sign&) is ambiguous: more than one constructor takes it as well (Thing's implicit copy or move constructor, which takes the Sign as its base Thing, and one that takes it as another base, [over.ics.rank] 4.4)
+// error: base_made_from_a_derived_object_by_two_equal_constructors_is_error.kpp:68: error: the construction of Thing from (const Sign&) is ambiguous: more than one constructor takes it as well (Thing's implicit copy or move constructor, which takes the Sign as its base Thing, and one that takes it as another base, [over.ics.rank] 4.4)
+// error: base_made_from_a_derived_object_by_two_equal_constructors_is_error.kpp:74: error: the construction of Thing from (const Sign&) is ambiguous: more than one constructor takes it as well (Thing's implicit copy or move constructor, which takes the Sign as its base Thing, and one that takes it as another base, [over.ics.rank] 4.4)
+// error: base_made_from_a_derived_object_by_two_equal_constructors_is_error.kpp:78: error: the construction of Thing from (const Sign&) is ambiguous: more than one constructor takes it as well (Thing's implicit copy or move constructor, which takes the Sign as its base Thing, and one that takes it as another base, [over.ics.rank] 4.4)
+struct Placed
+{
+  i32 place = 2;
+};
+
+struct Thing
+{
+  Thing(i32 number) : number(number) {}
+  implicit Thing(const Placed& placed) : number(placed.place + 20) {}
+
+  i32 number = 0;
+};
+
+struct Sign : Thing, Placed
+{
+  Sign() : Thing(1) {}
+};
+
+struct Around
+{
+  Thing held;
+};
+
+i32 numberOf(Thing thing) { return thing.number; }
+Thing thingOf(const Sign& sign) { return sign; }
+
+i32 variable(const Sign& sign)
+{
+  Thing t = sign;
+  return t.number;
+}
+
+i32 inParentheses(const Sign& sign)
+{
+  Thing t(sign);
+  return t.number;
+}
+
+i32 inBraces(const Sign& sign)
+{
+  Thing t{sign};
+  return t.number;
+}
+
+i32 argument(const Sign& sign) { return numberOf(sign); }
+
+i32 allocated(const Sign& sign)
+{
+  auto* t = new Thing(sign);
+  const i32 number = t->number;
+  delete t;
+  return number;
+}
+
+i32 member(const Sign& sign)
+{
+  Around t{sign};
+  return t.held.number;
+}
+
+i32 element(const Sign& sign)
+{
+  Thing t[2] = {Thing(1), sign};
+  return t[1].number;
+}
+
+i32 converted(const Sign& sign) { return static_cast<Thing>(sign).number; }
+
+i32 main()
+{
+  const Sign sign;
+  std::println(thingOf(sign).number, variable(sign), inParentheses(sign), inBraces(sign), argument(sign));
+  std::println(allocated(sign), member(sign), element(sign), converted(sign));
+  return 0;
+}

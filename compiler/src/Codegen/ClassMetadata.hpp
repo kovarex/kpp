@@ -22,16 +22,22 @@
         return h ^ std::hash<std::vector<bool>>()(k.nulls) ^ (k.implicitOnly ? 0x9e3779b9u : 0u);
       }
     };
-    std::unordered_map<ConstructorKey, FunctionDecl*, ConstructorKeyHash> constructors;
+    struct ChosenConstructor
+    {
+      FunctionDecl* f = nullptr;
+      bool ambiguous = false;
+    };
+    std::unordered_map<ConstructorKey, ChosenConstructor, ConstructorKeyHash> constructors;
 
     // The constructor for these arguments: their types, and which are the literal 0 (a null pointer
     // constant, which reaches `FromText(const char*)` as the checker ranks it).
     // implicitOnly: for a copy-initialization, which takes no explicit constructor (chooseConstructor).
-    FunctionDecl* constructorFor(const Ty* classTy, Span<Expr*> args, Node* at, bool implicitOnly = false);
+    // ambiguous, when given: whether another one takes them as well.
+    FunctionDecl* constructorFor(const Ty* classTy, Span<Expr*> args, Node* at, bool implicitOnly = false, bool* ambiguous = nullptr);
 
     // nulls: per argument, whether it is the literal 0; empty when none is.
     FunctionDecl* findConstructor(const Ty* classTy, const std::vector<const Ty*>& argTypes, Node* at, const std::vector<bool>& nulls = {},
-                                  bool implicitOnly = false);
+                                  bool implicitOnly = false, bool* ambiguous = nullptr);
 
     std::vector<const Ty*> argTypesOf(Span<Expr*> args);
 
@@ -176,11 +182,19 @@
     // a member-wise part's own, an array's per element. Above 8 the class is copied through its helper (copyHelper).
     // copiedInline when a part copied member by member is polymorphic: its copy stores its vtable pointer, and a vtable
     // is defined in the modules whose functions name it, while a helper is a shared function, written in its home module.
+    // copiedAtItsPlace when a constructor that may copy or move a part, however deep, takes what is the place's that copies
+    // (takesItsPlace).
     // Each count keeps the class layouts computing it read (noteLayout), noted again wherever it is asked: whether a
     // function copies t through the helper depends on them, and a compile server's emitter keeps its counts from build
     // to build, so a function emitted by a warm emitter notes what one emitted from scratch notes (the server emits a
     // function again when a layout it noted changes, and drops a layout no function notes).
-    static constexpr size_t copiedInline = size_t(-1);
+    static constexpr size_t copiedInline = size_t(-1), copiedAtItsPlace = size_t(-2);
+    static bool mayHaveHelper(size_t calls) { return calls != copiedInline && calls != copiedAtItsPlace; }
+    static bool throughHelper(size_t calls) { return calls > 8 && mayHaveHelper(calls); }
+    // Whether f, a constructor that may be called with an object of its class alone, takes something of the place of the call:
+    // default arguments (a literal, the line of `CallerLocation here = caller`), or the note of a test function's call
+    // (noteTestCall).
+    static bool takesItsPlace(const FunctionDecl* f);
     struct MemberwiseCount
     {
       size_t calls = 0;
@@ -189,6 +203,26 @@
     std::unordered_map<TypeAtDepth, MemberwiseCount, TypeAtDepthHash> memberwiseCallCounts;
     std::vector<const Ty*>* memberwiseLayouts = nullptr; // a count being computed: the layouts it reads (noteLayout)
     size_t memberwiseCalls(const Ty* t, Node* at, int depth = 0);
+    // What makes an object of a class, a typed union or a closure from another one of its type that presents itself as given
+    // (GlobalScope::objectCopy; an array: an element of it), kept with the classes it is made of, whose layouts are noted, as
+    // those counts' are.
+    using Given = GlobalScope::Given;
+    struct ObjectCopyAnswer
+    {
+      GlobalScope::ObjectCopy how;
+      std::string why;                       // where it is Refused
+      std::optional<bool> templateTakesPart; // that function's answer, once asked
+      std::vector<const Ty*> layouts;
+    };
+    std::unordered_map<const Ty*, std::array<std::unique_ptr<ObjectCopyAnswer>, 4>> objectCopies;
+    const ObjectCopyAnswer& objectCopyOf(const Ty* t, Given given, Node* at);
+    // The same, an error where nothing makes it: "copying Text^, whose copy constructor is deleted (move it instead)".
+    GlobalScope::ObjectCopy requireObjectCopy(const Ty* t, Given given, Node* at);
+    // How the object that e names, or makes, presents itself; temporary: its value is a temporary of the statement, so that it
+    // ends. A prvalue's value that is none (a local that a call's result is) goes on living, and is copied.
+    Given givenBy(Expr* e, bool temporary = false);
+    // The type of an argument that is an object of t presenting itself as given (GlobalScope::givenAs).
+    const Ty* givenType(const Ty* t, Given given);
 
     void destroyMembers(const std::string& addr, const Ty* t, Node* at);
 
@@ -423,8 +457,8 @@
 
     // The local e names that `return e;` takes as an rvalue first, C++'s implicit move
     // ([class.copy.elision] 3): a (possibly parenthesized) name of an automatic object of class type
-    // or of an rvalue reference to one, declared in the function (not a lambda's capture), not const
-    // (its `const T&&` binds the copy constructor); null otherwise. Its class in cls.
+    // or of an rvalue reference to one, declared in the function (not a lambda's capture), not
+    // volatile; null otherwise. Its class in cls, const where the object is.
     Decl* implicitlyMovableLocal(Expr* e, const Ty*& cls);
 
     // The class of that local when it is not the function's result class (whose own `return obj;`
@@ -432,8 +466,7 @@
     const Ty* localObjectOfOtherClass(Expr* e);
     // Whether `return obj;` with obj such a local, of class local, makes the result from it as an
     // rvalue: the first overload resolution, the rvalue's ([class.copy.elision] 3), finds a
-    // constructor of the result's class, or the implicit copy or move constructor of a result class
-    // that local derives from and that declares no copy or move constructor (a slice).
+    // constructor of the result's class, its implicit copy or move constructor where local derives from it (a slice).
     bool returnTakesRvalue(const Ty* local, Node* at);
 
     Decl* returnedLocalObject(Expr* e);
@@ -551,15 +584,6 @@
         return !e->ty->isConst; // (`make().b`: its type the member's, not an rvalue reference)
       return isXvalue(e) && e->ty->inner && !e->ty->inner->isConst;
     }
-    // Whether a move takes the object e, or a base's part of it: an xvalue's (movable), and a prvalue's of a class, whose
-    // base's part initializes a base (`Base b = makeDerived();`).
-    static bool movableObject(Expr* e)
-    {
-      return movable(e) || (e && e->ty && !e->ty->isReference() && isClass(e->ty) && !e->ty->isConst && !isLvalueExpression(e) && !isXvalueMember(e));
-    }
-
-    // Move-constructs the object at src into dst: through the move constructor where the class has
-    // one, as a copy otherwise.
     // Whether class c (of type t) has an implicit copy or move constructor taking the argument of
     // type given (an object of t; an lvalue's a reference) as well as a constructor template whose
     // parameter is pt (a reference to t) or better: the tie goes to the implicit one, no template
@@ -568,41 +592,71 @@
     // declares none ([class.copy.ctor] 6 and 8).
     bool implicitCopyOrMoveTakes(ClassDecl* c, const Ty* t, const Ty* pt, const Ty* given, Node* at);
 
+    // Runs f, a constructor of class t that takes a reference to a t (args: its template arguments, the class's among them), for
+    // the object at dst with the one at src, any further parameters given their default arguments (`T(const T& other, i32
+    // depth = 0)`).
+    void callCopyOrMove(FunctionDecl* f, const TemplateArgs& args, const std::string& dst, const std::string& src, const Ty* t, Node* at);
+
     // Whether source, an object of class t or of a class derived from t (`W c = a;`, `take(a)`, `return this.held;`, `[a]`,
-    // `for (W w : ws)`), initializes a t by a constructor template, which overload resolution among the constructors takes
-    // over the copy and move constructors in every initialization from such an object ([dcl.init] 17.6.2): a non-const
-    // lvalue of t that the template takes as t& (a forwarding `template<typename T> W(T&&)`), bound better than by the copy
-    // constructor's const t& ([over.ics.rank] 3.2.6); an xvalue of t that it takes as t&& where t has no move constructor,
-    // or a const one, which it takes as const t&& and no move constructor takes; an object of a derived class, which
-    // chooseConstructor gives it where it binds the object better than the copy and move constructors (as itself: T&& as
-    // D&), not where it takes a reference to t as they do. constructInto then runs the template, as it does for `W c(a)`.
+    // `for (W w : ws)`), initializes a t by a constructor template, which overload resolution among the constructors takes over
+    // the copy and move constructors (constructFrom) in every initialization from such an object ([dcl.init] 17.6.2): a
+    // non-const lvalue of t that it takes as t& (a forwarding `template<typename T> W(T&&)`), bound better than by the copy
+    // constructor's const t& ([over.ics.rank] 3.2.6); an xvalue of t that it takes as t&& where t has no move constructor, or a
+    // const one, which it takes as const t&& and no move constructor takes; an object of a derived class, which
+    // chooseConstructor gives it where it binds the object better than the copy and move constructors (as itself: T&& as D&),
+    // not where it takes a reference to t as they do. constructInto then runs that constructor, as it does for `W c(a)`.
     // copyInit: only a constructor that converts (one marked implicit) is a candidate.
-    bool templateTakesObject(const Ty* t, Expr* source, Node* at, bool copyInit);
-    // The same for an object that presents itself as given (an element of a loop, a variable a lambda captures).
-    bool templateTakesObjectOf(const Ty* t, const Ty* given, Node* at, bool copyInit);
+    bool constructorTakesObject(const Ty* t, Expr* source, Node* at, bool copyInit);
+    // The same for an object that presents itself as given (an element of a loop, a variable a lambda captures): the template
+    // that takes it, with its template arguments, null for none.
+    FunctionDecl* constructorTakingObject(const Ty* t, const Ty* given, Node* at, bool copyInit, TemplateArgs& args);
 
     // Builds an object of class cls at dst from the object of type objectTy at addr, an lvalue, as `T x(object);` would
-    // (copyInit: `T x = object;`), by the constructor that takes it (a constructor template templateTakesObject chooses).
+    // (copyInit: `T x = object;`): a copy, or by the constructor that takes it better (constructorTakesObject).
     void constructFromPlace(const std::string& dst, const Ty* cls, const std::string& addr, const Ty* objectTy, Node* at, bool copyInit);
 
+    // Makes the object of class, typed union or closure t at dst from the one at src, which presents itself as given: by the
+    // constructor of t that overload resolution chooses, its own or an implicit one (GlobalScope::objectCopy), base by base and
+    // member by member; an error where none does. A constructor template that takes the object better is looked for before
+    // (constructorTakesObject).
+    void constructFrom(const std::string& dst, const std::string& src, const Ty* t, Given given, Node* at);
+
+    // The same of an object that ends, by a constructor template that converts too, where that takes it better: a temporary.
     void moveConstruct(const std::string& dst, const std::string& src, const Ty* t, Node* at);
 
-    // Copy-constructs the object at src into dst (user copy constructor or bitwise copy); with
-    // `move`, a class without a user copy constructor moves its members instead.
-    void copyConstruct(const std::string& dst, const std::string& src, const Ty* t, Node* at, bool move = false);
+    // The same of a local of t that is returned or thrown, by its name (implicitlyMovableLocal): as an object that ends or,
+    // where overload resolution finds no constructor for that, as the lvalue it is ([class.copy.elision] 3).
+    void constructFromLocal(const std::string& dst, Expr* local, const Ty* t, Node* at);
+
+    // Makes the object of class t at addr from v, the value of e, an object of t (or, converted to t already, of a class derived
+    // from it): a temporary is moved there, any other is copied or moved as e gives it.
+    void constructFromValue(const std::string& addr, Value v, Expr* e, const Ty* t, Node* at);
+
+    // Makes the object of class t at addr by the conversion function of the class of e that gives a t or a reference to one
+    // (explicitToo: an explicit one also): one giving a t builds it there, else it is copied or moved from what the function's
+    // result refers to, as its type says, whatever the function is called on.
+    void constructFromConversion(const std::string& addr, const Ty* t, Expr* e, bool explicitToo, Node* at);
 
     // Whether class c (of type t) declares a move assignment (assignment) or a move constructor
     // (`= default` and `= delete` ones included): what deletes C++'s implicit copy members.
     bool declaresMoveMember(ClassDecl* c, const Ty* t, bool assignment, Node* at);
 
-    // Why the implicit copy constructor of the class t is deleted ([class.copy.ctor] 10): a base or
-    // member whose class declares its copy constructor deleted, or has an implicit one deleted so;
-    // empty when it is not.
-    std::string implicitCopyDeletedBy(const Ty* t, Node* at, int depth = 0);
+    // Constructs the object at dst from the one at src base by base and member by member (bitwise when nothing needs
+    // destruction), each given to its own constructor as given says (GlobalScope::partGiven).
+    void memberwiseConstruct(const std::string& dst, const std::string& src, const Ty* t, Node* at, Given given);
 
-    // Constructs the object at dst from the one at src base by base and member by member
-    // (bitwise when nothing needs destruction): copies, or moves with `move`.
-    void memberwiseConstruct(const std::string& dst, const std::string& src, const Ty* t, Node* at, bool move);
+    // Makes the object of type t at dst from the one at src, which presents itself as given, as a part of a whole: a base, a
+    // member, an array's element, a closure's capture, a typed union's alternative. Constructs it (a direct-initialization: a
+    // constructor template that takes it better runs), or assigns to it (assign: moves where given is Given::Ending). Each part
+    // is a full-expression: what the default arguments of its constructor made is destroyed before the next part
+    // ([class.temporary] 5).
+    void transferPart(const std::string& dst, const std::string& src, const Ty* t, Node* at, Given given, bool assign = false);
+
+    // Whether a constructor template takes the object of type t (an array: an element of it), or a part of it, however deep,
+    // better than the copy and move constructors (constructorTakesObject), so that its bytes copied are no copy of it. And
+    // whether one takes a part of t, whose parts present themselves as given.
+    bool templateTakes(const Ty* t, Given given, Node* at);
+    bool templateTakesPart(const Ty* t, Given given, Node* at);
 
     // Copies or moves the array of type t at src into the one at dst, constructing (assign: assigning)
     // element by element, each through its own copy or move: a member `T items[N]` of a class whose
@@ -610,7 +664,7 @@
     // vectors were freed twice). One after the other for a few, in a loop for more; an array of what
     // needs no destruction and copies (assigns) bitwise is copied bitwise (a `Counted cs[2]` whose
     // copy constructor counts is copied by it).
-    void transferArray(const std::string& dst, const std::string& src, const Ty* t, Node* at, bool move, bool assign);
+    void transferArray(const std::string& dst, const std::string& src, const Ty* t, Node* at, Given given, bool assign);
 
     // Implicit copy assignment: user operator= where one exists, memberwise otherwise.
     void assignObject(const std::string& dst, const std::string& src, const Ty* t, Node* at, bool move = false);
@@ -683,7 +737,7 @@
     bool assignsBitwise(const Ty* t, Node* at, int depth = 0);
 
     // Whether class t has a move or copy constructor that is not deleted (an implicit one counts).
-    bool movableByConstructor(const Ty* t, Node* at);
+    bool movableByConstructor(const Ty* t, Node* at) { return objectCopyOf(t, Given::Ending, at).how.by != GlobalScope::ObjectCopy::By::Refused; }
 
     // A temporary that is used to initialise an object is moved there and no longer destroyed:
     // bitwise when its class allows it (relocatesBitwise), else by its move (or copy) constructor,

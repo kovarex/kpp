@@ -105,6 +105,9 @@
     // (a fold over the pack, GlobalScope::retypeFor): its static_asserts were checked with the
     // whole pack, and a fold over the pack cannot be evaluated against one element.
     bool retypingElements = false;
+    // Of an expression typed apart from the function it is written in (Impl::typeOfSignatureExpression): the locals around it
+    // are not all known, nor how the code there sees them (Impl::capturedAs).
+    bool apart = false;
     // Of that re-typing for one element of a parameter pack (to emit its expansion's pattern): an
     // if constexpr keeps the branch the instance took with the whole pack, which one element
     // would decide anew (`isConstructible<T, Input&, Args&&...>`, false for each element alone).
@@ -254,6 +257,16 @@
     // The variables the lambdas this walk is in capture by copy without being `mutable`: const in
     // their bodies (a const local item over each), which a write's error names.
     std::vector<Decl*> constCopyCaptures;
+    // The type of the local whose item is at i, a reference's referent, null where it is not told here (an `auto` not deduced):
+    // as the code here sees it, const where it is the copy of a lambda that is not mutable; own: as the variable itself is.
+    const Ty* localTypeAt(size_t i, bool own);
+    // Pushes over that local the copy a lambda holds of it, as the lambda's body sees it ([expr.prim.lambda.closure] 12): of the
+    // variable's own type, const unless isMutable; a parameter pack's elements alike. False: its type is not told here.
+    bool pushCopy(size_t i, bool isMutable);
+    // How the code here gives that local to a lambda that captures it by copy (Impl::capturedAs), where that is to be noted.
+    std::optional<CapturedAs> capturedAt(size_t i, const LambdaExpr* l);
+    // Declares l's init-captures, as its body sees them.
+    void walkInitCaptures(LambdaExpr* l);
 
     // The type `decltype(e)` names, for a `decltype(auto)` return, given e's type t: a variable
     // or member named without parentheses has its declared type, any other lvalue is a reference
@@ -725,7 +738,7 @@
 
     // Type of a name expression from the declaration it resolved to.
     // The hidden object of `auto [a, b] = e;` (v) as this walk deduced it; null when not known.
-    const Ty* hiddenObjectType(VariableDecl* v);
+    const Ty* hiddenObjectType(VariableDecl* v, uint32_t name = UINT32_MAX); // (name: as that binding of it sees it)
 
     // A type deduced for v, const when v is constexpr (not a reference), as the declaration's own walk and declaredTypeOf
     // make it.
@@ -736,8 +749,9 @@
 
     // `auto [a, b] = pair;`: the type of the binding named `symbol`, the matching data member (or
     // array element) of the hidden object the declaration names; null when symbol is no binding.
-    // (A tuple-like binding names a variable of its own: tupleBindings.)
-    const Ty* bindingType(VariableDecl* v, uint32_t symbol);
+    // (A tuple-like binding names a variable of its own: tupleBindings.) object: the hidden object's type, null: as this
+    // walk sees it here.
+    const Ty* bindingType(VariableDecl* v, uint32_t symbol, const Ty* object = nullptr);
 
     // The class whose arguments an expression's initializer gives (`Box(x)`, `new Box{x, y}`; list: the braces' type), an error
     // at token where two deductions of it are alike, and that error's text (tied: deduceClassArgs').
@@ -924,6 +938,9 @@
     bool hasUnknownBase(Scope* cls, int depth);
 
     const Ty* typeOfMember(MemberExpr* m);
+    // The type of what r found in object, as m names it: a data member of a const object is const (of a volatile one
+    // volatile), which m->objectQualifiers notes.
+    const Ty* typeInObject(MemberExpr* m, const MemberResult& r, const Ty* object);
 
     // --- calls ---
 
@@ -1404,6 +1421,9 @@
     // A value copy-initialising `to`, of a class it converts to: two of its converting constructors taking the value equally
     // well are an error ([over.match.copy], [over.best.ics] 10); from a class with a conversion operator not checked.
     void checkCopyAmbiguity(const Ty* from, const Ty* to, uint32_t token, const Expr* source);
+    // An object given as `from`, of a class derived from c, initializes a c (copyInit: copy-initializes it): two of c's constructors
+    // that take it equally well, its copy and move constructors among them, are an error, as in C++ ([over.match.best] 2).
+    void checkBaseMadeFrom(const Ty* from, const Ty* c, bool copyInit, uint32_t token);
     // A class object copied or moved from a volatile one of its class: an error unless a constructor the class
     // declares takes one (the implicit ones take none, [class.copy.ctor] 7).
     void checkCopiedFromVolatile(const Ty* from, const Ty* to, uint32_t token);
@@ -2303,9 +2323,7 @@
     sub.activeSubst = &full;
     sub.lambdaCopy = l; // (its errors l's: until 2026-12-01 none was reported, `[](auto x) { Number n = x; }(1)` ran silently)
     sub.instantiationDepth = env.depth + 1;
-    for (const LambdaCapture& cap : l->captures)
-      if (cap.decl)
-        sub.walkLocalDecl(cap.decl);
+    sub.walkInitCaptures(l);
     size_t ownLocals = sub.locals.mark();
     sub.pushTemplateParams(l->templateParams);
     std::vector<const Ty*> params;
@@ -2375,9 +2393,7 @@
         sub.patternsAround = &element->patternsAround;
       }
     }
-    for (const LambdaCapture& cap : l->captures)
-      if (cap.decl)
-        sub.walkLocalDecl(cap.decl);
+    sub.walkInitCaptures(l);
     sub.pushTemplateParams(l->templateParams);
     for (Decl* p : l->params)
       sub.walkParam(static_cast<ParamDecl*>(p));

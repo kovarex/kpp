@@ -1,0 +1,176 @@
+// spec: what a lambda's captures by copy are copied from is known after an edit too: of a lambda in a lambda, whose copies are const where the outer one is not `mutable`, after lines added above it, and after the outer one becomes `mutable`
+// factorio: none
+//--- step: from scratch
+struct Held
+{
+  constexpr Held(i32 v) : v(v) {}
+  constexpr Held(Held& other) : v(other.v + 10) {}
+  constexpr Held(const Held& other) : v(other.v + 100) {}
+
+  i32 v = 0;
+};
+
+template<typename... Ts>
+constexpr i32 packs(Ts... held)
+{
+  auto f = [held...]() -> i32 { return [held...]() -> i32 { return (0 + ... + held.v); }(); };
+  return f();
+}
+
+template<typename T>
+constexpr i32 one(T held)
+{
+  auto f = [held]() -> i32 { return [held]() -> i32 { return held.v; }(); };
+  return f();
+}
+
+i32 binding()
+{
+  Held pair[2] = {Held(1), Held(2)};
+  auto& [x, y] = pair;
+  auto f = [x, y]() -> i32 { return [x, y]() -> i32 { return x.v * 1000 + y.v; }(); };
+  return f();
+}
+
+i32 main()
+{
+  std::println(packs(Held(1), Held(2)), " ", one(Held(1)), " ", binding());
+  return 0;
+}
+
+// expect: 223 111 111112
+//--- step: lines added above
+struct Held
+{
+  constexpr Held(i32 v) : v(v) {}
+  constexpr Held(Held& other) : v(other.v + 10) {}
+  constexpr Held(const Held& other) : v(other.v + 100) {}
+
+  i32 v = 0;
+};
+
+private i32 added(i32 number)
+{
+  return number + 1;
+}
+
+template<typename... Ts>
+constexpr i32 packs(Ts... held)
+{
+  auto f = [held...]() -> i32 { return [held...]() -> i32 { return (0 + ... + held.v); }(); };
+  return f();
+}
+
+template<typename T>
+constexpr i32 one(T held)
+{
+  auto f = [held]() -> i32 { return [held]() -> i32 { return held.v; }(); };
+  return f();
+}
+
+i32 binding()
+{
+  Held pair[2] = {Held(1), Held(2)};
+  auto& [x, y] = pair;
+  auto f = [x, y]() -> i32 { return [x, y]() -> i32 { return x.v * 1000 + y.v; }(); };
+  return f();
+}
+
+i32 main()
+{
+  std::println(packs(Held(1), Held(2)), " ", one(Held(1)), " ", binding(), " ", added(1));
+  return 0;
+}
+
+// expect: 223 111 111112 2
+//--- step: the outer lambdas mutable
+struct Held
+{
+  constexpr Held(i32 v) : v(v) {}
+  constexpr Held(Held& other) : v(other.v + 10) {}
+  constexpr Held(const Held& other) : v(other.v + 100) {}
+
+  i32 v = 0;
+};
+
+private i32 added(i32 number)
+{
+  return number + 1;
+}
+
+template<typename... Ts>
+constexpr i32 packs(Ts... held)
+{
+  auto f = [held...]() mutable -> i32 { return [held...]() -> i32 { return (0 + ... + held.v); }(); };
+  return f();
+}
+
+template<typename T>
+constexpr i32 one(T held)
+{
+  auto f = [held]() mutable -> i32 { return [held]() -> i32 { return held.v; }(); };
+  return f();
+}
+
+i32 binding()
+{
+  Held pair[2] = {Held(1), Held(2)};
+  auto& [x, y] = pair;
+  auto f = [x, y]() mutable -> i32 { return [x, y]() -> i32 { return x.v * 1000 + y.v; }(); };
+  return f();
+}
+
+i32 main()
+{
+  std::println(packs(Held(1), Held(2)), " ", one(Held(1)), " ", binding(), " ", added(1));
+  return 0;
+}
+
+// expect: 43 21 21022 2
+//--- step: another call of the instance
+struct Held
+{
+  constexpr Held(i32 v) : v(v) {}
+  constexpr Held(Held& other) : v(other.v + 10) {}
+  constexpr Held(const Held& other) : v(other.v + 100) {}
+
+  i32 v = 0;
+};
+
+private i32 added(i32 number)
+{
+  return number + 2;
+}
+
+template<typename... Ts>
+constexpr i32 packs(Ts... held)
+{
+  auto f = [held...]() mutable -> i32 { return [held...]() -> i32 { return (0 + ... + held.v); }(); };
+  return f();
+}
+
+template<typename T>
+constexpr i32 one(T held)
+{
+  auto f = [held]() mutable -> i32 { return [held]() -> i32 { return held.v; }(); };
+  return f();
+}
+
+i32 binding()
+{
+  Held pair[2] = {Held(1), Held(2)};
+  auto& [x, y] = pair;
+  auto f = [x, y]() mutable -> i32 { return [x, y]() -> i32 { return x.v * 1000 + y.v; }(); };
+  return f();
+}
+
+i32 main()
+{
+  std::println(packs(Held(1), Held(2)), " ", one(Held(1)), " ", binding(), " ", added(1));
+  constexpr i32 constant = packs(Held(1), Held(2));
+  std::println(constant);
+  return 0;
+}
+
+// expect: 43 21 21022 3
+// expect: 43

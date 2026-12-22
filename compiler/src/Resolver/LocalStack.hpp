@@ -16,6 +16,8 @@ struct LocalStack
     // from (a range-for variable): per walk, since one template body is typed concurrently for
     // several instantiations.
     const Ty* type = nullptr;
+    // A parameter pack's: its elements are the copies that a lambda holds which is not mutable, const in its body (Walker::pushCopy).
+    bool constCopies = false;
   };
   // A class declared in a function body (Walker's walk of its members): the items below floor
   // are the locals of the functions around it, which a name in a member function finds only
@@ -73,12 +75,21 @@ struct LocalStack
         return items[i].decl;
     return nullptr;
   }
-  const Ty* deducedTypeOf(const Decl* decl) const
+  // name: of an object that structured bindings name, as that one sees it (a lambda may hold a copy of one of them alone).
+  const Ty* deducedTypeOf(const Decl* decl, uint32_t name = UINT32_MAX) const
+  {
+    for (size_t i = items.size(); i-- > 0;)
+      if (items[i].decl == decl && (name == UINT32_MAX || items[i].symbol == name))
+        return items[i].type;
+    return nullptr;
+  }
+  // Whether the elements of the parameter pack decl are const here, a lambda's copies.
+  bool holdsConstCopies(const Decl* decl) const
   {
     for (size_t i = items.size(); i-- > 0;)
       if (items[i].decl == decl)
-        return items[i].type;
-    return nullptr;
+        return items[i].constCopies;
+    return false;
   }
 
   std::vector<Item> items;

@@ -1,0 +1,57 @@
+// spec: a failure in a copy constructor names the place that copies, `Value b = a;`, `Value c(a);`, an argument, a `new`, a capture; a part's, the place that copies the object around it, a class of few or many parts, an array, a typed union, a closure; a library's code that copies adds no line
+// test:
+// exit: 1
+suite Copies
+{
+  class Value
+  {
+  public:
+    Value(i32 value) : value(value) {}
+    Value(const Value& other) : value(other.value) { check(this.value != 1); }
+
+    i32 value = 0;
+  };
+
+  class Moved
+  {
+  public:
+    Moved(i32 value) : value(value) {}
+    Moved(Moved&& other) : value(other.value) { check(this.value != 1); }
+
+    i32 value = 0;
+  };
+
+  struct Pair
+  {
+    Value first = Value(1);
+    Value second = Value(2);
+  };
+
+  struct Many
+  {
+    Value last = Value(1);
+    std::Array<Value, 9> others = {Value(2), Value(3), Value(4), Value(5), Value(6), Value(7), Value(8), Value(9), Value(10)};
+  };
+
+  union enum class Holder : u8
+  {
+    { {Nothing, void}, {One, Value}, {Two, Pair}, {Number, i32} }
+  };
+
+  void take(Value value) { (void)value; }
+
+  test Declared { Value a(1); Value b = a; (void)b; }
+  test Direct { Value a(1); Value b(a); (void)b; }
+  test Argument { Value a(1); take(a); }
+  test New { Value a(1); std::UniquePtr<Value> b(new Value(a)); (void)b; }
+  test Captured { Value a(1); auto f = [a]() { return a.value; }; f(); }
+  test MovedFrom { Moved a(1); Moved b = std::move(a); (void)b; }
+  test Part { Pair a; Pair b = a; (void)b; }
+  test ManyParts { Many a; Many b = a; (void)b; }
+  test ManyPartsAgain { Many a; Many b(a); (void)b; }
+  test Element { std::Array<Value, 2> a = {Value(1), Value(2)}; std::Array<Value, 2> b = a; (void)b; }
+  test Alternative { Holder a = Holder::Two(Pair()); Holder b = a; (void)b; }
+  test AlternativeAssigned { Holder a = Holder::Two(Pair()); Holder b; b = a; (void)b; }
+  test Closure { auto f = [a = Value(1)]() { return a.value; }; auto g = f; g(); }
+  test Library { Value a(1); std::Vector<Value> b; b.push_back(a); }
+}

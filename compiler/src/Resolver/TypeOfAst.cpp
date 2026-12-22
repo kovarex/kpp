@@ -1378,9 +1378,9 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
     return one() && ((one()->kind == TyKind::Int || one()->kind == TyKind::Char || one()->kind == TyKind::Bool) && (one()->isUnsigned || one()->kind == TyKind::Bool));
   if (name == "isFunction") return one() && one()->kind == TyKind::Function;
   if (name == "isTriviallyCopyable") return one() ? triviallyCopyable(one()) : std::nullopt;
-  // The constructors class t declares (deleted ones left out), with those `using Base::Base;` inherits but the base's
-  // copy and move ones; s gains the base's arguments.
-  auto declaredConstructors = [&](const Ty* t, ClassDecl* def, Subst& s, std::vector<FunctionDecl*>& ctors)
+  // The constructors class t declares (deleted ones left out) for a construction from so many arguments, with those
+  // `using Base::Base;` inherits; s gains the base's arguments.
+  auto declaredConstructors = [&](const Ty* t, ClassDecl* def, size_t arguments, Subst& s, std::vector<FunctionDecl*>& ctors)
   {
     for (Decl* m : membersRead(def))
     {
@@ -1388,8 +1388,8 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
         ctors.push_back(static_cast<FunctionDecl*>(m));
       if (m->kind != NodeKind::UsingNameDecl)
         continue;
-      // `using Vector2::Vector2;`: the base's constructors, but its copy and move ones, are
-      // the class's too, under the base's arguments (`using BaseType::TFutureBase;` through an alias too).
+      // `using Vector2::Vector2;`: the base's constructors are the class's too, under the base's arguments (`using
+      // BaseType::TFutureBase;` through an alias too), but its copy and move ones given the base alone ([over.match.funcs] 8).
       const QualifiedName& q = static_cast<UsingNameDecl*>(m)->name;
       if (!inheritsConstructors(static_cast<UsingNameDecl*>(m), def))
         continue;
@@ -1405,7 +1405,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
           s.pairs.push_back(p);
       for (Decl* bm : membersRead(base))
         if (bm->kind == NodeKind::FunctionDecl && (bm->flags & DF_Constructor) && !(bm->flags & DF_Delete))
-          if (auto* f = static_cast<FunctionDecl*>(bm); f->params.size() != 1 || selfParameter(f->params[0], base) == 0)
+          if (auto* f = static_cast<FunctionDecl*>(bm); arguments != 1 || f->params.empty() || selfParameter(f->params[0], base) == 0)
             ctors.push_back(f);
     }
   };
@@ -1444,7 +1444,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
         return std::nullopt;
     std::vector<FunctionDecl*> ctors;
     Subst s = substFor(t);
-    declaredConstructors(t, def, s, ctors);
+    declaredConstructors(t, def, a.size() - 1, s, ctors);
     std::vector<const Ty*> args(a.begin() + 1, a.end());
     bool ambiguous = false;
     return !ctors.empty() && (chooseAmong(ctors, args, s.pairs.empty() ? nullptr : &s, nullptr, ambiguous) != nullptr || ambiguous);
@@ -1478,7 +1478,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
     // declared, which a deleted or private one or an abstract class leaves out (until 2026-11-07 any
     // class was: `isConstructible<NoCopy, const NoCopy&>` was true, J's battery's C(C&) aside).
     if (copy && (t->kind == TyKind::Class || t->kind == TyKind::Lambda))
-      return constructibleFromSelf(t, args[0]->kind != TyKind::LRef && !types.stripRef(args[0])->isConst, TraitForm::Plain);
+      return constructibleFromObject(t, args[0]);
     if (t->kind == TyKind::Array)
     {
       // `isConstructible<int[3], int>`, C++20's parentheses ([dcl.init.general] 16.5): each argument copy-initializes
@@ -1508,7 +1508,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
         return false;
       std::vector<FunctionDecl*> ctors;
       Subst s = substFor(t);
-      declaredConstructors(t, static_cast<ClassDecl*>(def), s, ctors);
+      declaredConstructors(t, static_cast<ClassDecl*>(def), args.size(), s, ctors);
       if (copy)
         return true;
       // The constructor overload resolution chooses must be public: std::is_constructible checks access as if from a
@@ -1843,10 +1843,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
       const Ty* f = types.unqualified(types.stripRef(from));
       const Ty* t = types.unqualified(to);
       if (f->kind == TyKind::Class && !f->isBraceList() && (f == t || isBaseClass(t, f)))
-      {
-        bool lvalue = from->kind == TyKind::LRef;
-        return constructibleFromSelf(types.qualified(t, types.stripRef(from)->isConst, false), !lvalue, TraitForm::Plain);
-      }
+        return constructibleFromObject(t, from);
     }
     return conversionRank(from, to) < NotViable; // (and what it calls public: convertsFromAnywhere above)
   }
@@ -2054,6 +2051,54 @@ auto GlobalScope::Impl::fieldTypes(const Ty* t, ClassDecl* def, std::vector<cons
   return true;
 }
 
+auto GlobalScope::Impl::dataMembers(const Ty* t, ClassDecl* def, std::vector<DataMember>& out) -> bool
+{
+  Subst s = substFor(t);
+  auto add = [&](const Ty* type, const Decl* member)
+  {
+    out.push_back({type, member});
+    return type && type->isKnown() && !types.isDependent(type);
+  };
+  const Decl* storage = def->isTypedUnion && !def->alternatives.empty() ? def->alternatives[0]->parent : nullptr;
+  for (Decl* m : membersRead(def))
+  {
+    if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.empty() && static_cast<ClassDecl*>(m)->isDefinition && m != storage)
+    {
+      if (!add(types.classType(m, t->args), m))
+        return false;
+      continue;
+    }
+    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Friend)))
+      continue;
+    if (const std::optional<bool> holds = !m->when ? std::optional<bool>(true) : m->whenKnown >= 0 ? std::optional<bool>(m->whenKnown != 0) : whenMemberHolds(m, s);
+        !holds || !*holds)
+    {
+      if (!holds)
+        return false;
+      continue; // (design.md 19: a false `when`'s member is not there)
+    }
+    if (!add(declaredTypeOf(m, s.pairs.empty() ? nullptr : &s, 0), m))
+      return false;
+  }
+  if (def->isTypedUnion)
+    for (Decl* a : def->alternatives)
+      if (!add(declaredTypeOf(a, s.pairs.empty() ? nullptr : &s, 0), a))
+        return false;
+  return true;
+}
+
+auto GlobalScope::Impl::subobjectTypes(const Ty* t, ClassDecl* def, std::vector<const Ty*>& out, size_t* bases) -> bool
+{
+  std::vector<DataMember> members;
+  if (!directBases(t, def, out) || !dataMembers(t, def, members))
+    return false;
+  if (bases)
+    *bases = out.size();
+  for (const DataMember& m : members)
+    out.push_back(m.type);
+  return true;
+}
+
 auto GlobalScope::Impl::overrideName(FunctionDecl* f) -> std::string
 {
   if (f->flags & DF_Destructor)
@@ -2224,17 +2269,11 @@ auto GlobalScope::Impl::neverConversion(FunctionDecl* f) -> bool
     return false;
   // A copy or move constructor: its parameter a reference to the class itself (`Box(const Box<int>&)` in Box<T>
   // converts another instance).
-  if (int self = selfParameter(f->params[0], static_cast<ClassDecl*>(owner)); self < 1 || self > 3)
-    return false;
-  const Ty* written = declaredTypeOf(f->params[0], nullptr, 0);
-  const Ty* own = selfType(owner);
-  if (!written || !written->isKnown() || !own)
-    return true; // (as written, the class's name)
-  written = types.unqualified(types.stripRef(written));
-  return written->kind != TyKind::Class || written == types.unqualified(own);
+  int self = selfParameter(f->params[0], static_cast<ClassDecl*>(owner));
+  return self != 0 && self != 4;
 }
 
-auto GlobalScope::Impl::selfParameter(Decl* p, ClassDecl* def) -> int
+auto GlobalScope::Impl::selfParameter(Decl* p, ClassDecl* def, const Ty* of) -> int
 {
   Type* t = static_cast<ParamDecl*>(p)->type;
   int kind = 4;
@@ -2251,97 +2290,108 @@ auto GlobalScope::Impl::selfParameter(Decl* p, ClassDecl* def) -> int
   bool isConst = t && t->kind == NodeKind::ConstType;
   if (isConst)
     t = static_cast<ConstType*>(t)->inner;
-  if (!t || t->kind != NodeKind::NamedType || static_cast<NamedType*>(t)->name.empty() || def->name.empty() ||
-      static_cast<NamedType*>(t)->name.last().symbol != def->name.last().symbol)
+  if (!t || t->kind != NodeKind::NamedType || static_cast<NamedType*>(t)->name.empty() || def->name.empty())
     return 0;
-  if (const QualifiedName& n = static_cast<NamedType*>(t)->name; (n.parts.size() > 1 || n.global) && def->ownScope)
+  // The class's own name without arguments is the class itself, in every instance; any other name is by the type it names:
+  // `This`, an alias (`using Self = C;`), the name with arguments or a qualifier (`Color(const agui::Color&)`, a class of the
+  // same name elsewhere, converts).
+  if (const QualifiedName& n = static_cast<NamedType*>(t)->name; n.parts.size() > 1 || n.global || n.last().hasTemplateArgs || n.last().symbol != def->name.last().symbol)
   {
-    // `Color(const agui::Color&)`: a class of the same name elsewhere, a converting constructor.
-    const LocalStack ofConstructor(p);
-    Lookup l = lookupQualified(n, def->ownScope, &ofConstructor, 0);
-    if (l.scope != def->ownScope)
+    of = of ? types.unqualified(types.stripRef(of)) : nullptr;
+    const Ty* self = of ? of : selfType(def);
+    const Ty* written = declaredTypeOf(p, nullptr, 0);
+    if (written && of && !of->args.empty() && types.isDependent(written))
+    {
+      Subst args = substFor(of);
+      written = declaredTypeOf(p, &args, 0);
+    }
+    if (!self || !written || !written->isKnown() || types.unqualified(types.stripRef(written)) != types.unqualified(self))
       return 0;
+    kind = written->kind == TyKind::LRef ? 2 : written->kind == TyKind::RRef ? 3 : 4;
+    isConst = types.stripRef(written)->isConst;
   }
-  if (isConst)
-    return kind == 2 ? 1 : kind == 4 ? 4 : 0;
-  return kind;
+  return !isConst ? kind : kind == 2 ? 1 : kind == 3 ? 5 : 4;
 }
 
-auto GlobalScope::Impl::namesAnotherInstance(Decl* p, const Ty* of) -> bool
-{
-  of = of ? types.unqualified(types.stripRef(of)) : nullptr;
-  if (!p || !of || of->kind != TyKind::Class || of->args.empty())
-    return false;
-  Type* t = static_cast<ParamDecl*>(p)->type;
-  while (t && (t->kind == NodeKind::LRefType || t->kind == NodeKind::RRefType || t->kind == NodeKind::ConstType))
-    t = t->kind == NodeKind::LRefType   ? static_cast<LRefType*>(t)->referenced
-        : t->kind == NodeKind::RRefType ? static_cast<RRefType*>(t)->referenced
-                                        : static_cast<ConstType*>(t)->inner;
-  // (the class's name without arguments is the class itself in every instance)
-  if (!t || t->kind != NodeKind::NamedType || static_cast<NamedType*>(t)->name.empty() || !static_cast<NamedType*>(t)->name.last().hasTemplateArgs)
-    return false;
-  Subst args = substFor(of);
-  const Ty* written = declaredTypeOf(p, args.pairs.empty() ? nullptr : &args, 0);
-  if (!written || !written->isKnown() || types.isDependent(written) || mentionsUnknown(written))
-    return false;
-  written = types.unqualified(types.stripRef(written));
-  return written->kind == TyKind::Class && written->decl == of->decl && written != of;
-}
-
-auto GlobalScope::Impl::specialMembersOf(ClassDecl* def, const Ty* of, const Ty* instance) -> SpecialMembers
+auto GlobalScope::Impl::specialMembersOf(ClassDecl* def, const Ty* of) -> SpecialMembers
 {
   SpecialMembers s;
   Subst args = of && of->kind == TyKind::Class && !of->args.empty() ? substFor(types.unqualified(of)) : Subst{};
+  FunctionDecl* moveAssignConst = nullptr;
+  bool ignored = false;
+  // (the last one written of each kind, unless an earlier one is the more constrained)
+  auto take = [&](FunctionDecl*& slot, FunctionDecl* f, bool& tied)
+  {
+    if (slot && chosenByConstraints(slot, f, args))
+      return;
+    tied = slot && !chosenByConstraints(f, slot, args);
+    slot = f;
+  };
   for (Decl* m : membersRead(def))
   {
     // (a friend declaration, `friend Minimal& Minimal::operator=(const Name&);`, declares no member)
     if (m->kind != NodeKind::FunctionDecl || !m->templateParams.empty() || (m->flags & DF_Friend))
       continue;
     auto* f = static_cast<FunctionDecl*>(m);
-    // (until 2026-11-22 the last one declared of each kind, whatever its constraint: TOptional<FText>'s deleted
-    // `operator=(TOptional&&) requires (!isMoveConstructible<OptionalType>)`, so isMoveAssignable was false, silently)
-    if (f->requiresClause && !args.pairs.empty())
-      if (std::optional<bool> holds = constraintValue(f->requiresClause, f, args); holds && !*holds)
-        continue;
     if (f->flags & DF_Destructor)
     {
       s.destructor = true;
       continue;
     }
-    size_t required = 0;
-    for (Decl* p : f->params)
-      required += static_cast<ParamDecl*>(p)->defaultValue ? 0 : 1;
-    if (f->params.empty() || required > 1)
+    bool assignment = !(f->flags & DF_Constructor);
+    if (f->params.empty() || (assignment && (f->name.empty() || f->name.last().special != 2 || f->name.last().opToken != uint32_t(P::Assign))))
       continue;
-    int k = selfParameter(f->params[0], def);
-    if (k && instance && namesAnotherInstance(f->params[0], instance))
-      k = 0;
-    if (f->flags & DF_Constructor)
-    {
-      if (k == 1)
-        s.copyCtor = f;
-      else if (k == 2)
-        s.copyCtorNonConst = f;
-      else if (k == 3)
-        s.moveCtor = f;
-    }
-    else if (!f->name.empty() && f->name.last().special == 2 && f->name.last().opToken == uint32_t(P::Assign))
-    {
-      if (k == 1 || k == 4)
-        s.copyAssign = f;
-      else if (k == 2)
-        s.copyAssignNonConst = f;
-      else if (k == 3)
-        s.moveAssign = f;
-    }
+    // Its other parameters have default arguments, or are a pack of the class template's that this instance leaves empty.
+    bool one = true;
+    for (size_t i = 1; i < f->params.size() && one; ++i)
+      if (auto* p = static_cast<ParamDecl*>(f->params[i]); !p->defaultValue)
+      {
+        const Ty* pack = p->isPack && !args.pairs.empty() ? declaredTypeOf(p, &args, 0) : nullptr;
+        one = pack && pack->kind == TyKind::Pack && pack->args.empty();
+      }
+    if (!one)
+      continue;
+    int k = selfParameter(f->params[0], def, of);
+    if (k == 0 || (k == 4 && !assignment))
+      continue;
+    const bool moves = k == 3 || k == 5;
+    (assignment ? moves ? s.moveAssignDeclared : s.copyAssignDeclared : moves ? s.moveCtorDeclared : s.copyCtorDeclared) = true;
+    s.copyCtorConstDeclared |= !assignment && k == 1;
+    // (until 2026-11-22 the last one declared of each kind, whatever its constraint: TOptional<FText>'s deleted
+    // `operator=(TOptional&&) requires (!isMoveConstructible<OptionalType>)`, so isMoveAssignable was false, silently)
+    if (f->requiresClause && !args.pairs.empty())
+      if (std::optional<bool> holds = constraintValue(f->requiresClause, f, args); holds && !*holds)
+        continue;
+    if (k == 1 || k == 4)
+      take(assignment ? s.copyAssign : s.copyCtor, f, assignment ? ignored : s.copyTied);
+    else if (k == 2)
+      take(assignment ? s.copyAssignNonConst : s.copyCtorNonConst, f, assignment ? ignored : s.copyNonConstTied);
+    else if (k == 3)
+      take(assignment ? s.moveAssign : s.moveCtor, f, assignment ? ignored : s.moveTied);
+    else if (k == 5)
+      take(assignment ? moveAssignConst : s.moveCtorConst, f, assignment ? ignored : s.moveConstTied);
   }
+  if (!s.moveCtor)
+  {
+    s.moveCtor = s.moveCtorConst;
+    s.moveTied = s.moveConstTied;
+  }
+  if (!s.moveAssign)
+    s.moveAssign = moveAssignConst;
   return s;
+}
+
+auto GlobalScope::Impl::chosenByConstraints(FunctionDecl* f, FunctionDecl* g, const Subst& args) -> bool
+{
+  const Subst* s = args.pairs.empty() ? nullptr : &args;
+  return (f->requiresClause || g->requiresClause) && equivalentParameters(f, g, s) && moreConstrained(f, g, s);
 }
 
 auto GlobalScope::Impl::eligibleDestructor(ClassDecl* def, const Ty* of) -> FunctionDecl*
 {
   of = of ? types.unqualified(types.stripRef(of)) : nullptr;
   Subst args = of && of->kind == TyKind::Class && !of->args.empty() ? substFor(of) : Subst{};
+  FunctionDecl* chosen = nullptr;
   for (Decl* m : membersRead(def))
   {
     if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Destructor))
@@ -2350,9 +2400,10 @@ auto GlobalScope::Impl::eligibleDestructor(ClassDecl* def, const Ty* of) -> Func
     if (f->requiresClause && !args.pairs.empty())
       if (std::optional<bool> holds = constraintValue(f->requiresClause, f, args); holds && !*holds)
         continue;
-    return f;
+    if (!chosen || chosenByConstraints(f, chosen, args))
+      chosen = f;
   }
-  return nullptr;
+  return chosen;
 }
 
 auto GlobalScope::Impl::publicBaseOf(const Ty* derived, const Ty* base, int depth) -> std::optional<bool>
@@ -2406,9 +2457,15 @@ auto GlobalScope::Impl::declaredSpecial(FunctionDecl* f, TraitForm form, const T
     return false; // (a user-provided one, defaulted after its declaration too: FunctionDecl::defaultedOutOfLine)
   if (form == TraitForm::Nothrow)
   {
-    // (as its noexcept condition says under the class's arguments: `noexcept(false)` is not)
+    // (as its noexcept condition says under the class's arguments: `noexcept(false)` is not; and its default arguments, which
+    // the copy evaluates, [except.spec] 8)
     Subst s = of && !of->args.empty() ? substFor(of) : Subst{};
-    return isNoexcept(f, s.pairs.empty() ? nullptr : &s);
+    const Subst* sp = s.pairs.empty() ? nullptr : &s;
+    std::optional<bool> nothrow = isNoexcept(f, sp);
+    for (size_t i = 1; i < f->params.size(); ++i)
+      if (auto* p = static_cast<ParamDecl*>(f->params[i]); nothrow && *nothrow && p->defaultValue)
+        nothrow = defaultArgumentNothrow(p, sp);
+    return nothrow;
   }
   return true;
 }
@@ -2416,14 +2473,20 @@ auto GlobalScope::Impl::declaredSpecial(FunctionDecl* f, TraitForm form, const T
 auto GlobalScope::Impl::constructibleFromSelf(const Ty* t, bool move, TraitForm form, int depth, ClassDecl* from, FunctionDecl* fn,
                                                const std::vector<Scope*>* context) -> std::optional<bool>
 {
+  return constructibleFrom(t, move ? GlobalScope::Given::Ending : GlobalScope::Given::ConstLvalue, form, depth, from, fn, context);
+}
+
+auto GlobalScope::Impl::constructibleFrom(const Ty* t, GlobalScope::Given given, TraitForm form, int depth, ClassDecl* from, FunctionDecl* fn,
+                                           const std::vector<Scope*>* context) -> std::optional<bool>
+{
+  using By = GlobalScope::ObjectCopy::By;
   if (!t || !t->isKnown() || types.isDependent(t) || depth > maxNestedLevels)
     return std::nullopt;
   if (t->isReference())
-    return t->kind != TyKind::RRef || move; // (`int&&` binds no const int&)
+    return t->kind != TyKind::RRef || given == GlobalScope::Given::Ending || given == GlobalScope::Given::ConstEnding; // (`int&&` binds no const int&)
   if (t->isVolatile && types.unqualified(t)->kind == TyKind::Class)
     return false; // (an implicit copy takes a const T&, which binds no volatile object)
-  if (t->isConst)
-    move = false; // `const T&&` binds to `const T&`: the copy constructor
+  given = GlobalScope::partGiven(given, t->isConst);
   const Ty* u = types.unqualified(t);
   switch (u->kind)
   {
@@ -2443,10 +2506,16 @@ auto GlobalScope::Impl::constructibleFromSelf(const Ty* t, bool move, TraitForm 
         std::optional<std::vector<GlobalScope::ClosurePart>> parts = closureValueParts(u);
         if (!parts)
           return std::nullopt;
+        const GlobalScope::ObjectCopy how = objectCopy(u, given);
+        if (how.by == By::Refused)
+          return false;
         for (const GlobalScope::ClosurePart& p : *parts)
-          if (std::optional<bool> ok = constructibleFromSelf(p.type, move, form, depth + 1); !ok || !*ok)
+          if (std::optional<bool> ok = constructibleFrom(p.type, how.parts, form, depth + 1); !ok || !*ok)
             return ok;
+        return true;
       }
+      if (const By by = objectCopy(u, given).by; by != By::Unknown)
+        return by != By::Refused;
       // A closure copies (moves) its captures by value: an init-capture of a type that cannot be
       // copied (`[buffer = move(buffer)]` of a UniquePtr) makes it move-only, as C++'s deleted
       // implicit copy constructor does, and the library's Function then never copies it. (A capture
@@ -2464,7 +2533,7 @@ auto GlobalScope::Impl::constructibleFromSelf(const Ty* t, bool move, TraitForm 
                          ? types.decay(types.unqualified(types.stripRef(init->ty))) : nullptr;
         if (!ct)
           continue; // (typed where the lambda's instance is: as before, copyable)
-        if (std::optional<bool> ok = constructibleFromSelf(ct, move, form, depth + 1); ok && !*ok)
+        if (std::optional<bool> ok = constructibleFrom(ct, given, form, depth + 1); ok && !*ok)
           return false;
       }
       return true;
@@ -2485,9 +2554,17 @@ auto GlobalScope::Impl::constructibleFromSelf(const Ty* t, bool move, TraitForm 
     if (!destructibleOutside(def, u))
       return false;
   }
-  SpecialMembers s = specialMembersOf(def, u);
-  FunctionDecl* chosen = move && s.moveCtor ? s.moveCtor : s.copyCtor;
-  if (chosen)
+  const GlobalScope::ObjectCopy how = objectCopy(u, given, nullptr, nullptr, from, true, depth); // (from outside: a member's too)
+  if (how.by == By::Refused)
+    return false;
+  if (how.by == By::Unknown) // (what a closure among its parts holds: as is said of that one above)
+  {
+    if (def->isTypedUnion && def->inlineLimit)
+      return std::nullopt; // (whether an alternative is on the heap, where a move takes its allocation, is the layout's to say)
+    return form == TraitForm::Plain ? membersAllow(u, def, form, [&](const Ty* m, int d) { return constructibleFrom(m, given, form, d, def); }, false, depth)
+                                    : std::nullopt;
+  }
+  if (FunctionDecl* chosen = how.constructor)
   {
     // (A trait asks from outside the class, and a class's implicit one from a derived class:
     // private is out of reach of both, protected of the first, unless the class declares the class
@@ -2508,21 +2585,212 @@ auto GlobalScope::Impl::constructibleFromSelf(const Ty* t, bool move, TraitForm 
       if (!callerReaches() && (!from || !from->ownScope || !grantingFriend(def, nullptr, {from->ownScope})) &&
           !(from && labelAudienceHolds(chosen, from)))
         return false;
-    if (std::optional<bool> d = declaredSpecial(chosen, form, u))
-      return d;
+    if (!defaultedWhereDeclared(chosen))
+      return declaredSpecial(chosen, form, u);
   }
-  else
-  {
-    // None declared fits: a declared one that does not (C(C&) given an rvalue, only a move
-    // constructor given a const lvalue) means there is no implicit one either.
-    if (s.copyCtorNonConst || s.moveCtor || s.moveAssign)
-      return false; // a declared move operation deletes the implicit copy constructor
-    move = move && !s.copyAssign && !s.copyAssignNonConst && !s.destructor; // else the implicit copy constructor
-  }
+  if (form == TraitForm::Plain)
+    return true; // (objectCopy asked its parts)
   // A union's implicit one copies its bytes, so a member that copies any other way deletes it
   // ([class.copy.ctor] 10).
   TraitForm parts = def->keyword == Kw::union_ && !def->isTypedUnion ? TraitForm::Trivially : form;
-  return membersAllow(u, def, form, [&](const Ty* m, int d) { return constructibleFromSelf(m, move, parts, d, def); }, false, depth);
+  return membersAllow(u, def, form, [&](const Ty* m, int d) { return constructibleFrom(m, how.parts, parts, d, def); }, false, depth);
+}
+
+auto GlobalScope::Impl::constructibleFromObject(const Ty* t, const Ty* from) -> std::optional<bool>
+{
+  return constructibleFrom(t, GlobalScope::givenAs(from), TraitForm::Plain);
+}
+
+auto GlobalScope::Impl::objectParts(const Ty* t, std::vector<ObjectPart>& out) -> bool
+{
+  auto add = [&](const Ty* declared, const Decl* member)
+  {
+    if (declared->isReference())
+      return; // (a reference is copied, never the object it refers to)
+    const Ty* type = declared;
+    bool constant = type->isConst;
+    while (type->kind == TyKind::Array && type->inner)
+    {
+      type = type->inner;
+      constant = constant || type->isConst;
+    }
+    out.push_back({types.unqualified(type), constant, member, declared});
+  };
+  if (t->kind == TyKind::Lambda)
+  {
+    std::optional<std::vector<GlobalScope::ClosurePart>> held = closureValueParts(t);
+    if (!held)
+      return false;
+    for (const GlobalScope::ClosurePart& p : *held)
+      add(p.type, nullptr);
+    return true;
+  }
+  ClassDecl* def = classDefinition(t);
+  std::vector<const Ty*> bases;
+  std::vector<DataMember> members;
+  if (!def || !directBases(t, def, bases) || !dataMembers(t, def, members))
+    return false;
+  for (const Ty* base : bases)
+    add(base, nullptr);
+  for (const DataMember& m : members)
+    add(m.type, m.member);
+  return true;
+}
+
+auto GlobalScope::Impl::implicitCopyTakesConst(const Ty* t, int depth) -> bool
+{
+  std::vector<ObjectPart> parts;
+  if (depth > maxNestedLevels || !objectParts(t, parts))
+    return true;
+  for (const ObjectPart& p : parts)
+  {
+    ClassDecl* def = p.type->kind == TyKind::Class ? classDefinition(p.type) : nullptr;
+    if (!def && p.type->kind != TyKind::Lambda)
+      continue;
+    const SpecialMembers own = def ? specialMembersOf(def, p.type) : SpecialMembers{};
+    if (own.copyCtorConstDeclared)
+      continue;
+    if (own.copyCtorDeclared || !implicitCopyTakesConst(p.type, depth + 1))
+      return false;
+  }
+  return true;
+}
+
+auto GlobalScope::Impl::partsCopy(const Ty* t, GlobalScope::Given given, std::string* why, std::vector<const Ty*>* classes, int depth) -> std::optional<bool>
+{
+  using By = GlobalScope::ObjectCopy::By;
+  std::vector<ObjectPart> parts;
+  if (!objectParts(t, parts))
+    return std::nullopt;
+  ClassDecl* def = t->kind == TyKind::Class ? classDefinition(t) : nullptr;
+  // (a union's copy is one of its bytes: a member whose own is not deletes it, [class.copy.ctor] 10)
+  const bool bytes = def && def->keyword == Kw::union_ && !def->isTypedUnion;
+  bool known = true;
+  for (const ObjectPart& p : parts)
+  {
+    std::string of;
+    const GlobalScope::Given own = p.given(given);
+    const GlobalScope::ObjectCopy how = objectCopy(p.type, own, why ? &of : nullptr, classes, def, def && !p.member, depth + 1);
+    std::optional<bool> copied = how.by == By::Unknown ? std::nullopt : std::optional<bool>(how.by != By::Refused);
+    if (bytes && copied && *copied)
+    {
+      copied = constructibleFrom(p.type, own, TraitForm::Trivially, depth + 1, def);
+      of = "which copies or moves its objects otherwise than by their bytes, as a union does";
+    }
+    if (copied && !*copied && given == GlobalScope::Given::Ending && def && def->isTypedUnion && def->inlineLimit &&
+        std::find(def->alternatives.begin(), def->alternatives.end(), p.member) != def->alternatives.end())
+    {
+      // An alternative kept on the heap: its allocation changes hands, whatever its class (design.md 8.5).
+      const Subst args = substFor(t);
+      if (const std::optional<bool> boxed = constBoxedAlternative(def, p.declared, args.empty() ? nullptr : &args, depth); !boxed || *boxed)
+        copied = boxed;
+    }
+    known = known && copied;
+    if (!copied || *copied)
+      continue;
+    if (why)
+    {
+      const auto* member = p.member && p.member->kind == NodeKind::VariableDecl ? static_cast<const VariableDecl*>(p.member) : nullptr;
+      const std::string name = member && !member->name.empty() ? std::string(debugName(member->name.last().symbol)) : std::string();
+      *why = std::string("its ") + (t->kind == TyKind::Lambda ? "capture" : !p.member ? "base" : def && def->isTypedUnion && !name.empty() ? "alternative" : "member") +
+             (name.empty() ? "" : " " + name) + " of type " + (p.constant ? "const " : "") + types.toString(p.type, &symbols) + ", " + of;
+    }
+    return false;
+  }
+  return known ? std::optional<bool>(true) : std::nullopt;
+}
+
+auto GlobalScope::Impl::objectCopy(const Ty* t, GlobalScope::Given given, std::string* why, std::vector<const Ty*>* classes, ClassDecl* from, bool isBase,
+                                    int depth) -> GlobalScope::ObjectCopy
+{
+  using Given = GlobalScope::Given;
+  using By = GlobalScope::ObjectCopy::By;
+  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  if (!t || !t->isKnown() || types.isDependent(t) || depth > maxNestedLevels)
+    return {};
+  if (t->kind != TyKind::Class && t->kind != TyKind::Lambda)
+    return {By::Copy, nullptr, given}; // (a number, a pointer: its value)
+  ClassDecl* def = t->kind == TyKind::Class ? classDefinition(t) : nullptr;
+  if (t->kind == TyKind::Class && !def)
+    return {};
+  if (classes && def)
+    classes->push_back(t);
+  const SpecialMembers own = def ? specialMembersOf(def, t) : SpecialMembers{}; // (a closure declares none)
+  const bool ends = given == Given::Ending || given == Given::ConstEnding;
+  const bool constant = given == Given::ConstLvalue || given == Given::ConstEnding;
+  auto refused = [&](const std::string& text, bool none = false)
+  {
+    if (why)
+      *why = text;
+    GlobalScope::ObjectCopy how{By::Refused};
+    how.none = none;
+    return how;
+  };
+  // A part's constructor that the class whose implicit or defaulted one makes the part does not reach deletes that one.
+  auto reached = [&](const FunctionDecl* f)
+  {
+    return depth == 0 || (f->access != Access::Private && (isBase || f->access != Access::Protected)) ||
+           (from && ((from->ownScope && grantingFriend(def, nullptr, {from->ownScope})) || labelAudienceHolds(f, from)));
+  };
+  auto unreachable = [](const FunctionDecl* f) { return f->access == Access::Private ? "is private" : "is protected"; };
+  if (ends)
+  {
+    // T(T&&), which takes no const object, before T(const T&&).
+    for (const bool takesConst : {false, true})
+    {
+      if (constant && !takesConst)
+        continue;
+      FunctionDecl* move = takesConst ? own.moveCtorConst : own.moveCtor == own.moveCtorConst ? nullptr : own.moveCtor;
+      if (move && (takesConst ? own.moveConstTied : own.moveTied))
+        return refused("which has two move constructors, neither the better", true);
+      if (move && ((move->flags & DF_Delete) || !reached(move)))
+        return refused(std::string("whose move constructor ") + ((move->flags & DF_Delete) ? "is deleted" : unreachable(move)));
+      if (move && !(move->flags & DF_Default))
+        return {By::Constructor, move};
+      if (takesConst || (!move && (own.copyCtorDeclared || own.moveCtorDeclared || own.copyAssignDeclared || own.moveAssignDeclared || own.destructor)))
+        continue; // (`T(const T&&) = default;` is a deleted one, [dcl.fct.def.default] 2)
+      // An implicit one, or one `= default`, that is deleted as a part's class has none that moves it is no candidate: the
+      // object is copied, all of it ([over.match.funcs.general] 8).
+      const std::optional<bool> moves = partsCopy(t, Given::Ending, nullptr, classes, depth);
+      if (!moves)
+        return {};
+      if (*moves)
+        return {By::Move, move, Given::Ending};
+    }
+  }
+  FunctionDecl* copy = given == Given::Lvalue && own.copyCtorNonConst ? own.copyCtorNonConst : own.copyCtor;
+  if (copy && (copy == own.copyCtorNonConst ? own.copyNonConstTied : own.copyTied))
+    return refused("which has two copy constructors, neither the better", true);
+  if (copy && ((copy->flags & DF_Delete) || !reached(copy)))
+    return refused(std::string("whose copy constructor ") + ((copy->flags & DF_Delete) ? "is deleted" : unreachable(copy)));
+  if (copy && !(copy->flags & DF_Default))
+    return {By::Constructor, copy};
+  const std::string takesNone = ends ? "takes no object that ends" : "takes no const object";
+  if (!copy && own.copyCtorNonConst)
+    return refused("whose copy constructor `" + std::string(debugName(def->name.last().symbol)) + "(" + types.toString(t, &symbols) + "&)` " + takesNone, true);
+  // Declared, a copy constructor leaves the class no implicit one, whatever its requires clause, and a move constructor or
+  // assignment deletes it ([class.copy.ctor] 6).
+  if (!copy && own.copyCtorDeclared)
+    return refused("none of whose copy constructors' constraints it satisfies", true);
+  if (!copy && own.moveCtorDeclared)
+    return refused("which has a move constructor but no copy constructor");
+  if (!copy && own.moveAssignDeclared)
+    return refused("which declares a move assignment but no copy constructor");
+  const bool takesConst = copy ? copy == own.copyCtor : implicitCopyTakesConst(t, depth);
+  std::string part;
+  if (!takesConst && given != Given::Lvalue)
+  {
+    if (why)
+      partsCopy(t, Given::ConstLvalue, &part, classes, depth);
+    return refused("whose implicit copy constructor " + takesNone + (part.empty() ? "" : ": " + part), true);
+  }
+  const Given parts = takesConst ? Given::ConstLvalue : Given::Lvalue;
+  const std::optional<bool> copies = partsCopy(t, parts, why ? &part : nullptr, classes, depth);
+  if (!copies)
+    return {};
+  if (!*copies)
+    return refused("whose implicit copy constructor is deleted: " + part);
+  return {By::Copy, copy, parts};
 }
 
 auto GlobalScope::Impl::byValueCopyRefused(const Ty* param, const Ty* arg, FunctionDecl* fn, const std::vector<Scope*>* context) -> bool
@@ -2555,8 +2823,8 @@ auto GlobalScope::Impl::byValueCopyRefused(const Ty* param, const Ty* arg, Funct
   bool lvalue = arg->kind == TyKind::LRef;
   bool nonConstLvalue = lvalue && !a->isConst;
   SpecialMembers special = specialMembersOf(def, p);
-  if (nonConstLvalue && special.copyCtorNonConst && !(special.copyCtorNonConst->flags & DF_Delete))
-    return false;
+  if (nonConstLvalue && special.copyCtorNonConst)
+    return objectCopy(p, GlobalScope::Given::Lvalue).by == GlobalScope::ObjectCopy::By::Refused;
   for (Decl* m : membersRead(def))
   {
     auto* f = m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !(m->flags & DF_Delete) ? static_cast<FunctionDecl*>(m) : nullptr;
@@ -2592,8 +2860,7 @@ auto GlobalScope::Impl::byValueCopyRefused(const Ty* param, const Ty* arg, Funct
   }
   // An rvalue's move constructor, or its copy constructor where none is declared ([over.match.ctor]); a derived class's
   // prvalue is an xvalue of it once materialized.
-  bool move = arg->kind != TyKind::LRef && !a->isConst;
-  std::optional<bool> builds = constructibleFromSelf(types.qualified(p, a->isConst, false), move, TraitForm::Plain, 0, nullptr, fn, context);
+  std::optional<bool> builds = constructibleFrom(p, GlobalScope::givenAs(arg), TraitForm::Plain, 0, nullptr, fn, context);
   return builds && !*builds;
 }
 
@@ -2837,14 +3104,14 @@ auto GlobalScope::Impl::assignableFromSelf(const Ty* t, bool move, TraitForm for
     if (depth > 0 && chosen->access == Access::Private && (!from || !from->ownScope || !grantingFriend(def, nullptr, {from->ownScope})) &&
         !(from && labelAudienceHolds(chosen, from)))
       return false;
-    if (std::optional<bool> d = declaredSpecial(chosen, form, u))
-      return d;
+    if ((chosen->flags & DF_Delete) || !defaultedWhereDeclared(chosen))
+      return declaredSpecial(chosen, form, u);
   }
   else
   {
-    if (s.copyAssignNonConst || s.moveAssign || s.moveCtor)
+    if (s.copyAssignDeclared || s.moveAssignDeclared || s.moveCtorDeclared)
       return false; // a declared move operation deletes the implicit copy assignment
-    move = move && !s.copyCtor && !s.copyCtorNonConst && !s.destructor;
+    move = move && !s.copyCtorDeclared && !s.destructor;
   }
   // A typed union's alternative held is assigned by its operator=, or else destroyed and built anew from the source's
   // (design.md 8.5): one with no assignment of its own but a copy or move constructor leaves the union assignable.
@@ -2874,10 +3141,8 @@ auto GlobalScope::Impl::membersAllow(const Ty* t, ClassDecl* def, TraitForm form
       return p ? std::optional<bool>(false) : std::nullopt;
   }
   std::vector<const Ty*> parts;
-  if (!directBases(t, def, parts))
-    return std::nullopt;
-  size_t baseCount = parts.size();
-  if (!fieldTypes(t, def, parts))
+  size_t baseCount = 0;
+  if (!subobjectTypes(t, def, parts, &baseCount))
     return std::nullopt;
   for (size_t i = 0; i < parts.size(); ++i)
   {
@@ -2949,7 +3214,7 @@ auto GlobalScope::Impl::triviallyDestructible(const Ty* t, int depth) -> std::op
   if (std::optional<bool> boxed = boxesAnyAlternative(s.cls, def); !boxed || *boxed)
     return boxed ? std::optional<bool>(false) : std::nullopt; // (an `inline(N)` union frees its boxed alternative: design.md 8.5)
   std::vector<const Ty*> parts;
-  if (!directBases(s.cls, def, parts) || !fieldTypes(s.cls, def, parts))
+  if (!subobjectTypes(s.cls, def, parts))
     return std::nullopt;
   for (const Ty* part : parts)
   {
@@ -2987,10 +3252,8 @@ auto GlobalScope::Impl::destructible(const Ty* t, const ClassDecl* derived, int 
   }
   // An implicit or defaulted one is deleted where a base's or a member's is, or is not reached from the class ([class.dtor] 7).
   std::vector<const Ty*> parts;
-  if (!directBases(s.cls, def, parts))
-    return std::nullopt;
-  size_t baseCount = parts.size();
-  if (!fieldTypes(s.cls, def, parts))
+  size_t baseCount = 0;
+  if (!subobjectTypes(s.cls, def, parts, &baseCount))
     return std::nullopt;
   for (size_t i = 0; i < parts.size(); ++i)
   {
@@ -3276,7 +3539,7 @@ auto GlobalScope::Impl::triviallyCopyable(const Ty* t) -> std::optional<bool>
     return boxed ? std::optional<bool>(false) : std::nullopt; // (a boxed alternative's copy allocates: design.md 8.5, "inline(N)")
   // Then its parts, whose copies it deleted or not (a union's member that copies otherwise).
   std::vector<const Ty*> parts;
-  if (!directBases(s.cls, def, parts) || !fieldTypes(s.cls, def, parts))
+  if (!subobjectTypes(s.cls, def, parts))
     return std::nullopt;
   for (const Ty* part : parts)
     if (!part->isReference())
@@ -3460,7 +3723,7 @@ auto GlobalScope::Impl::triviallyDefaultConstructible(const Ty* t, int depth) ->
   if (!polymorphic || *polymorphic)
     return polymorphic ? std::optional<bool>(false) : std::nullopt;
   std::vector<const Ty*> parts;
-  if (!directBases(s.cls, def, parts) || !fieldTypes(s.cls, def, parts))
+  if (!subobjectTypes(s.cls, def, parts))
     return std::nullopt;
   for (const Ty* part : parts)
   {
@@ -3655,7 +3918,7 @@ auto GlobalScope::Impl::nothrowDefaultConstructionUncached(const Ty* t) -> std::
     std::optional<bool> nothrow = isNoexcept(f, sp);
     for (Decl* p : f->params)
       if (auto* param = static_cast<ParamDecl*>(p); nothrow && *nothrow && param->defaultValue)
-        nothrow = initializerNothrow(param->defaultValue, declaredTypeOf(param, sp, 0), sp);
+        nothrow = defaultArgumentNothrow(param, sp);
     return nothrow;
   }
   // The implicit one builds the bases and the members ([except.spec] 8), a typed union its first
@@ -3689,6 +3952,14 @@ auto GlobalScope::Impl::nothrowDefaultConstructionUncached(const Ty* t) -> std::
       answer = std::nullopt;
   }
   return answer;
+}
+
+auto GlobalScope::Impl::defaultArgumentNothrow(ParamDecl* p, const Subst* subst) -> std::optional<bool>
+{
+  // (a reference parameter's: the object that the argument names, or the temporary made of it)
+  const Ty* t = declaredTypeOf(p, subst, 0);
+  std::optional<bool> nothrow = initializerNothrow(p->defaultValue, t, subst);
+  return nothrow || !t || !t->isReference() ? nothrow : initializerNothrow(p->defaultValue, types.unqualified(types.stripRef(t)), subst);
 }
 
 auto GlobalScope::Impl::initializerNothrow(Expr* e, const Ty* part, const Subst* subst) -> std::optional<bool>
@@ -3996,7 +4267,7 @@ auto GlobalScope::Impl::classInitializerNothrow(Expr* e, const Ty* part, const S
     {
       if (!param->defaultValue)
         return std::nullopt;
-      std::optional<bool> r = initializerNothrow(param->defaultValue, pt, sp);
+      std::optional<bool> r = defaultArgumentNothrow(param, sp);
       if (!r || !*r)
         return r;
       continue;
@@ -4906,23 +5177,6 @@ auto GlobalScope::Impl::closureNames(LambdaExpr* l, const Ty* closure) -> Global
   return namesOfLambda(l);
 }
 
-auto GlobalScope::Impl::capturedType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names) -> const Ty*
-{
-  if (auto it = names.held.find(d); it != names.held.end())
-    return it->second;
-  auto plain = [&](const Ty* t) { return t && t->isKnown() && !types.isDependent(t); };
-  auto exact = [&](const Ty* t) { return plain(t) && !containsAuto(t); };
-  if (const Ty* cached = d->cachedType.load(std::memory_order_acquire); exact(cached))
-    return types.stripRef(cached);
-  if (const Ty* declared = declaredTypeOf(d, nullptr, 0); exact(declared))
-    return types.stripRef(declared);
-  if (init && plain(init->ty))
-    return types.decay(types.stripRef(init->ty));
-  if (auto it = names.useTypes.find(d); it != names.useTypes.end() && plain(it->second))
-    return types.stripRef(it->second);
-  return nullptr;
-}
-
 auto GlobalScope::Impl::lambdaCaptured(LambdaExpr* l, uint32_t symbol, const std::vector<Decl*>& used) -> Decl*
 {
   auto localNamed = [](Decl* d, uint32_t s) {
@@ -4964,6 +5218,54 @@ auto GlobalScope::Impl::lambdaCaptured(LambdaExpr* l, uint32_t symbol, const std
   return only;
 }
 
+auto GlobalScope::Impl::capturedType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names, const LambdaExpr* l, const Ty* lambdaTy) -> const Ty*
+{
+  auto plain = [&](const Ty* x) { return x && x->isKnown() && !types.isDependent(x); };
+  auto exact = [&](const Ty* x) { return plain(x) && !containsAuto(x); };
+  const Ty* own = d->cachedType.load(std::memory_order_acquire); // (as an instance's walk typed its own copy of the local)
+  if (!exact(own))
+    own = declaredTypeOf(d, nullptr, 0);
+  if (std::optional<CapturedAs> noted = lambdaTy ? notedCapture(lambdaTy, d) : std::nullopt; noted && noted->type)
+    return noted->type;
+  if (auto it = names.held.find(d); it != names.held.end())
+    return it->second; // (as the element the closure is of has it)
+  if (exact(own))
+    return types.stripRef(own);
+  if (init && plain(init->ty))
+    return types.decay(types.stripRef(init->ty)); // `[x = expr]`: as auto deduces it
+  auto named = names.useTypes.find(d);
+  const Ty* use = named != names.useTypes.end() && plain(named->second) ? types.stripRef(named->second) : nullptr;
+  if (use && !isConstObject(use))
+    return use;
+  if (use && d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->type &&
+      static_cast<VariableDecl*>(d)->type->kind == NodeKind::AutoType && !(d->flags & DF_Constexpr))
+    return types.unqualified(use); // (`auto` is never const itself)
+  // A local of a template's instance whose type names the template's parameters: its type in that instance. (The body may
+  // not use it there: `[owner]` named only in an `if constexpr` branch the instance discards.)
+  const Ty* declared = nullptr;
+  if (std::optional<Subst> s = lambdaTy ? lambdaInstanceSubst(lambdaTy) : std::nullopt)
+    declared = declaredTypeOf(d, &*s, 0);
+  if (!exact(declared))
+    if (const Subst* s = l->closure ? instanceSubstOf(l->closure) : nullptr)
+      declared = declaredTypeOf(d, s, 0);
+  return exact(declared) ? types.stripRef(declared) : use;
+}
+
+auto GlobalScope::Impl::capturedBindingType(const VariableDecl* object, uint32_t name, const Ty* use, const Ty* lambdaTy) -> const Ty*
+{
+  if (std::optional<CapturedAs> noted = notedCapture(lambdaTy, object, name); noted && noted->type)
+    return noted->type;
+  auto plain = [&](const Ty* x) { return x && x->isKnown() && !types.isDependent(x) ? types.stripRef(x) : nullptr; };
+  use = plain(use);
+  if (use && !isConstObject(use))
+    return use;
+  const Ty* declared = nullptr;
+  for (const Expr* b : object->structuredBindings)
+    if (b && b->kind == NodeKind::NameExpr && !static_cast<const NameExpr*>(b)->name.empty() && static_cast<const NameExpr*>(b)->name.last().symbol == name)
+      declared = plain(b->ty);
+  return declared && (!use || unqualifiedDeep(declared) == unqualifiedDeep(use)) ? declared : use;
+}
+
 auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<std::vector<GlobalScope::ClosurePart>>
 {
   std::optional<std::vector<ClosureSlot>> slots = closureSlots(lambdaTy);
@@ -4987,8 +5289,6 @@ auto GlobalScope::Impl::closureSlots(const Ty* lambdaTy) -> std::optional<std::v
   // The slots and their types as the code generator's capture list makes them (Codegen/Lambdas.cpp,
   // captureList and captureType), which its layout of the closure checks against this.
   const GlobalScope::LambdaNames names = closureNames(l, lambdaTy);
-  auto plain = [&](const Ty* x) { return x && x->isKnown() && !types.isDependent(x); };
-  auto exact = [&](const Ty* x) { return plain(x) && !containsAuto(x); };
   bool known = true;
   std::vector<std::pair<Decl*, uint32_t>> bindingsTaken;
   std::vector<Decl*> variablesTaken;
@@ -5003,20 +5303,17 @@ auto GlobalScope::Impl::closureSlots(const Ty* lambdaTy) -> std::optional<std::v
       out.push_back({nullptr, nullptr, true});
       return;
     }
-    const Ty* bt = nullptr;
+    const Ty* use = nullptr;
     for (const GlobalScope::BindingUse& b : names.bindingUses)
-      if (!bt && b.object == d && b.name == name && b.type && b.type->isKnown())
-        bt = b.type;
-    if (!bt)
-      for (Expr* b : static_cast<VariableDecl*>(d)->structuredBindings)
-        if (b && b->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(b)->name.empty() && static_cast<NameExpr*>(b)->name.last().symbol == name)
-          bt = b->ty;
-    if (!plain(bt))
+      if (!use && b.object == d && b.name == name && b.type && b.type->isKnown())
+        use = b.type;
+    const Ty* held = capturedBindingType(static_cast<VariableDecl*>(d), name, use, lambdaTy);
+    if (!held)
     {
       known = false;
       return;
     }
-    out.push_back({types.stripRef(bt), nullptr, false});
+    out.push_back({held, nullptr, false});
   };
   // element: a capture of a parameter pack without `...` (`[&args] { ... }...`), the one element the closure is made for
   // (the lambda type's, TypeTable::lambda), as captureList holds it.
@@ -5052,14 +5349,7 @@ auto GlobalScope::Impl::closureSlots(const Ty* lambdaTy) -> std::optional<std::v
       out.push_back({nullptr, init, true});
       return;
     }
-    const Ty* held = capturedType(d, init, names);
-    if (std::optional<Subst> s = held ? std::nullopt : lambdaInstanceSubst(lambdaTy))
-    {
-      // A variable of a template's instance that the body does not use there (`[owner]` named only in an
-      // `if constexpr` branch the instance discards): held still, as its type in that instance.
-      if (const Ty* declared = declaredTypeOf(d, &*s, 0); exact(declared))
-        held = types.stripRef(declared);
-    }
+    const Ty* held = capturedType(d, init, names, l, lambdaTy);
     if (!held)
     {
       known = false;

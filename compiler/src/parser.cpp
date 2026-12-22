@@ -11662,9 +11662,16 @@ namespace
           }
           if (cap.init)
           {
-            // An init-capture declares a variable of the closure: `auto x = expr;` in effect.
+            // An init-capture declares a variable of the closure: `auto x = expr;` in effect, `[&x = expr]` `auto& x = expr;`.
+            // (Until 2026-12-22 `auto` too, so `[&w = number]() { w = 7; }` wrote a const number, silently.)
             auto* v = decl<VariableDecl>(nameToken);
             v->type = node<AutoType>(nameToken);
+            if (cap.byRef)
+            {
+              LRefType* reference = node<LRefType>(nameToken);
+              reference->referenced = v->type;
+              v->type = reference;
+            }
             NamePart part;
             part.symbol = cap.symbol;
             v->name.parts = makeSpanOf(std::vector<NamePart>{part});

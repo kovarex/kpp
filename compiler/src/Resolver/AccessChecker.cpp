@@ -1463,11 +1463,12 @@ auto GlobalScope::Impl::constDeducedType(VariableDecl* v, const Ty* written, Exp
   // `auto b = a;` of a class: the class the walk deduced (else the initializer's), so that b is made
   // as `T b = a;` makes it, by T's copy constructor; as `auto` it was a copy of a's value with the
   // constructor skipped (a counting copy constructor counted 0 at compile time, 1 at run time, D
-  // 2026-11-06). Not a brace list's (`auto x = {1, 2}`), a closure's or a reference's.
+  // 2026-11-06). A closure's type the same (`auto g = f;`, copied with what it holds). Not a brace list's (`auto x = {1, 2}`)
+  // or a reference's.
   if (written && !written->isReference() && containsAuto(written) && v->init && v->init->kind != NodeKind::BraceInitExpr)
   {
     const Ty* deduced = concrete(cached) ? cached : concrete(v->init->ty) ? types.qualified(types.unqualified(types.stripRef(v->init->ty)), written->isConst, written->isVolatile) : nullptr;
-    if (deduced && !deduced->isReference() && types.unqualified(deduced)->kind == TyKind::Class && !types.unqualified(deduced)->isBraceList())
+    if (deduced && !deduced->isReference() && isObjectType(types.unqualified(deduced)))
       return deduced;
     if (deduced && types.unqualified(written)->kind == TyKind::Pointer && types.unqualified(deduced)->kind == TyKind::Pointer)
       return deduced; // (`auto* p = &a[0];`)
@@ -2242,7 +2243,7 @@ auto GlobalScope::Impl::constCastValue(Type* type, Expr* operand, const TypeCont
   // C++ have 105, silently) and from any other type it was no constant (`static_cast<Base>(derived).x`).
   if (form != CastForm::Reinterpret && type && operand)
     if (const Ty* t = convertType(type, ctx, depth + 1);
-        t && !t->isReference() && t->isKnown() && !types.isDependent(t) && types.unqualified(t)->kind == TyKind::Class)
+        t && !t->isReference() && t->isKnown() && !types.isDependent(t) && isObjectType(types.unqualified(t)))
       return constConstructFrom(t, Span<Expr*>{&operand, 1}, ctx, depth);
   std::optional<ConstValue> v = constValue(operand, ctx, depth + 1);
   if (!v && type)

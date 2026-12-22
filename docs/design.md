@@ -556,11 +556,13 @@ values): "kpp has no macros". The C and C++ that a conversion or an import reads
    takes Text pieces after the condition, as `check` does: the parser writes `cond ||
    std::__kppAssertMessage(pieces...)`, so that the message is made only when cond fails, and the hook gets `cond:
    message`. **The caller's place:** a parameter `CallerLocation here = caller` (stdlib/core/Location.kpp) is filled
-   at the call; `caller.line()`, `caller.file_name()` ... in a default argument are the call's (the outermost call's
-   through the defaults of calls in a default argument, as C++'s `__builtin_LINE()` defaults, at compile time too),
-   and a consteval call in a default argument is checked where the default is used. **`conditional(config::x)`**,
-   written where `static` would be: the function's calls compile to nothing, their arguments unevaluated, when the
-   condition is false.
+   at the call; `caller.line()`, `caller.file_name()` ... in a default argument, a lambda's too, are the call's (the
+   outermost call's through the defaults of calls in a default argument, as C++'s `__builtin_LINE()` defaults, at
+   compile time too), and a consteval call in a default argument is checked where the default is used. A call in a
+   lambda's body is at its own place, in a default argument too. An implicit constructor is no call of its own: a
+   part's constructor gets the place that makes, copies or moves the object around it, where C++ gives the class's.
+   **`conditional(config::x)`**, written where `static` would be: the function's calls compile to nothing, their
+   arguments unevaluated, when the condition is false.
 3. **Compile-time reflection:** `for constexpr (m : members(T))` with `m.name`, `m.type` and `object.[m]`;
    `enumerators(E)` and `count(E)`; `nameof(expr)` (8.3).
 4. **`if constexpr` and `for constexpr` at every scope** (function, class, namespace), over typed `config` constants
@@ -1237,14 +1239,15 @@ suite DragBuildingBelt depends DragBuilding, TransportBelt
   GameViewFixture { ... }`) is compiled only in a test build and may use `check`, `require` and `fail`. A failure
   there names the check's location, then one `called from` line per test function up to the test
   (`file:line:column: called from here`). A lambda inside a test is part of the test. The line is the call's, the
-  place `CallerLocation` gives it, for constructors, operators, conversions and virtual calls too. A destructor has no
-  call site, and a call through a function pointer or a `Function` has none either: they add no line, never a wrong
-  one. Nor does a virtual call whose named function has no body (a pure one), a constructor while its member
-  initializers run, or a function-try-block's function. Frames carry the sites, so no signature changes: before a
-  call of a test function in test code the call site goes to a per-thread variable, and the body's first statement,
-  a frame the parser writes, takes it onto a per-thread list that its destructor leaves; a constructor holds it while
-  its member initializers run, and a virtual function without a frame that overrides a test function drops it on
-  entry. A test function is therefore not inlined; code that is no test function and overrides none pays nothing.
+  place `CallerLocation` gives it, for constructors (copying and moving too), operators, conversions and virtual calls
+  too. A destructor has no call site, and a call through a function pointer or a `Function` has none either: they add
+  no line, never a wrong one. Nor does a virtual call whose named function has no body (a pure one), a constructor
+  while its member initializers run, a function-try-block's function, or an assignment of a part that the one of the
+  object around it makes. Frames carry the sites, so no signature changes: before a call of a test function in test
+  code the call site goes to a per-thread variable, and the body's first statement, a frame the parser writes, takes
+  it onto a per-thread list that its destructor leaves; a constructor holds it while its member initializers run, and
+  a virtual function without a frame that overrides a test function drops it on entry. A test function is therefore
+  not inlined; code that is no test function and overrides none pays nothing.
   Every function and class declared in a suite is a test function implicitly; `test class X` makes all its member
   functions test functions, and an out-of-class body writes `test` itself, in another file too: a file's parser
   cannot know the class, and a build without tests must skip the body. Omitting it is a compile error. A function's
@@ -1537,12 +1540,25 @@ identity, its name in the IR and its out-of-line match, a `volatile` object take
 qualification more is the worse conversion. Not built yet: a volatile class copied whole, and a volatile bit field,
 are plain accesses.
 
+**Copies and moves.** What makes an object from another one of its class, or a closure from a closure, is one
+decision, which the checker, the traits, code generation and the interpreter ask (`GlobalScope::objectCopy`), by how
+the other one is given: an lvalue, or an object that ends or is moved from, each const or not. Of the copy and move
+constructors that the class declares, those with default arguments for further parameters among them, it is the one
+overload resolution takes, as in C++ ([class.copy.ctor], [over.match.best]): `T(T&)` before `T(const T&)` for an
+object that is not const, of two alike the more constrained, none whose requires clause is not satisfied (which still
+leaves the class no implicit one), and a constructor template only where it takes the object better. An implicit copy
+constructor takes a const object only where every part's class copies a const one, and gives a `mutable` member as not
+const. An implicit or defaulted move constructor that a part's class makes deleted is none: the object is copied, all
+of it. Two that take the object equally well are an error, for an object of a derived class too.
+
 **Smaller rules of C++**, each as clang and g++ have it:
 - `c ? throw x : a` is `a`, its value category too.
 - An object no call operator of which takes the arguments is called through a conversion to a pointer or a reference
   to a function, chosen by the arguments among its conversions; a call operator that takes them is used first, where
   C++ can call the two ambiguous (`t(4)` with `operator()(long)` and a conversion to `int (*)(int)`: kpp calls the
   operator).
+- A lambda holds a copy as the variable's own type, const only where that is; the body of one that is not `mutable`
+  sees it as const, and a lambda in it that captures it copies a const object. `[&w = e]` declares `auto& w = e`.
 - An array captured by copy is copied element by element.
 - A variable template that is not const is one object for each arguments, linkonce, from a constant initializer, a
   number, a class object or an array; one that is a reference is what it refers to, whose address is a constant. One
@@ -3070,14 +3086,15 @@ build.
   "The same" is one declaration, not one name (two blocks' `T a; return a;` are two); the variable is automatic (not
   static, thread_local or extern), not volatile, not a reference, a structured binding, a catch parameter, a `when`
   declaration absent in the configuration or declared `alignas` (the caller's object has its class's alignment), and
-  of the function's result class, cv ignored (`const T t; return t;` is elided; with `auto` the deduced type is
-  compared, in each instance of a template or a generic lambda its own). The returns of a lambda or a local class in
-  the body are their own functions'. A function with no return of it, or one that can fall off its end, has none.
-  Every return naming the variable lies in its scope, so that scope covers them all.
+  of the function's result class or closure type, cv ignored (`const T t; return t;` is elided; with `auto` the
+  deduced type is compared, in each instance of a template or a generic lambda its own). The returns of a lambda or a
+  local class in the body are their own functions'. A function with no return of it, or one that can fall off its
+  end, has none. Every return naming the variable lies in its scope, so that scope covers them all.
 - **Otherwise** `return name;` of a local, a by-value parameter or an rvalue reference (`M&& m`), the name possibly
   parenthesized, is C++'s implicit move ([class.copy.elision]/3): the name is an rvalue first, so the object is moved,
-  never copied when it can be moved; a lambda's capture is the closure's member and is copied. `throw name;` moves
-  likewise when no try block lies between the throw and the variable's scope. A function returning an rvalue reference
+  never copied when it can be moved, and only where no constructor takes that the lvalue it is (`T(T&)`); a lambda's
+  capture is the closure's member and is copied. `throw name;` moves likewise when no try block lies between the throw
+  and the variable's scope. A function returning an rvalue reference
   given an lvalue of its type (`i32&& f(i32&& x) { return x; }`) is an error, as in C++20 (C++23's P2266 is not taken).
   A const local returned as another class binds the copy constructor through `const T&&`, as in C++.
   `--return-copy-warnings` (off by default) names each return that copies or moves, and why.
@@ -4312,15 +4329,15 @@ and String (section 12):
   whose place the run does not know, `move(v[0])`, is no constant). A by-value parameter is copied or moved from its
   argument, an initializer is evaluated once, a prvalue initializes its object directly, an implicit copy or move runs
   the members' and elements' own, and `return v;` of a variable is the result, as section 23 has it.
-- An operand of class type that a call gives as an lvalue (`x = v[i]` through operator[], `x == v.front()`) is the
-  object where it is, the call run once on its object in place. A call whose reference result a reference is bound to
-  runs once: a result that refers to a constant (a global's element) is its value, one that refers to no object the
-  run holds a place of is no constant. So do `*it` and `*optional` (the class's operator* run on the operand where it
-  is), `s[i]` through a pointer a call gives, `++a`, `(a = 3)` and `(x, a)`, a const reference a call returns given
-  as an argument, and writes through a member function's reference result (`result[i] = x` by an Array's operator[],
-  `front().a = 7`): such a call asked for a place runs with `this` referring to the caller's object, only where the
-  expression is not evaluated for its value too, so that no call runs twice. An assignment operator runs on both
-  objects where they are.
+- An operator's operand, an object that is called and a member call's object are evaluated once, to the value and the
+  place they name with what they are, an lvalue or an object that ends, const or not: `x == v.front()`, `*it++ + 1`,
+  `(a = b)[1]`, `counters[i++]()`, `total += handle->count`. The function chosen for it, the class's or the
+  enumeration's, runs on that object where it is, and the expression is what the function returns: a value, or the
+  object that its reference refers to (`(a += b) = c`, `choose().increment()`, `front().a = 7`). A function that is
+  not const, run on an lvalue whose place the run does not know, would change a copy: no constant. An operand taken by
+  reference is read after the others were evaluated (`one == bump(one)`, `= default`). A call whose reference result a
+  reference is bound to runs once: a result that refers to a constant (a global's element) is its value, one that
+  refers to no object the run holds a place of is no constant.
 - Destructors run where the program runs them: a scope's locals at its end, the last first, also on return, break
   and continue; a by-value parameter's at the end of its call; a temporary's at the end of its full expression (one a
   reference parameter binds, the object a member function runs on or a member is read out of, a value discarded, one
@@ -4329,8 +4346,7 @@ and String (section 12):
   a part of one (`const String& name = make().name;`, also through a cast to a reference, a comma, a conditional or an
   aggregate's reference member) extends the whole temporary to its scope; a read through one whose temporary has ended
   is an error that says so. The run destroys only what it knows it made: a binding that copies an object it
-  could not refer to is never destroyed and gives no address, and an object an operator takes by value is not
-  destroyed yet.
+  could not refer to is never destroyed and gives no address.
 - The elements of a brace list are objects of their own, made as the program makes them: a prvalue is the element
   itself, an lvalue is copied, an xvalue moved, and one of another class converted, then destroyed with the full
   expression if it is a temporary. The array of an InitializerList is a temporary of the full expression too; one that
@@ -4358,7 +4374,8 @@ and String (section 12):
   by `using Base::Base;` and constructor templates run; implicit conversions take the constructors the walk converts
   with.
 - References are aliases: a local reference, a reference parameter or a reference member refers to the object it is
-  bound to (a reference member holds its address), never a copy of its value; one bound through a cast to a
+  bound to (a reference member holds its address, however its class's object is made: `{.reference = other}`,
+  parentheses, a default member initializer), never a copy of its value; one bound through a cast to a
   reference type, through move() or forward() or a call returning `T&&`, refers to the object too. A local rvalue
   reference bound to a temporary holds the temporary as an rvalue reference parameter does and may change it. A string
   literal or an array binds a reference to an array (`const char (&)[4]`, a forwarding `T&&`). A structured binding's
@@ -4375,9 +4392,10 @@ and String (section 12):
 - `o->f()` and `o->x` of an object of a class with operator-> run its operator-> where the object is, and a class
   object one returns runs its own in turn, down to a pointer.
 - A lambda is a value, its closure, whose captures by copy are copies and by reference (and `this`) addresses, its
-  body run where it is written whoever calls it; a generic lambda's call runs the instance of its call operator for
-  the arguments the call deduced. A `mutable` lambda's body may change its copies, which keep the change for the next
-  call; in a lambda that is not `mutable` the copies are const, and writing one is a compile error.
+  body run where it is written whoever calls it, on the closure where it is; a generic lambda's call runs the instance
+  of its call operator for the arguments the call deduced. A closure's copy and move copy and move what it holds. A
+  `mutable` lambda's body may change its copies, which keep the change for the next call; in a lambda that is not
+  `mutable` the copies are const, and writing one is a compile error.
 - Unions hold one member alive as C++ does: writing one ends the others, reading another is no constant; a member no
   initializer names is not made. Anonymous struct and union members name their fields as the class's. A typed union is
   made from a value of one alternative's type or from a tag and value; its alternative (`v[V::Number]`) is read and

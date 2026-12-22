@@ -2544,7 +2544,7 @@ VariableDecl* GlobalScope::namedReturnVariable(const Stmt* body, const Ty* resul
   };
   if (!body)
     return no("no body");
-  if (!result || result->kind != TyKind::Class)
+  if (!result || (result->kind != TyKind::Class && result->kind != TyKind::Lambda))
     return no("the function returns no class by value"); // (a reference, a scalar, void, unknown)
   VariableDecl* v = Impl::namedReturnCandidate(body, why);
   if (!v)
@@ -2552,7 +2552,7 @@ VariableDecl* GlobalScope::namedReturnVariable(const Stmt* body, const Ty* resul
   const Ty* vt = args ? typeOfDeclIn(v, *args) : typeOfDecl(v);
   if (vt && vt->isVolatile)
     return no("the variable is volatile");
-  if (!vt || vt->kind != TyKind::Class || impl->types.unqualified(vt) != impl->types.unqualified(result))
+  if (!vt || impl->types.unqualified(vt) != impl->types.unqualified(result))
     return no(std::string("the variable's type, ") + (vt ? impl->types.toString(vt, &impl->symbols) : std::string("?")) + ", is not the returned " +
               impl->types.toString(result, &impl->symbols) + ": a copy or a conversion");
   return v;
@@ -3103,9 +3103,9 @@ const Ty* GlobalScope::closureOfCallOperator(const FunctionDecl* f)
 }
 
 FunctionDecl* GlobalScope::chooseConstructor(const Ty* classType, const std::vector<const Ty*>& argTypes,
-                                            const std::vector<bool>* nullConstants, const Ty** inheritedFrom, bool implicitOnly)
+                                            const std::vector<bool>* nullConstants, const Ty** inheritedFrom, bool implicitOnly, bool* ambiguous)
 {
-  return impl->chooseConstructor(classType, argTypes, nullConstants, inheritedFrom, implicitOnly);
+  return impl->chooseConstructor(classType, argTypes, nullConstants, inheritedFrom, implicitOnly, ambiguous);
 }
 
 FunctionDecl* GlobalScope::chooseListConstructor(const Ty* classType, const Ty* list, const Ty** inheritedFrom, bool* ambiguous, const Ty** element)
@@ -3416,9 +3416,50 @@ bool GlobalScope::isNoexcept(FunctionDecl* f, const TemplateArgs& args)
   return !v || *v; // (a condition that is no constant: as declared, noexcept)
 }
 
-bool GlobalScope::constructsWithoutThrowing(const Ty* t, bool move)
+GlobalScope::CopyConstructors GlobalScope::copyConstructorsOf(const Ty* t)
 {
-  return impl->constructibleFromSelf(t, move, Impl::TraitForm::Nothrow).value_or(false);
+  ClassDecl* def = impl->classDefinition(t);
+  if (!def)
+    return {};
+  const Impl::SpecialMembers s = impl->specialMembersOf(def, t);
+  return {s.copyCtor, s.copyCtorNonConst, s.moveCtor, s.moveCtorConst, s.copyTied, s.copyNonConstTied, s.moveTied, s.copyCtorDeclared, s.moveCtorDeclared};
+}
+
+GlobalScope::Given GlobalScope::givenAs(const Ty* argument)
+{
+  const Ty* object = argument->isReference() ? argument->inner : argument;
+  bool constant = object->isConst;
+  for (; object->kind == TyKind::Array && object->inner; constant = constant || object->isConst)
+    object = object->inner; // (a const array's elements are const)
+  if (argument->kind == TyKind::LRef)
+    return constant ? Given::ConstLvalue : Given::Lvalue;
+  return constant ? Given::ConstEnding : Given::Ending;
+}
+
+GlobalScope::Given GlobalScope::partGiven(Given whole, bool constant, bool isMutable)
+{
+  const bool ends = whole == Given::Ending || whole == Given::ConstEnding;
+  if (isMutable)
+    return ends ? Given::Ending : Given::Lvalue;
+  if (constant)
+    return ends ? Given::ConstEnding : Given::ConstLvalue;
+  return whole;
+}
+
+GlobalScope::ObjectCopy GlobalScope::objectCopy(const Ty* t, Given given, std::string* why, std::vector<const Ty*>* classes)
+{
+  return impl->objectCopy(t, given, why, classes);
+}
+
+FunctionDecl* GlobalScope::destructorOf(const Ty* t)
+{
+  ClassDecl* def = impl->classDefinition(t);
+  return def ? impl->eligibleDestructor(def, t) : nullptr;
+}
+
+bool GlobalScope::constructsWithoutThrowing(const Ty* t, Given given)
+{
+  return impl->constructibleFrom(t, given, Impl::TraitForm::Nothrow).value_or(false);
 }
 
 std::optional<bool> GlobalScope::destructorMayThrow(const Ty* t)
@@ -3440,6 +3481,22 @@ void GlobalScope::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, std::ve
                               std::unordered_map<Decl*, const Ty*>* useTypes, int depth, bool keptBranches, std::vector<BindingUse>* bindingUses)
 {
   impl->lambdaNames(n, inner, used, usesThis, useTypes, depth, keptBranches, bindingUses);
+}
+
+const Ty* GlobalScope::capturedType(Decl* d, Expr* init, const LambdaNames& names, const LambdaExpr* l, const Ty* lambdaTy)
+{
+  return impl->capturedType(d, init, names, l, lambdaTy);
+}
+
+const Ty* GlobalScope::capturedBindingType(const VariableDecl* object, uint32_t name, const Ty* use, const Ty* lambdaTy)
+{
+  return impl->capturedBindingType(object, name, use, lambdaTy);
+}
+
+bool GlobalScope::capturedFromConst(const Decl* d, const Ty* lambdaTy, uint32_t binding)
+{
+  std::optional<Impl::CapturedAs> noted = impl->notedCapture(lambdaTy, d, binding);
+  return noted && noted->constant;
 }
 
 std::optional<std::vector<GlobalScope::ClosurePart>> GlobalScope::closureValueParts(const Ty* lambdaTy)

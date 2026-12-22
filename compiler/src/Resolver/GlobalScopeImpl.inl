@@ -1409,6 +1409,39 @@
     auto it = lambdaInstanceSubsts.find(types.unqualified(lambdaTy));
     return it == lambdaInstanceSubsts.end() ? std::nullopt : std::optional<Subst>(it->second);
   }
+  // The variables that a lambda captures by copy, by the lambda's type, noted by the walk that makes the type where the
+  // declaration alone does not tell: in a template's instance, and where the code around the lambda sees one as const.
+  struct CapturedAs
+  {
+    // Which variable: its name (a structured binding's own), and how many tokens before the lambda its declaration (the binding's
+    // object's) begins, the same of every copy of the code around them, a function emitted from a private copy naming that copy's
+    // variables, and after an edit elsewhere in the file.
+    uint32_t name;
+    uint32_t before;
+    const Ty* type; // the variable's own type, as which the closure holds it (capturedType); null: not told here (a pack)
+    // Its copy is made from a const object: the variable is one, or a lambda around this one that is not mutable holds a copy of
+    // it, which its body sees as const ([expr.prim.lambda.closure] 12).
+    bool constant;
+  };
+  std::shared_mutex capturedAsMutex;
+  std::unordered_map<const Ty*, std::vector<CapturedAs>> capturedAs;
+  std::optional<CapturedAs> notedCapture(const Ty* lambdaTy, const Decl* d, uint32_t binding = UINT32_MAX)
+  {
+    const LambdaExpr* l = lambdaTy ? lambdaOf(types.unqualified(lambdaTy)) : nullptr;
+    if (!l)
+      return std::nullopt;
+    uint32_t name = binding;
+    if (name == UINT32_MAX && d->kind == NodeKind::ParamDecl)
+      name = static_cast<const ParamDecl*>(d)->name;
+    else if (name == UINT32_MAX && d->kind == NodeKind::VariableDecl && !static_cast<const VariableDecl*>(d)->name.empty())
+      name = static_cast<const VariableDecl*>(d)->name.last().symbol;
+    std::shared_lock lock(capturedAsMutex);
+    if (auto it = capturedAs.find(types.unqualified(lambdaTy)); it != capturedAs.end())
+      for (const CapturedAs& c : it->second)
+        if (c.name == name && c.before == l->token - d->token)
+          return c;
+    return std::nullopt;
+  }
   // A lambda written outside any function, with nothing in its brackets, that the interpreter made in a template's
   // instance (constClosure: a class template's static member's initializer): the instance's arguments, by its closure
   // type, which constPointerTo gives the address of its function (ConstTarget::args), so that the code generator emits

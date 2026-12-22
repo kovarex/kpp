@@ -1,0 +1,42 @@
+// spec: a call of an object that is const takes a const `operator()` alone: one that is not const and the call operator of a `mutable` lambda, which is not const, are errors of it, wherever the object is ([over.call.object], [expr.prim.lambda.closure] 5)
+// factorio: none; until 2026-12-22 the object was changed though it is const, silently
+// error: call_operator_that_is_not_const_of_a_constant_object_is_error.kpp:20: error: the member function operator() is not const, and its object is a const Counter
+// error: call_operator_that_is_not_const_of_a_constant_object_is_error.kpp:21: error: the member function operator() is not const, and its object is a const Counter
+// error: call_operator_that_is_not_const_of_a_constant_object_is_error.kpp:28: error: the call operator of a mutable lambda is not const, and the object it is called on is const (in F = __lambda_263d4560_1)
+// error: call_operator_that_is_not_const_of_a_constant_object_is_error.kpp:28: error: the member function operator() is not const, and its object is a const Counter (in F = Counter)
+// error: call_operator_that_is_not_const_of_a_constant_object_is_error.kpp:39: error: the call operator of a mutable lambda is not const, and the object it is called on is const
+// error: call_operator_that_is_not_const_of_a_constant_object_is_error.kpp:39: error: the member function operator() is not const, and its object is a const Counter
+// error: call_operator_that_is_not_const_of_a_constant_object_is_error.kpp:40: error: the call operator of a mutable lambda is not const, and the object it is called on is const
+// error: call_operator_that_is_not_const_of_a_constant_object_is_error.kpp:40: error: the member function operator() is not const, and its object is a const Counter
+struct Counter
+{
+  constexpr i32 operator()() { return ++this.count; }
+
+  i32 count = 0;
+};
+
+struct Owner
+{
+  i32 next() const { return this.counter(); }
+  i32 of(i32 at) const { return this.counters[at](); }
+
+  Counter counter;
+  Counter counters[2];
+};
+
+template<typename F>
+i32 call(const F& f) { return f(); }
+
+i32 main()
+{
+  i32 count = 0;
+  const auto f = [count]() mutable { return ++count; };
+  auto g = [count]() mutable { return ++count; };
+  const auto& refers = g;
+  const auto* points = &g;
+  const Counter fixed;
+  const Owner owner;
+  std::println(f(), refers(), (*points)(), fixed(), owner.counter(), owner.next(), owner.of(1));
+  std::println(call(g), call(Counter()), static_cast<const Counter&>(Counter())(), [g] { return g(); }());
+  return 0;
+}

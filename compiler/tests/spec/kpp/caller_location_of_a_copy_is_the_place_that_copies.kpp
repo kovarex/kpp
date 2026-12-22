@@ -1,0 +1,165 @@
+// spec: `CallerLocation here = caller` of a copy or move constructor is the place that copies the object, and a part's the place that copies the object around it: a class of few and of many parts, a typed union, a closure and a class that holds one, an array, an assignment that builds the part; a constructor template that takes the part too
+// factorio: none; until 2026-12-22 a copy or move constructor's further parameter was given nothing wherever no call of it is written: line 0, silently
+struct Place
+{
+  u32 line = 0;
+  const char* function = "";
+
+  void appendTo(std::String& out) const { out << this.line << " " << std::StringView(this.function); }
+};
+
+class Part
+{
+public:
+  Part(i32 value) : value(value) {}
+  Part(const Part& other, std::CallerLocation here = caller) : value(other.value), place{here.line(), here.function_name()} {}
+  Part(Part&& other, std::CallerLocation here = caller) : value(other.value), place{here.line(), here.function_name()} {}
+  Part& operator=(const Part& other) = default;
+
+  i32 value = 0;
+  Place place;
+};
+
+struct Few
+{
+  Part first = Part(1);
+  Part last = Part(2);
+};
+
+struct Many
+{
+  Few a;
+  Few b;
+  Few c;
+  Few d;
+  Few e;
+  Part last = Part(9);
+};
+
+struct Derived : public Part
+{
+  Derived(i32 value) : Part(value) {}
+};
+
+union enum class Holder : u8
+{
+  { {Nothing, void}, {One, Part}, {Two, Few}, {Number, i32} }
+};
+
+// its copy constructor its own, its assignment the implicit one: member by member
+struct Own
+{
+  Own() = default;
+  Own(const Own& other) : holder(other.holder) {}
+
+  Holder holder = Holder::Number(1);
+};
+
+struct Row
+{
+  Own row[10];
+};
+
+// no move constructor: the constructor template takes the object that ends better than the copy constructor
+struct Watched
+{
+  Watched() = default;
+  Watched(const Watched& other) = default;
+  template<typename T> requires (std::isSame<std::RemoveCvRef<T>, Watched>)
+  Watched(T&& other, std::CallerLocation here = caller) : value(other.value), place{here.line(), here.function_name()} {}
+
+  i32 value = 0;
+  Place place;
+};
+
+struct Wide
+{
+  std::String texts[9];
+  Watched watched;
+};
+
+template<typename F>
+struct Kept
+{
+  F function;
+  Many many;
+};
+
+Place ofMany(const Many& many)
+{
+  Many copy = many;
+  return copy.last.place;
+}
+
+Place ofManyMoved(Many many)
+{
+  Many moved = std::move(many);
+  return moved.last.place;
+}
+
+Place ofHolder(const Holder& holder)
+{
+  Holder copy = holder;
+  return copy[Holder::Tag::Two].last.place;
+}
+
+Place ofHolderAssigned(const Holder& holder)
+{
+  Holder other;
+  other = holder;
+  return other[Holder::Tag::Two].last.place;
+}
+
+Place ofRowAssigned(const Row& row)
+{
+  Row other;
+  other = row;
+  return other.row[9].holder[Holder::Tag::One].place;
+}
+
+i32 main()
+{
+  Part part(3);
+  Part copy = part;
+  std::println("copy ", copy.place);
+  Part given(std::move(part));
+  std::println("moved ", given.place);
+  Few few;
+  Few fewCopied = few;
+  std::println("few ", fewCopied.last.place);
+  Many many;
+  std::println("many ", ofMany(many));
+  Many manyCopied(many);
+  std::println("many again ", manyCopied.last.place, ", ", manyCopied.c.first.place);
+  std::println("many moved ", ofManyMoved(many));
+  Derived derived(4);
+  Derived derivedCopied = derived;
+  std::println("derived ", derivedCopied.place);
+  Holder holder = Holder::Two(few);
+  std::println("holder ", ofHolder(holder));
+  Holder holderCopied = holder;
+  std::println("holder again ", holderCopied[Holder::Tag::Two].last.place);
+  std::println("holder assigned ", ofHolderAssigned(holder));
+  auto held = [few]() { return few.last.place; };
+  std::println("held ", held());
+  auto heldCopied = held;
+  std::println("held again ", heldCopied());
+  Kept<decltype(held)> kept{held, many};
+  Kept<decltype(held)> keptCopied = kept;
+  std::println("kept ", keptCopied.function(), ", ", keptCopied.many.last.place);
+  std::Array<Part, 2> several = {Part(5), Part(6)};
+  std::Array<Part, 2> severalCopied = several;
+  std::println("several ", severalCopied[1].place);
+  Row row;
+  row.row[9].holder = Holder::One(Part(7));
+  std::println("row assigned ", ofRowAssigned(row));
+  Row rowAssigned;
+  rowAssigned = row;
+  std::println("row assigned again ", rowAssigned.row[9].holder[Holder::Tag::One].place);
+  Wide wide;
+  Wide wideMoved = std::move(wide);
+  std::println("wide ", wideMoved.watched.place);
+  Wide wideMovedAgain = std::move(wideMoved);
+  std::println("wide again ", wideMovedAgain.watched.place);
+  return 0;
+}

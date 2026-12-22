@@ -1864,6 +1864,90 @@ auto GlobalScope::Impl::Walker::checkMisleadingIndentation(Stmt* s, Stmt* next) 
                                                    ": put both in braces, or unindent this one");
 }
 
+auto GlobalScope::Impl::Walker::localTypeAt(size_t i, bool own) -> const Ty*
+{
+  const LocalStack::Item* item = &locals.items[i];
+  const Ty* element = nullptr; // (an init-capture pack's in a pattern, whose item is over the pack's: typeOfExpansion)
+  for (size_t k = 0; own && k < i; ++k)
+    if (locals.items[k].decl == item->decl && locals.items[k].symbol == item->symbol)
+    {
+      // The variable's own item, under those of the copies that the lambdas around hold.
+      if (locals.items[k].type && locals.items[k].type->kind == TyKind::Pack && item->type && item->type->kind != TyKind::Pack)
+        element = types.stripRef(item->type);
+      else
+        item = &locals.items[k];
+      break;
+    }
+  if (element)
+    return types.unqualified(element); // (`auto` deduces no const)
+  // (Of a parameter pack named in a pattern: the element's, to which the walk binds the pack; of a structured binding its
+  // object's.)
+  const Ty* t = item->type ? item->type : impl.declaredTypeOf(item->decl, activeSubst, 0);
+  return t && t->isKnown() && !impl.containsAuto(t) ? types.stripRef(t) : nullptr;
+}
+
+auto GlobalScope::Impl::Walker::pushCopy(size_t i, bool isMutable) -> bool
+{
+  const Ty* t = localTypeAt(i, true);
+  if (!t)
+    return false;
+  auto copyOf = [&](const Ty* object) {
+    object = types.stripRef(object);
+    return isMutable ? object : types.qualified(object, true, object->isVolatile);
+  };
+  LocalStack::Item item = locals.items[i];
+  if (t->kind != TyKind::Pack)
+    item.type = copyOf(t);
+  else if (item.decl->kind == NodeKind::VariableDecl) // (an init-capture's: its item tells its elements' types)
+  {
+    std::vector<const Ty*> elements;
+    for (const Ty* element : t->args)
+      elements.push_back(copyOf(element));
+    item.type = types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
+  }
+  item.constCopies = t->kind == TyKind::Pack && !isMutable;
+  locals.items.push_back(item);
+  if (!isMutable)
+    constCopyCaptures.push_back(item.decl);
+  return true;
+}
+
+auto GlobalScope::Impl::Walker::capturedAt(size_t i, const LambdaExpr* l) -> std::optional<CapturedAs>
+{
+  const LocalStack::Item& item = locals.items[i];
+  auto* v = item.decl->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(item.decl) : nullptr;
+  const uint32_t binding = v && !v->structuredBindings.empty() ? item.symbol : UINT32_MAX;
+  auto object = [&](const Ty* t) -> const Ty* {
+    if (t && binding != UINT32_MAX)
+      t = bindingType(v, binding, t);
+    return t && t->isKnown() && t->kind != TyKind::Pack && !types.isDependent(t) ? types.stripRef(t) : nullptr;
+  };
+  const Ty* own = object(localTypeAt(i, true));
+  const Ty* seen = object(localTypeAt(i, false));
+  const bool constant = item.constCopies || (seen && Impl::isConstObject(seen));
+  // (a structured binding's own type always: only its uses tell it otherwise, const in a lambda that is not mutable)
+  if (!constant && !(own && (activeSubst || binding != UINT32_MAX)))
+    return std::nullopt;
+  return CapturedAs{item.symbol, l->token - item.decl->token, own, constant};
+}
+
+auto GlobalScope::Impl::Walker::walkInitCaptures(LambdaExpr* l) -> void
+{
+  for (const LambdaCapture& cap : l->captures)
+  {
+    if (!cap.decl)
+      continue;
+    size_t mark = locals.mark();
+    walkLocalDecl(cap.decl);
+    for (size_t i = cap.byRef || l->isMutable ? mark : locals.items.size(); i-- > mark;)
+      if (locals.items[i].decl == cap.decl)
+      {
+        pushCopy(i, false);
+        break;
+      }
+  }
+}
+
 auto GlobalScope::Impl::Walker::checkConstModification(uint32_t token, const Ty* object, const char* what, const Expr* operand) -> void
 {
   if (!object || !object->isConst || !object->isKnown())
@@ -2098,11 +2182,10 @@ auto GlobalScope::Impl::Walker::checkConstObjectCall(FunctionDecl* f, const Ty* 
 {
   if (!dropsObjectQualifier(f, objectTy))
     return;
-  uint32_t symbol = impl.functionSymbol(f->name);
   const Ty* o = types.stripRef(objectTy);
   bool lacksConst = o->isConst && !(f->flags & DF_Const);
   bool lacksVolatile = o->isVolatile && !(f->flags & DF_Volatile);
-  reportCheck(token, "the member function " + std::string(symbol == UINT32_MAX ? "?" : impl.symbols.name(symbol)) + " is not " +
+  reportCheck(token, "the member function " + impl.namePartText(f->name.last()) + " is not " +
                          (lacksConst && lacksVolatile ? "const volatile" : lacksConst ? "const" : "volatile") + ", and its object is a " +
                          types.toString(o, &impl.symbols));
 }
@@ -4319,13 +4402,19 @@ auto GlobalScope::Impl::Walker::nameKind(const NamedType* t, ValueName& named) -
   }
 }
 
-auto GlobalScope::Impl::Walker::hiddenObjectType(VariableDecl* v) -> const Ty*
+auto GlobalScope::Impl::Walker::hiddenObjectType(VariableDecl* v, uint32_t name) -> const Ty*
 {
+  // As this walk deduced it (also a range-for variable's), and as a lambda around the code holds it: const in one that captures
+  // the binding by copy and is not mutable (pushCopy). Until 2026-12-22 the variable's own type where it was known already, so
+  // `[a]() { a.x = 1; }` of a binding a changed the lambda's copy and an overload in it took it as not const.
+  const Ty* walked = locals.deducedTypeOf(v, name);
+  if (name != UINT32_MAX && walked && walked->isKnown() && !impl.containsAuto(walked))
+    return walked;
   const Ty* t = impl.declaredTypeOf(v, activeSubst, 0);
   if (t && impl.containsAuto(t))
   {
-    if (const Ty* deduced = locals.deducedTypeOf(v))
-      t = deduced; // the object as this walk deduced it (also a range-for variable's)
+    if (walked)
+      t = walked;
     else if (v->init && v->init->ty)
       t = constexprConst(v, impl.deduceVariable(v, t, v->init->ty, v->init));
     else if (const Ty* cached = v->cachedType.load(std::memory_order_acquire); cached && !impl.containsAuto(cached))
@@ -4336,9 +4425,10 @@ auto GlobalScope::Impl::Walker::hiddenObjectType(VariableDecl* v) -> const Ty*
   return t && t->isKnown() ? t : nullptr;
 }
 
-auto GlobalScope::Impl::Walker::bindingType(VariableDecl* v, uint32_t symbol) -> const Ty*
+auto GlobalScope::Impl::Walker::bindingType(VariableDecl* v, uint32_t symbol, const Ty* object) -> const Ty*
 {
-  const Ty* object = hiddenObjectType(v);
+  if (!object)
+    object = hiddenObjectType(v, symbol);
   const Ty* t = impl.bindingType(v, symbol, object, activeSubst);
   return t && t == types.unknown() ? unknown(object ? Why::Unsupported : Why::Auto) : t;
 }
@@ -4431,7 +4521,9 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
       const Ty* t = impl.declaredTypeOf(d, activeSubst, 0);
       // A function parameter pack in the pattern of one element's expansion: that element.
       if (static_cast<ParamDecl*>(d)->isPack && elementPacks && !elementPacks->empty() && t && t->kind == TyKind::Pack && elementIndex < t->args.size())
-        return t->args[elementIndex];
+        t = t->args[elementIndex];
+      if (l.found == Found::Local && static_cast<ParamDecl*>(d)->isPack && t && t->kind != TyKind::Pack && locals.holdsConstCopies(d))
+        t = types.qualified(types.stripRef(t), true, types.stripRef(t)->isVolatile); // (the copy that a lambda holds of it)
       return impl.containsAuto(t) ? unknown(Why::Auto) : t;
     }
     case NodeKind::EnumeratorDecl:
@@ -5392,7 +5484,7 @@ auto GlobalScope::Impl::Walker::namesForElement(LambdaExpr* l) -> GlobalScope::L
   {
     if (!d || (d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack))
       return; // (a function's parameter pack: its elements' types are the instance's, whichever element is walked)
-    if (const Ty* t = impl.capturedType(d, init, names))
+    if (const Ty* t = impl.capturedType(d, init, names, l, nullptr))
       names.held[d] = t;
   };
   for (Decl* d : names.used)
@@ -7107,6 +7199,12 @@ auto GlobalScope::Impl::Walker::typeOfMember(MemberExpr* m) -> const Ty*
   {
     // `obj.method` used as a value is only meaningful in a call, which handles overloads.
   }
+  const Ty* t = typeInObject(m, r, object);
+  return t ? t : types.unknown();
+}
+
+auto GlobalScope::Impl::Walker::typeInObject(MemberExpr* m, const MemberResult& r, const Ty* object) -> const Ty*
+{
   // A data member of a const object is const (`rectangle.data.begin()` with `const Rect&
   // rectangle` calls the const begin()), unless it is mutable, static or a reference; an array
   // member's elements are (`this->cells[0] = 5;` in a const member function was no error).
@@ -7125,7 +7223,7 @@ auto GlobalScope::Impl::Walker::typeOfMember(MemberExpr* m) -> const Ty*
       m->objectQualifiers = r.type->isVolatile ? 0 : 2;
       return types.qualified(r.type, r.type->isConst, true);
     }
-  return r.type ? r.type : types.unknown();
+  return r.type;
 }
 
 auto GlobalScope::Impl::Walker::reachesClassScope(Scope* cls, Scope* target, int depth) -> bool
@@ -9085,7 +9183,7 @@ auto GlobalScope::Impl::Walker::bindTemplateAddresses(Expr* e, const Ty* target,
       required += !static_cast<ParamDecl*>(p)->defaultValue && !static_cast<ParamDecl*>(p)->isPack;
     if (f->params.size() < list->args.size() || required > list->args.size() || !f->templateParams.empty())
       continue;
-    if (f->params.size() == 1)
+    if (list->args.size() == 1)
       if (const Ty* only = impl.declaredTypeOf(f->params[0], subst.empty() ? nullptr : &subst, 0);
           only && types.unqualified(types.stripRef(only)) == t)
         continue; // the copy or move constructor
@@ -9494,18 +9592,7 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
       return;
     if (a->kind == TyKind::Class && impl.isBaseClass(c, a))
     {
-      bool ambiguous = false;
-      impl.chooseConstructor(c, argTypes, nullptr, nullptr, false, &ambiguous);
-      if (!ambiguous)
-        return;
-      SpecialMembers declared = impl.specialMembersOf(def, c);
-      std::string name = types.toString(c, &symbols);
-      reportCheck(token, "the construction of " + name + " from (" + types.toString(argTypes[0], &symbols) +
-                             ") is ambiguous: more than one constructor takes it as well" +
-                             (declared.copyCtor || declared.copyCtorNonConst || declared.moveCtor
-                                ? ""
-                                : " (" + name + "'s implicit copy or move constructor, which takes the " + types.toString(a, &symbols) +
-                                    " as its base " + name + ", and one that takes it as another base, [over.ics.rank] 4.4)"));
+      checkBaseMadeFrom(argTypes[0], c, false, token);
       return;
     }
     // From a class with a conversion operator, own or a base's (an explicit one too, in a direct
@@ -9540,6 +9627,22 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
                              : "";
   reportCheck(token, ambiguous ? "the construction of " + types.toString(c, &symbols) + " from (" + list + ") is ambiguous: more than one constructor takes it as well"
                                 : "no constructor of " + types.toString(c, &symbols) + " takes (" + list + ")" + memberwise);
+}
+
+auto GlobalScope::Impl::Walker::checkBaseMadeFrom(const Ty* from, const Ty* c, bool copyInit, uint32_t token) -> void
+{
+  bool ambiguous = false;
+  impl.chooseConstructor(c, {from}, nullptr, nullptr, copyInit, &ambiguous);
+  if (!ambiguous)
+    return;
+  const SpecialMembers declared = impl.specialMembersOf(impl.classDefinition(c), c);
+  const std::string name = types.toString(c, &symbols);
+  reportCheck(token, "the construction of " + name + " from (" + types.toString(from, &symbols) +
+                         ") is ambiguous: more than one constructor takes it as well" +
+                         (declared.copyCtorDeclared || declared.moveCtorDeclared
+                            ? ""
+                            : " (" + name + "'s implicit copy or move constructor, which takes the " + types.toString(types.unqualified(types.stripRef(from)), &symbols) +
+                                " as its base " + name + ", and one that takes it as another base, [over.ics.rank] 4.4)"));
 }
 
 // A cast to a class, `static_cast<Number>(1)`, `(Number)2`: its result is direct-initialized from the operand ([expr.static.cast] 4,
@@ -9869,9 +9972,13 @@ auto GlobalScope::Impl::Walker::checkListConstruction(const Ty* c, Span<Expr*> e
   // (a copy or move, from a derived class, or from a class with a conversion operator, which may build the object itself,
   // CWG2327's `A x{b};` by B's `operator A()`: as checkConstruction leaves them)
   if (argTypes.size() == 1)
-    if (const Ty* u = types.unqualified(types.stripRef(argTypes[0]));
-        u == c || (u->kind == TyKind::Class && !u->isBraceList() && (impl.isBaseClass(c, u) || impl.hasConversionOperator(u))))
-      return;
+    if (const Ty* u = types.unqualified(types.stripRef(argTypes[0])); u == c || (u->kind == TyKind::Class && !u->isBraceList()))
+    {
+      if (u != c && impl.isBaseClass(c, u))
+        checkBaseMadeFrom(argTypes[0], c, false, token);
+      if (u == c || impl.isBaseClass(c, u) || impl.hasConversionOperator(u))
+        return;
+    }
   // (the InitializerList constructor the list chooses, `std::Vector<i32> v{5};`, as code generation and the interpreter
   // choose it: each element copy-initialises an element of the list)
   const Ty* list = nullptr;
@@ -10005,6 +10112,12 @@ auto GlobalScope::Impl::Walker::checkCopyAmbiguity(const Ty* from, const Ty* to,
   // whose expression converts so is unmet, as in C++)
   if ((!file && !probing) || !from || !to || (to->kind == TyKind::LRef && !to->inner->isConst))
     return; // (a non-const lvalue reference binds no converted temporary: another error)
+  if (const Ty* t = types.unqualified(to), *f = types.unqualified(types.stripRef(from));
+      t->kind == TyKind::Class && f->kind == TyKind::Class && f != t && !types.isDependent(t) && !types.isDependent(f) && impl.isBaseClass(t, f))
+  {
+    checkBaseMadeFrom(from, t, true, token); // `C c = derived;`, `take(derived)`
+    return;
+  }
   // The literal 0 is a null pointer for a constructor taking a pointer, as codegen chooses it.
   const Expr* value = source;
   while (value && value->kind == NodeKind::ParenExpr)
@@ -10060,6 +10173,11 @@ auto GlobalScope::Impl::Walker::checkExplicitCopy(const Ty* from, const Ty* to, 
   };
   const Ty* t = types.unqualified(types.stripRef(to));
   const Ty* f = types.unqualified(types.stripRef(from));
+  if (!to->isReference() && t->kind == TyKind::Class && f->kind == TyKind::Class && f != t && impl.isBaseClass(t, f))
+  {
+    checkBaseMadeFrom(from, t, true, token);
+    return;
+  }
   // The value's class's conversion operator that a direct-initialization takes and this one does not: one explicit by
   // default (or marked `explicit` while converting), the rule's error (codegen said it did "not support" the
   // constructor or the conversion). result: the type it gives must be (a non-const lvalue reference binds what an
@@ -14166,10 +14284,13 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       ++stats.membersDependent;
     else
       ++stats.membersBound;
-    record(m, r.type ? r.type : types.unknown());
+    // (Until 2026-12-22 the member's own type: `this.part()` in a const member function ran part's `operator()()` that is
+    // not const, also beside a const one, silently.)
+    const Ty* t = typeInObject(m, r, object);
+    record(m, t ? t : types.unknown());
     if (r.why != Why::None)
       return unknown(r.why);
-    return callResultOfValue(r.type, c);
+    return callResultOfValue(t, c);
   }
   const Ty* t = walkExpr(callee);
   return callResultOfValue(t, c);
@@ -14313,6 +14434,8 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
   if (t->kind == TyKind::Lambda)
   {
     LambdaExpr* l = Impl::lambdaOf(t);
+    if (c && l && l->isMutable && t->isConst) // (until 2026-12-22 the body changed the copies of a const object, silently)
+      reportCheck(c->token, "the call operator of a mutable lambda is not const, and the object it is called on is const");
     if (c && Impl::isGenericLambda(t))
       return l && !argumentsConvert(t->args, t->variadic, l) ? unknown(Why::Overload) : genericLambdaCall(t, c, written);
     if (c && l)
@@ -15266,13 +15389,13 @@ auto GlobalScope::Impl::Walker::deletedDefaultedAssignment(const Ty* cls, Functi
   ClassDecl* def = own && own->kind == TyKind::Class && own->isKnown() && !types.isDependent(own) && !Impl::mentionsUnknown(own) ? impl.classDefinition(own) : nullptr;
   if (!def || f->params.empty())
     return {};
-  bool move = impl.selfParameter(f->params[0], def) == 3;
+  bool move = impl.selfParameter(f->params[0], def, own) == 3;
   std::string why = deletedAssignment(own, move, 0, {}, true);
   if (why.empty() || !move)
     return why;
   // A defaulted move assignment C++ defines as deleted is no candidate ([over.match.funcs] 8): the copy assignment takes
   // the rvalue, one of its own that is not deleted (none is left when it declares the move assignment).
-  FunctionDecl* copy = impl.specialMembersOf(def).copyAssign;
+  FunctionDecl* copy = impl.specialMembersOf(def, own).copyAssign;
   if (!copy || (copy->flags & DF_Delete))
     return why;
   if (!(copy->flags & DF_Default))
@@ -15301,8 +15424,7 @@ auto GlobalScope::Impl::Walker::probedAssignment(const Ty* l, const Ty* lhsOpera
   // A copy or move assignment of its own, none of which took the value (the walk calls the one that does), leaves no
   // implicit one that may: a declared copy assignment suppresses both, a declared move assignment the move, and it
   // deletes the copy ([class.copy.assign] 2, 4).
-  SpecialMembers special = impl.specialMembersOf(def);
-  if (special.copyAssign || special.copyAssignNonConst || special.moveAssign)
+  if (const SpecialMembers special = impl.specialMembersOf(def, own); special.copyAssignDeclared || special.moveAssignDeclared)
     return false;
   // The value converted to the class implicitly (explicit by default, an unmarked constructor converts nothing:
   // Vector's assign took the assignment path for a Counted of an unmarked Counted(int)).
@@ -22093,38 +22215,18 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
                                                         "...]` captures every element, and without the `...` a lambda in the pattern of a `...` "
                                                         "captures the element it is made for ([temp.variadic] 5)");
       }
-      // Its captures by copy as its body sees them: const where the lambda is not `mutable`, as its
-      // operator() is ([expr.prim.lambda.closure] 12), so that writing one is an error as in C++ (the
-      // parser dropped `mutable`, and every copy was writable:
-      // language/lambda_copy_capture_is_const_unless_mutable); a mutable one's as its variable is
-      // (over a const one of a lambda around it). An item over each, its type the copy's.
+      // Its captures by copy as its body sees them, an item over each (pushCopy).
       size_t copiesMark = constCopyCaptures.size();
+      std::vector<Impl::CapturedAs> seenAs; // (Impl::capturedAs: noted with the lambda's type, once that is made)
       {
         auto variable = [](Decl* d) {
           return d && (d->kind == NodeKind::ParamDecl || (d->kind == NodeKind::VariableDecl && !(d->flags & (DF_Static | DF_Typedef))));
         };
-        // The copy's type for the item at i: its variable's, a reference's referent, const unless mutable. (Of a parameter
-        // pack captured without `...`: the element's, to which the walk binds the pack.)
-        auto copyType = [&](size_t i) -> const Ty* {
-          const Ty* t = locals.items[i].type ? locals.items[i].type : impl.declaredTypeOf(locals.items[i].decl, activeSubst, 0);
-          if (!t || !t->isKnown() || impl.containsAuto(t))
-            return nullptr;
-          t = types.stripRef(t);
-          if (t->kind == TyKind::Array || t->kind == TyKind::Pack)
-            return nullptr; // (an array's elements, a pack's: not told here)
-          return l->isMutable ? t : types.qualified(t, true, t->isVolatile);
-        };
         auto copy = [&](size_t i) {
-          if (const Ty* t = copyType(i))
-          {
-            LocalStack::Item item = locals.items[i];
-            item.type = t;
-            locals.items.push_back(item);
-            if (generic)
-              environment.items.push_back(item);
-            if (!l->isMutable)
-              constCopyCaptures.push_back(item.decl);
-          }
+          if (std::optional<Impl::CapturedAs> noted = capturedAt(i, l))
+            seenAs.push_back(*noted);
+          if (pushCopy(i, l->isMutable) && generic)
+            environment.items.push_back(locals.items.back());
         };
         auto outer = [&](uint32_t symbol) -> std::optional<size_t> {
           for (size_t i = std::min(mark, locals.items.size()); i-- > 0;)
@@ -22141,15 +22243,10 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           if (cap.decl)
           {
             // `[k = 1]`: the closure's own variable, const too unless mutable (`[&k = x]` refers).
-            for (size_t i = locals.items.size(); i-- > mark;)
+            for (size_t i = cap.byRef || l->isMutable ? mark : locals.items.size(); i-- > mark;)
               if (locals.items[i].decl == cap.decl)
               {
-                if (const Ty* t = cap.byRef ? nullptr : copyType(i))
-                {
-                  locals.items[i].type = t;
-                  if (!l->isMutable)
-                    constCopyCaptures.push_back(cap.decl);
-                }
+                pushCopy(i, false);
                 break;
               }
           }
@@ -22303,6 +22400,14 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       {
         std::lock_guard lock(impl.closuresOfElementsMutex);
         impl.closuresOfElements[lambdaTy] = std::move(*ofElement);
+      }
+      if (!apart && !retypingElements && (l->defaultCapture == 1 || std::any_of(l->captures.begin(), l->captures.end(), [](const LambdaCapture& c) { return !c.byRef && !c.decl && !c.isThis; })))
+      {
+        std::unique_lock lock(impl.capturedAsMutex);
+        if (seenAs.empty())
+          impl.capturedAs.erase(lambdaTy); // (as the walk before an edit saw them)
+        else
+          impl.capturedAs.insert_or_assign(lambdaTy, std::move(seenAs));
       }
       if (generic && !closuresKept)
       {

@@ -1,0 +1,83 @@
+// spec: an implicit copy constructor copies each part as the lvalue `other.part`, a const one's as const but for a `mutable` member ([class.copy.ctor] 14, [expr.ref] 6.1), and a const member of an object that ends as a const object that ends, which its class's move constructor does not take
+// factorio: none; until 2026-12-22 every part was copied as const, silently
+struct Part
+{
+  constexpr Part(i32 number) : number(number) {}
+  constexpr Part(Part& other) : number(other.number + 1000) { ++other.number; }
+  constexpr Part(const Part& other) : number(other.number + 100) {}
+  constexpr Part(Part&& other) : number(other.number + 300) { other.number = 0; }
+
+  i32 number = 0;
+};
+
+struct Ending
+{
+  constexpr Ending(i32 number) : number(number) {}
+  constexpr Ending(const Ending& other) : number(other.number + 100) {}
+  constexpr Ending(Ending&& other) : number(other.number + 300) { other.number = 0; }
+  constexpr Ending(const Ending&& other) : number(other.number + 700) {}
+
+  i32 number = 0;
+};
+
+struct Record
+{
+  mutable Part changing;
+  Part plain;
+  const Part fixed;
+  const Ending ending;
+};
+
+struct Rows
+{
+  mutable Part changing[2];
+  const Ending ending[2];
+};
+
+constexpr i32 digestOf(const Record& record)
+{
+  return ((record.changing.number * 7 + record.plain.number) * 7 + record.fixed.number) * 7 + record.ending.number;
+}
+
+constexpr i32 digestOf(const Rows& rows)
+{
+  return ((rows.changing[0].number * 7 + rows.changing[1].number) * 7 + rows.ending[0].number) * 7 + rows.ending[1].number;
+}
+
+template<typename T>
+constexpr i32 numberOf(T object) { return digestOf(object); }
+
+template<typename T>
+constexpr i32 run(i32 way, T object)
+{
+  const T& fixed = object;
+  switch (way)
+  {
+    case 0:
+      T copy = object;
+      return digestOf(copy) * 10 + digestOf(object);
+    case 1:
+      T copy = fixed;
+      return digestOf(copy) * 10 + digestOf(object);
+    case 2:
+      T moved = std::move(object);
+      return digestOf(moved) * 10 + digestOf(object);
+    default:
+      return numberOf<T>(fixed);
+  }
+}
+
+constexpr Record RECORD{Part(1), Part(2), Part(3), Ending(4)};
+constexpr i32 FIRST = run<Record>(0, Record{Part(1), Part(2), Part(3), Ending(4)});
+constexpr i32 SECOND = run<Record>(1, Record{Part(1), Part(2), Part(3), Ending(4)});
+constexpr i32 THIRD = run<Record>(2, Record{Part(1), Part(2), Part(3), Ending(4)});
+constexpr i32 FOURTH = run<Record>(3, Record{Part(1), Part(2), Part(3), Ending(4)});
+
+i32 main()
+{
+  std::println(FIRST, " ", SECOND, " ", THIRD, " ", FOURTH);
+  for (i32 way = 0; way < 4; ++way)
+    std::println(run<Record>(way, Record{Part(1), Part(2), Part(3), Ending(4)}), " ",
+                 run<Rows>(way, Rows{{Part(1), Part(2)}, {Ending(3), Ending(4)}}));
+  return digestOf(RECORD) == 466 ? 0 : 1;
+}
