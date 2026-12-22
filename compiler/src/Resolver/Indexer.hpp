@@ -10,9 +10,12 @@
 
   // The out-of-line member function definitions indexing deferred (deferredFunctions), attached to
   // their classes (outOfLineMembers; out-of-line in a namespace: indexed there). finishIndex runs it,
-  // and a compile server's build that adds such definitions (step 4).
+  // and a compile server's build that adds such definitions (step 4). ownerless: those whose name's qualifier names no
+  // class, enum or namespace, each with the scope it is written in (reportNoOwner).
   std::unordered_map<const FunctionDecl*, Scope*> outOfLineScope; // the class each out-of-line definition was attached to
-  void attachOutOfLine(std::vector<FunctionDecl*>& attached);
+  void attachOutOfLine(std::vector<FunctionDecl*>& attached, std::vector<std::pair<FunctionDecl*, Scope*>>& ownerless);
+  // The out-of-line definition d of name, a member of nothing that context sees: an error, as in C++ ([dcl.meaning] 1).
+  void reportNoOwner(const Decl* d, const QualifiedName& name, Scope* context);
   // Whether explicit specialization f of a member of the class cls specializes a member template of cls
   // (FunctionDecl::ofMemberTemplate), not cls's own member for the instance that its qualifier names.
   bool specializesMemberTemplate(const FunctionDecl* f, const Decl* cls) const;

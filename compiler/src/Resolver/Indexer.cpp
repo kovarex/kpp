@@ -66,7 +66,34 @@ auto GlobalScope::Impl::partialSpecializationMembers(Decl* d, const QualifiedNam
   return members && members != cls ? members : nullptr;
 }
 
-auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached) -> void
+auto GlobalScope::Impl::reportNoOwner(const Decl* d, const QualifiedName& name, Scope* context) -> void
+{
+  // (the first part of the qualifier that names nothing, as `n::Missing` of `void n::Missing::Inner::f() {...}`)
+  QualifiedName qualifier = name;
+  std::string written = name.global ? "::" : "";
+  const LocalStack params(d);
+  Lookup l;
+  Scope* in = name.global ? &root : nullptr;
+  for (uint32_t parts = 1; parts < name.parts.size(); ++parts)
+  {
+    const uint32_t symbol = name.parts[parts - 1].symbol;
+    written += (parts > 1 ? "::" : "") + std::string(symbol == UINT32_MAX ? "?" : symbols.name(symbol));
+    qualifier.parts.count = parts;
+    l = lookupQualified(qualifier, context, &params, 0);
+    if (l.found == Found::No)
+    {
+      std::string hidden = symbol == UINT32_MAX ? std::string() : hiddenBy(symbol, d->file, context, in);
+      return reportCheckerError(d->file, d->token,
+                                "'" + written + "' is " + (hidden.empty() ? "not declared" : "private to " + hidden) + " (a member's definition names its class)");
+    }
+    in = l.scope;
+  }
+  const bool onlyDeclared = l.decl && l.decl->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(l.decl)->isDefinition;
+  reportCheckerError(d->file, d->token,
+                     "'" + written + "' is " + (onlyDeclared ? "only declared" : "no class, enum or namespace") + " (a member's definition names its class)");
+}
+
+auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached, std::vector<std::pair<FunctionDecl*, Scope*>>& ownerless) -> void
 {
   for (auto& [f, context] : deferredFunctions)
   {
@@ -130,6 +157,8 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached) ->
       declaredIn(f, l.scope);
       indexDecl(f, l.scope);
     }
+    else if (!l.scope)
+      ownerless.emplace_back(f, context);
   }
   deferredFunctions.clear();
   localTypesOfOutOfLine.clear();

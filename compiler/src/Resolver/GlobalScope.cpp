@@ -428,7 +428,8 @@ void GlobalScope::finishIndex()
       impl->classifyTemplateParam(static_cast<TemplateParamDecl*>(p), context, v->templateParams);
   // Attach out-of-line member function definitions to their class scope.
   std::vector<FunctionDecl*> attached; // to a class: each must match a declaration (checked below)
-  impl->attachOutOfLine(attached);
+  std::vector<std::pair<FunctionDecl*, Scope*>> ownerless;
+  impl->attachOutOfLine(attached, ownerless);
   // `const Style Widget::style(base, Mode::Plain);`: a static data member's definition when base and Mode::Plain are
   // variables (its arguments looked up in the class first, [basic.lookup.unqual]).
   std::stable_sort(impl->memberObjectCandidates.begin(), impl->memberObjectCandidates.end(), byDecl);
@@ -446,6 +447,8 @@ void GlobalScope::finishIndex()
   impl->memberObjectCandidates.clear();
   // Attach out-of-line static data member definitions to the declarations in their classes.
   std::vector<std::pair<VariableDecl*, Scope*>> templateVariables; // (their template parameters classified below)
+  std::vector<std::pair<VariableDecl*, Scope*>> ownerlessVariables;
+  std::vector<std::pair<VariableDecl*, Decl*>> undeclaredMembers; // of a class or an enum that declares no variable of the name
   for (auto& [v, context] : impl->deferredVariables)
   {
     if (!v->templateParams.empty())
@@ -484,6 +487,7 @@ void GlobalScope::finishIndex()
       }
       if (l.scope->kind == ScopeKind::Class)
         impl->noteOutOfLineParams(v, l.scope);
+      bool declared = false;
       if (const std::vector<Entry>* entries = l.scope->find(v->name.last().symbol))
         for (const Entry& e : *entries)
           if (e.decl && e.decl->kind == NodeKind::VariableDecl)
@@ -492,8 +496,11 @@ void GlobalScope::finishIndex()
               impl->variableSpecializations[e.decl].push_back(v);
             else
               impl->variableDefinitions[e.decl] = v;
+            declared = true;
             break;
           }
+      if (!declared)
+        undeclaredMembers.emplace_back(v, l.scope->owner);
     }
     else if (l.scope && l.scope->kind == ScopeKind::Namespace)
     {
@@ -505,6 +512,8 @@ void GlobalScope::finishIndex()
       Impl::declaredIn(v, l.scope);
       impl->indexDecl(v, l.scope);
     }
+    else if (!l.scope)
+      ownerlessVariables.emplace_back(v, context);
   }
   impl->deferredVariables.clear();
   impl->resolveAudienceLists();
@@ -670,7 +679,16 @@ void GlobalScope::finishIndex()
   // overloads a call chooses between.
   impl->checkCFunctionTypes();
   // An out-of-line member definition that matches no declaration of its class is an error, as in
-  // C++: never a definition silently dropped (its calls would fail only at link time).
+  // C++: never a definition silently dropped (its calls would fail only at link time). So is one of no class at all: until
+  // 2026-12-22 `void Missing::f() {...}` was a function that nothing could name, silently, and `i32 Known::missing = 3;` a variable.
+  for (auto& [f, context] : ownerless)
+    impl->reportNoOwner(f, f->name, context);
+  for (auto& [v, context] : ownerlessVariables)
+    impl->reportNoOwner(v, v->name, context);
+  for (auto& [v, cls] : undeclaredMembers)
+    impl->reportCheckerError(v->file, v->token,
+                             "the out-of-line definition of " + writtenName(cls) + "::" + std::string(impl->symbols.name(v->name.last().symbol)) +
+                               " matches no declaration in " + writtenName(cls));
   for (FunctionDecl* f : attached)
   {
     // `Box::get() { ... }`, a member with no type before it, is a constructor's definition, whose name is its class's own
@@ -5320,8 +5338,9 @@ bool GlobalScope::indexClasses(const std::vector<ClassDecl*>& added)
   for (ClassDecl* c : added)
     impl->classifyLambdasIn(c); // (its lambdas' template parameters, as finishIndex tells a parsed file's)
   std::vector<FunctionDecl*> attached;
-  impl->attachOutOfLine(attached);
-  bool whole = attached.empty() && impl->objectCandidates.empty() && impl->deferredQualified.empty() && impl->deferredVariables.empty();
+  std::vector<std::pair<FunctionDecl*, Scope*>> ownerless;
+  impl->attachOutOfLine(attached, ownerless);
+  bool whole = attached.empty() && ownerless.empty() && impl->objectCandidates.empty() && impl->deferredQualified.empty() && impl->deferredVariables.empty();
   impl->objectCandidates.clear();
   impl->sortAdded(names, attached); // in declaration order, as finishIndex leaves them
   impl->forgetMergedOverloads();
@@ -5436,10 +5455,11 @@ bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
       impl->classifyTemplateParam(static_cast<TemplateParamDecl*>(p), impl->lexicalScopeOf(f), f->templateParams);
     }
   std::vector<FunctionDecl*> attached;
-  impl->attachOutOfLine(attached);
+  std::vector<std::pair<FunctionDecl*, Scope*>> ownerless;
+  impl->attachOutOfLine(attached, ownerless);
   for (FunctionDecl* f : added)
     impl->classifyLambdasIn(f); // (its lambdas' template parameters, as finishIndex tells a parsed file's)
-  bool whole = impl->objectCandidates.empty() && impl->deferredQualified.empty() && impl->deferredVariables.empty();
+  bool whole = ownerless.empty() && impl->objectCandidates.empty() && impl->deferredQualified.empty() && impl->deferredVariables.empty();
   impl->objectCandidates.clear();
   for (FunctionDecl* f : attached)
   {
