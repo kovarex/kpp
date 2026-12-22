@@ -23,6 +23,7 @@
 #include "packages.hpp"
 #include "sha256.hpp"
 #include "allocator.hpp"
+#include "Parallel.hpp"
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>

@@ -1,5 +1,5 @@
-// The driver: the command line's options, the report, usage and the version; parallelFor; its
-// declarations in Options.hpp (Driver.hpp). A translation unit of its own since 2026-11-05
+// The driver: the command line's options, the report, usage and the version; its declarations
+// in Options.hpp (Driver.hpp). A translation unit of its own since 2026-11-05
 // (main.cpp split, stage 2), moved without a change.
 #include "Driver.hpp"
 

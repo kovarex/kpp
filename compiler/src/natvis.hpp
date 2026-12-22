@@ -22,4 +22,6 @@ std::string makeNatvis(const std::vector<ParsedFile*>& files, GlobalScope& globa
                        std::vector<std::string>& problems);
 // The errors of the debugValue() of the program's classes (CodegenResult::debugValueClasses, every
 // build's): each one the debugger cannot compute, FILE:LINE:COLUMN: error: ..., in the classes' order.
-std::vector<std::string> debugValueErrors(GlobalScope& global, const SymbolTable& symbols, const std::vector<DebugClass>& classes);
+// The classes are gone through on `threads` threads.
+std::vector<std::string> debugValueErrors(GlobalScope& global, const SymbolTable& symbols, const std::vector<DebugClass>& classes,
+                                          unsigned threads);

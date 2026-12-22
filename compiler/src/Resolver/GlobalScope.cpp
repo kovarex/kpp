@@ -1,6 +1,7 @@
 // GlobalScope's own methods (resolver.hpp), over GlobalScope::Impl (GlobalScopeImpl.hpp): a translation unit of its
 // own since 2026-11-05 (resolver.cpp split, stage 2), moved without a change.
 #include "GlobalScopeImpl.hpp"
+#include "Parallel.hpp"
 
 namespace
 {
@@ -1030,18 +1031,7 @@ size_t GlobalScope::checkInstanceStaticAsserts(size_t from)
   // one thread, B's profile 2026-11-07): what an instance reports goes into sets and layoutAsserts, which
   // layoutStaticAsserts puts in a fixed order, so nothing depends on which thread took which instance.
   unsigned threads = unsigned(std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), std::max<size_t>(1, instances.size() / 256)));
-  std::atomic<size_t> next{0};
-  auto worker = [&]
-  {
-    for (size_t i; (i = next.fetch_add(1, std::memory_order_relaxed)) < instances.size();)
-      checkOne(instances[i]);
-  };
-  std::vector<std::thread> pool;
-  for (unsigned t = 1; t < threads; ++t)
-    pool.emplace_back(worker);
-  worker();
-  for (std::thread& t : pool)
-    t.join();
+  parallelFor(instances.size(), threads, [&](size_t i) { checkOne(instances[i]); });
   impl->instanceChecksStanding = from + instances.size();
   impl->instancesChecked += instances.size();
   return from + instances.size();
@@ -3965,19 +3955,7 @@ namespace
   template<typename F>
   void forEachParallel(size_t count, F&& f)
   {
-    unsigned threads = unsigned(std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), count));
-    std::atomic<size_t> next{0};
-    auto worker = [&]
-    {
-      for (size_t i; (i = next.fetch_add(1)) < count;)
-        f(i);
-    };
-    std::vector<std::thread> pool;
-    for (unsigned t = 1; t < threads; ++t)
-      pool.emplace_back(worker);
-    worker();
-    for (std::thread& t : pool)
-      t.join();
+    parallelFor(count, std::max(1u, std::thread::hardware_concurrency()), f);
   }
 
   NameReaders nameReaders(const std::vector<GlobalScope::ChangedName>& changed, const std::vector<const Scope*>& relationScopes, bool byClassOnly = false)

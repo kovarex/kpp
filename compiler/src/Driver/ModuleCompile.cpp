@@ -1241,7 +1241,7 @@ void runCodegen(Build& build)
     codegenExit = 1;
   // A debugValue() the debugger cannot compute is the build's error, in every build and the language
   // server's check (docs/debugging.md, "debugValue").
-  for (const std::string& error : debugValueErrors(global, symbols, cg.debugValueClasses))
+  for (const std::string& error : debugValueErrors(global, symbols, cg.debugValueClasses, options.threads))
   {
     fprintf(stderr, "%s\n", global.withAliasNames(error).c_str());
     codegenExit = 1;

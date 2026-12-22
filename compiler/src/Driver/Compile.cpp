@@ -518,7 +518,7 @@ int compile(int argc, char** argv)
         // (a file before the first one left out stays where it is: libstdc++ and libc++ empty a std::string moved onto itself)
         if (kept != i)
         {
-          paths[kept] = std::move(paths[i]);
+          paths[kept].swap(paths[i]); // (a path moved onto another costs ten times as much: libstdc++ takes the emptied one's parts again)
           pathLibrary[kept] = pathLibrary[i];
           pathRoot[kept] = pathRoot[i];
           stamps[kept] = stamps[i];
@@ -543,10 +543,10 @@ int compile(int argc, char** argv)
   if (servingBuild())
     keptLock.lock();
   auto build = std::make_unique<Build>();
-  build->files.resize(paths.size());
   build->fileLibrary = pathLibrary;
   std::vector<SourceFile>& files = build->files;
   files.reserve(paths.size() + 3); // the configuration, the test runner and the imported C headers
+  files.resize(paths.size());
   auto hashOf = [](std::string_view bytes)
   {
     uint64_t h = 1469598103934665603ull;

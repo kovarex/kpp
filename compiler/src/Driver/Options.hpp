@@ -1,6 +1,6 @@
-// The driver: the command line's options, the report, usage and the version; parallelFor; the
-// declarations, in namespace driver (Driver.hpp includes this), the definitions in Options.cpp
-// (main.cpp split, stage 2, 2026-11-05, moved without a change).
+// The driver: the command line's options, the report, usage and the version; the declarations, in
+// namespace driver (Driver.hpp includes this), the definitions in Options.cpp (main.cpp split, stage 2,
+// 2026-11-05, moved without a change).
   inline bool quietOutput = false;
   int report(const char* format, ...);
 
@@ -131,26 +131,3 @@
     uint64_t lines = 0;
     uint64_t errors = 0;
   };
-
-
-  template<typename F>
-  void parallelFor(size_t count, unsigned threads, F&& body)
-  {
-    std::atomic<size_t> next{0};
-    auto worker = [&]
-    {
-      for (;;)
-      {
-        size_t i = next.fetch_add(1, std::memory_order_relaxed);
-        if (i >= count)
-          return;
-        body(i);
-      }
-    };
-    std::vector<std::thread> pool;
-    for (unsigned t = 1; t < threads; ++t)
-      pool.emplace_back(worker);
-    worker();
-    for (auto& t : pool)
-      t.join();
-  }

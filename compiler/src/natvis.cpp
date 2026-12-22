@@ -6,7 +6,9 @@
 #include "codegen.hpp"
 #include "resolver.hpp"
 #include "TypeTable.hpp"
+#include "Parallel.hpp"
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <functional>
 #include <map>
@@ -3753,17 +3755,23 @@ std::string makeNatvis(const std::vector<ParsedFile*>& files, GlobalScope& globa
   return out;
 }
 
-std::vector<std::string> debugValueErrors(GlobalScope& global, const SymbolTable& symbols, const std::vector<DebugClass>& classes)
+std::vector<std::string> debugValueErrors(GlobalScope& global, const SymbolTable& symbols, const std::vector<DebugClass>& classes,
+                                          unsigned threads)
 {
-  std::vector<std::string> errors;
-  for (const DebugClass& d : classes)
+  // Each class's (its debugValue's, its debugItems'), then each error once.
+  std::vector<std::array<std::string, 2>> found(classes.size());
+  parallelFor(classes.size(), threads, [&](size_t i)
   {
-    std::string rule, error;
-    if (!debugValueRule(global, symbols, d, rule, error) && !error.empty() && std::find(errors.begin(), errors.end(), error) == errors.end())
-      errors.push_back(error);
-    error.clear();
-    if (!itemsRule(global, symbols, d, rule, error) && !error.empty() && std::find(errors.begin(), errors.end(), error) == errors.end())
-      errors.push_back(error);
-  }
+    std::string rule;
+    if (debugValueRule(global, symbols, classes[i], rule, found[i][0]))
+      found[i][0].clear();
+    if (itemsRule(global, symbols, classes[i], rule, found[i][1]))
+      found[i][1].clear();
+  });
+  std::vector<std::string> errors;
+  for (std::array<std::string, 2>& two : found)
+    for (std::string& error : two)
+      if (!error.empty() && std::find(errors.begin(), errors.end(), error) == errors.end())
+        errors.push_back(std::move(error));
   return errors;
 }

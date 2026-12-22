@@ -1,5 +1,6 @@
 #include "source.hpp"
 #include "target.hpp"
+#include "Parallel.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -12,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <functional>
 #include "host.hpp"
 #include <chrono>
@@ -72,36 +74,37 @@ namespace
     return {int64_t(stamp.time_since_epoch().count()), uint64_t(file.st_size)};
   }
 
-  // collectFiles' of the directory `name` in the one open as parent, its path with a separator after it: what a
-  // recursive_directory_iterator finds, in the order of the paths (a directory's entries by name, a subdirectory's files at its
-  // place). A file is asked about once, by its name in its open directory; the iterator's entries were asked by their whole
-  // paths, two times each, and their paths sorted part by part: 30 ms of each edit of the game, which has 4,600 files.
-  void listDirectory(int parent, const char* name, std::string& path, const std::vector<std::string>& extensions,
-                     std::vector<std::filesystem::path>& files, std::vector<FileStamp>* stamps)
+  // A directory listed: its files and its subdirectories, by name.
+  struct Listed
   {
-    int descriptor = openat(parent, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    DIR* opened = descriptor >= 0 ? fdopendir(descriptor) : nullptr;
+    struct Entry
+    {
+      std::string name;
+      std::filesystem::path file;
+      FileStamp stamp;
+      std::unique_ptr<Listed> directory;
+    };
+
+    std::string path; // with a separator after it
+    std::vector<Entry> entries;
+    std::exception_ptr failed;
+  };
+
+  void listDirectory(Listed& listed, const std::vector<std::string>& extensions, bool stamps)
+  {
+    DIR* opened = opendir(listed.path.c_str());
     if (!opened)
     {
-      int error = errno;
-      if (descriptor >= 0)
-        close(descriptor);
-      if (error == EACCES) // (left out, as the iterator's skip_permission_denied does)
+      if (errno == EACCES) // (left out, as the iterator's skip_permission_denied does)
         return;
-      throw std::filesystem::filesystem_error("cannot list the directory", path, std::error_code(error, std::generic_category()));
+      throw std::filesystem::filesystem_error("cannot list the directory", listed.path, std::error_code(errno, std::generic_category()));
     }
     struct Close
     {
       void operator()(DIR* directory) const { closedir(directory); }
     };
     std::unique_ptr<DIR, Close> directory(opened);
-    struct Entry
-    {
-      std::string name;
-      bool directory;
-      FileStamp stamp;
-    };
-    std::vector<Entry> entries;
+    const int descriptor = dirfd(opened);
     while (const dirent* e = readdir(opened))
     {
       const std::string_view entry = e->d_name;
@@ -114,7 +117,10 @@ namespace
       if (type == DT_DIR) // (a link to a directory is not followed)
       {
         if (entry != "build" || fstatat(descriptor, "build.kpp", &file, 0) != 0 || !S_ISREG(file.st_mode)) // (isBuildDirectory)
-          entries.push_back({std::string(entry), true, {}});
+        {
+          listed.entries.push_back({std::string(entry), {}, {}, std::make_unique<Listed>()});
+          listed.entries.back().directory->path = listed.path + e->d_name + '/';
+        }
         continue;
       }
       const size_t dot = entry.rfind('.'); // (path::extension: a name's first character starts none)
@@ -123,26 +129,59 @@ namespace
         continue;
       if ((stamps || type == DT_LNK) && (fstatat(descriptor, e->d_name, &file, 0) != 0 || !S_ISREG(file.st_mode)))
         continue;
-      entries.push_back({std::string(entry), false, stamps ? stampOf(file) : FileStamp{}});
+      listed.entries.push_back({std::string(entry), listed.path + e->d_name, stamps ? stampOf(file) : FileStamp{}, nullptr});
     }
-    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.name < b.name; });
-    const size_t length = path.size();
-    for (const Entry& e : entries)
+    std::sort(listed.entries.begin(), listed.entries.end(), [](const Listed::Entry& a, const Listed::Entry& b) { return a.name < b.name; });
+  }
+
+  // collectFiles' of a directory: what a recursive_directory_iterator finds, in the order of the paths (a directory's entries by
+  // name, a subdirectory's files at its place), the directories of a level listed on the machine's threads. A file is asked
+  // about once, by its name in its open directory. The iterator asked about each entry two times, by its whole path, and the
+  // paths were then sorted part by part: 30 ms of each edit of the game, which has 4,600 files.
+  void listDirectories(const std::filesystem::path& root, const std::vector<std::string>& extensions,
+                       std::vector<std::filesystem::path>& files, std::vector<FileStamp>* stamps)
+  {
+    Listed top;
+    top.path = root.native();
+    if (!top.path.empty() && !top.path.ends_with('/')) // (an empty path is no directory)
+      top.path += '/';
+    for (std::vector<Listed*> level{&top}; !level.empty();)
     {
-      path += e.name;
-      if (e.directory)
+      parallelFor(level.size(), std::max(1u, std::thread::hardware_concurrency()), [&](size_t i)
       {
-        path += '/';
-        listDirectory(descriptor, e.name.c_str(), path, extensions, files, stamps);
-      }
-      else
+        try
+        {
+          listDirectory(*level[i], extensions, stamps != nullptr);
+        }
+        catch (...)
+        {
+          level[i]->failed = std::current_exception();
+        }
+      });
+      std::vector<Listed*> below;
+      for (const Listed* listed : level)
       {
-        files.emplace_back(path);
-        if (stamps)
-          stamps->push_back(e.stamp);
+        if (listed->failed)
+          std::rethrow_exception(listed->failed);
+        for (const Listed::Entry& e : listed->entries)
+          if (e.directory)
+            below.push_back(e.directory.get());
       }
-      path.resize(length);
+      level = std::move(below);
     }
+    auto take = [&](const auto& self, Listed& listed) -> void
+    {
+      for (Listed::Entry& e : listed.entries)
+        if (e.directory)
+          self(self, *e.directory);
+        else
+        {
+          files.push_back(std::move(e.file));
+          if (stamps)
+            stamps->push_back(e.stamp);
+        }
+    };
+    take(take, top);
   }
 }
 #endif
@@ -154,10 +193,7 @@ std::vector<std::filesystem::path> collectFiles(const std::filesystem::path& roo
   if (std::error_code none; !std::filesystem::is_regular_file(root, none))
   {
     std::vector<std::filesystem::path> files;
-    std::string path = root.native();
-    if (!path.ends_with('/'))
-      path += '/';
-    listDirectory(AT_FDCWD, root.c_str(), path, extensions, files, stamps);
+    listDirectories(root, extensions, files, stamps);
     return files;
   }
 #endif
