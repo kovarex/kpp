@@ -2001,11 +2001,21 @@ field its argument as the piece that writes it:
   enumeration's number (`u8(x)`, as the pieces write it: the run-time format refuses an enumeration), the member's value
   of a class whose formatter writes one, and a value of unknown type fmtText(x) where the program has the formatter of
   every enumeration.
+- {fmt}'s functions that take their values as one argument read their format when the program runs too, and are the
+  run-time format: `fmt::vformat(format, fmt::make_format_args(values...))` is `std::formatRuntime(format, values...)`,
+  `fmt::vformat_to(out, format, ...)` `std::formatRuntimeTo(out, format, values...)` and `fmt::vprint(format, ...)`,
+  after a stream too, `std::print(std::formatRuntime(format, values...))`. A program's own format functions whose format
+  is any text (OpenImageIO's `template<typename Str, typename... Args> std::string format(const Str& fmt, Args&&...
+  args)`) pass theirs on so: they stay the templates they are, `values...` the pack, and their calls as written.
+- {fmt}'s names are read after a leading `::` too (`::fmt::format`, where a namespace around the call has an `fmt` of its
+  own, whose functions are the program's).
 - Left as they are, counted in the conversion report: `{:x}` and `{:b}` of a signed value or one of unknown type (a
   negative value prints its bits, where {fmt} wrote `-ff`), a floating `{}` and a fmt::join's floating element (the
   library's shortest text, positional to 1e16, where {fmt} chose the shorter form), options on a fmt::join's field,
   another time field, fmt::localtime (kpp has no time zones), a text's precision where the conversion is not given the
-  program's {fmt} version, and a format chosen at run time that fmt::print or a program's format function takes.
+  program's {fmt} version, a format chosen at run time that fmt::print or a program's format function takes, and a
+  vformat, vformat_to or vprint whose values are made elsewhere (a parameter of type fmt::format_args) or that takes a
+  locale.
 
 **How a Text is built.**
 - **What a Text is:** stdlib/core/Text.kpp, which the compiler builds directly as it does InitializerList: a pointer to
