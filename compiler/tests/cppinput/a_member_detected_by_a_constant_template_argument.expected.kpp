@@ -1,0 +1,54 @@
+// cppinput: a class asks whether another has a static function `info` of one type by `Helper<Data (*)(), &T::info>*`, a parameter's type that does not form otherwise ([temp.deduct] 8), beside an overload that takes anything, as Unreal's GENERATE_MEMBER_FUNCTION_CHECK does: until 2026-12-22 the answer was yes of every class
+struct Data { i32 id = 1; };
+struct ByRef { static const Data& info() { static Data d; return d; } };
+struct ByValue { static Data info() { return Data(); } };
+struct Other { static i32 info() { return 3; } };
+struct None { };
+struct Member { Data info() { return Data(); } };
+struct Variable { static i32 info; };
+struct Overloaded { static Data info() { return Data(); } static Data info(i32) { return Data(); } };
+struct WithArgument { static Data info(i32) { return Data(); } };
+
+template <typename U> class Declares_info { template <typename T, T> struct Helper; template <typename T> static u8 check(Helper<Data (*) (), &T::info>*); template <typename T> static u16 check(...); public: static constexpr bool value = sizeof(check<U>(nullptr)) == sizeof(u8); };
+
+// two overloads that each take one type of function
+template <typename U> class Either
+{
+  template <typename T, T> struct Helper;
+  template <typename T> static u8 check(Helper<const Data& (*)(), &T::info>*);
+  template <typename T> static u8 check(Helper<Data (*)(), &T::info>*);
+  template <typename T> static u16 check(...);
+public:
+  static constexpr bool value = sizeof(check<U>(nullptr)) == sizeof(u8);
+};
+
+template <typename U> class DeclaresMember
+{
+  template <typename T, T> struct Helper;
+  template <typename T> static u8 check(Helper<Data (T::*)(), &T::info>*);
+  template <typename T> static u16 check(...);
+public:
+  static constexpr bool value = sizeof(check<U>(nullptr)) == sizeof(u8);
+};
+
+template <typename T> i32 describe()
+{
+  if constexpr (Declares_info<T>::value)
+    return T::info().id;
+  else
+    return -1;
+}
+
+i32 main()
+{
+  if (!Declares_info<ByValue>::value || !Declares_info<Overloaded>::value)
+    return 1;
+  if (Declares_info<ByRef>::value || Declares_info<Other>::value || Declares_info<None>::value || Declares_info<Member>::value ||
+      Declares_info<Variable>::value || Declares_info<WithArgument>::value)
+    return 2;
+  if (!Either<ByRef>::value || !Either<ByValue>::value || Either<Other>::value || Either<None>::value)
+    return 3;
+  if (!DeclaresMember<Member>::value || DeclaresMember<ByValue>::value || DeclaresMember<None>::value || DeclaresMember<Overloaded>::value)
+    return 4;
+  return describe<ByValue>() == 1 && describe<Other>() == -1 && describe<None>() == -1 ? 0 : 5;
+}

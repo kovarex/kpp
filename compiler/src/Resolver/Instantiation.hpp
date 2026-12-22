@@ -183,6 +183,10 @@
   // names: those parameters by name, when not earlier's own. Null for a parameter that is no constant's.
   const Ty* constantParamType(Decl* param, const Subst* earlier, const LocalStack* names, int depth);
 
+  // Whether a pointer or member pointer constant of type from is an argument for a parameter of type to: of that type, or by
+  // a qualification conversion or the loss of noexcept, the only conversions a converted constant expression has between
+  // pointers ([expr.const]): none to a base's pointer, to void* or to a derived class's member pointer.
+  bool pointerArgumentFits(const Ty* from, const Ty* to);
   // A written template argument: a type, or a constant expression for a non-type parameter
   // (a Value type of the parameter's declared type), or unknown.
   // A function named as a constant template argument, for a parameter `float (*func)(float,
@@ -544,6 +548,11 @@
   void packsNamedIn(Node* n, const Subst& s, std::vector<Decl*>& out, int depth = 0, const LocalStack* locals = nullptr,
                     Scope* scope = nullptr);
 
+  // An expansion's pattern where ctx binds the packs it names: each, with the context of every element in turn (true); once,
+  // with ctx and its packs whole, where ctx binds none of them, and a bare pack's (false); nullopt for packs of different
+  // lengths, which expand to nothing.
+  std::optional<bool> forEachElement(Type* pattern, const TypeContext& ctx, const std::function<void(const TypeContext&)>& each);
+
   // Whether a written type names something its generic conversion cannot keep for the
   // substitution to fill in later: a decltype, a built-in type trait (`RemoveReference<T>`), a
   // template argument computed from the parameters (`Conditional<(sizeof(A) < sizeof(B)), B,
@@ -599,7 +608,9 @@
   // declaration and its separate definition each have their own, and signatures must compare equal.
   // The template parameters deduction left unbound take their defaults (`typename = EnableIf<...>`);
   // a default that is no type (EnableIf of a false condition) makes the candidate drop out.
-  bool fillDefaultTemplateArgs(FunctionDecl* f, Subst& s);
+  // undecided: a constant that such a type writes and that the compiler cannot evaluate (Formed::Undecided), which leaves open
+  // whether it forms (true is returned).
+  bool fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Node** undecided = nullptr);
   // Whether one of f's parameters names its pack, a call's to deduce: a pack no parameter names is empty where none is written.
   bool packDeducible(FunctionDecl* f, Decl* pack);
 

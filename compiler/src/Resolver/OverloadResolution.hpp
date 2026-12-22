@@ -240,6 +240,11 @@
   // T::type>::type`), that names nothing under the deduced arguments s (qualifiedNameForms), though the type it is written
   // in drops it ([temp.deduct] 8, CWG 1558): f is then no candidate. Null when each names something.
   NamedType* writtenNameNotFormed(FunctionDecl* f, const Subst& s);
+  // Whether the constants form that function template f's result and parameter types write and that name one of its template
+  // parameters (constantsForm), under the deduced arguments s: where one does not, f is no candidate.
+  Formed signatureConstantsForm(FunctionDecl* f, const Subst& s, Node** at = nullptr);
+  // The error of a constant of f's type or of a default template argument, undecided under s (constWhy: the reason).
+  std::string undecidedConstant(FunctionDecl* f, const Subst& s);
   bool convertsByOperator(const Ty* a, const Ty* param, int depth, int baseDepth = 0, bool allowExplicit = false, bool rvalues = false);
   // Whether a non-explicit constructor of class p that one argument is enough for takes arg by a standard conversion, its own
   // or one a `using Base::Base;` inherits (not the base's copy or move constructor): a user-defined conversion.
@@ -295,6 +300,8 @@
     bool zeroAsPointer = false; // it takes a literal 0 as a pointer, which kpp's own sources never do (design.md, "The core language")
     const Subst* subst = nullptr; // the class arguments it is typed with (chooseAmong's candidateSubsts)
     size_t index = 0;             // its place among the candidates
+    Node* undecided = nullptr;    // a constant in its type that the compiler cannot evaluate (Formed::Undecided), which
+    std::string undecidedWhy;     // leaves open whether it is a candidate: an error where it would be chosen (undecidedConstant)
   };
 
   // The template parameters of d and of the templates around it, as locals of a context in d.
