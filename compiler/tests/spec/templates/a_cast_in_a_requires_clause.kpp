@@ -1,0 +1,31 @@
+// spec: inside the parentheses, or the template arguments, of a requires clause an expression is parsed as anywhere else ([temp.pre], [expr.cast]): a cast, a value in braces and a pointer's type, `requires ((i32)sizeof(T) == 4)`, `requires (pick((T*)nullptr) == 1)`, `requires (Num<T>{4}.value == 4)`; at the clause's own level the braces that follow a name begin the function's body
+// found 2026-12-22 in a table of calls in requires clauses: "expected )" at the cast, and a braced value ended the clause
+template<typename T> constexpr bool isSmall = sizeof(T) <= 4;
+template<typename T> struct Num { i32 value = 0; };
+template<bool Holds> struct Flag { static constexpr bool value = Holds; };
+constexpr i32 pick(const void*) { return 2; }
+constexpr i32 pick(i32*) { return 1; }
+
+template<typename T> i32 cast(T) requires ((i32)sizeof(T) == 4) { return 1; }
+template<typename T> i32 cast(T) requires ((i32)sizeof(T) != 4) { return 2; }
+template<typename T> requires (pick((T*)nullptr) == 1) i32 argument(T) { return 1; }
+template<typename T> requires (pick((T*)nullptr) == 2) i32 argument(T) { return 2; }
+template<typename T> i32 braces(T) requires (Num<T>{4}.value == 4 && isSmall<T>) { return 1; }
+template<typename T> i32 braces(T) requires (Num<T>{4}.value == 4 && !isSmall<T>) { return 2; }
+template<typename T> i32 inArguments(T) requires Flag<(i32)sizeof(T) == 4>::value { return 1; }
+template<typename T> i32 inArguments(T) requires Flag<(i32)sizeof(T) != 4>::value { return 2; }
+template<typename T> requires isSmall<T> i32 level(T) { return 1; }
+template<typename T> requires (!isSmall<T>) i32 level(T) { return 2; }
+
+struct Box
+{
+  i32 value = 0;
+  template<typename U> requires (std::isConvertible<U, i32>) implicit Box(U x) : value(i32(x)) { }
+};
+
+i32 main()
+{
+  std::println(cast(3), " ", cast(3.0), " ", argument(3), " ", argument(3.0), " ", braces(3), " ", braces(3.0), " ", inArguments(3), " ", inArguments(3.0), " ", level(3), " ", level(3.0));
+  Box b = 3.5f;
+  std::println(b.value);
+}
