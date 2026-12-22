@@ -1,0 +1,35 @@
+// spec: `first ? std::move(a) : fixed` with a const `fixed` is an lvalue `const Text`, the operand it picks: the const reference that the const lvalue asks of the other binds directly to the object that ends ([expr.cond] 4.1 as CWG 2226 has it), so an object made from it is copied, and a stays as it was
+// factorio: none; clang and g++ make a const object of the conditional's own instead, a copy, the older wording's; until 2026-12-22 the picked operand was moved from, the const one as well, silently
+struct Text
+{
+  constexpr Text(i32 length) : length(length) {}
+  constexpr Text(const Text& other) : length(other.length + 100) {}
+  constexpr Text(Text&& other) : length(other.length + 200) { other.length = 0; }
+
+  i32 length = 0;
+};
+
+constexpr i32 kind(Text&) { return 1; }
+constexpr i32 kind(const Text&) { return 2; }
+constexpr i32 kind(Text&&) { return 3; }
+constexpr i32 kind(const Text&&) { return 4; }
+
+constexpr i32 run(bool first)
+{
+  Text a(1);
+  const Text fixed(2);
+  Text t = first ? std::move(a) : fixed;
+  Text u = first ? fixed : std::move(a);
+  const i32 kinds = kind(first ? std::move(a) : fixed) * 10 + kind(first ? fixed : std::move(a));
+  return a.length * 100000000 + kinds * 1000000 + t.length * 1000 + u.length;
+}
+
+constexpr i32 FIRST = run(true);
+constexpr i32 SECOND = run(false);
+
+i32 main()
+{
+  std::println(run(true), " ", FIRST);
+  std::println(run(false), " ", SECOND);
+  return 0;
+}

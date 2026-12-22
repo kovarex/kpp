@@ -17153,6 +17153,74 @@ auto GlobalScope::Impl::Walker::conditionalRefused(const Ty* a, const Ty* b, Exp
   return pair + "type: C++ converts neither to the other ([expr.cond] 7); cast one to the type meant";
 }
 
+auto GlobalScope::Impl::Walker::conditionalOfOneType(Expr* x, const Ty* xt, Expr* y, const Ty* yt) -> const Ty*
+{
+  // Until 2026-12-22 the then branch's type and category, whatever the other's: `text = first ? name : CONSTANT;` moved
+  // CONSTANT's text out, `String t = first ? std::move(a) : b;` b's, and a `T&` parameter took `first ? shared() : T(1)`.
+  const Ty* a = types.stripRef(xt);
+  const Ty* b = types.stripRef(yt);
+  const Ty* ua = types.unqualified(a);
+  const Ty* ub = types.unqualified(b);
+  auto object = [](const Ty* t) { return t->kind == TyKind::Class || t->kind == TyKind::Lambda; };
+  if (Impl::mentionsUnknown(a) || Impl::mentionsUnknown(b) || ua->kind == TyKind::Function || ua->kind == TyKind::Void)
+    return nullptr;
+  if (ua != ub && (ua->kind != TyKind::Class || ub->kind != TyKind::Class || (!impl.isBaseClass(ua, ub) && !impl.isBaseClass(ub, ua))))
+    return nullptr;
+  // (a bit-field that ends is a value: no reference names it)
+  enum class Category { Value, Lvalue, Ends };
+  auto categoryOf = [&](Expr* e, const Ty* t) {
+    if (t->kind == TyKind::LRef || isLvalueExpression(e))
+      return Category::Lvalue;
+    return t->kind == TyKind::RRef || (isXvalueMember(e) && !designatedBitField(e)) ? Category::Ends : Category::Value;
+  };
+  const Category cx = categoryOf(x, xt), cy = categoryOf(y, yt);
+  auto reference = [&](const Ty* t, Category c) { return c == Category::Lvalue ? types.lref(t) : types.rref(t); };
+  if (a == b)
+  {
+    if (cx == cy && cx != Category::Value)
+      return cx == Category::Lvalue || xt->isReference() ? xt : types.rref(a);
+    return object(ua) ? a : ua->kind == TyKind::Array ? types.decay(a) : ua;
+  }
+  // Whether a reference to `to`, the operand of the category `named`, binds the operand `from` as it is, or its base's part.
+  auto holds = [](const Ty* t, const Ty* other) { return (t->isConst || !other->isConst) && (t->isVolatile || !other->isVolatile); };
+  auto binds = [&](const Ty* to, Category named, const Ty* from, Category given) {
+    if (named == Category::Value || given == Category::Value || !holds(to, from))
+      return false;
+    if (types.unqualified(to) != types.unqualified(from) && !impl.isBaseClass(types.unqualified(to), types.unqualified(from)))
+      return false;
+    return named == given || (named == Category::Lvalue && object(types.unqualified(to)) && to->isConst && !to->isVolatile);
+  };
+  if (!designatedBitField(x) && !designatedBitField(y))
+  {
+    if (binds(b, cy, a, cx))
+      return reference(b, cy);
+    if (binds(a, cx, b, cy))
+      return reference(a, cx);
+  }
+  if (!object(ua))
+    return ua;
+  if (ua == ub)
+    return holds(a, b) ? a : holds(b, a) ? b : ua;
+  const Ty* base = impl.isBaseClass(ua, ub) ? a : b;
+  const Ty* derived = base == a ? b : a;
+  return holds(base, derived) ? base : types.qualified(types.unqualified(base), derived->isConst, derived->isVolatile);
+}
+
+auto GlobalScope::Impl::Walker::conditionalByConversion(Expr* converted, const Ty* ct, Expr* beside, const Ty* bt) -> const Ty*
+{
+  // Until 2026-12-22 a value: `const Text& t = first ? text : wrapper;` referred to a copy, silently.
+  const Ty* object = types.stripRef(bt);
+  const bool lvalue = bt->kind == TyKind::LRef || isLvalueExpression(beside);
+  if ((!lvalue && bt->kind != TyKind::RRef && !isXvalueMember(beside)) || designatedBitField(beside) || types.isDependent(object) || types.isDependent(ct))
+    return nullptr;
+  const Ty* type = lvalue ? types.lref(object) : types.rref(object);
+  Subst subst;
+  FunctionDecl* op = impl.referenceConversion(type, argumentType(converted, ct, types), subst);
+  const Ty* result = op ? impl.constResultType(op, subst) : nullptr;
+  const bool binds = result && result->kind == type->kind && (object->isConst || !result->inner->isConst) && (object->isVolatile || !result->inner->isVolatile);
+  return binds ? type : nullptr;
+}
+
 auto GlobalScope::Impl::Walker::staticCastRefused(Expr* operand, const Ty* from, const Ty* to) -> std::string
 {
   // Until 2026-12-14 a static_cast between scalar types took any pair of them, as a C cast does: `static_cast<i32*>(n)`
@@ -17864,8 +17932,17 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
       bool any = canThrow(c->cond, unsupported);
       if (c->cond && !scalar(c->cond))
         any = convertingThrows(c->cond, types.boolType(), true, unsupported) || any;
-      any = canThrow(c->then, unsupported) || any;
-      any = canThrow(c->else_, unsupported) || any;
+      // (the operand taken initializes a conditional that is a value, and one of another class converts: until 2026-12-22
+      // `noexcept(first ? name : makeName())` said nothing of the copy of name)
+      const Ty* made = argumentType(e, e->ty, types); // (a reference for a glvalue)
+      for (Expr* x : {c->then, c->else_})
+      {
+        any = canThrow(x, unsupported) || any;
+        if (x && x->kind == NodeKind::DefaultValueExpr && made && made->kind == TyKind::Class) // (`p?->name`: `String()`)
+          any = constructingThrows(made, {}, unsupported, 0, true) || any;
+        else if (x && x->ty && made && types.stripRef(x->ty)->kind != TyKind::Void && (!scalar(x) || !scalar(e)))
+          any = convertingThrows(x, made, false, unsupported) || any;
+      }
       return any || temporaryThrows(e);
     }
     case NodeKind::IndexExpr:
@@ -21305,7 +21382,10 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       // `c ? throw x : value`: a throw-expression's branch leaves, and the conditional is the other
       // branch, its type and value category ([expr.cond] 2); both throw: void.
       if (Expr* beside = branchBesideThrow(c))
-        return record(e, beside == c->then ? then : other);
+      {
+        const Ty* type = beside == c->then ? then : other;
+        return record(e, isXvalueMember(beside) && !designatedBitField(beside) ? types.rref(type) : type); // (`c ? throw x : make().text`)
+      }
       // Two lambdas' closures: no common type, neither converting to the other ([expr.cond] 4), as each lambda's
       // closure is a type of its own (`c ? [a] { ... } : [b] { ... }`; codegen's backstop refused it). Two without a capture
       // list whose functions have one type, noexcept apart, are the pointer to it, the built-in candidate that both convert to
@@ -21342,12 +21422,19 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           reportHere(c->token, refused);
         return record(e, unknown(Why::Operator));
       }
+      if (const Ty* met = conditionalOfOneType(c->then, then, c->else_, other))
+        return record(e, met);
       // `info ? info->buffer : nullptr`: the other branch's type, an array decayed to a pointer; beside a literal 0, which
       // conditionalRefused let through, a std::nullptr_t ([expr.cond] 7.5).
+      // (a value, never the pointer's own place: `const char*& p = first ? name : nullptr;` is an error)
+      auto besideNull = [&](const Ty* t, const Ty* pointer) {
+        const bool places = pointer->kind == TyKind::Array || pointer->kind == TyKind::Function || pointer->kind == TyKind::Pointer || pointer->kind == TyKind::MemberPointer;
+        return places ? types.decay(pointer) : pointer->isArithmetic() ? types.nullptrType() : t;
+      };
       if (a->kind == TyKind::Nullptr)
-        return record(e, b->kind == TyKind::Array ? types.decay(b) : b->isArithmetic() ? types.unqualified(a) : other);
+        return record(e, besideNull(other, b));
       if (b->kind == TyKind::Nullptr)
-        return record(e, a->kind == TyKind::Array ? types.decay(a) : a->isArithmetic() ? types.unqualified(b) : then);
+        return record(e, besideNull(then, a));
       // Two arithmetic or unscoped enumeration operands of two types: the usual arithmetic
       // conversions ([expr.cond]/7.2): `c ? U200 : 0.1f` is a float, `c ? small : -7` an int.
       auto arithmeticOrEnum = [](const Ty* t) { return t->isArithmetic() || (t->kind == TyKind::Enum && !static_cast<EnumDecl*>(t->decl)->isClass); };
@@ -21359,9 +21446,10 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         return record(e, ua->kind == TyKind::Vector ? ua : ub);
       if (arithmeticOrEnum(a) && arithmeticOrEnum(b) && types.unqualified(a) != types.unqualified(b))
         return record(e, arithmetic(operandType(c->then, a), operandType(c->else_, b))); // (`no ? u3 : -1`: an int, u3 a bit-field)
-      // `on ? "true" : "false"`, `c ? buffer : fallback`, `c ? derived : base`: arrays decay to
-      // pointers, and two pointers meet at their composite pointer type.
-      if (a != b && (a->kind == TyKind::Array || a->kind == TyKind::Pointer) && (b->kind == TyKind::Array || b->kind == TyKind::Pointer))
+      // `on ? "true" : "false"`, `c ? buffer : fallback`, `c ? derived : base`, `c ? twice : handler`: arrays and functions
+      // decay to pointers, and two pointers meet at their composite pointer type.
+      auto pointing = [](const Ty* t) { return t->kind == TyKind::Array || t->kind == TyKind::Pointer || t->kind == TyKind::Function; };
+      if (a != b && pointing(a) && pointing(b) && (a->kind != TyKind::Function || b->kind != TyKind::Function))
         if (const Ty* composite = impl.compositePointer(types.decay(a), types.decay(b)))
           return record(e, composite);
       // `!size ? 0 : p`: the literal 0, noted above, is the pointer's null ([expr.cond] 7.3); as the then branch's type the
@@ -21387,7 +21475,10 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         const Ty* cls = types.unqualified(types.stripRef(objectType));
         const Ty* plain = types.decay(value);
         if (impl.conversionRank(objectType, plain) < Impl::NotViable && !(impl.conversionRank(value, cls) < Impl::NotViable))
-          return record(e, plain);
+        {
+          const Ty* bound = object(a, b) ? conditionalByConversion(c->then, then, c->else_, other) : conditionalByConversion(c->else_, other, c->then, then);
+          return record(e, bound ? bound : plain);
+        }
         // (the value converts to the class: by one constructor, [expr.cond] 4, `flag ? number : 5`; by none, or only by an
         // explicit one, the error of a copy-initialization from it, as C++'s "incompatible operand types": until 2026-12-02
         // `c ? holder : 7` built the aggregate Holder{7})
@@ -21395,34 +21486,22 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         {
           Expr* converted = object(a, b) ? c->else_ : c->then;
           checkExplicitCopy(argumentType(converted, value, types), cls, converted->token, converted);
-          return record(e, cls);
+          return record(e, types.stripRef(objectType)); // (const as the object is: an object of its own, of a const class)
         }
       }
       // Two classes: the one the other converts to, as C++ tries each way (`first && second ?
       // Undo(first->start, second->end) : first` with first an Optional<Undo> is an Optional<Undo>).
       if (a->kind == TyKind::Class && b->kind == TyKind::Class && types.unqualified(a) != types.unqualified(b))
       {
-        // One a base of the other (`negate ? unary : expression` with a UnaryExpression, which
-        // derives from NoiseExpression, and a NoiseExpression): the derived one converts to the
-        // base, the base never to the derived through a converting constructor (C++ [expr.cond]
-        // 4.3.1). Two lvalues, the base qualified at least as the derived, make an lvalue of the
-        // base (4.1).
-        bool aBase = impl.isBaseClass(types.unqualified(a), types.unqualified(b));
-        if (aBase || impl.isBaseClass(types.unqualified(b), types.unqualified(a)))
-        {
-          const Ty* base = aBase ? a : b;
-          const Ty* derived = aBase ? b : a;
-          bool lvalues = argumentType(c->then, then, types)->kind == TyKind::LRef && argumentType(c->else_, other, types)->kind == TyKind::LRef;
-          bool binds = (base->isConst || !derived->isConst) && (base->isVolatile || !derived->isVolatile);
-          return record(e, lvalues && binds ? types.lref(base) : types.unqualified(base));
-        }
         bool toB = impl.conversionRank(then, types.unqualified(b)) < Impl::NotViable;
         bool toA = impl.conversionRank(other, types.unqualified(a)) < Impl::NotViable;
         if (toB != toA)
         {
           Expr* converted = toB ? c->then : c->else_;
+          if (const Ty* bound = conditionalByConversion(converted, toB ? then : other, toB ? c->else_ : c->then, toB ? other : then))
+            return record(e, bound);
           checkCopyAmbiguity(argumentType(converted, toB ? then : other, types), types.unqualified(toB ? b : a), converted->token, converted);
-          return record(e, types.unqualified(toB ? b : a));
+          return record(e, toB ? b : a);
         }
         // Each converting to the other: ambiguous, an error as C++'s ([expr.cond] 4.3: both sequences formed). A String and
         // a StringView are so (String's `implicit String(StringView)`, StringView's `implicit StringView(const String&)`),

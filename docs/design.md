@@ -4303,10 +4303,10 @@ and String (section 12):
   reference type, through move() or forward() or a call returning `T&&`, refers to the object too. A local rvalue
   reference bound to a temporary holds the temporary as an rvalue reference parameter does and may change it. A string
   literal or an array binds a reference to an array (`const char (&)[4]`, a forwarding `T&&`). A structured binding's
-  names refer into its hidden object, `c ? a : b` of two lvalues is one, and of two objects that end (`c ? move(a) :
-  move(b)`) one of them. A part of a temporary or of an object that ends does so too: `make().name`, `make().*member`
-  and `move(line).items[1]` are moved from. A conversion function gives a value of the type it names, or the object that
-  its reference refers to.
+  names refer into its hidden object, and `c ? a : b` is one of its operands where it is one at run time ("What
+  `c ? a : b` is" in More language rules). A part of a temporary or of an object that ends does so too: `make().name`,
+  `make().*member` and `move(line).items[1]` are moved from, a const one copied. A conversion function gives a value of
+  the type it names, or the object that its reference refers to. A reference given a bit field holds its value.
 - A virtual call runs the overrider of the most-derived object that its object is a base part of, wherever a pointer
   or a reference to that part leads, and in a base's destructor the base's own; an object given by value is sliced. A
   function named with its class (`A::f()`, `super::bump()`, `b.A::f()`) is that function, run on the object's part of
@@ -5638,6 +5638,29 @@ temporary, is destroyed. In a template's own walk it stays undecided; a noexcept
 (the evaluator's NoexceptExpr, as typeOfSignatureExpression does for decltype). Not built yet: a comparison C++
 rewrites, a braced list as an argument, a lambda whose captures are not known and a fold are errors naming what the
 operator does not decide.
+
+### What `c ? a : b` is
+
+One of its operands, or an object of its own, as C++ has it ([expr.cond]):
+
+- Two operands of one type that are both lvalues, or both objects that end (`c ? std::move(a) : std::move(b)`), are
+  one of them: `(c ? x : y) = 5` writes the one picked. Of a const one and one that is not, it is const; of a class
+  and one derived from it, the base's part of the derived one. A const lvalue beside an object that ends is a const
+  lvalue, so either is copied, never moved from (CWG 2226; clang and g++ make an object of its own).
+- An operand of another class, whose conversion function gives a reference to the other operand's type (`implicit
+  operator const Text&() const`), is what that refers to.
+- Any other mix is an object of its own, which the operand picked initializes: `text = c ? name : Text(1);` copies
+  name, and `c ? std::move(a) : b` moves a or copies b.
+- A reference bound to a conditional, or to a part of one, keeps the temporary that the operand picked is, or is a
+  part of, as long as itself, as a reference bound to that operand does.
+
+### A bit field given to a reference
+
+A `const T&` or a `T&&` given a bit field refers to a temporary of its value ([dcl.init.ref] 5), which later writes to
+the field do not change; through a comma, an assignment and a conditional (`c ? x.a : y.b`) too. Errors: a `T&` given
+one, a capture by reference of one, and a constructor's initializer that binds a reference member to one, whose
+temporary would end with the constructor ([class.base.init] 8). Not built: a conditional of bit fields as an lvalue,
+`(c ? x.a : y.a) = 5`.
 
 ### A member function's qualifiers are part of its pointer's type
 

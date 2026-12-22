@@ -1,0 +1,117 @@
+// spec: a temporary that a reference is bound to a part of through a conditional's operand (`const Text& text = first ? makeLine(1).text : makeLine(2).text;`) lives as long as the reference: a local, a range-for's range, an aggregate's reference member; so does one bound through a cast in an operand, and one beside other temporaries of the initializer, which end with the statement ([class.temporary] 6)
+// factorio: none; until 2026-12-22 each of them referred to a destroyed object, silently
+struct Log
+{
+  constexpr void add(i32 value)
+  {
+    if (this.count < 200)
+      this.values[this.count] = value;
+    ++this.count;
+  }
+
+  i32 values[200] = {};
+  i32 count = 0;
+};
+
+struct Text
+{
+  constexpr Text(Log* log, i32 length) : log(log), length(length) {}
+
+  constexpr ~Text()
+  {
+    this.log->add(5000 + this.length);
+    this.length = -1;
+  }
+
+  Log* log = nullptr;
+  i32 length = 0;
+};
+
+struct Line
+{
+  constexpr Line(Log* log, i32 length) : text(log, length), list{{log, length + 1}, {log, length + 2}} {}
+
+  Text text;
+  Text list[2];
+};
+
+struct Holder
+{
+  const Text& text;
+  i32 number = 0;
+};
+
+constexpr i32 zero(const Text& text) { return text.length - text.length; }
+
+constexpr void bind(Log* log, bool first)
+{
+  Text a(log, 1);
+  Text b(log, 2);
+  {
+    const Text& t = first ? Line(log, 10).text : Line(log, 20).text;
+    log->add(t.length);
+  }
+  log->add(9001);
+  {
+    const Text& t = first ? Line(log, 10).text : b;
+    log->add(t.length);
+  }
+  log->add(9002);
+  {
+    auto&& t = first ? Line(log, 10).list[1] : std::move(a);
+    log->add(t.length);
+  }
+  log->add(9003);
+  {
+    const Text& t = first ? static_cast<const Text&>(Text(log, 5)) : static_cast<const Text&>(Text(log, 6));
+    log->add(t.length);
+  }
+  log->add(9004);
+  for (const Text& t : first ? Line(log, 50).list : Line(log, 60).list)
+    log->add(t.length);
+  log->add(9005);
+  {
+    Holder h{first ? Line(log, 70).text : Line(log, 80).text, 3};
+    log->add(h.text.length + h.number);
+  }
+  log->add(9006);
+  {
+    const Text& t = Line(log, 90).list[zero(Text(log, 7))];
+    log->add(t.length);
+  }
+  log->add(9007);
+  {
+    const i32& length = first ? Line(log, 10).text.length : Line(log, 20).list[1].length;
+    log->add(length);
+  }
+  log->add(9008);
+  {
+    const Text& t = first ? Line(log, 15).text : throw 1;
+    log->add(t.length);
+  }
+  log->add(9009);
+  for (i32 i = 0; i < 3; ++i)
+  {
+    const Text& t = (i % 2 == 0) == first ? Line(log, i + 10).text : b;
+    if (i == 1)
+      continue;
+    log->add(t.length);
+  }
+}
+
+constexpr Log run()
+{
+  Log log;
+  bind(&log, true);
+  return log;
+}
+
+constexpr Log CONSTANT = run();
+
+i32 main()
+{
+  const Log log = run();
+  for (i32 i = 0; i < log.count; ++i)
+    std::println(log.values[i], " ", CONSTANT.values[i]);
+  return 0;
+}

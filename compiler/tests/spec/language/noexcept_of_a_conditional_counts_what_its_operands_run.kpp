@@ -1,0 +1,64 @@
+// spec: `noexcept(c ? a : b)` is false where making the conditional's value from one of its operands may throw: the copy of an object beside a value, a conversion function; an lvalue of two lvalues copies nothing ([expr.cond] 4 to 7, [except.spec] 6)
+// factorio: none; until 2026-12-22 `noexcept(first ? name : makeName())` was true with a copy constructor that may throw, silently
+struct Name
+{
+  constexpr Name(i32 length) noexcept : length(length) {}
+  constexpr Name(const Name& other) : length(other.length) {}
+  constexpr Name(Name&& other) noexcept : length(other.length) {}
+
+  i32 length = 0;
+};
+
+struct Quiet
+{
+  constexpr Quiet(i32 length) noexcept : length(length) {}
+  constexpr Quiet(const Quiet& other) noexcept : length(other.length) {}
+
+  i32 length = 0;
+};
+
+struct Counted
+{
+  implicit operator i32() const { return this.count; }
+
+  i32 count = 3;
+};
+
+struct QuietlyCounted
+{
+  implicit operator i32() const noexcept { return this.count; }
+
+  i32 count = 4;
+};
+
+struct Wrapper
+{
+  implicit operator Name&() const { return *this.name; }
+
+  Name* name = nullptr;
+};
+
+i32 main()
+{
+  bool first = true;
+  Name name(1);
+  Quiet quiet(2);
+  Counted counted;
+  QuietlyCounted quietly;
+  Wrapper wrapper{&name};
+  std::println(noexcept(first ? name : Name(5)));
+  std::println(noexcept(first ? std::move(name) : Name(5)));
+  std::println(noexcept(first ? Name(6) : Name(5)));
+  std::println(noexcept(first ? name : name));
+  std::println(noexcept(first ? std::move(name) : name));
+  std::println(noexcept(first ? quiet : Quiet(5)));
+  std::println(noexcept(first ? counted : 5));
+  std::println(noexcept(first ? quietly : 5));
+  std::println(noexcept(first ? 5.5 : quietly));
+  std::println(noexcept(first ? name : wrapper));
+  std::println(noexcept(first ? throw 1 : name));
+  std::println(noexcept(first ? 1 : 2));
+  std::println((first ? name : wrapper).length + (first ? quiet : Quiet(5)).length);
+  std::println((first ? counted : 5) + (first ? 5 : quietly));
+  return 0;
+}

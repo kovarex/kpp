@@ -2363,9 +2363,9 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
   return llType(a.ty, at) + " " + a.text;
 }
 
-auto codegen::Emitter::bitFieldDesignator(Expr* e) -> Expr*
+auto codegen::Emitter::designated(Expr* e) -> Expr*
 {
-  for (;;) // as GlobalScope's designatedBitField: `(x.f)`, `++x.f`, `x.f = v`, `(a, x.f)` (built-in operators)
+  for (;;) // `(x.f)`, `++x.f`, `x.f = v`, `(a, x.f)`
     if (e && e->kind == NodeKind::ParenExpr)
       e = static_cast<ParenExpr*>(e)->inner;
     else if (auto* u = e && e->kind == NodeKind::UnaryExpr ? static_cast<UnaryExpr*>(e) : nullptr;
@@ -2375,7 +2375,12 @@ auto codegen::Emitter::bitFieldDesignator(Expr* e) -> Expr*
              b && !b->isKeyword && b->call != OperatorCall::Function && (isAssignment(P(b->op)) || P(b->op) == P::Comma))
       e = P(b->op) == P::Comma ? b->rhs : b->lhs;
     else
-      break;
+      return e;
+}
+
+auto codegen::Emitter::bitFieldDesignator(Expr* e) -> Expr*
+{
+  e = designated(e);
   Decl* d = !e ? nullptr : e->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(e)->resolved
                          : e->kind == NodeKind::NameExpr    ? static_cast<NameExpr*>(e)->resolved
                                                             : nullptr;
@@ -2384,36 +2389,24 @@ auto codegen::Emitter::bitFieldDesignator(Expr* e) -> Expr*
 
 auto codegen::Emitter::bindingDesignator(Expr* e) -> Expr*
 {
-  for (;;) // as bitFieldDesignator walks
-    if (e && e->kind == NodeKind::ParenExpr)
-      e = static_cast<ParenExpr*>(e)->inner;
-    else if (auto* u = e && e->kind == NodeKind::UnaryExpr ? static_cast<UnaryExpr*>(e) : nullptr;
-             u && !u->isKeyword && !u->postfix && u->call != OperatorCall::Function && (P(u->op) == P::PlusPlus || P(u->op) == P::MinusMinus))
-      e = u->operand;
-    else if (auto* b = e && e->kind == NodeKind::BinaryExpr ? static_cast<BinaryExpr*>(e) : nullptr;
-             b && !b->isKeyword && b->call != OperatorCall::Function && (isAssignment(P(b->op)) || P(b->op) == P::Comma))
-      e = P(b->op) == P::Comma ? b->rhs : b->lhs;
-    else
-      break;
+  e = designated(e);
   return e && e->kind == NodeKind::NameExpr ? e : nullptr;
 }
 
-auto codegen::Emitter::namesBitField(Expr* e) -> bool
+auto codegen::Emitter::bindsBitField(Expr* e) -> bool
 {
-  for (;;) // `(x.f)`; `++x.f` and `x.f = v`, lvalues naming the field too
-    if (e && e->kind == NodeKind::ParenExpr)
-      e = static_cast<ParenExpr*>(e)->inner;
-    else if (e && e->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(e)->isKeyword && !static_cast<UnaryExpr*>(e)->postfix &&
-             (P(static_cast<UnaryExpr*>(e)->op) == P::PlusPlus || P(static_cast<UnaryExpr*>(e)->op) == P::MinusMinus))
-      e = static_cast<UnaryExpr*>(e)->operand;
-    else if (e && e->kind == NodeKind::BinaryExpr && !static_cast<BinaryExpr*>(e)->isKeyword && isAssignment(P(static_cast<BinaryExpr*>(e)->op)))
-      e = static_cast<BinaryExpr*>(e)->lhs;
-    else
-      break;
-  Decl* d = !e ? nullptr : e->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(e)->resolved
-                         : e->kind == NodeKind::NameExpr    ? static_cast<NameExpr*>(e)->resolved
-                                                            : nullptr;
-  return d && d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->bitfield;
+  e = designated(e);
+  if (e && e->kind == NodeKind::HeldExpr)
+    return bindsBitField(static_cast<HeldExpr*>(e)->holder->inner); // (`x.f ?: other`)
+  if (e && e->kind == NodeKind::ConditionalExpr)
+  {
+    // Until 2026-12-22 no bit-field: `const u32& r = first ? x.f : y.f;` read the unit that holds the field and its neighbours.
+    auto* c = static_cast<ConditionalExpr*>(e);
+    if (Expr* beside = branchBesideThrow(c))
+      return bindsBitField(beside);
+    return c->ty && (c->ty->isReference() || isLvalueExpression(c)) && (bindsBitField(c->then ? c->then : c->cond) || bindsBitField(c->else_));
+  }
+  return bitFieldDesignator(e) || bindingBitfield(bindingDesignator(e));
 }
 
 auto codegen::Emitter::conversionReturns(FunctionDecl* op, const Ty* owner, const TemplateArgs* opArgs) -> const Ty*

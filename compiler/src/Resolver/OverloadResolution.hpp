@@ -115,6 +115,10 @@
   // ambiguous, when given: two operators were equally good (null returned).
   FunctionDecl* chooseConversion(const Ty* from, const Ty* to, ConversionKind kind, bool explicitCast, const Ty** foundIn, Subst* opArgs,
                                  bool contextualBool = true, bool* ambiguous = nullptr);
+  // The conversion function whose result, a reference itself, a reference `type` refers to where it is given an object of
+  // another class ([dcl.init.ref] 5.1.2, 5.3.2; given: the object's type, an lvalue's a reference); null where the function
+  // gives a value or there is none.
+  FunctionDecl* referenceConversion(const Ty* type, const Ty* given, Subst& subst, bool explicitCast = false);
 
   // How brace list `list` (TypeTable::braceList) converts to p, a parameter's type without its reference ([over.ics.list]):
   // a conversion rank, NotViable, or 2 where that is not known.

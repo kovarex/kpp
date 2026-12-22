@@ -304,47 +304,6 @@ auto codegen::Emitter::statementPath(Stmt* s, Stmt* target, std::vector<Stmt*>& 
   return found;
 }
 
-auto codegen::Emitter::rangeTemporaryBase(Expr* e) -> const Ty*
-{
-  bool member = false;
-  for (;;)
-  {
-    while (e && e->kind == NodeKind::ParenExpr)
-      e = static_cast<ParenExpr*>(e)->inner;
-    if (e && e->kind == NodeKind::MemberExpr && static_cast<MemberExpr*>(e)->op == P::Dot)
-    {
-      Decl* d = static_cast<MemberExpr*>(e)->resolved;
-      if (!d || d->kind != NodeKind::VariableDecl || (d->flags & DF_Static))
-        return nullptr;
-      e = static_cast<MemberExpr*>(e)->base;
-      member = true;
-      continue;
-    }
-    if (e && e->kind == NodeKind::IndexExpr && static_cast<IndexExpr*>(e)->base && static_cast<IndexExpr*>(e)->base->ty &&
-        types.stripRef(static_cast<IndexExpr*>(e)->base->ty)->kind == TyKind::Array)
-    {
-      e = static_cast<IndexExpr*>(e)->base;
-      member = true;
-      continue;
-    }
-    break;
-  }
-  if (!member || !e || !e->ty || e->ty->isReference() || isLvalueExpression(e) || !isClass(e->ty))
-    return nullptr;
-  return types.unqualified(e->ty);
-}
-
-auto codegen::Emitter::extendRangeTemporary(const Ty* cls, size_t since, Node* at) -> void
-{
-  for (size_t i = statementTemps.size(); i-- > since;)
-    if (statementTemps[i].ty && isClass(statementTemps[i].ty) && canonicalClass(statementTemps[i].ty, at) == canonicalClass(cls, at))
-    {
-      scopes.back().push_back(statementTemps[i]);
-      statementTemps.erase(statementTemps.begin() + i);
-      return;
-    }
-}
-
 // The string literal a range is, parenthesised or not (`for (char c : "GIMS")`), or null.
 static LiteralExpr* stringLiteralRange(Expr* e)
 {
@@ -357,7 +316,9 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
 {
   pushScope();
   const Ty* rt = types.stripRef(f->range->ty);
-  const Ty* temporaryBase = rangeTemporaryBase(f->range);
+  // What the range names a part of (`Duo{...}.a`, `makeHolder().items[1]`) lives for the loop, not the other temporaries of the
+  // range's expression ([stmt.ranged] 1, `auto&& range = ...;`).
+  BoundTemporaries bound(*this, temporariesOfSubobject(f->range));
   size_t tempsBefore = statementTemps.size();
   if (!rt || !rt->isKnown())
     unsupported(f, "a range of unknown type");
@@ -409,8 +370,7 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
     }
     else
       base = lvalue(f->range);
-    if (temporaryBase)
-      extendRangeTemporary(temporaryBase, tempsBefore, f);
+    bound.keepInScope();
     beginV = newTemp();
     append(fn, "  ", beginV, " = getelementptr inbounds ", llType(rt, f), ", ptr ", base, ", i64 0, i64 0\n");
     endV = newTemp();
@@ -434,8 +394,7 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
       extending->keepInScope();
       extending.reset();
     }
-    if (temporaryBase)
-      extendRangeTemporary(temporaryBase, tempsBefore, f);
+    bound.keepInScope();
     if (range.isTemporary)
     {
       for (size_t i = statementTemps.size(); i-- > 0;)

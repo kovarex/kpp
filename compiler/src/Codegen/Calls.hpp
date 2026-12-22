@@ -344,12 +344,13 @@
     // converted value, as C++ binds it and as argumentText binds a parameter (`const double& d =
     // count;`, a `const B* const&` given a `C*`): the value's own storage holds another
     // representation, and a double read through an int's address is 4 bytes of garbage.
-    // Whether e names a bit-field (`data.progress` with `uint8_t progress : 4`), to which a reference
-    // binds a temporary holding its value.
-    static bool namesBitField(Expr* e);
-    // The member expression (or member's name) whose bit-field an operand e designates, through
-    // parentheses, an assignment, a prefix ++ or -- and a comma's right operand (built-in ones), as
-    // GlobalScope's designatedBitField finds it; null for any other operand.
+    // Whether e is a bit-field lvalue (`data.progress` with `uint8_t progress : 4`, a structured binding of one, a conditional
+    // with one for an operand, [expr.cond] 5), to which a reference binds a temporary holding its value.
+    bool bindsBitField(Expr* e);
+    // The expression an operand e designates, through parentheses, an assignment, a prefix ++ or -- and a comma's right
+    // operand (built-in ones), as GlobalScope's designatedName finds it: e itself where no such operator stands.
+    static Expr* designated(Expr* e);
+    // The member expression (or member's name) whose bit-field an operand e designates so; null for any other operand.
     static Expr* bitFieldDesignator(Expr* e);
     // The name those operators designate when it is no member's (a structured binding's, which
     // bindingBitfield maps to its field), or null.

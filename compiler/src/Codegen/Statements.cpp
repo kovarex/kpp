@@ -564,8 +564,35 @@ auto codegen::Emitter::temporaryOfSubobject(Expr* init) -> Expr*
   // (`static_cast<T&&>(make().t)`, `(const T&)make().t`; to a base, its base part) designate a part of their operand.
   // Until 2026-11-07 only `.` was followed: `const T& x = make().items[1];` destroyed the
   // temporary at the end of the statement and left x dangling.
-  Expr* e = init;
   bool part = false;
+  Expr* e = designatedObject(init, part);
+  return part && e && e->ty && !e->ty->isReference() && isClass(e->ty) && !isLvalueExpression(e) ? e : nullptr;
+}
+
+auto codegen::Emitter::temporariesOfSubobject(Expr* init) -> std::vector<const Expr*>
+{
+  std::vector<const Expr*> objects;
+  temporariesOfSubobject(init, objects);
+  return objects;
+}
+
+auto codegen::Emitter::temporariesOfSubobject(Expr* init, std::vector<const Expr*>& objects) -> void
+{
+  bool part = false;
+  Expr* e = designatedObject(init, part);
+  if (auto* c = e && e->kind == NodeKind::ConditionalExpr && e->ty && e->ty->isReference() ? static_cast<ConditionalExpr*>(e) : nullptr; c && c->then)
+  {
+    for (Expr* operand : {c->then, c->else_})
+      if (!conditionalConverts(operand, c->ty, c)) // (what a conversion function gives is no part of the object it converts)
+        temporariesOfSubobject(operand, objects);
+  }
+  else if (Expr* object = temporaryOfSubobject(init))
+    objects.push_back(object);
+}
+
+auto codegen::Emitter::designatedObject(Expr* init, bool& part) -> Expr*
+{
+  Expr* e = init;
   for (;;)
   {
     if (!e)
@@ -587,9 +614,8 @@ auto codegen::Emitter::temporaryOfSubobject(Expr* init) -> Expr*
              b && !b->isKeyword && P(b->op) == P::Comma && b->call != OperatorCall::Function)
       e = b->rhs; // `(count(), make().name)`
     else
-      break;
+      return e;
   }
-  return part && e->ty && !e->ty->isReference() && isClass(e->ty) && !isLvalueExpression(e) ? e : nullptr;
 }
 
 auto codegen::Emitter::staticReferenceTarget(VariableDecl* v, const std::string& name, const Ty* t, Expr* init, Node* at, bool perThread) -> std::string
@@ -607,7 +633,7 @@ auto codegen::Emitter::staticReferenceTarget(VariableDecl* v, const std::string&
   }
   {
     // A member of a temporary (`const int& n = make().id;`) would keep the whole temporary.
-    if (temporaryOfSubobject(init))
+    if (!temporariesOfSubobject(init).empty())
       unsupported(at, "a reference of static storage bound to a member of a temporary");
   }
   uint32_t temporaries = 0;
@@ -820,23 +846,9 @@ auto codegen::Emitter::declareLocal(VariableDecl* v, Expr* given) -> void
                   " variable given an lvalue of its type: an rvalue reference binds only a temporary or what move() gives, never the object itself");
     // A member of a temporary (`const M& m = wrap(5).inner;`): the whole temporary lives as long as
     // the reference ([class.temporary] 6), never only to the end of the statement, which left the
-    // reference dangling (until 2026-11-05). The temporary the member chain starts from is the last
-    // one the initializer made: a call's result is a temporary of the statement once the call is
-    // done, and a member access makes none.
-    const Ty* temporaryBase = nullptr;
+    // reference dangling (until 2026-11-05).
     size_t tempsBefore = statementTemps.size();
-    if (Expr* e = temporaryOfSubobject(init))
-      temporaryBase = types.unqualified(e->ty);
-    auto extendTemporaryBase = [&]
-    {
-      if (!temporaryBase || statementTemps.size() <= tempsBefore)
-        return;
-      Object made = statementTemps.back();
-      if (made.unwindOnly || made.freeMemory || made.exception || !isClass(made.ty) || canonicalClass(made.ty, v) != canonicalClass(temporaryBase, v))
-        return;
-      statementTemps.pop_back();
-      scopes.back().push_back(made);
-    };
+    BoundTemporaries bound(*this, temporariesOfSubobject(init));
     std::string addr;
     const Ty* initClass = init->ty ? types.unqualified(types.stripRef(init->ty)) : nullptr;
     if (isClass(types.stripRef(t)) || (isLambda(types.stripRef(t)) && isClass(initClass))) // (a class derived from a closure type binds its base subobject)
@@ -938,13 +950,12 @@ auto codegen::Emitter::declareLocal(VariableDecl* v, Expr* given) -> void
       // address is no temporary, and until 2026-11-09 it died with the statement, the reference referring
       // to a destroyed object (its virtual calls the base's). (Through a conversion operator the reference
       // binds what it gives, never the object it was called on.)
-      if (const Value& bound = toBase ? whole : o; bound.isTemporary)
+      if (const Value& object = toBase ? whole : o; object.isTemporary)
       {
         for (size_t i = statementTemps.size(); i-- > 0;)
-          if (statementTemps[i].addr == bound.text)
+          if (statementTemps[i].addr == object.text)
             statementTemps.erase(statementTemps.begin() + i);
-        scopes.back().push_back({bound.text, toBase ? types.stripRef(whole.ty) : types.stripRef(t)});
-        temporaryBase = nullptr; // (kept: `static_cast<const T&>(make())`)
+        scopes.back().push_back({object.text, toBase ? types.stripRef(whole.ty) : types.stripRef(t)});
       }
     }
     else if (types.stripRef(t)->kind == TyKind::Array && isArrayBraces(init))
@@ -974,7 +985,7 @@ auto codegen::Emitter::declareLocal(VariableDecl* v, Expr* given) -> void
     else
       addr = scalarReferenceTarget(t, init, v, {}, initializer->kind == NodeKind::BraceInitExpr && init != initializer,
                                    v->bracedInit || (initializer->kind == NodeKind::FunctionalCastExpr && init != initializer));
-    extendTemporaryBase();
+    bound.keepInScope();
     append(fn, "  store ptr ", addr, ", ptr ", slot, "\n");
     // Each use reads it as this address, as a reference parameter's: a reference is never bound again, and its use
     // comes after its declaration, on every path (a goto past it is an error). The slot stays for the debugger.

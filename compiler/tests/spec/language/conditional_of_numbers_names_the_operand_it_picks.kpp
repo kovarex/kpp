@@ -1,0 +1,93 @@
+// spec: `c ? a : b` of two numbers, arrays or pointers of one type that have a name is the one it picks: a reference, an assignment and `++` reach it, beside a const one it is const, of two that `std::move` gives it ends, and beside a value it is a value ([expr.cond] 4 to 7), at run time and in a constant
+// factorio: none; until 2026-12-22 the overload for a temporary was called with `first ? count : FIXED`, and `const i32& r = first ? count : FIXED;` kept a copy, silently
+struct Pair
+{
+  i32 a = 0;
+  i32 b = 0;
+  i32 list[2] = {0, 0};
+};
+
+struct Numbers
+{
+  constexpr void add(i32 value) { this.values[this.count++] = value; }
+
+  i32 values[64] = {};
+  i32 count = 0;
+};
+
+constexpr i32 kind(i32& x) { return x + 100; }
+constexpr i32 kind(const i32& x) { return x + 200; }
+constexpr i32 kind(i32&& x) { return x + 300; }
+constexpr i32 kind(const i32&& x) { return x + 400; }
+constexpr i32 sum(const i32 (&x)[2]) { return x[0] + x[1]; }
+constexpr Pair makePair(i32 a, i32 b) { return Pair{a, b, {a + 10, b + 10}}; }
+
+constexpr Numbers run(bool first)
+{
+  Numbers out;
+  i32 x = 1;
+  i32 y = 2;
+  const i32 fixed = 3;
+  out.add(kind(first ? x : y));
+  out.add(kind(first ? x : fixed));
+  out.add(kind(first ? fixed : x));
+  out.add(kind(first ? std::move(x) : std::move(y)));
+  out.add(kind(first ? std::move(x) : y));
+  out.add(kind(first ? std::move(x) : fixed));
+  out.add(kind(first ? std::move(x) : static_cast<const i32&&>(fixed)));
+  out.add(kind(first ? x : 5));
+  (first ? x : y) = 10;
+  ++(first ? x : y);
+  out.add(x);
+  out.add(y);
+  {
+    const i32& r = first ? x : fixed;
+    x = 50;
+    out.add(r);
+    const i32& s = first ? std::move(x) : fixed;
+    x = 51;
+    out.add(s);
+    i32&& m = first ? std::move(x) : std::move(y);
+    m = 60;
+    out.add(x);
+    out.add(y);
+  }
+  Pair p{1, 2, {3, 4}};
+  Pair q{5, 6, {7, 8}};
+  (first ? p.a : q.b) = 20;
+  (first ? p : q).a = 40;
+  (first ? p.list : q.list)[1] = 41;
+  i32 (&list)[2] = first ? p.list : q.list;
+  list[0] = 42;
+  out.add(p.a);
+  out.add(q.a);
+  out.add(q.b);
+  out.add(p.list[0]);
+  out.add(p.list[1]);
+  out.add(q.list[0]);
+  out.add(q.list[1]);
+  out.add(sum(first ? p.list : q.list));
+  i32&& ending = first ? std::move(p).a : std::move(q).b;
+  ending = 30;
+  out.add(p.a);
+  out.add(q.b);
+  out.add(kind(first ? makePair(1, 2).a : makePair(3, 4).b));
+  out.add(kind(first ? makePair(1, 2).a : p.b));
+  i32* px = &x;
+  const i32* pf = &fixed;
+  const i32* at = first ? px : pf;
+  out.add(*at);
+  return out;
+}
+
+constexpr Numbers FIRST = run(true);
+constexpr Numbers SECOND = run(false);
+
+i32 main()
+{
+  const Numbers first = run(true);
+  const Numbers second = run(false);
+  for (i32 i = 0; i < first.count; ++i)
+    std::println(first.values[i], " ", FIRST.values[i], ", ", second.values[i], " ", SECOND.values[i]);
+  return 0;
+}

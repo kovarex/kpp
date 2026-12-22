@@ -1,0 +1,80 @@
+// spec: a non-const lvalue reference binds no bit-field: a variable, a parameter, a reference member and a lambda's `[&v = x.low]`, given the field or a conditional of one, are errors; a const reference member that a constructor's initializer gives one would refer to a temporary that dies with the constructor ([dcl.init.ref] 5, [expr.cond] 5, [class.base.init] 8), and an assignment through a conditional of bit-fields is not built yet
+// factorio: none; until 2026-12-22 a write through each of them changed the field's neighbours or a copy, silently
+// error: bit_field_that_a_non_const_reference_names_is_error.kpp:24: error: the reference member of type const uint32& given a bit-field: it would refer to a temporary of the field's value, which dies with the constructor (C++ refuses it, [class.base.init] 8) (in Keeps::Keeps(const Bits&))
+// error: bit_field_that_a_non_const_reference_names_is_error.kpp:36: error: the reference of type uint32& given a bit-field: a non-const lvalue reference binds no bit-field (C++ refuses it, [dcl.init.ref] 5), and it would change a temporary of its value (in variable(Bits&, Bits&, bool))
+// error: bit_field_that_a_non_const_reference_names_is_error.kpp:40: error: a uint32& parameter given a bit-field: a non-const lvalue reference binds only an object of its type (in parameter(Bits&, Bits&, bool))
+// error: bit_field_that_a_non_const_reference_names_is_error.kpp:44: error: the reference member of type uint32& given a bit-field: a non-const lvalue reference binds no bit-field (C++ refuses it, [dcl.init.ref] 5) (in member(Bits&))
+// error: bit_field_that_a_non_const_reference_names_is_error.kpp:50: error: a bit-field captured by reference: a non-const lvalue reference binds no bit-field (C++ refuses it, [dcl.init.ref] 5) (in capture(Bits&))
+// error: bit_field_that_a_non_const_reference_names_is_error.kpp:56: error: codegen does not support a conditional of bit-fields as an lvalue, `(first ? a.bits : b.bits) = 1` yet (in assigned(Bits&, Bits&, bool))
+// error: bit_field_that_a_non_const_reference_names_is_error.kpp:62: error: codegen does not support a conditional of bit-fields as an lvalue, `(first ? a.bits : b.bits) = 1` yet (in stepped(Bits&, uint32&, bool))
+struct Bits
+{
+  u32 low : 3 = 1;
+  u32 high : 5 = 2;
+};
+
+struct Refers
+{
+  u32& value;
+};
+
+class Keeps
+{
+public:
+  Keeps(const Bits& x) : value(x.high) {}
+
+  i32 read() const { return i32(this.value); }
+
+private:
+  const u32& value;
+};
+
+void set(u32& x) { x = 7; }
+
+void variable(Bits& x, Bits& y, bool first)
+{
+  u32& r = first ? x.low : y.low;
+  r = 5;
+}
+
+void parameter(Bits& x, Bits& y, bool first) { set(first ? x.low : y.low); }
+
+void member(Bits& x)
+{
+  Refers r{x.high};
+  r.value = 5;
+}
+
+void capture(Bits& x)
+{
+  auto f = [&v = x.high] { v = 5; };
+  f();
+}
+
+void assigned(Bits& x, Bits& y, bool first)
+{
+  (first ? x.low : y.low) = 5;
+  y.high = 6;
+}
+
+void stepped(Bits& x, u32& y, bool first)
+{
+  ++(first ? x.low : y);
+  x.high = 6;
+}
+
+i32 main()
+{
+  Bits x;
+  Bits y;
+  u32 whole = 3;
+  bool first = true;
+  variable(x, y, first);
+  parameter(x, y, first);
+  member(x);
+  capture(x);
+  assigned(x, y, first);
+  stepped(x, whole, first);
+  std::println(x.low, " ", x.high, " ", Keeps(x).read());
+  return 0;
+}

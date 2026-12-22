@@ -181,6 +181,8 @@ auto codegen::Emitter::rvalue(Expr* e) -> Value
   // (an lvalue: a name, a member, a call or cast giving T&; an rvalue: a temporary, `move(x)`, a call giving T or T&&)
   if (isClass(v.ty) && e->ty && e->ty->isKnown() && !types.isDependent(e->ty))
     v.category = isLvalueExpression(e) || e->ty->kind == TyKind::LRef ? Value::Category::Lvalue : Value::Category::Rvalue;
+  if (boundTemporaries)
+    boundTemporaries->note(e, v.text);
   return v;
 }
 
@@ -1421,36 +1423,16 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           Value v = rvalue(beside);
           return isClass(t) || isLambda(t) || v.ty == t ? v : convert(v, t, e, false, ConversionContext::Copy);
         }
+      // A closure is an object as a class is (`c ? make(1) : make(2)` of one lambda's type): until
+      // 2026-11-07 it took the scalars' path below, a phi of the closure's struct given the branches'
+      // addresses, which clang rejected (thread J's lambda generator).
+      const bool object = isClass(t) || isLambda(t);
+      if (std::optional<std::string> place = object ? conditionalPlace(c) : std::nullopt)
+        return {*place, t, false}; // (one of its operands, not a copy)
       Value cond = convert(rvalue(c->cond), types.boolType(), e, false, ConversionContext::Direct);
       coverCondition(c->cond, cond.text);
       std::string tL = newLabel("cond.then"), eL = newLabel("cond.else"), jL = newLabel("cond.end");
       append(fn, "  br i1 ", cond.text, ", label %", tL, ", label %", eL, "\n");
-      // A closure is an object as a class is (`c ? make(1) : make(2)` of one lambda's type): until
-      // 2026-11-07 it took the scalars' path below, a phi of the closure's struct given the branches'
-      // addresses, which clang rejected (thread J's lambda generator).
-      bool object = isClass(t) || isLambda(t);
-      const Ty* thenObject = object ? conditionalObject(c->then, t, e) : nullptr;
-      const Ty* elseObject = object ? conditionalObject(c->else_, t, e) : nullptr;
-      if (thenObject && elseObject)
-      {
-        // Both branches name objects (`cond ? a : b` with lvalues or references): the result
-        // is one of them, not a copy.
-        size_t temps = statementTemps.size();
-        startBlock(tL);
-        std::string a = conditionalAddress(c->then, thenObject, t, e);
-        keepOperandTemps(temps);
-        std::string aEnd = currentBlock;
-        emitBranch(jL);
-        startBlock(eL);
-        std::string b = conditionalAddress(c->else_, elseObject, t, e);
-        keepOperandTemps(temps);
-        std::string bEnd = currentBlock;
-        emitBranch(jL);
-        startBlock(jL);
-        std::string r = newTemp();
-        append(fn, "  ", r, " = phi ptr [ ", a, ", %", aEnd, " ], [ ", b, ", %", bEnd, " ]\n");
-        return {r, t, false};
-      }
       if (object)
       {
         // Both branches build the one temporary (a copy of an lvalue, or the value itself).
@@ -1476,6 +1458,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       // clang's of int64; MMX's __m64 takes a 64-bit integer's bits, as a conversion does.
       auto branchValue = [&](Expr* x) -> Value
       {
+        if (e->ty->isReference() && conditionalConverts(x, e->ty, e)) // `first ? count : counter` with `operator i32&()`
+          return load(conditionalAddress(x, withCurrentArgs(types.unqualified(types.stripRef(x->ty))), e->ty, e), e->ty, e);
         Value v = rvalue(x);
         if (t->kind == TyKind::Void)
           return v;

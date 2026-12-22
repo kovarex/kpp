@@ -108,6 +108,47 @@
       // One of staticTemporaries too, which the program's or the thread's exit destroys (keepStaticTemporary).
       bool staticStorage = false;
     };
+    // The temporaries that live as long as a reference ([class.temporary] 6), while what it is bound to is emitted: those that
+    // the objects make, what the initializer names a part of (temporariesOfSubobject). keepInScope, after it, moves them from the
+    // statement's temporaries to the scope's, each as the operand that made it ran or not (Object::builtFlag).
+    struct BoundTemporaries
+    {
+      BoundTemporaries(FunctionBody& function, std::vector<const Expr*> objects)
+        : function(function), outer(function.boundTemporaries), objects(std::move(objects))
+      {
+        function.boundTemporaries = this;
+      }
+      ~BoundTemporaries() { function.boundTemporaries = outer; }
+      BoundTemporaries(const BoundTemporaries&) = delete;
+      BoundTemporaries& operator=(const BoundTemporaries&) = delete;
+
+      // e was emitted, its object is at address.
+      void note(const Expr* e, const std::string& address)
+      {
+        if (std::find(objects.begin(), objects.end(), e) != objects.end())
+          addresses.push_back(address);
+      }
+
+      void keepInScope()
+      {
+        for (size_t i = 0; i < function.statementTemps.size();)
+        {
+          const Object& o = function.statementTemps[i];
+          if (o.unwindOnly || o.freeMemory || o.exception || std::find(addresses.begin(), addresses.end(), o.addr) == addresses.end())
+          {
+            ++i;
+            continue;
+          }
+          function.scopes.back().push_back(o);
+          function.statementTemps.erase(function.statementTemps.begin() + ptrdiff_t(i));
+        }
+      }
+
+      FunctionBody& function;
+      BoundTemporaries* outer;
+      std::vector<const Expr*> objects;
+      std::vector<std::string> addresses;
+    };
     struct LabelPlace
     {
       std::vector<uint32_t> ids;
@@ -269,6 +310,7 @@
     // it in extendedTemporaries).
     const std::vector<const Expr*>* extendingElements = nullptr;
     std::vector<std::string> extendedTemporaries;
+    BoundTemporaries* boundTemporaries = nullptr; // (of the reference whose initializer is being emitted)
     // The object so initialised (its address) and the parts of it that the initializer builds (partOf), where one of them may
     // be an InitializerList (holdsList): that list's array lives as long as the variable, as a temporary a reference binds does
     // ([dcl.init.list] 6). Any other list's is a temporary of its full expression (initializerListTemporary).
