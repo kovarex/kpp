@@ -1156,6 +1156,27 @@ auto GlobalScope::Impl::listInitRank(const Ty* list, const Ty* p, int depth) -> 
   return 4;
 }
 
+auto GlobalScope::Impl::designatedMember(ClassDecl* c, const Subst& s, uint32_t symbol, int depth) -> DesignatedMember
+{
+  for (Decl* m : membersRead(c))
+    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend)))
+    {
+      auto* v = static_cast<VariableDecl*>(m);
+      if (!v->name.empty() && v->name.last().symbol == symbol && (!m->when || whenMemberHolds(m, s).value_or(true)))
+        return {v, {}};
+    }
+    else if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.empty() && static_cast<ClassDecl*>(m)->isDefinition && depth < maxNestedLevels)
+    {
+      auto* anonymous = static_cast<ClassDecl*>(m);
+      if (DesignatedMember found = designatedMember(anonymous, s, symbol, depth + 1); found.member)
+      {
+        found.in.insert(found.in.begin(), anonymous);
+        return found;
+      }
+    }
+  return {};
+}
+
 auto GlobalScope::Impl::designatedListRank(const std::vector<const Ty*>& elems, const Ty* names, const Ty* p, int depth) -> int
 {
   if (p->kind != TyKind::Class || p->isBraceList() || isInitializerList(p) || isFunctionImpl(p))
@@ -1169,35 +1190,47 @@ auto GlobalScope::Impl::designatedListRank(const std::vector<const Ty*>& elems, 
   if (!*aggregate || names->args.size() != elems.size() || (def->keyword == Kw::union_ && elems.size() > 1))
     return NotViable; // (a union's one member is initialized)
   Subst s = substFor(p);
-  std::vector<VariableDecl*> fields;
+  const Subst* subst = s.pairs.empty() ? nullptr : &s;
+  std::vector<Decl*> parts; // its members in order, an anonymous struct or union one of them
   for (Decl* m : membersRead(def))
-    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)))
-      fields.push_back(static_cast<VariableDecl*>(m));
-  bool anonymous = std::any_of(fields.begin(), fields.end(), [](VariableDecl* v) { return v->name.empty(); });
-  std::vector<bool> given(fields.size(), false);
+    if (m->kind == NodeKind::VariableDecl ? !(m->flags & (DF_Static | DF_Typedef)) && !static_cast<VariableDecl*>(m)->name.empty()
+                                          : m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.empty() && static_cast<ClassDecl*>(m)->isDefinition)
+      parts.push_back(m);
+  std::vector<bool> whole(parts.size(), false);
+  std::vector<DesignatedMember> named;
   size_t next = 0;
   for (size_t i = 0; i < elems.size(); ++i)
   {
     size_t k = next; // (a value naming no member: the one after the last named, as code generation places it)
+    const Ty* part = nullptr;
     if (int64_t name = names->args[i] ? names->args[i]->value : -1; name >= 0)
     {
-      k = fields.size();
-      for (size_t j = 0; j < fields.size(); ++j)
-        if (!fields[j]->name.empty() && fields[j]->name.last().symbol == uint32_t(name))
-          k = j;
-      if (k == fields.size())
-        return anonymous ? 4 : NotViable; // (a member of an anonymous union or struct in it: not looked into here)
+      DesignatedMember member = designatedMember(def, s, uint32_t(name));
+      if (!member.member || std::any_of(named.begin(), named.end(), [&](const DesignatedMember& n) { return n.member == member.member || ofOneUnion(def, n, member); }))
+        return NotViable;
+      k = size_t(std::find(parts.begin(), parts.end(), member.in.empty() ? static_cast<Decl*>(member.member) : member.in[0]) - parts.begin());
+      if (k == parts.size() || whole[k])
+        return NotViable;
+      whole[k] = member.in.empty();
+      part = declaredTypeOf(member.member, subst, 0);
+      named.push_back(std::move(member));
     }
-    if (k >= fields.size() || given[k])
-      return NotViable;
-    given[k] = true;
+    else
+    {
+      if (k >= parts.size() || whole[k] || std::any_of(named.begin(), named.end(), [&](const DesignatedMember& n) { return !n.in.empty() && n.in[0] == parts[k]; }))
+        return NotViable;
+      whole[k] = true;
+      part = parts[k]->kind == NodeKind::VariableDecl ? declaredTypeOf(parts[k], subst, 0) : subst ? substitute(selfType(parts[k]), s) : selfType(parts[k]);
+    }
     next = k + 1;
-    if (conversionRank(elems[i], declaredTypeOf(fields[k], s.pairs.empty() ? nullptr : &s, 0), depth + 1) >= NotViable)
+    if (conversionRank(elems[i], part, depth + 1) >= NotViable)
       return NotViable;
   }
   // (a member left out is initialized by its initializer, else from `{}`, which initializes no reference)
-  for (size_t j = 0; j < fields.size(); ++j)
-    if (const Ty* member = !given[j] && !fields[j]->init ? declaredTypeOf(fields[j], s.pairs.empty() ? nullptr : &s, 0) : nullptr;
+  for (size_t j = 0; j < parts.size(); ++j)
+    if (const Ty* member = !whole[j] && parts[j]->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(parts[j])->init
+                             ? declaredTypeOf(parts[j], subst, 0)
+                             : nullptr;
         member && member->isReference())
       return NotViable;
   return 4;

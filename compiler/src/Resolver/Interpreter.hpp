@@ -848,6 +848,10 @@
   // `T{...}` and `T x = {...}` for a class: an aggregate's members in order (designators
   // naming them), or the arguments of the constructor they choose.
   std::optional<ConstValue> constBraceInit(const Ty* t, BraceInitExpr* b, const TypeContext& ctx, int depth, const ConstPlace* target = nullptr);
+  // An aggregate's list that names members, `{.x = 1, .z = 3}`: each member its designator names, the rest from their
+  // defaults, a union's none. An anonymous struct or union of the class is initialized from the list of the values whose
+  // names are its members' ([dcl.init.aggr] 4.1).
+  std::optional<ConstValue> constDesignated(const Ty* t, BraceInitExpr* b, const TypeContext& ctx, int depth);
 
   // A value given type t where an initialization converts implicitly: an object of t as it is; to
   // a class, by a constructor marked implicit taking the value; else the scalar conversions.

@@ -9561,10 +9561,11 @@ auto GlobalScope::Impl::Walker::checkAggregateList(const Ty* t, BraceInitExpr* l
     checkDesignatedElements(t, list, depth);
 }
 
-// A list naming members (`P{.number = 2.5}`, `.x = 1`): a name that is no member of the class, and a member named twice, are
-// errors ([dcl.init.aggr] 3.1: each designator names a direct non-static data member, no two the same; until 2026-11-25 the
-// last of two was taken, and a misspelt one was codegen's "does not support"). An aggregate's member is copy-initialised from
-// the value its name is given, checked as checkAggregateElements checks one given in order.
+// A list naming members (`P{.number = 2.5}`, `.x = 1`): a name that is no member of the class, a member named twice, and two
+// of one union, are errors ([dcl.init.aggr] 3.1: each designator names a direct non-static data member, an anonymous
+// union's or struct's too, no two the same; until 2026-11-25 the last of two was taken, and a misspelt one was codegen's
+// "does not support"; of a union's two the first until 2026-12-22, `U{.a = 1, .b = 2.5}`, silently). An aggregate's member
+// is copy-initialised from the value its name is given, checked as checkAggregateElements checks one given in order.
 auto GlobalScope::Impl::Walker::checkDesignatedElements(const Ty* t, BraceInitExpr* list, int depth) -> void
 {
   if (probing || !file || file->isImported || inGenericTemplate() || !t || !t->isKnown() || types.isDependent(t) || depth > 16)
@@ -9575,41 +9576,38 @@ auto GlobalScope::Impl::Walker::checkDesignatedElements(const Ty* t, BraceInitEx
   ClassDecl* def = impl.classDefinition(c);
   if (!def || def->isTypedUnion || def->isClosure)
     return;
-  bool anonymous = false, constructors = false;
+  bool constructors = false;
   for (Decl* m : membersRead(def))
-  {
-    anonymous = anonymous || (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && static_cast<VariableDecl*>(m)->name.empty());
     constructors = constructors || (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor));
-  }
   Subst s = impl.substFor(c);
-  std::vector<uint32_t> named;
+  std::vector<std::pair<uint32_t, DesignatedMember>> named;
   for (size_t i = 0; i < list->args.size() && i < list->designators.size(); ++i)
   {
     uint32_t designator = list->designators[i];
     Expr* e = list->args[i];
     if (designator == UINT32_MAX || !e)
       continue;
-    VariableDecl* member = nullptr;
-    for (Decl* m : membersRead(def))
-      if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && !static_cast<VariableDecl*>(m)->name.empty() &&
-          static_cast<VariableDecl*>(m)->name.last().symbol == designator)
-        member = static_cast<VariableDecl*>(m);
+    DesignatedMember member = impl.designatedMember(def, s, designator);
     std::string name(symbols.name(designator));
-    if (!member)
+    if (!member.member)
     {
-      if (!anonymous) // (an anonymous union's or struct's members: codegen's)
-        reportCheck(e->token, "a designator naming no member of " + types.toString(c, &symbols) + " (" + name + ")");
+      reportCheck(e->token, "a designator naming no member of " + types.toString(c, &symbols) + " (" + name + ")");
       continue;
     }
-    if (std::find(named.begin(), named.end(), designator) != named.end())
+    auto before = std::find_if(named.begin(), named.end(), [&](const auto& n) { return n.first == designator || ofOneUnion(def, n.second, member); });
+    if (before != named.end())
     {
-      reportCheck(e->token, "the member " + name + " of " + types.toString(c, &symbols) + " is given a value twice in one list: name it once");
+      if (before->first == designator)
+        reportCheck(e->token, "the member " + name + " of " + types.toString(c, &symbols) + " is given a value twice in one list: name it once");
+      else
+        reportCheck(e->token, "the members " + std::string(symbols.name(before->first)) + " and " + name + " of " + types.toString(c, &symbols) +
+                                " are of one union, which holds one of them, and both are given a value in one list");
       continue;
     }
-    named.push_back(designator);
+    named.push_back({designator, member});
     if (constructors)
       continue; // (a struct's member-wise construction beside its constructors, design.md 30: the names checked, no more)
-    const Ty* part = impl.declaredTypeOf(member, s.pairs.empty() ? nullptr : &s, 0);
+    const Ty* part = impl.declaredTypeOf(member.member, s.pairs.empty() ? nullptr : &s, 0);
     if (!part || !part->isKnown() || types.isDependent(part) || Impl::mentionsUnknown(part))
       continue;
     noteZeroNull(e, part); // (`.base = 0` for a pointer member, as an element above)

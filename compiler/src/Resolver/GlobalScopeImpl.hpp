@@ -536,6 +536,22 @@ inline Span<Decl*> membersRead(C* c)
   return c->members;
 }
 
+// The data member that a designator names (Impl::designatedMember), and the anonymous structs and unions it is in, outermost
+// first; member null for none.
+struct DesignatedMember
+{
+  VariableDecl* member = nullptr;
+  std::vector<ClassDecl*> in;
+};
+
+// Whether two members that a list names in class c are of one union, c or an anonymous one in it, which holds one of them.
+inline bool ofOneUnion(const ClassDecl* c, const DesignatedMember& a, const DesignatedMember& b)
+{
+  for (size_t i = 0; i < a.in.size() && i < b.in.size() && a.in[i] == b.in[i]; ++i)
+    c = a.in[i];
+  return c->keyword == Kw::union_;
+}
+
 // An enumeration's enumerators read by position, not through a name (whether a switch names them all, count, isValid() and
 // an enumerator's name of a value evaluated, enumerators(E), `using enum E;` in a function): recorded as a class's member list
 // is (USE_ClassMembers), so that a compile server's edit of the enumerators finds what read them.

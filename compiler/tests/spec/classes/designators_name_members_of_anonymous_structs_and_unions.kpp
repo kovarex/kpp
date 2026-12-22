@@ -1,0 +1,73 @@
+// spec: a designator names a member of an anonymous struct or union of the class too, at any depth, whose members' names are the class's ([class.union.anon] 1): that struct or union is initialized from the list of those that are its ([dcl.init.aggr] 4.1), the rest of a struct from their default member initializers; in a variable, an assignment, a temporary, a template, `new`, a constructor's argument, whose overload the names choose, and a constant, run-time values in their members' order (the output is clang's)
+// found by Blender's Vulkan code (2026-12-22): "a designator naming no member of Resource (buffer)" for `resource = {.type = VKResourceType::BUFFER, .buffer = {.vk_buffer = vk_buffer}, ...};`, and of ufbx_vec3 (x), a C struct of a union of `struct { x, y, z }` and an array
+struct Handle { i32 id; };
+struct Resource
+{
+  i32 type;
+  union
+  {
+    struct { i32 vkBuffer = -1; } buffer;
+    struct { i32 vkImage = -2; bool tracked = false; } image;
+  };
+  i32 count = 3;
+};
+struct Vec { union { struct { f64 x, y, z; }; f64 v[3]; }; };
+struct Mixed { i32 a; union { i32 b; f32 c; }; struct { i32 d; union { i32 e; f32 f; }; }; i32 g = 8; };
+struct WithDefaults { union { i32 a = 5; f32 b; }; struct { i32 c = 7; i32 d = 6; }; };
+
+i32 trace(i32 n)
+{
+  std::print("<", n, ">");
+  return n;
+}
+
+f64 length(Vec v) { return v.x + 10 * v.y + 100 * v.z; }
+
+struct Picked
+{
+  Picked(Mixed m) : value(m.d) {}
+  Picked(Handle h) : value(-h.id) {}
+
+  i32 value;
+};
+
+template<typename T>
+T make(f64 a, f64 b)
+{
+  return T{.x = a, .z = b};
+}
+
+constexpr Mixed fixed{.a = 1, .b = 2, .d = 3, .e = 4};
+constexpr WithDefaults fixedDefaults{.b = 1.5f, .d = 2};
+static_assert(fixed.b == 2 && fixed.e == 4 && fixed.g == 8 && fixedDefaults.b == 1.5f && fixedDefaults.c == 7 && fixedDefaults.d == 2);
+
+i32 main()
+{
+  Resource r = {.type = 1, .buffer = {.vkBuffer = 5}, .count = 2};
+  std::println(r.type, " ", r.buffer.vkBuffer, " ", r.count);
+  r = {.type = 2, .image = {.vkImage = 6, .tracked = true}};
+  std::println(r.type, " ", r.image.vkImage, " ", r.image.tracked, " ", r.count);
+  Vec v{.x = 1.5, .y = 2, .z = 3};
+  std::println(v.v[0], " ", v.v[1], " ", v.v[2], " ", length(Vec{.x = 1, .y = 2, .z = 3}));
+  Vec w{.x = 1, .z = 4};
+  std::println(w.x, " ", w.y, " ", w.z, " ", length(Vec{.y = 2}));
+  Vec whole{.v = {7, 8, 9}};
+  std::println(whole.x, " ", whole.y, " ", whole.z);
+  Mixed m{.a = trace(1), .c = 2.5f, .d = trace(3), .f = 4.5f};
+  std::println(" ", m.a, " ", m.c, " ", m.d, " ", m.f, " ", m.g);
+  Mixed n{.d = 4, .g = 1};
+  std::println(n.a, " ", n.b, " ", n.d, " ", n.e, " ", n.g);
+  WithDefaults d{.d = 1};
+  std::println(d.a, " ", d.c, " ", d.d);
+  WithDefaults e{.b = 1.5f, .c = 2};
+  std::println(e.b, " ", e.c, " ", e.d);
+  Picked first{{.a = 1, .d = 12}}, second{{.id = 4}};
+  std::println(first.value, " ", second.value);
+  Vec made = make<Vec>(3, 5);
+  std::println(made.x, " ", made.y, " ", made.z);
+  Mixed* onHeap = new Mixed{.b = 11, .e = 12};
+  std::println(onHeap->b, " ", onHeap->e, " ", onHeap->d, " ", onHeap->g);
+  delete onHeap;
+  std::println(fixed.a, " ", fixed.b, " ", fixed.d, " ", fixed.e, " ", fixed.g, " ", fixedDefaults.b, " ", fixedDefaults.c);
+  return 0;
+}

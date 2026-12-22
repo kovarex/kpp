@@ -6573,24 +6573,7 @@ auto GlobalScope::Impl::constBraceInit(const Ty* t, BraceInitExpr* b, const Type
     }
     if (b->designators.empty())
       return constArrayInit(t, b->args, ctx, depth, target);
-    // `{.x = 1, .z = 3}`: each member its designator names, the rest from their defaults.
-    const ConstClassLayout* layout = constLayoutOf(t, depth);
-    if (!layout || !layout->bases.empty() || layout->anonymous)
-      return std::nullopt;
-    std::vector<ConstValue> parts;
-    for (size_t i = 0; i < layout->fields.size(); ++i)
-    {
-      Expr* given = nullptr;
-      for (size_t k = 0; k < b->args.size() && k < b->designators.size(); ++k)
-        if (!layout->fields[i]->name.empty() && b->designators[k] == layout->fields[i]->name.last().symbol)
-          given = b->args[k];
-      std::optional<ConstValue> part = given ? constInitialize(layout->fieldTypes[i], given, ctx, depth + 1) : constFieldDefault(*layout, i, true, depth);
-      if (!part)
-        return std::nullopt;
-      parts.push_back(*part);
-    }
-    constFitBitFields(*layout, parts);
-    return ConstValue::object(t, std::move(parts));
+    return constDesignated(t, b, ctx, depth);
   }
   // Not an aggregate: an InitializerList, a class taking the list by an InitializerList
   // constructor, or the constructor the elements choose (`T b{a}` copies a by T's own).
@@ -6598,6 +6581,70 @@ auto GlobalScope::Impl::constBraceInit(const Ty* t, BraceInitExpr* b, const Type
   std::vector<uint8_t> categories;
   std::optional<ConstValue> list = constBraceList(b, ctx, depth, &places, &categories);
   return list ? constFromBraceList(*list, t, depth, &b->args, &places, &categories, target) : std::nullopt;
+}
+
+auto GlobalScope::Impl::constDesignated(const Ty* t, BraceInitExpr* b, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
+{
+  const ConstClassLayout* layout = constLayoutOf(t, depth);
+  if (!layout || !layout->decl || !layout->bases.empty())
+    return std::nullopt;
+  struct Given
+  {
+    Expr* whole = nullptr;
+    std::vector<Expr*> within; // an anonymous member's: the values of its members, and their names
+    std::vector<uint32_t> names;
+  };
+  std::vector<Given> given(layout->fields.size());
+  size_t next = 0;
+  for (size_t k = 0; k < b->args.size(); ++k)
+  {
+    Expr* value = b->args[k];
+    const uint32_t name = k < b->designators.size() ? b->designators[k] : UINT32_MAX;
+    auto named = [&](size_t f)
+    {
+      return layout->fields[f] ? !layout->fields[f]->name.empty() && layout->fields[f]->name.last().symbol == name
+                               : designatedMember(static_cast<ClassDecl*>(layout->fieldTypes[f]->decl), layout->subst, name).member != nullptr;
+    };
+    size_t i = name == UINT32_MAX ? next : 0; // (a value naming no member: the one after the last named)
+    while (i < given.size() && (name == UINT32_MAX ? layout->fields[i] && layout->fields[i]->name.empty() : !named(i)))
+      ++i;
+    if (i == given.size() || !value || given[i].whole)
+      return std::nullopt;
+    if (name != UINT32_MAX && !layout->fields[i])
+    {
+      given[i].within.push_back(value);
+      given[i].names.push_back(name);
+    }
+    else if (!given[i].within.empty() || (name == UINT32_MAX && bracesElided(layout->fieldTypes[i], value, value->ty, depth)))
+      return std::nullopt; // (a value for a part of the member, whose braces are left out: not evaluated here)
+    else
+      given[i].whole = value;
+    next = i + 1;
+  }
+  const bool isUnion = layout->decl->keyword == Kw::union_;
+  if (isUnion && std::count_if(given.begin(), given.end(), [](const Given& g) { return g.whole || !g.within.empty(); }) > 1)
+    return std::nullopt;
+  std::vector<ConstValue> parts;
+  for (size_t i = 0; i < given.size(); ++i)
+  {
+    BraceInitExpr within{};
+    if (!given[i].within.empty())
+    {
+      within.kind = NodeKind::BraceInitExpr;
+      within.token = given[i].within[0]->token;
+      within.args = {given[i].within.data(), uint32_t(given[i].within.size())};
+      within.designators = {given[i].names.data(), uint32_t(given[i].names.size())};
+      given[i].whole = &within;
+    }
+    std::optional<ConstValue> part = given[i].whole ? constInitialize(layout->fieldTypes[i], given[i].whole, ctx, depth + 1)
+                                     : isUnion      ? std::optional<ConstValue>(ConstValue::unset(layout->fieldTypes[i])) // (it holds the member named)
+                                                    : constFieldDefault(*layout, i, true, depth);
+    if (!part)
+      return std::nullopt;
+    parts.push_back(*part);
+  }
+  constFitBitFields(*layout, parts);
+  return ConstValue::object(t, std::move(parts));
 }
 
 auto GlobalScope::Impl::constConvertTo(std::optional<ConstValue> v, const Ty* t, int depth) -> std::optional<ConstValue>

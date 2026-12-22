@@ -2201,6 +2201,16 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
     // Which value goes to which member: in order, or by name for `.x = 1` designators.
     std::vector<Expr*> valueOf(members.size(), nullptr);
     std::vector<std::vector<Expr*>> elided(members.size()); // a member's values without their braces (an array's, an aggregate's)
+    // The values whose designators name members of an anonymous struct or union among them, which initialize that one as a
+    // list of its own ([dcl.init.aggr] 4.1): `R r{.buffer = {b}, .count = 1};` of `struct R { union { Buffer buffer; Image
+    // image; }; i32 count; };`.
+    struct Within
+    {
+      std::vector<Expr*> args;
+      std::vector<uint32_t> designators;
+      BraceInitExpr list{};
+    };
+    std::map<size_t, Within> within;
     size_t next = 0;
     for (size_t k = argIdx; k < args.size(); ++k)
     {
@@ -2212,12 +2222,23 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
           if (members[j]->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(members[j])->name.empty() &&
               static_cast<VariableDecl*>(members[j])->name.last().symbol == designator)
             found = j;
+        for (size_t j = 0; j < members.size() && found == members.size(); ++j)
+          if (members[j]->kind == NodeKind::ClassDecl && findFieldByName(types.classType(members[j], canonicalClass(t, at)->args), designator, at))
+            found = j;
         // (the checker's errors, checkDesignatedElements; at the value, so that this one is not shown beside them)
         if (found == members.size())
           fail(args[k] ? static_cast<Node*>(args[k]) : at, "a designator naming no member of " + qualifiedName(c) + " (" + sym(designator) + ")");
-        if (valueOf[found])
+        if (valueOf[found] || !elided[found].empty())
           fail(args[k] ? static_cast<Node*>(args[k]) : at, "the member " + sym(designator) + " of " + qualifiedName(c) + " is given a value twice in one list: name it once");
-        valueOf[found] = args[k];
+        if (info.isUnion && k > argIdx && !within.count(found))
+          fail(args[k] ? static_cast<Node*>(args[k]) : at, "a second value for " + qualifiedName(c) + ", a union, which holds one of its members (" + sym(designator) + ")");
+        if (members[found]->kind == NodeKind::ClassDecl)
+        {
+          within[found].args.push_back(args[k]);
+          within[found].designators.push_back(designator);
+        }
+        else
+          valueOf[found] = args[k];
         next = found + 1;
         continue;
       }
@@ -2251,6 +2272,16 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
         continue;
       }
       valueOf[next++] = args[k];
+    }
+    for (auto& [j, part] : within)
+    {
+      part.list.kind = NodeKind::BraceInitExpr;
+      part.list.token = part.args[0] ? part.args[0]->token : 0;
+      part.list.args = {part.args.data(), uint32_t(part.args.size())};
+      part.list.designators = {part.designators.data(), uint32_t(part.designators.size())};
+      if (valueOf[j] || !elided[j].empty())
+        fail(&part.list, "a member of an anonymous struct or union of " + qualifiedName(c) + " that is given a value of its own in one list");
+      valueOf[j] = &part.list;
     }
     if (info.flexible && !valueOf.empty() && valueOf.back())
       fail(at, "a value for " + qualifiedName(c) + "::" + sym(static_cast<VariableDecl*>(members.back())->name.last().symbol) + ", a flexible array member, which has no elements of its own to initialize");

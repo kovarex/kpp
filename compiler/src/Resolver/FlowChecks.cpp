@@ -426,10 +426,8 @@ private:
     if (!designators.empty())
     {
       for (size_t i = 0; i < args.size() && i < designators.size(); ++i)
-        for (Decl* m : membersRead(def))
-          if (designators[i] != UINT32_MAX && m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) &&
-              !static_cast<VariableDecl*>(m)->name.empty() && static_cast<VariableDecl*>(m)->name.last().symbol == designators[i])
-            out[i] = this->w.impl.declaredTypeOf(m, subst, 0);
+        if (VariableDecl* m = designators[i] != UINT32_MAX ? this->w.impl.designatedMember(def, s, designators[i]).member : nullptr)
+          out[i] = this->w.impl.declaredTypeOf(m, subst, 0);
       return out;
     }
     bool constructors = false;

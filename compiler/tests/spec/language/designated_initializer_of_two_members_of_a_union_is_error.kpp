@@ -1,0 +1,17 @@
+// spec: a list that names two members of one union, a class's anonymous one too, is an error: the union holds one of them ([dcl.init.aggr] 3.1, 4.1); two of a struct in the union are one member of it, and two unions have one each (`1 2 3 4` without the errors)
+// found by reading designators of anonymous members (2026-12-22): `U{.a = 1, .b = 2.5f}` took the first value, silently, and never evaluated the second
+// error: designated_initializer_of_two_members_of_a_union_is_error.kpp:12: error: the members a and b of U are of one union, which holds one of them, and both are given a value in one list
+// error: designated_initializer_of_two_members_of_a_union_is_error.kpp:13: error: the members a and x of Holder are of one union, which holds one of them, and both are given a value in one list
+// error: designated_initializer_of_two_members_of_a_union_is_error.kpp:14: error: the members x and a of Holder are of one union, which holds one of them, and both are given a value in one list
+union U { i32 a; f32 b; };
+struct Holder { union { i32 a; struct { i32 x; i32 y; }; }; union { i32 c; f32 d; }; };
+
+i32 main()
+{
+  Holder h{.x = 1, .y = 2, .c = 3};
+  U u{.a = 1, .b = 2.5f};
+  Holder one{.a = 1, .x = 2};
+  h = {.x = 1, .y = 2, .a = 3};
+  std::println(h.x, " ", h.y, " ", h.c, " ", u.a, " ", one.a);
+  return 0;
+}

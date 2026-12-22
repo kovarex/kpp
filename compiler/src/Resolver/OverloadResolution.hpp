@@ -247,6 +247,10 @@
   // instance whose arguments subst binds: its condition folded there, in the class's scope, as the layout folds it
   // (codegen's whenMemberHolds). Nothing when the condition is no constant here.
   std::optional<bool> whenMemberHolds(Decl* m, const Subst& subst, int depth = 0);
+  // The data member that a designator names in class c, of arguments s (`{.x = 1}`): one of c's own, or of an anonymous
+  // struct or union of c's, at any depth, whose members' names are c's ([class.union.anon] 1). One whose `when` condition
+  // does not hold is none (design.md 19).
+  DesignatedMember designatedMember(ClassDecl* c, const Subst& s, uint32_t symbol, int depth = 0);
 
   // Of the data members a class template declares with m's name, m a `when` one decided per instance (design.md 19:
   // `when (isTriviallyCopyable<T>) T copy; when (!isTriviallyCopyable<T>) short copy;`), the one that exists in the
