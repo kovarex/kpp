@@ -1,0 +1,30 @@
+// The tag std::inPlaceType<T> stays the argument of a class whose constructor takes it, also where a macro's text defines
+// the class, which no parser sees. (Found by Blender: abseil's any_invocable.h, whose macros define the class template Impl,
+// `explicit Impl(absl::in_place_type_t<T>, Args&&... args)`, and whose AnyInvocable constructs it as its alias.)
+
+struct Core {
+  i32 size;
+  i32 value;
+  Core() = delete;
+  template <class T, class... Args>
+  Core(std::InPlaceType<T>, Args&&... args) : size(i32(sizeof(T))), value((0 + ... + i32(args))) {}
+};
+
+template <class Sig> class Impl : public Core { public: Impl() = delete; template <class T, class... Args> Impl(std::InPlaceType<T>, Args&&... args) : Core(std::inPlaceType<T>, std::forward<Args>(args)...) {} };
+
+template <class Sig>
+class Invocable : private Impl<Sig> {
+  using Base = Impl<Sig>;
+
+ public:
+  Invocable() = delete;
+  template <class T, class... Args>
+  Invocable(std::InPlaceType<T>, Args&&... args)
+      : Base(std::InPlaceType<T>(), std::forward<Args>(args)...) {}
+  i32 sum() const { return this->size * 100 + this->value; }
+};
+
+i32 main() {
+  Invocable<i32> made(std::InPlaceType<i16>(), 3, 4);
+  return made.sum() == 207 ? 0 : 1;
+}

@@ -889,6 +889,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::map<std::string, std::string> objectMacroTexts;
   std::set<std::string> macroNamesOfSeveralTexts, headerMacroNames;
   std::map<size_t, std::vector<ObjectMacroLine>> objectMacroLines; // (by input)
+  // (and what their texts declare that takes std::in_place_type_t itself, Variants::inPlaceClasses)
+  std::set<std::string> macroInPlaceTakers;
   for (const auto& [key, k] : inputByPath)
   {
     std::string_view t = inputs[k].text;
@@ -908,7 +910,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       while (e < t.size() && isIdentChar(t[e]))
         ++e;
       if (e > n && e < t.size() && t[e] == '(')
+      {
         functionMacroNames.insert(std::string(t.substr(n, e - n)));
+        collectInPlaceTakersOfMacro(t.substr(e, logicalLineEnd(t, hash - 1, false) - e), macroInPlaceTakers);
+      }
       else if (size_t line = t.find_last_not_of(" \t", hash - 2);
                e > n && (e == t.size() || !isIdentChar(t[e])) && (hash == 1 || line == std::string_view::npos || t[line] == '\n'))
       {
@@ -4040,6 +4045,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   }
   addInheritedNames(scopeNames, classBases);
   addInheritedNames(scopeTypeNames, classBases);
+  variants.inPlaceClasses.insert(macroInPlaceTakers.begin(), macroInPlaceTakers.end());
   resolveInPlaceAliases(variants);
   // The files that every translation unit reading a file reads in full before it (a source file: none): their
   // declarations are the file's too, as C++'s translation units have them, where the file includes none of them

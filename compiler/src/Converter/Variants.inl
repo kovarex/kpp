@@ -83,6 +83,41 @@
            n.last().hasTemplateArgs;
   }
 
+  // What a function-like macro's text declares with std::in_place_type_t as its first parameter, unnamed or named, by its
+  // name, a constructor's its class's: abseil's any_invocable.h defines its class template Impl by a macro, `explicit
+  // Impl(absl::in_place_type_t<T>, Args&&... args) \`, which is no declaration that the parser sees, and until 2026-12-22 the
+  // `Impl(absl::in_place_type<T>, ilist, ...)` of another file was a construction of the alternative T.
+  void collectInPlaceTakersOfMacro(std::string_view text, std::set<std::string>& out)
+  {
+    constexpr std::string_view tag = "in_place_type_t";
+    auto space = [&](size_t at) { return text[at] == ' ' || text[at] == '\t' || text[at] == '\\' || text[at] == '\r' || text[at] == '\n'; };
+    for (size_t at = text.find(tag); at != std::string_view::npos; at = text.find(tag, at + 1))
+    {
+      // (its qualifier, `absl::` or `std::`, then the `(` it is the first argument of and the name before that)
+      size_t from = at, to = at + tag.size();
+      while (from > 0 && (isIdentChar(text[from - 1]) || text[from - 1] == ':'))
+        --from;
+      while (from > 0 && space(from - 1))
+        --from;
+      if (from == 0 || text[from - 1] != '(' || to >= text.size() || text[to] != '<')
+        continue;
+      size_t end = from - 1, start = end;
+      while (start > 0 && isIdentChar(text[start - 1]))
+        --start;
+      // (a parameter's type, not the value `std::in_place_type_t<T>()` that a call passes)
+      for (int depth = 0; to < text.size(); ++to)
+        if (text[to] == '<')
+          ++depth;
+        else if (text[to] == '>' && --depth == 0)
+          break;
+      ++to;
+      while (to < text.size() && space(to))
+        ++to;
+      if (start < end && to < text.size() && text[to] != '(' && text[to] != '{')
+        out.insert(std::string(text.substr(start, end - start)));
+    }
+  }
+
   // The aliases of the classes that take std::in_place_type_t (Variants::inPlaceClasses), and those of them, once every
   // file's are collected.
   void resolveInPlaceAliases(Variants& out)
