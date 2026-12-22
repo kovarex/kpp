@@ -31,6 +31,19 @@ namespace
     }
     return tags;
   }
+
+  // A listed file's path under the root it was listed from (collectFiles).
+  std::string pathUnder(const std::filesystem::path& path, const std::filesystem::path& root)
+  {
+#ifndef _WIN32 // (the text after the root's: the listing appends to it)
+    const std::string& text = path.native();
+    const std::string& start = root.native();
+    const size_t at = start.size() + (start.ends_with('/') ? 0 : 1);
+    if (!start.empty() && text.size() > at && text.starts_with(start) && text[at - 1] == '/')
+      return text.substr(at);
+#endif
+    return path.lexically_relative(root).generic_string();
+  }
 }
 
 int compile(int argc, char** argv)
@@ -429,28 +442,21 @@ int compile(int argc, char** argv)
     auto found = watched ? collectFilesWatched(root, options.extensions, stamps, watchNote, watchMissed) : collectFiles(root, options.extensions, &stamps);
     std::error_code ec;
     bool alone = std::filesystem::is_regular_file(root, ec);
-    {
-      std::filesystem::path dir = std::filesystem::absolute(alone ? root.parent_path() : root, ec).lexically_normal();
-      if (!dir.has_filename()) // (`src\`)
-        dir = dir.parent_path();
-      std::string rootName = library >= 0 && !options.libraryRoots[size_t(library)].name.empty() ? options.libraryRoots[size_t(library)].name
-                                                                                                 : dir.filename().generic_string();
-      for (const std::filesystem::path& p : found)
-      {
-        std::filesystem::path under = std::filesystem::absolute(p, ec).lexically_normal().parent_path().lexically_relative(dir);
-        pathPackages.push_back({dir, rootName, under == "." ? std::string() : under.generic_string()});
-      }
-    }
+    std::filesystem::path dir = std::filesystem::absolute(alone ? root.parent_path() : root, ec).lexically_normal();
+    if (!dir.has_filename()) // (`src\`)
+      dir = dir.parent_path();
+    std::string rootName = library >= 0 && !options.libraryRoots[size_t(library)].name.empty() ? options.libraryRoots[size_t(library)].name
+                                                                                               : dir.filename().generic_string();
     if (prefix.empty() && !alone)
-    {
-      std::filesystem::path dir = std::filesystem::absolute(root, ec).lexically_normal();
-      if (!dir.has_filename()) // (`src\`)
-        dir = dir.parent_path();
       prefix = dir.filename().generic_string() + "/";
-    }
     for (const std::filesystem::path& p : found)
-      pathNames.push_back(prefix + (alone ? p.filename() : p.lexically_relative(root)).generic_string());
-    paths.insert(paths.end(), found.begin(), found.end());
+    {
+      std::string under = alone ? p.filename().generic_string() : pathUnder(p, root);
+      size_t slash = under.rfind('/');
+      pathPackages.push_back({dir, rootName, slash == std::string::npos ? std::string() : under.substr(0, slash)});
+      pathNames.push_back(prefix + under);
+    }
+    paths.insert(paths.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
     pathLibrary.resize(paths.size(), library);
   };
   // A path given that names no file or directory: an error naming it, not a failure of the listing.

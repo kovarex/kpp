@@ -17,6 +17,13 @@
 #include <chrono>
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <cerrno>
+#include <dirent.h>
+#include <fcntl.h>
+#include <memory>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 int64_t fileClockNow() { return int64_t(std::filesystem::file_time_type::clock::now().time_since_epoch().count()); }
@@ -49,9 +56,111 @@ bool underBuildDirectory(const std::filesystem::path& root, const std::filesyste
   return false;
 }
 
+#ifndef _WIN32
+namespace
+{
+  // As last_write_time and file_size give them.
+  FileStamp stampOf(const struct stat& file)
+  {
+#ifdef __APPLE__
+    const timespec& written = file.st_mtimespec;
+#else
+    const timespec& written = file.st_mtim;
+#endif
+    std::chrono::sys_time<std::chrono::nanoseconds> time(std::chrono::seconds(written.tv_sec) + std::chrono::nanoseconds(written.tv_nsec));
+    auto stamp = std::chrono::time_point_cast<std::filesystem::file_time_type::duration>(std::chrono::file_clock::from_sys(time));
+    return {int64_t(stamp.time_since_epoch().count()), uint64_t(file.st_size)};
+  }
+
+  // collectFiles' of the directory `name` in the one open as parent, its path with a separator after it: what a
+  // recursive_directory_iterator finds, in the order of the paths (a directory's entries by name, a subdirectory's files at its
+  // place). A file is asked about once, by its name in its open directory; the iterator's entries were asked by their whole
+  // paths, two times each, and their paths sorted part by part: 30 ms of each edit of the game, which has 4,600 files.
+  void listDirectory(int parent, const char* name, std::string& path, const std::vector<std::string>& extensions,
+                     std::vector<std::filesystem::path>& files, std::vector<FileStamp>* stamps)
+  {
+    int descriptor = openat(parent, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    DIR* opened = descriptor >= 0 ? fdopendir(descriptor) : nullptr;
+    if (!opened)
+    {
+      int error = errno;
+      if (descriptor >= 0)
+        close(descriptor);
+      if (error == EACCES) // (left out, as the iterator's skip_permission_denied does)
+        return;
+      throw std::filesystem::filesystem_error("cannot list the directory", path, std::error_code(error, std::generic_category()));
+    }
+    struct Close
+    {
+      void operator()(DIR* directory) const { closedir(directory); }
+    };
+    std::unique_ptr<DIR, Close> directory(opened);
+    struct Entry
+    {
+      std::string name;
+      bool directory;
+      FileStamp stamp;
+    };
+    std::vector<Entry> entries;
+    while (const dirent* e = readdir(opened))
+    {
+      const std::string_view entry = e->d_name;
+      if (entry == "." || entry == "..")
+        continue;
+      struct stat file;
+      unsigned char type = e->d_type;
+      if (type == DT_UNKNOWN && fstatat(descriptor, e->d_name, &file, AT_SYMLINK_NOFOLLOW) == 0) // (a file system that does not say)
+        type = S_ISDIR(file.st_mode) ? DT_DIR : S_ISREG(file.st_mode) ? DT_REG : S_ISLNK(file.st_mode) ? DT_LNK : DT_UNKNOWN;
+      if (type == DT_DIR) // (a link to a directory is not followed)
+      {
+        if (entry != "build" || fstatat(descriptor, "build.kpp", &file, 0) != 0 || !S_ISREG(file.st_mode)) // (isBuildDirectory)
+          entries.push_back({std::string(entry), true, {}});
+        continue;
+      }
+      const size_t dot = entry.rfind('.'); // (path::extension: a name's first character starts none)
+      if ((type != DT_REG && type != DT_LNK) || dot == std::string_view::npos || dot == 0 ||
+          std::find(extensions.begin(), extensions.end(), entry.substr(dot)) == extensions.end())
+        continue;
+      if ((stamps || type == DT_LNK) && (fstatat(descriptor, e->d_name, &file, 0) != 0 || !S_ISREG(file.st_mode)))
+        continue;
+      entries.push_back({std::string(entry), false, stamps ? stampOf(file) : FileStamp{}});
+    }
+    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.name < b.name; });
+    const size_t length = path.size();
+    for (const Entry& e : entries)
+    {
+      path += e.name;
+      if (e.directory)
+      {
+        path += '/';
+        listDirectory(descriptor, e.name.c_str(), path, extensions, files, stamps);
+      }
+      else
+      {
+        files.emplace_back(path);
+        if (stamps)
+          stamps->push_back(e.stamp);
+      }
+      path.resize(length);
+    }
+  }
+}
+#endif
+
 std::vector<std::filesystem::path> collectFiles(const std::filesystem::path& root,
                                                 const std::vector<std::string>& extensions, std::vector<FileStamp>* stamps)
 {
+#ifndef _WIN32
+  if (std::error_code none; !std::filesystem::is_regular_file(root, none))
+  {
+    std::vector<std::filesystem::path> files;
+    std::string path = root.native();
+    if (!path.ends_with('/'))
+      path += '/';
+    listDirectory(AT_FDCWD, root.c_str(), path, extensions, files, stamps);
+    return files;
+  }
+#endif
   std::vector<std::pair<std::filesystem::path, FileStamp>> found;
   std::error_code ec;
   if (std::filesystem::is_regular_file(root))
