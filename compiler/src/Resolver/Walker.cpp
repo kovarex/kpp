@@ -4751,6 +4751,15 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
         l.decl = entry.decl;
         break;
       }
+  // With template arguments it names the templates alone ([temp.names] 3), the one whose arguments they can be: until
+  // 2026-12-22 a plain function declared before them, so `&Both::get<i64>` was a pointer to the get that is no template, silently.
+  if (l.decl && l.decl->kind == NodeKind::FunctionDecl && l.decl->templateParams.empty() && l.overloads && !e->name.empty() && e->name.last().hasTemplateArgs)
+    for (const Entry& entry : *l.overloads)
+      if (entry.decl && entry.decl->kind == NodeKind::FunctionDecl && !entry.decl->templateParams.empty())
+      {
+        l.decl = entry.decl;
+        break;
+      }
   // A variable template's specialization declared before the template, in a file read earlier (Blender's
   // is_trivial_extended_v<GVArrayImpl_For_GSpan_final> of BLI_generic_virtual_array.kpp, its template in
   // BLI_memory_utils.kpp): the name is the template's (until 2026-12-22 "is a variable, not a template").
