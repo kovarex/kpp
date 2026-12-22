@@ -4697,6 +4697,42 @@ auto GlobalScope::Impl::definesDeclaration(FunctionDecl* def, FunctionDecl* decl
 // Whether t names a member of a class that is no longer dependent and has no such member (what
 // substitute leaves of `typename OnlyIf<false, int>::type`), or a member of a type that is no class
 // (`typename T::type` with T = int): a substitution failure.
+auto GlobalScope::Impl::namesNoMember(const QualifiedName& name, uint32_t token, const TypeContext& ctx, int depth, bool asType) -> bool
+{
+  if (name.parts.empty() || (name.parts.size() < 2 && !name.typeQualifier))
+    return false;
+  if (namesThroughReference(name, token, ctx, depth))
+    return true;
+  if (Lookup l = lookupQualified(name, ctx.scope, ctx.locals, depth, ctx.subst, ctx.elementPacks, ctx.elementIndex); l.found != Found::No || l.decl || l.overloads)
+    return asType && l.decl && !(l.decl->flags & DF_Typedef) &&
+           (l.decl->kind == NodeKind::FunctionDecl || l.decl->kind == NodeKind::VariableDecl || l.decl->kind == NodeKind::EnumeratorDecl);
+  NamedType room{};
+  Type* qualifier = writtenQualifier(name, token, room);
+  const Ty* q = qualifier ? convertType(qualifier, ctx, depth) : nullptr;
+  q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+  if (!q || !q->isKnown() || types.isDependent(q) || mentionsUnknown(q))
+    return false; // (a namespace, or a type that the compiler does not know)
+  if (q->kind != TyKind::Class)
+    return q->kind != TyKind::Pack && q->kind != TyKind::Value;
+  const std::vector<Token>* tokens = ctx.tokens ? ctx.tokens : fallbackTokens;
+  if (!classDefinition(q) || !tokens)
+    return false;
+  // (a member of the type that an alias template or a trait gives, `Same<T>::Num`, which the lookup by name does not follow)
+  ResolveStats scratch;
+  const Walker::MemberResult member = Walker(*this, scratch, localsOf(ctx), *tokens, ctx.tokens ? ctx.text : fallbackText).memberOf(q, name.last().symbol, nullptr, token, false);
+  return !member.decl && !member.overloads;
+}
+
+auto GlobalScope::Impl::namesThroughReference(const QualifiedName& name, uint32_t token, const TypeContext& ctx, int depth) -> bool
+{
+  if (name.parts.empty() || (name.parts.size() < 2 && !name.typeQualifier))
+    return false;
+  NamedType room{};
+  Type* qualifier = writtenQualifier(name, token, room);
+  const Ty* q = qualifier ? convertType(qualifier, ctx, depth) : nullptr;
+  return q && q->isReference();
+}
+
 auto GlobalScope::Impl::namesMissingMember(const Ty* t, int depth) -> bool
 {
   if (!t || depth > 16)
@@ -4779,7 +4815,8 @@ auto GlobalScope::Impl::writtenNameNotFormed(FunctionDecl* f, const Subst& s) ->
 
 auto GlobalScope::Impl::signatureForms(FunctionDecl* f, const Subst& s, FormingNote* note) -> Formed
 {
-  if (!(writes(f) & WRITES_Forming))
+  const uint8_t written = writes(f);
+  if (!mayNotForm(written, s))
     return Formed::Yes;
   Subst own;
   for (Decl* p : f->templateParams)
@@ -4806,6 +4843,13 @@ auto GlobalScope::Impl::signatureForms(FunctionDecl* f, const Subst& s, FormingN
         look(param->type, ctx);
       else if (!forEachElement(param->type, ctx, [&](const TypeContext& c) { look(param->type, c); }))
         return Formed::No;
+    }
+  if (Type* result = f->trailingReturn ? f->trailingReturn : f->returnType; result && all != Formed::No && mentionsBound(result, own))
+    if (const char* none = unformedOf(NodeKind::FunctionType, convertType(result, ctx, 1)))
+    {
+      if (note)
+        note->why = none;
+      return Formed::No;
     }
   return all;
 }

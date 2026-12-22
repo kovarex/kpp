@@ -135,6 +135,9 @@
   // `VoidT<T::type>*` holds T::type, `typename AlwaysVoid<T::type>::type` and `EnableIf<T::big>::type` too, `T::type*` none
   // (the type itself names it, and namesMissingMember sees it).
   static void qualifiedNamesInArguments(Node* n, std::vector<NamedType*>& out, bool inArguments = false, int depth = 0);
+  // The first of them that names one of params in its qualifier and nothing in ctx (qualifiedNameForms), in a pack expansion for
+  // one of its elements; null when they all form.
+  NamedType* nameNotFormed(Node* n, Span<Decl*> params, const TypeContext& ctx, bool inArguments = false, int depth = 0);
   // Whether what type n writes forms under ctx, which binds every parameter, C++'s substitution failure if it does not
   // ([temp.deduct] 8), anywhere in it, also where the type drops it (`VoidT<Size<T::count>>`):
   // - a constant given to a template (`Helper<Data (*)(), &T::info>`, `Size<sizeof(T::field)>`, `Size<T::count>`) or an array's
@@ -173,6 +176,9 @@
   // The alias template that the parts of name up to `part`, which has template arguments, name under ctx, also as the argument
   // of a template template parameter; null for none.
   UsingAliasDecl* aliasTemplateAt(const QualifiedName& name, uint32_t token, size_t part, const TypeContext& ctx, int depth);
+  // The same of the whole of an argument written for a template's parameter param, types and constants, for ctx's code: made and
+  // earlier as argumentForms'.
+  Formed givenArgumentForms(Node* written, const Ty* made, TemplateParamDecl* param, const Subst* earlier, const TypeContext& ctx, int depth);
   // The same of a constant written for a template's parameter param (null: not known here): made is what templateArgument
   // makes of it, earlier the arguments before it. mismatch: "int32()* does not convert to Data()*", where that is why not.
   Formed argumentForms(Node* value, const Ty* made, Decl* param, const Subst* earlier, const TypeContext& ctx, int depth, std::string* mismatch = nullptr);
@@ -181,8 +187,11 @@
   // What the types that a declaration writes hold, kept per declaration until an index change (writes): one that may not form
   // though each parameter has its argument (writtenForms); a type trait's name; an alias template of one, itself or through
   // another (`Pres<A, U>*` with `using Pres = std::EnableIf<...>`), typed again under the deduced arguments as EnableIf
-  // written in the signature is.
-  static constexpr uint8_t WRITES_Forming = 1, WRITES_Trait = 2, WRITES_AliasOfTrait = 4;
+  // written in the signature is. The rest: a pointer to a type parameter, a reference to one, an array of one, a function type
+  // that returns one, which C++ does not have for some arguments (unformedOf), so looked at for those (mayNotForm).
+  static constexpr uint8_t WRITES_Forming = 1, WRITES_Trait = 2, WRITES_AliasOfTrait = 4, WRITES_Pointer = 8, WRITES_Reference = 16, WRITES_Array = 32,
+                           WRITES_Returned = 64;
+  static constexpr uint8_t WRITES_Compound = WRITES_Pointer | WRITES_Reference | WRITES_Array | WRITES_Returned;
   struct WrittenAnswer
   {
     const Decl* decl;
@@ -192,7 +201,32 @@
   // Of a function template's result and parameters, an alias template's type and defaults, the arguments of a partial
   // specialization, and the default and type of template parameter d of `of`.
   uint8_t writes(Decl* d, Decl* of = nullptr, int depth = 0);
-  // Of type n, where names are looked up from scope and own, params the parameters around it.
+  // Whether a written template argument is a constant, or may be one: an expression, a call or an index that the parser read as
+  // a type (templateArgument), or a qualified name, which it always reads so.
+  static bool mayBeConstant(const Node* a);
+  // Whether it is one as far as ctx tells: also a variable template's name with its arguments (`Num<sizeOf<T>>`), a type's to
+  // the parser. Of a pack expansion, whether its pattern is.
+  bool isConstantArgument(const Node* a, const TypeContext& ctx, int depth);
+  // Whether the value of the constant expression e may say nothing of a part of it: what `?:`, `&&` and `||` do not evaluate,
+  // the operand of sizeof or noexcept, and what only its types tell, such as the arguments of a call. A template argument's
+  // expression in it is a constant of its own.
+  static bool leavesPartsAside(Node* e);
+  // Whether e, which a walk has typed, reads a variable that no constant expression reads ([expr.const] 5.9), whatever its
+  // other parts are: one that is neither const nor constexpr, or a class's field. Such an e is no constant, where one that the
+  // evaluator has no value for may be.
+  bool readsNoConstant(Expr* e);
+  // Whether what writes() says of a declaration may not form under the arguments s.
+  static bool mayNotForm(uint8_t written, const Subst& s);
+  // Whether C++ has no type of the kind that a type node of kind `kind` writes, made of `of` ([temp.deduct] 11): a pointer to a
+  // reference, a reference to void, an array of references, voids, functions, unbounded arrays or objects of an abstract
+  // class, a function that returns an array or a function, a pointer to a member of a type that is no class. Null where it has
+  // one, else what to say: "there is no pointer to a reference".
+  const char* unformedOf(NodeKind kind, const Ty* of);
+  // What decides whether the type that t writes is a reference, void, an array or a function: an argument of a parameter
+  // itself (`T`, `std::Decay<T>`), more than that (`std::RemovePointer<T>`, an alias template), or nothing that depends on one.
+  enum class Decides { Nothing, Argument, More };
+  Decides decidesOf(Type* t, Span<Decl*> params, Scope* scope, const LocalStack* own, int depth);
+  // Of type n, where names are looked up from scope and own, params the parameters around it (none: every one it names).
   uint8_t typeWrites(Node* n, Span<Decl*> params, Scope* scope, const LocalStack* own, int depth);
   KeptShard<WrittenAnswer> writtenShard;
 

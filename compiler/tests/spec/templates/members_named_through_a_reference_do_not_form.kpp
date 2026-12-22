@@ -1,0 +1,59 @@
+// spec: [temp.deduct] 11.4: a reference, a pointer and a number have no members, so `T::count`, `typename T::type` and `&T::get` for a T that is `A&` do not form: a requirement of a body and a nested one are false, a constraint is not satisfied, a function is no candidate and a partial specialization does not match; a digit for each, for A, its const type, its references and its pointer
+// found 2026-12-22 by comparing small programs with clang: `T::count` of `A&` was looked up in A, so `requires { T::count; }` was met by a reference and `T::count + 1` in a signature formed for it, silently; a constraint that computes with it for `A*` was an error
+struct A { using type = i32; static constexpr i32 count = 3; static constexpr bool yes = true; static constexpr i32 make() { return 1; } i32 get() const { return 1; } struct Inner { static constexpr i32 count = 4; }; i32 v = 1; };
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename T> concept Any = true;
+template<typename T> i32 body()
+{
+  i32 n = 0;
+  n = n * 10 + i32(requires { T::count; });
+  n = n * 10 + i32(requires { &T::get; });
+  n = n * 10 + i32(requires { T::make(); });
+  n = n * 10 + i32(requires { typename T::type; });
+  n = n * 10 + i32(requires { sizeof(T::count) == 4; });
+  n = n * 10 + i32(requires { Num<T::count>::value; });
+  n = n * 10 + i32(requires { T::Inner::count; });
+  n = n * 10 + i32(requires { &T::v; });
+  n = n * 10 + i32(requires { decltype(T::count)(); });
+  return n;
+}
+template<typename T> i32 nested()
+{
+  i32 n = 0;
+  n = n * 10 + i32(requires { requires T::count > 2; });
+  n = n * 10 + i32(requires { requires T::yes; });
+  n = n * 10 + i32(requires { requires !T::yes || true; });
+  n = n * 10 + i32(requires { requires T::make() == 1; } || true);
+  n = n * 10 + i32(requires { requires Any<typename T::type>; });
+  n = n * 10 + i32(requires { requires Num<T::count>::value == 3; });
+  n = n * 10 + i32(requires { requires sizeof(typename T::type) == 4; });
+  return n;
+}
+template<typename T> requires (T::count > 2) i32 clause(i32) { return 1; }
+template<typename T> i32 clause(...) { return 0; }
+template<typename T> requires (!T::yes) || (T::count == 3) i32 either(i32) { return 1; }
+template<typename T> i32 either(...) { return 0; }
+template<typename T> auto result(i32) -> decltype(T::count + 1) { return 1; }
+template<typename T> i32 result(...) { return 0; }
+template<typename T> i32 parameter(i32, Num<T::count>* = nullptr) { return 1; }
+template<typename T> i32 parameter(...) { return 0; }
+template<typename T, i32 N = T::count> i32 defaulted(i32) { return 1; }
+template<typename T> i32 defaulted(...) { return 0; }
+template<typename T, typename = void> struct Partial { static constexpr i32 value = 0; };
+template<typename T> struct Partial<T, std::VoidT<decltype(T::count)>> { static constexpr i32 value = 1; };
+template<typename T, typename U> struct Matched { static constexpr i32 value = 0; };
+template<typename T> struct Matched<T, Num<T::count>> { static constexpr i32 value = 1; };
+template<typename T> void row(const char* name)
+{
+  std::println(name, " ", body<T>(), " ", nested<T>(), " ", clause<T>(0), either<T>(0), result<T>(0), parameter<T>(0), defaulted<T>(0), " ", Partial<T>::value, Matched<T, Num<3>>::value);
+}
+i32 main()
+{
+  row<A>("A");
+  row<const A>("const A");
+  row<A&>("A&");
+  row<const A&>("const A&");
+  row<A&&>("A&&");
+  row<A*>("A*");
+  row<i32>("i32");
+}
