@@ -3165,7 +3165,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
       return false;
     if (types.isDependent(ty))
       dependent = true;
-    else if (!namesOnlyAccessible(copy, fn, context, nullptr, &operatorCalls))
+    else if (!namesOnlyAccessible(copy, fn, context, nullptr, probe.namingClasses, &operatorCalls))
       return false;
   }
   std::vector<const Ty*> resultTypes;
@@ -3179,7 +3179,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
       return false;
     if (types.isDependent(ty))
       dependent = true;
-    else if (!namesOnlyAccessible(copy, fn, context, nullptr, &operatorCalls))
+    else if (!namesOnlyAccessible(copy, fn, context, nullptr, probe.namingClasses, &operatorCalls))
       return false;
     else if (i < r->noexceptRequired.size() && r->noexceptRequired[i] && !probe.inGenericTemplate())
     {
@@ -3250,7 +3250,8 @@ auto GlobalScope::Impl::signatureNesting() -> SignatureNesting&
   return nesting;
 }
 
-auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed, const Ty* objectType, bool substituting) -> const Ty*
+auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed, const Ty* objectType, bool substituting,
+                                                  NamingClasses* through) -> const Ty*
 {
   SignatureNesting& nesting = signatureNesting();
   FunctionDecl* f = ctx.function;
@@ -3320,6 +3321,8 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   --nesting.depth;
   if (typed)
     *typed = copy;
+  if (through)
+    *through = std::move(probe.namingClasses);
   // A call or an operator that two functions take equally well, anywhere in it (`decltype(Two::f(x), 1)`): no valid
   // expression, the substitution failed (Walker::reportAmbiguousCall; until 2026-12-14 the call's error, where C++ takes
   // the next overload).

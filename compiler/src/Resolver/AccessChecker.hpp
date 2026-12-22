@@ -100,13 +100,21 @@
   };
   using ProbedOperatorCalls = std::unordered_map<const Node*, ProbedOperator>;
 
+  // The classes a walk's qualified names name members through, by node ([class.access.base] 5: the naming class, Derived of
+  // `Derived::count()` with count a base's, `T` of `&T::count` with T a local alias or a template's parameter), which the
+  // walk alone knows, having the locals and the arguments the qualifier names (Walker::noteNamingClass). Of a name whose
+  // access may depend on it, none kept for another.
+  using NamingClasses = std::unordered_map<const Node*, const Ty*>;
+
   // What node n names, for the access checks: a name's, a member's or a type name's declaration, and
   // for a member the class it is named through (naming: its object's, a pointer's pointee, what an
   // operator-> gives; under self's arguments, the instance whose walk named it, where the object's type is dependent),
-  // and namingType, where given, that class's type, an instance's with its arguments (null where not known).
+  // and namingType, where given, that class's type, an instance's with its arguments (null where not known); for a
+  // qualified name both are its qualifier's class where through has it.
   // An operator's node names the function the walk chose for it (`a = b`, `a < b`, `-a` of a class's operator), recorded
   // on the node or, in a requirement's probe, in probed, named through its object's class when a member.
-  Decl* usedAt(Node* n, Scope*& naming, const Ty* self = nullptr, const ProbedOperatorCalls* probed = nullptr, const Ty** namingType = nullptr);
+  Decl* usedAt(Node* n, Scope*& naming, const NamingClasses& through, const Ty* self = nullptr, const ProbedOperatorCalls* probed = nullptr,
+               const Ty** namingType = nullptr);
 
   // Whether every declaration a typed requirement (n: a private copy, typed by its probe) names is
   // one the code of fn in the classes of context may name. C++ checks access in a requires-expression
@@ -116,7 +124,7 @@
   // It also converts a derived class's object, reference or pointer to a base only where that base is accessible, and a value
   // by a user-defined conversion only through a function that code may call (convertsOnlyAccessibly):
   // `std::isAssignable<FCbFieldView, const FCbObjectView&>` is false, FCbObjectView's FCbFieldView a protected base.
-  bool namesOnlyAccessible(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self,
+  bool namesOnlyAccessible(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self, const NamingClasses& through,
                            const ProbedOperatorCalls* probed = nullptr);
 
   // The symbol a using-declaration names member by: its name's, an operator's by functionSymbol (its name part has none);
@@ -150,15 +158,10 @@
 
   // After the walk of d, a function or a variable: every name, member and type name in it (in a
   // function also its signature, member initializers and the lambdas and local classes of its
-  // body) checked against the access of what it names. root: the walked copy of a part of d to check
-  // in its place, as d's code (a class template instance's copy of a static member's initializer,
+  // body) checked against the access of what it names, through the walk's own naming classes. root: the walked copy of a
+  // part of d to check in its place, as d's code (a class template instance's copy of a static member's initializer,
   // GlobalScope::instanceInitializer).
-  void checkAccessIn(Decl* d, const Ty* self = nullptr, Node* root = nullptr);
-  // The class a qualified name n in d's code names its member through (`TypeID<Camera>::` of `TypeID<Camera>::registerType`),
-  // its qualifier converted where d is declared, under self's arguments in an instance: the instance whose friend a template's
-  // parameter names ([class.friend] 3), as an object's type gives it to usedAt. Null for another node or a qualifier that is
-  // no class.
-  const Ty* qualifierTypeAt(Node* n, Decl* d, const Ty* self);
+  void checkAccessIn(Decl* d, const NamingClasses& through, const Ty* self = nullptr, Node* root = nullptr);
 
   // The struct rule, counted over the program's class definitions: a struct is a public value type,
   // so a private or protected member, a base that is not public or a virtual function makes it one

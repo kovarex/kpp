@@ -3823,6 +3823,10 @@ user copy constructor is not checked. A static data member's initializer is chec
 instance of a class template too. `--access-warnings` adds notes of the uses that friends allow, with counts. A
 conversion's resolve of the C++ it reads does not check.
 
+A member that a qualified name names (`Derived::count()`, `&T::field`, `typename T::Kind`, `decltype(x)::count()`) is
+named through its qualifier's class, not through the class that declares it ([class.access.base] 5): the friends and
+members of Derived may name what a base gives it, and what `public: using Base::count;` in it opens is public there.
+
 **Hidden friends, as C++ has them.** A friend function defined in its class is a function of the class's namespace
 that no ordinary lookup finds: only argument-dependent lookup, through an argument of the class, of a class deriving
 from it, of an instance with it as a template argument, of an enumeration or a class nested in it (C++'s associated

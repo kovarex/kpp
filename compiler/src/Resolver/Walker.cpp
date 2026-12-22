@@ -3555,6 +3555,7 @@ auto GlobalScope::Impl::Walker::resolveTypeName(NamedType* t) -> void
     l.scope = t->resolved->ownScope;
   }
   t->resolved = l.decl;
+  noteNamingClass(t, t->name, l);
   if (l.found == Found::No)
   {
     if (t->name.parts.size() == 1 && impl.builtinByName(t->name.parts[0].symbol))
@@ -4417,6 +4418,41 @@ auto GlobalScope::Impl::Walker::dependentNameType(Decl* d) -> const Ty*
   return element;
 }
 
+auto GlobalScope::Impl::Walker::noteNamingClass(Node* n, const QualifiedName& name, const Lookup& l) -> void
+{
+  if (!l.decl || !l.foundIn)
+    return;
+  // (a scoped enumeration's enumerator is as accessible as the enumeration, the part before it)
+  size_t last = l.foundIn->kind == ScopeKind::Enum ? 2 : 1;
+  if (name.parts.size() < last || (name.parts.size() == last && !name.typeQualifier))
+    return;
+  // Only where the access may depend on it: a member that is not public, or a using-declaration's, whose own access is the
+  // class's, in a class this code is not in.
+  auto mayDepend = [&](Decl* d)
+  {
+    if (d && d->kind == NodeKind::EnumeratorDecl && d->parent && d->parent->kind == NodeKind::EnumDecl)
+      d = d->parent;
+    Decl* owner = d ? impl.owningClassOf(d) : nullptr;
+    return owner && (d->access == Access::Private || d->access == Access::Protected || d->kind == NodeKind::UsingNameDecl) ? owner : nullptr;
+  };
+  Decl* owner = mayDepend(l.decl);
+  if (!owner && l.overloads)
+    for (const Entry& entry : *l.overloads)
+      if ((owner = mayDepend(entry.decl)))
+        break;
+  if (!owner || inCodeOf(scope, owner->ownScope))
+    return;
+  NamedType written{};
+  written.kind = NodeKind::NamedType;
+  written.token = n->token;
+  written.name = name;
+  written.name.parts.count -= uint32_t(last);
+  const Ty* q = typeOf(written.name.parts.empty() ? name.typeQualifier : &written);
+  q = q && q->isKnown() ? types.unqualified(types.stripRef(q)) : nullptr;
+  if (q && q->kind == TyKind::Class)
+    namingClasses[n] = q;
+}
+
 auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
 {
   if (e->name.empty())
@@ -4576,6 +4612,7 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
     if (VariableDecl* primary = impl.primaryVariableTemplate(l))
       l.decl = primary;
   e->resolved = l.decl;
+  noteNamingClass(e, e->name, l);
   // A template-id naming a variable: `println(ll < u, " ", sc >> 1)` reads `ll<u, " ", sc>` and then
   // `> 1` (design.md 22: the token after the `>` decides), which is an error, never the variable with
   // its arguments dropped (until 2026-11-05 println printed `false` for `true -28`).
@@ -13253,6 +13290,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         !(l.found == Found::No && impl.builtinByName(n->name.parts[0].symbol)) && !parenthesisedName && !c->parenthesisedCallee)
       addArgumentDependentCandidates(l, n->name.parts[0].symbol, argTypesOf(c->args), friendArgs, n->token, &callInstances, &privateOnly);
     n->resolved = l.decl;
+    noteNamingClass(n, n->name, l);
     switch (l.found)
     {
       case Found::No:
@@ -18737,7 +18775,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         if (activeSubst)
           if (Decl* cls = impl.owningClassOf(f); cls && cls->kind == NodeKind::ClassDecl)
             self = impl.substitute(impl.selfType(cls), *activeSubst);
-        impl.checkAccessIn(f, self);
+        impl.checkAccessIn(f, namingClasses, self);
       }
       if (autoReturn)
       {
@@ -18852,7 +18890,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       if (member && v->init && !bodyOf)
         recordFieldNames(v, v->init); // (a default initializer naming another field: `int b = this.a + 1;`)
       if ((impl.accessWarnings || impl.accessErrors) && !probing && !retypingElements && !bodyOf && returnFrames.empty())
-        impl.checkAccessIn(v); // (a local, also a lambda's in a member initializer: with the function it is in)
+        impl.checkAccessIn(v, namingClasses); // (a local, also a lambda's in a member initializer: with the function it is in)
       // Deduce `auto` now that the initializer is typed, and cache it on the declaration.
       // A type past a bound of nesting (`S<5000>::T` with S's member alias naming S<N - 1>'s, 4096
       // levels) is an error saying so, where codegen said only that a type could not be resolved.
@@ -21635,7 +21673,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         probe.walkType(copy); // (its names resolved, for their access)
         // (`typename W<int>::Short` with W<int> no such member: a dependent member of a class that is not, namesMissingMember)
         if (const Ty* ty = probe.typeOf(copy); !ty || !ty->isKnown() || probe.probeErrors != errorsBefore || impl.namesMissingMember(ty, 0) ||
-            (!impl.types.isDependent(ty) && !impl.namesOnlyAccessible(copy, bodyOf, context, self, &operatorCalls)))
+            (!impl.types.isDependent(ty) && !impl.namesOnlyAccessible(copy, bodyOf, context, self, probe.namingClasses, &operatorCalls)))
           satisfied = false;
       }
       std::vector<const Ty*> resultTypes;
@@ -21646,7 +21684,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         uint32_t errorsBefore = probe.probeErrors;
         const Ty* ty = probe.walkExpr(copy);
         if (!ty || !ty->isKnown() || probe.probeErrors != errorsBefore || probe.namesFunctionsWithoutTarget(copy) ||
-            (!impl.types.isDependent(ty) && !impl.namesOnlyAccessible(copy, bodyOf, context, self, &operatorCalls)))
+            (!impl.types.isDependent(ty) && !impl.namesOnlyAccessible(copy, bodyOf, context, self, probe.namingClasses, &operatorCalls)))
           satisfied = false;
         else if (i < r->noexceptRequired.size() && r->noexceptRequired[i] && !impl.types.isDependent(ty) && !probe.inGenericTemplate())
         {

@@ -3343,7 +3343,8 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           return p.type && p.type->isKnown() && !types.isDependent(p.type) && !mentionsUnknown(p.type);
         });
         Expr* typedCopy = nullptr;
-        const Ty* typed = typeOfSignatureExpression(d->expr, own, &typedCopy, nullptr, true);
+        NamingClasses through;
+        const Ty* typed = typeOfSignatureExpression(d->expr, own, &typedCopy, nullptr, true, &through);
         if (typed && typed->isKnown() && !types.isDependent(typed))
         {
           // What it names must be accessible from the template's declaration, access checking being part of the
@@ -3353,7 +3354,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           {
             std::vector<Scope*> context;
             accessContext(own.function, context);
-            if (!namesOnlyAccessible(typedCopy, own.function, context, nullptr))
+            if (!namesOnlyAccessible(typedCopy, own.function, context, nullptr, through))
               return types.unknown();
           }
           return decltypeOfExpr(typed, typedCopy);

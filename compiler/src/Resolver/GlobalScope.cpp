@@ -3356,7 +3356,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
         const Ty* self = nullptr;
         if (Decl* cls = Impl::enclosingClassDecl(w.scope); cls && cls->kind == NodeKind::ClassDecl)
           self = impl.substitute(impl.selfType(cls), subst);
-        impl.checkAccessIn(v, self, copy);
+        impl.checkAccessIn(v, w.namingClasses, self, copy);
       }
     }
     markBuilt(checked->state);

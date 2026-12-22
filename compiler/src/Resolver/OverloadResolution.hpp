@@ -392,7 +392,9 @@
   // Under ctx's elementPacks, typed for that element of them, as the code generator retypes a pack
   // expansion's pattern (constExpand's). objectType: the object `this` is there, if any.
   // substituting: typed under a substitution deduction made, where what does not form is a substitution failure (Walker::formedOnly).
-  const Ty* typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed = nullptr, const Ty* objectType = nullptr, bool substituting = false);
+  // through: set to the classes the typed copy's names name members through, for their access (namesOnlyAccessible).
+  const Ty* typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed = nullptr, const Ty* objectType = nullptr, bool substituting = false,
+                                      NamingClasses* through = nullptr);
   // How many typeOfSignatureExpression calls this thread is inside of (more than 8: no type), and the level (cachedLevels)
   // the outermost of them was entered at: that bound reached, a cached computation inside the outermost keeps nothing it
   // computed (cycleCutAt). A variable template's value counts its own from 0, as it does the other nestings

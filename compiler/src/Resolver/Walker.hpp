@@ -729,6 +729,10 @@
     const Ty* dependentNameType(Decl* d);
 
     const Ty* resolveName(NameExpr* e);
+    // The class n's qualified name, which l found, names its member through, kept in namingClasses for the member's access
+    // where that may depend on it (Impl::NamingClasses).
+    void noteNamingClass(Node* n, const QualifiedName& name, const Lookup& l);
+    Impl::NamingClasses namingClasses;
     // The type of a data member a name finds without an object (`v`, `Base::b`, l's) in a member
     // function, `this->v`: t made const where `this` points at const (a const member function's,
     // also in a lambda in it), as memberOf makes a const object's members; a mutable, static or
