@@ -2715,6 +2715,16 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
     if (p && p->kind == NodeKind::ParamDecl)
       own.push(static_cast<ParamDecl*>(p)->name, p);
   TypeContext ctx = contextOf(f, own, &s);
+  bool known = true; // (each argument)
+  for (Decl* p = f; p; p = p->parent)
+    for (Decl* tp : p->templateParams)
+      if (const Ty* t = s.find(tp); !t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
+        known = false;
+  // Its types must form (`sizeof(InfoOf<T>)`, `isSame<InfoOf<T>, i32>`) and its names must be ones that f may use
+  // (`T::count` of a private member), or it is not satisfied ([temp.constr.atomic] 3): writtenForms. Until 2026-12-22
+  // neither was asked, and it held, silently.
+  if (known && (expressionTypesForm(e, f, nullptr, ctx, depth + 1, nullptr) == Formed::No || !constantAccessible(e, nullptr, f, ctx, depth + 1, nullptr)))
+    return doesNotForm();
   if (e->kind == NodeKind::NameExpr)
   {
     auto* n = static_cast<NameExpr*>(e);
@@ -2722,15 +2732,9 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
     {
       std::vector<const Ty*> args = traitArgs(*trait, ctx, depth + 1);
       if (args.empty())
-      {
         // Arguments that do not form for known parameters (`decltype(declval<T>().str())` for
         // a T without str()): a substitution failure, so not satisfied, as C++ has it.
-        for (Decl* p = f; p; p = p->parent)
-          for (Decl* tp : p->templateParams)
-            if (const Ty* t = s.find(tp); !t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
-              return std::nullopt;
-        return doesNotForm();
-      }
+        return known ? doesNotForm() : std::nullopt;
       return traitValue(symbols.name(trait->symbol), args);
     }
     // `has_str<T>` with `template<class T> concept has_str = requires(const T& value) { value.str(); };`.
@@ -2788,10 +2792,8 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
   // substitution failure, so not satisfied ([temp.constr.atomic] 3), as a trait's arguments above. One that forms and
   // is no constant the compiler evaluates stays unknown, its callers' error, never a guess; so does one naming what
   // nothing declares (`requires (noSuchTrait<T>)`: no substitution fails there, the callers name it).
-  for (Decl* p = f; p; p = p->parent)
-    for (Decl* tp : p->templateParams)
-      if (const Ty* t = s.find(tp); !t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
-        return std::nullopt;
+  if (!known)
+    return std::nullopt;
   const Ty* t = typeOfSignatureExpression(e, ctx);
   // An operator has a type whatever its operands are (`Holder<F>::Value == 7` is a bool): an operand that names a member the
   // class its qualifier is for these arguments does not declare (an F whose Holder is a partial specialization without Value)
@@ -3027,6 +3029,7 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
     if (Span<const void* const> a = arguments(*p.key), b = arguments(key); std::equal(a.begin(), a.end(), b.begin(), b.end()))
     {
       cycleCutAt = std::min(cycleCutAt, p.level);
+      ++valueCycles;
       return std::nullopt;
     }
   if (!stackRoomLeft()) // (its expressions' depth starts afresh)
@@ -3038,20 +3041,12 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
     return std::nullopt;
   struct InProgress
   {
-    explicit InProgress(const std::vector<const void*>* key) : outerSignatures(signatureNesting())
-    {
-      signatureNesting() = {};
-      valuesInProgress.push_back({key, cachedLevels});
-    }
-    ~InProgress()
-    {
-      valuesInProgress.pop_back();
-      signatureNesting() = outerSignatures;
-    }
+    explicit InProgress(const std::vector<const void*>* key) { valuesInProgress.push_back({key, cachedLevels}); }
+    ~InProgress() { valuesInProgress.pop_back(); }
     InProgress(const InProgress&) = delete;
     InProgress& operator=(const InProgress&) = delete;
 
-    SignatureNesting outerSignatures;
+    SignaturesOfItsOwn signatures;
   } inProgress(&key);
   LocalStack sourceOwn(source);
   pushEnclosingTemplateParams(source, sourceOwn);
@@ -3225,6 +3220,20 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   InstanceCopier copier(instanceArena());
   bool dependent = false;
   bool undecided = false; // (a `{ e } noexcept` whose e canThrow does not decide yet, a constant the compiler cannot evaluate)
+  // What a type gives a template or an array (`typename Helper<Data (*)(), &T::info>`, `typename Size<sizeof(T::field)>`),
+  // or an alias template's type there: until 2026-12-22 one that does not form left the class an unknown argument, and the
+  // requirement held, silently. (The access of the names written here is checked below.)
+  const TypeContext written{probe.scope, &probe.locals, &s, file->tokens, file->text};
+  auto forms = [&](Type* t) {
+    if (!(typeWrites(t, {}, probe.scope, &probe.locals, 0) & WRITES_Forming))
+      return true;
+    Formed formed = writtenForms(t, nullptr, nullptr, written, 1);
+    undecided = undecided || formed == Formed::Undecided;
+    return formed != Formed::No;
+  };
+  for (Decl* p : r->params) // (`requires(InfoOf<T>* p) { p; }`)
+    if (!static_cast<ParamDecl*>(p)->isPack && !forms(static_cast<ParamDecl*>(p)->type))
+      return false;
   for (Type* t : r->typeRequirements)
   {
     Type* copy = copier.typeAlone(t);
@@ -3237,15 +3246,8 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
       dependent = true;
     else if (!namesOnlyAccessible(copy, fn, context, nullptr, probe.namingClasses, &operatorCalls))
       return false;
-    // A constant it gives a template or an array (`typename Helper<Data (*)(), &T::info>`, `typename Size<sizeof(T::field)>`):
-    // until 2026-12-22 one that does not form left the class an unknown argument, and the requirement held, silently.
-    else if (writesConstant(t))
-    {
-      Formed formed = constantsForm(t, nullptr, TypeContext{probe.scope, &probe.locals, &s, file->tokens, file->text}, 1);
-      if (formed == Formed::No)
-        return false;
-      undecided = undecided || formed == Formed::Undecided;
-    }
+    else if (!forms(t))
+      return false;
   }
   std::vector<const Ty*> resultTypes;
   for (size_t i = 0; i < r->requirements.size(); ++i)
@@ -3259,6 +3261,12 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
       dependent = true;
     else if (!namesOnlyAccessible(copy, fn, context, nullptr, probe.namingClasses, &operatorCalls))
       return false;
+    else if (Formed formed = expressionTypesForm(r->requirements[i], nullptr, nullptr, written, 1, nullptr); formed != Formed::Yes)
+    {
+      if (formed == Formed::No)
+        return false;
+      undecided = true;
+    }
     else if (i < r->noexceptRequired.size() && r->noexceptRequired[i] && !probe.inGenericTemplate())
     {
       // `{ t.size() } noexcept`: not satisfied when the expression is potentially-throwing ([expr.prim.req.compound] 1.2).
@@ -4557,12 +4565,9 @@ auto GlobalScope::Impl::writtenNameNotFormed(FunctionDecl* f, const Subst& s) ->
   return nullptr;
 }
 
-auto GlobalScope::Impl::signatureConstantsForm(FunctionDecl* f, const Subst& s, Node** at) -> Formed
+auto GlobalScope::Impl::signatureForms(FunctionDecl* f, const Subst& s, FormingNote* note) -> Formed
 {
-  bool any = writesConstant(f->returnType) || writesConstant(f->trailingReturn);
-  for (Decl* p : f->params)
-    any = any || (p && p->kind == NodeKind::ParamDecl && writesConstant(static_cast<ParamDecl*>(p)->type));
-  if (!any)
+  if (!(writes(f) & WRITES_Forming))
     return Formed::Yes;
   Subst own;
   for (Decl* p : f->templateParams)
@@ -4578,12 +4583,12 @@ auto GlobalScope::Impl::signatureConstantsForm(FunctionDecl* f, const Subst& s, 
   Formed all = Formed::Yes;
   auto look = [&](Type* t, const TypeContext& c) {
     if (all != Formed::No)
-      all = std::min(all, constantsForm(t, &own, c, 1, at));
+      all = std::min(all, writtenForms(t, f, &own, c, 1, note));
   };
   look(f->returnType, ctx);
   look(f->trailingReturn, ctx);
   for (Decl* p : f->params)
-    if (auto* param = p && p->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(p) : nullptr; param && writesConstant(param->type))
+    if (auto* param = p && p->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(p) : nullptr)
     {
       if (!param->isPack)
         look(param->type, ctx);
@@ -4602,68 +4607,6 @@ auto GlobalScope::Impl::undecidedConstant(FunctionDecl* f, const Subst& s) -> st
   const std::string& why = constWhy();
   return "this constant in the type of " + (f->name.empty() ? std::string("?") : debugName(f->name.last().symbol)) + " cannot be evaluated for " +
          with + (why.empty() ? std::string() : " (" + why + ")") + ", so whether the call may take it is not known";
-}
-
-auto GlobalScope::Impl::aliasNamesTrait(Decl* alias, int depth) -> bool
-{
-  if (!alias || alias->kind != NodeKind::UsingAliasDecl || alias->templateParams.empty() || depth > 8)
-    return false;
-  {
-    std::lock_guard lock(traitAliasMutex);
-    if (auto it = traitAliasAnswers.find(alias); it != traitAliasAnswers.end())
-      return it->second;
-  }
-  LocalStack own(alias);
-  for (Decl* p : alias->templateParams)
-    own.push(static_cast<TemplateParamDecl*>(p)->name, p);
-  bool found = false;
-  forEachNode(static_cast<UsingAliasDecl*>(alias)->type, [&](Node* n) {
-    if (found || n->kind != NodeKind::NamedType)
-      return;
-    const QualifiedName& name = static_cast<NamedType*>(n)->name;
-    if (name.empty() || !name.last().hasTemplateArgs || name.last().symbol == UINT32_MAX)
-      return;
-    if (isTypeTraitName(name.last().symbol))
-      found = true;
-    else if (Lookup l = lookupQualified(name, lexicalScopeOf(alias), &own, 0); l.decl && l.decl != alias)
-      found = aliasNamesTrait(l.decl, depth + 1);
-  });
-  std::lock_guard lock(traitAliasMutex);
-  traitAliasAnswers.emplace(alias, found);
-  return found;
-}
-
-auto GlobalScope::Impl::signatureNamesTraitAlias(FunctionDecl* f) -> bool
-{
-  {
-    std::lock_guard lock(traitAliasMutex);
-    if (auto it = traitAliasAnswers.find(f); it != traitAliasAnswers.end())
-      return it->second;
-  }
-  LocalStack own(f);
-  for (Decl* p : f->templateParams)
-    own.push(static_cast<TemplateParamDecl*>(p)->name, p);
-  bool found = false;
-  auto look = [&](Type* t) {
-    if (t && !found)
-      forEachNode(t, [&](Node* n) {
-        if (found || n->kind != NodeKind::NamedType)
-          return;
-        const QualifiedName& name = static_cast<NamedType*>(n)->name;
-        if (name.empty() || !name.last().hasTemplateArgs || name.last().symbol == UINT32_MAX || isTypeTraitName(name.last().symbol))
-          return;
-        if (Lookup l = lookupQualified(name, lexicalScopeOf(f), &own, 0); l.decl)
-          found = aliasNamesTrait(l.decl, 0);
-      });
-  };
-  look(f->returnType);
-  look(f->trailingReturn);
-  for (Decl* p : f->params)
-    if (p && p->kind == NodeKind::ParamDecl)
-      look(static_cast<ParamDecl*>(p)->type);
-  std::lock_guard lock(traitAliasMutex);
-  traitAliasAnswers.emplace(f, found);
-  return found;
 }
 
 // Whether t names a member of a class (`typename X<...>::type`), anywhere in it.
@@ -4803,8 +4746,11 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
   Subst deduced = classSubst ? *classSubst : Subst{};
   size_t givenCount = deduced.pairs.size();
   deduceCall(f, ft, argTypes, deduced);
-  if (!deductionsAgree(f, ft, argTypes, deduced, givenCount) || !fillDefaultTemplateArgs(f, deduced))
+  FormingNote inDefault;
+  if (!deductionsAgree(f, ft, argTypes, deduced, givenCount) || (!fillDefaultTemplateArgs(f, deduced, &inDefault) && inDefault.why.empty()))
     return {};
+  if (!inDefault.why.empty())
+    return "a default template argument of it does not form, as " + inDefault.why;
   std::string with;
   for (Decl* tp : f->templateParams)
   {
@@ -4839,7 +4785,7 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
   if (std::optional<int64_t> bound = nonPositiveArrayBound(f, deduced))
     return "with " + with + ", an array bound in its type is " + std::to_string(*bound) + ", which no array has";
   if (namesDependentMember(ft) || signatureHasDecltype(f) || signatureNamesTrait(f, [&](uint32_t t) { return t != UINT32_MAX && isTypeTraitName(t); }) ||
-      signatureNamesTraitAlias(f))
+      (writes(f) & WRITES_AliasOfTrait))
     if (const Ty* typed = declaredTypeOf(f, &deduced, 0); typed && typed->kind == TyKind::Function)
     {
       if (!typed->inner || mentionsUnknown(typed->inner) || namesMissingMember(typed->inner))
@@ -4850,8 +4796,8 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
       if (mentionsUnknown(typed) || namesMissingMember(typed))
         return "with " + with + ", its type does not form";
     }
-  if (signatureConstantsForm(f, deduced) == Formed::No)
-    return "with " + with + ", a constant in its type does not form";
+  if (FormingNote note; signatureForms(f, deduced, &note) == Formed::No)
+    return "with " + with + ", " + (note.why.empty() ? "a constant or an alias template in its type does not form" : "its type does not form, as " + note.why);
   if (NamedType* n = writtenNameNotFormed(f, deduced))
   {
     std::string name;
@@ -5198,6 +5144,8 @@ auto GlobalScope::Impl::compareOperandConversions(const Ty* operand, int rankA, 
   return rankA < rankB ? -1 : rankA > rankB ? 1 : 0;
 }
 
+thread_local bool GlobalScope::Impl::membersThroughBases = true;
+
 auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* sharedSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit, const std::vector<bool>* nullConstants, std::vector<FunctionDecl*>* tiedOut, const std::vector<const Ty*>* bitFieldPromotions, const std::vector<const Subst*>* candidateSubsts, size_t* chosenIndex, const std::function<bool(FunctionDecl*, Subst&)>* afterDeduction) -> FunctionDecl*
 {
   bool argsConcrete = true, argPack = false;
@@ -5209,6 +5157,7 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
   bool byType = argumentsByTypeAllowed; // (this call's alone: what it asks inside is matched by position)
   AllowArgumentsByType inside(false);
   std::vector<Candidate> viable;
+  std::vector<Candidate> throughBases; // (membersThroughBases: those that take the arguments where viable has none)
   bool objectConst = objectTy && types.stripRef(objectTy)->isConst;
   bool objectVolatile = objectTy && types.stripRef(objectTy)->isVolatile;
   // The object's value category where the caller gives it, an lvalue as T&, an rvalue as T&& (a
@@ -5280,8 +5229,10 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       deduceCall(f, ft, argTypes, deduced);
       if (!deductionsAgree(f, ft, argTypes, deduced, givenCount))
         continue; // `f(1, 2.5)` of `f(T, T)`: T deduced as int and as double, no candidate
-      if (!fillDefaultTemplateArgs(f, deduced, &c.undecided))
+      FormingNote inDefault;
+      if (!fillDefaultTemplateArgs(f, deduced, &inDefault))
         continue; // a default template argument that is no type: not a candidate
+      c.undecided = inDefault.undecided;
       if (c.undecided)
         c.undecidedWhy = undecidedConstant(f, deduced);
       if (argsConcrete)
@@ -5320,7 +5271,7 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       if (argTypes.size() > expanded->args.size() || argTypes.size() + defaults < expanded->args.size())
         continue;
     }
-    bool ok = true;
+    bool ok = true, hidden = false; // (hidden: its type names a member through a base that is not accessible)
     const Ty* retyped = nullptr; // (f's type under the deduced arguments, typed once when a parameter needs it)
     for (size_t i = 0; i < argTypes.size() && ok; ++i)
     {
@@ -5451,11 +5402,11 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       ok = false;
     if (ok && argsConcrete && !f->templateParams.empty() && ft && ft->kind == TyKind::Function &&
         (namesDependentMember(ft) || signatureHasDecltype(f) || signatureNamesTrait(f, [&](uint32_t t) { return t != UINT32_MAX && isTypeTraitName(t); }) ||
-         signatureNamesTraitAlias(f)))
+         (writes(f) & WRITES_AliasOfTrait)))
     {
       // (typed again under the deduced arguments, as the call's result is: the declaration's own
       // typing leaves a value such as `sizeof(T) == 4` uncomputed. So does an alias template of a trait,
-      // `Pres<A, U>*` with `using Pres = std::EnableIf<std::isBaseOf<U, S>>` (signatureNamesTraitAlias): until 2026-12-21
+      // `Pres<A, U>*` with `using Pres = std::EnableIf<std::isBaseOf<U, S>>` (WRITES_AliasOfTrait): until 2026-12-21
       // never typed again, so a candidate whose EnableIf gives no type stayed one, and was called where C++ calls another,
       // silently)
       const Ty* typed = declaredTypeOf(f, &deduced, 0);
@@ -5470,22 +5421,34 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     // So must a constant that it gives a template or an array: `Helper<Data (*)(), &T::info>*`, the older way to ask whether
     // a class has such a member, `Size<sizeof(T::field)>*`, `Size<T::count + 1>*`. Until 2026-12-22 an argument that did not
     // form left the parameter's type unknown, which took any argument, so that the template was a candidate whatever T was,
-    // and called where C++ calls the overload beside it (Unreal's GENERATE_MEMBER_FUNCTION_CHECK was always true).
+    // and called where C++ calls the overload beside it (Unreal's GENERATE_MEMBER_FUNCTION_CHECK was always true). So must
+    // an alias template's type there, and what it names be accessible to f (signatureForms): until 2026-12-22 `InfoOf<T>*`
+    // with `using InfoOf = Helper<Data (*)(), &T::info>` took any class, silently, and `typename T::Id` of a class whose Id is
+    // private was an error where C++ calls another overload.
     if (ok && argsConcrete && !f->templateParams.empty())
     {
-      Node* at = nullptr;
-      Formed formed = signatureConstantsForm(f, deduced, &at);
+      FormingNote note;
+      Formed formed = signatureForms(f, deduced, &note);
+      if (formed == Formed::No && note.unreached && membersThroughBases)
+      {
+        note = {};
+        note.throughBases = true;
+        formed = signatureForms(f, deduced, &note);
+        hidden = true;
+      }
       ok = formed != Formed::No;
       if (formed == Formed::Undecided && !c.undecided)
       {
-        c.undecided = at;
+        c.undecided = note.undecided;
         c.undecidedWhy = undecidedConstant(f, deduced);
       }
     }
     c.emptyText = textAt != SIZE_MAX && argTypes.size() <= textAt;
     if (ok)
-      viable.push_back(std::move(c));
+      (hidden ? throughBases : viable).push_back(std::move(c));
   }
+  if (viable.empty())
+    viable = std::move(throughBases);
   ambiguous = false;
   if (viable.empty())
     return byType && argsConcrete && !candidateSubsts ? chooseByType(candidates, argTypes, sharedSubst, objectTy, ambiguous, bindExplicit) : nullptr;

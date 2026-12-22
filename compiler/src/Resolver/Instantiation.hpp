@@ -215,8 +215,9 @@
   // member, for the code generator's error to name; never looked into). Null when the arguments decide the class.
   const Ty* undecidedClass(const Lookup& l, const NamePart& part, const TypeContext& ctx, int depth);
   // An alias template bound to a template template parameter (a class type whose declaration is the alias, its arguments
-  // those of the class templates the alias is declared in) applied to written arguments: the alias's type with them.
-  const Ty* applyAliasTemplate(const Ty* bound, const std::vector<const Ty*>& written, int depth);
+  // those of the class templates the alias is declared in) applied to written arguments: the alias's type with them. use: set
+  // to the alias and what its parameters are bound to.
+  const Ty* applyAliasTemplate(const Ty* bound, const std::vector<const Ty*>& written, int depth, AliasUse* use = nullptr);
   // A class object's value as a template argument (TypeTable::objectValue) and back: its parts
   // integers (bool, char, integer, enumeration) and objects of such parts; null (nullopt) for any
   // other part (a floating value, a pointer, a reference), which no argument holds yet.
@@ -616,9 +617,9 @@
   // declaration and its separate definition each have their own, and signatures must compare equal.
   // The template parameters deduction left unbound take their defaults (`typename = EnableIf<...>`);
   // a default that is no type (EnableIf of a false condition) makes the candidate drop out.
-  // undecided: a constant that such a type writes and that the compiler cannot evaluate (Formed::Undecided), which leaves open
-  // whether it forms (true is returned).
-  bool fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Node** undecided = nullptr);
+  // note: a constant that such a type writes and that the compiler cannot evaluate (Formed::Undecided), which leaves open
+  // whether it forms (true is returned), or why one does not form.
+  bool fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, FormingNote* note = nullptr);
   // Whether one of f's parameters names its pack, a call's to deduce: a pack no parameter names is empty where none is written.
   bool packDeducible(FunctionDecl* f, Decl* pack);
 

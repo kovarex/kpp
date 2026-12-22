@@ -228,21 +228,14 @@
   bool namesMissingMember(const Ty* t, int depth = 0);
   // Whether t names a member of a class (`typename X<...>::type`), anywhere in it.
   bool namesDependentMember(const Ty* t, int depth = 0);
-  // Whether function template f's result or a parameter's type names an alias template whose type names a type trait
-  // (isTypeTraitName), itself or through another alias template: `Pres<A, U>*` with `using Pres = std::EnableIf<...>`,
-  // typed again under the deduced arguments as EnableIf written in the signature is. Kept per declaration.
-  bool signatureNamesTraitAlias(FunctionDecl* f);
-  bool aliasNamesTrait(Decl* alias, int depth);
-  std::mutex traitAliasMutex;
-  std::unordered_map<const Decl*, bool> traitAliasAnswers;
   // The first qualified name that function template f's result and parameter types write in a template argument list,
   // with a qualifier that names one of f's template parameters (`VoidT<T::type>*`, `typename AlwaysVoid<typename
   // T::type>::type`), that names nothing under the deduced arguments s (qualifiedNameForms), though the type it is written
   // in drops it ([temp.deduct] 8, CWG 1558): f is then no candidate. Null when each names something.
   NamedType* writtenNameNotFormed(FunctionDecl* f, const Subst& s);
-  // Whether the constants form that function template f's result and parameter types write and that name one of its template
-  // parameters (constantsForm), under the deduced arguments s: where one does not, f is no candidate.
-  Formed signatureConstantsForm(FunctionDecl* f, const Subst& s, Node** at = nullptr);
+  // Whether what function template f's result and parameter types write and that names one of its template parameters forms
+  // (writtenForms) under the deduced arguments s: where it does not, f is no candidate.
+  Formed signatureForms(FunctionDecl* f, const Subst& s, FormingNote* note = nullptr);
   // The error of a constant of f's type or of a default template argument, undecided under s (constWhy: the reason).
   std::string undecidedConstant(FunctionDecl* f, const Subst& s);
   bool convertsByOperator(const Ty* a, const Ty* param, int depth, int baseDepth = 0, bool allowExplicit = false, bool rvalues = false);
@@ -411,14 +404,24 @@
                                       NamingClasses* through = nullptr);
   // How many typeOfSignatureExpression calls this thread is inside of (more than 8: no type), and the level (cachedLevels)
   // the outermost of them was entered at: that bound reached, a cached computation inside the outermost keeps nothing it
-  // computed (cycleCutAt). A variable template's value counts its own from 0, as it does the other nestings
-  // (CachedEvaluation): kept, it is the same for every asker.
+  // computed (cycleCutAt). A variable template's value and which specialization a class's arguments pick count their own from
+  // 0, as they do the other nestings (CachedEvaluation): kept, they are the same for every asker.
   struct SignatureNesting
   {
     int depth = 0;
     int baseLevel = 0;
   };
   static SignatureNesting& signatureNesting();
+  // Around a kept answer's computation: its own count.
+  struct SignaturesOfItsOwn
+  {
+    SignaturesOfItsOwn() : outer(signatureNesting()) { signatureNesting() = {}; }
+    ~SignaturesOfItsOwn() { signatureNesting() = outer; }
+    SignaturesOfItsOwn(const SignaturesOfItsOwn&) = delete;
+    SignaturesOfItsOwn& operator=(const SignaturesOfItsOwn&) = delete;
+
+    SignatureNesting outer;
+  };
 
   // The first name in a requires clause that names nothing (`requires (noSuchTrait<T>)`), or "".
   std::string undeclaredNameIn(Expr* e, Decl* f, const LocalStack& own, int depth = 0);
@@ -636,6 +639,17 @@
     bool saved;
     explicit AllowArgumentsByType(bool allow) : saved(argumentsByTypeAllowed) { argumentsByTypeAllowed = allow; }
     ~AllowArgumentsByType() { argumentsByTypeAllowed = saved; }
+  };
+  // Whether chooseAmong takes, where no other candidate takes the arguments, one whose type names a member through a base
+  // that is not accessible (`C::Id first(const C&)` of a C whose base with Id is private): C++ has no function to call there,
+  // and plain code may name such a member as long as kpp does not check that (design.md, "Access control"). Not in a
+  // requirement or a signature, which it does not satisfy.
+  static thread_local bool membersThroughBases;
+  struct MembersThroughBases
+  {
+    bool saved;
+    explicit MembersThroughBases(bool allow) : saved(membersThroughBases) { membersThroughBases = allow; }
+    ~MembersThroughBases() { membersThroughBases = saved; }
   };
   // chooseAmong's last choice by type (chosen, its type and argumentOf), or, choosing none, why: the walk's to rewrite
   // the call (Walker::arrangeByType) or to say why not.

@@ -1,0 +1,27 @@
+// spec: design.md 3 (substitution, [temp.deduct] 8): a member function named in a `decltype` of a signature, `decltype(static_cast<bool (T::*)(const char*, usize)>(&T::ParseFrom))` or `decltype(&T::ParseFrom)`, forms where T has that member and removes the candidate where T has none or is no class, through an alias template and written out, as a template argument, a result type, a parameter and a default argument
+// found 2026-12-22 in re2 (re2.h, `RE2::Arg's CanParseFrom`), as the game Factorio compiles it: "this constant in the type of Arg cannot be evaluated for T = uint16, ... so whether the call may take it is not known"
+struct Piece { bool ParseFrom(const char* s, usize n) { return s && n; } };
+struct Plain { i32 v = 0; };
+template<typename T> using C1 = std::EnableIf<std::isMemberFunctionPointer<decltype(static_cast<bool (T::*)(const char*, usize)>(&T::ParseFrom))>, i32>;
+template<typename T, C1<T> = 0> i32 a(i32) { return 1; }
+template<typename T> i32 a(...) { return 0; }
+template<typename T> using C2 = std::EnableIf<std::isMemberFunctionPointer<decltype(&T::ParseFrom)>, i32>;
+template<typename T, C2<T> = 0> i32 b(i32) { return 1; }
+template<typename T> i32 b(...) { return 0; }
+template<typename T, std::EnableIf<std::isMemberFunctionPointer<decltype(static_cast<bool (T::*)(const char*, usize)>(&T::ParseFrom))>, i32> = 0> i32 c(i32) { return 1; }
+template<typename T> i32 c(...) { return 0; }
+template<typename T> C1<T> d(i32) { return 1; }
+template<typename T> i32 d(...) { return 0; }
+template<typename T> i32 e(C1<T>*) { return 1; }
+template<typename T> i32 e(...) { return 0; }
+template<typename T, typename = C1<T>> i32 f(i32) { return 1; }
+template<typename T> i32 f(...) { return 0; }
+i32 main()
+{
+  std::println(a<Piece>(0), a<Plain>(0), a<u16>(0));
+  std::println(b<Piece>(0), b<Plain>(0), b<u16>(0));
+  std::println(c<Piece>(0), c<Plain>(0), c<u16>(0));
+  std::println(d<Piece>(0), d<Plain>(0), d<u16>(0));
+  std::println(e<Piece>(nullptr), e<Plain>(nullptr), e<u16>(nullptr));
+  std::println(f<Piece>(0), f<Plain>(0), f<u16>(0));
+}

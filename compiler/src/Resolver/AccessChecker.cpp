@@ -271,7 +271,9 @@ auto GlobalScope::Impl::accessOf(Decl* used, FunctionDecl* fn, const std::vector
   // `public: using B::get;` making it public in M, and so in C (usingsOnPath; until 2026-12-01 only the naming class's
   // was seen, `c.get()` an error), and an operator's, by its symbol (functionSymbol: `public: using B::operator[];`
   // was not seen at all, the name part of an operator having no symbol of its own).
-  uint32_t symbol = usingSymbol(member);
+  // (and an enumerator's, by its own name, and a type's: until 2026-12-22 neither, `T::Id` of `public: using Base::Id;`
+  // with a protected Id was refused)
+  uint32_t symbol = usingSymbol(used);
   if (symbol != UINT32_MAX && naming && naming != owner->ownScope)
   {
     std::vector<std::pair<UsingNameDecl*, Scope*>> usings;
@@ -338,7 +340,26 @@ auto GlobalScope::Impl::usingSymbol(Decl* member) const -> uint32_t
     return functionSymbol(static_cast<FunctionDecl*>(member)->name);
   if (member->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(member)->name.empty())
     return static_cast<VariableDecl*>(member)->name.last().symbol;
-  return UINT32_MAX;
+  if (member->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(member)->name.empty())
+    return static_cast<ClassDecl*>(member)->name.last().symbol;
+  if (member->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(member)->name.empty())
+    return static_cast<EnumDecl*>(member)->name.last().symbol;
+  return member->kind == NodeKind::UsingAliasDecl   ? static_cast<UsingAliasDecl*>(member)->name
+         : member->kind == NodeKind::EnumeratorDecl ? static_cast<EnumeratorDecl*>(member)->name : UINT32_MAX;
+}
+
+auto GlobalScope::Impl::mayName(Decl* used, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self, const Ty* namingType,
+                                const Decl* from, std::string* why, bool* unreached) -> bool
+{
+  AccessDecision a = accessOf(used, fn, context, naming, self, namingType, from);
+  const bool reached = !a.allowed || !namingType || reachesMember(namingType, used, fn, context);
+  if (unreached)
+    *unreached = !reached;
+  if (why && !a.allowed)
+    *why = accessName(a.member) + " is " + (a.isProtected ? "protected" : "private");
+  else if (why && !reached)
+    *why = accessName(used) + " is a member of a base of " + types.toString(namingType, &symbols) + " that is not accessible";
+  return a.allowed && reached;
 }
 
 auto GlobalScope::Impl::usingsOnPath(Scope* naming, Scope* owner, uint32_t symbol, std::vector<std::pair<UsingNameDecl*, Scope*>>& out) -> void
@@ -529,7 +550,8 @@ auto GlobalScope::Impl::usedAt(Node* n, Scope*& naming, const NamingClasses& thr
 }
 
 auto GlobalScope::Impl::namesOnlyAccessible(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self,
-                                            const NamingClasses& through, const ProbedOperatorCalls* probed) -> bool
+                                            const NamingClasses& through, const ProbedOperatorCalls* probed, const Decl* from,
+                                            std::string* why) -> bool
 {
   bool accessible = true;
   forEachNode(n, [&](Node* node)
@@ -539,11 +561,149 @@ auto GlobalScope::Impl::namesOnlyAccessible(Node* n, FunctionDecl* fn, const std
     Scope* naming;
     const Ty* namingType;
     if (Decl* used = usedAt(node, naming, through, self, probed, &namingType))
-      accessible = accessOf(used, fn, context, naming, self, namingType).allowed;
+      accessible = mayName(used, fn, context, naming, self, namingType, from, why);
     if (accessible)
       accessible = convertsOnlyAccessibly(node, fn, context, probed);
   });
   return accessible;
+}
+
+auto GlobalScope::Impl::selfUnder(const TypeContext& ctx) -> const Ty*
+{
+  Decl* cls = ctx.scope ? enclosingClassDecl(ctx.scope) : nullptr;
+  if (!cls || cls->kind != NodeKind::ClassDecl)
+    return nullptr;
+  return ctx.subst ? substitute(selfType(cls), *ctx.subst) : selfType(cls);
+}
+
+auto GlobalScope::Impl::expressionAccessible(Expr* e, Decl* code, const TypeContext& ctx, FormingNote* note, const Ty** type) -> bool
+{
+  std::string why = constWhy();
+  Expr* typed = nullptr;
+  NamingClasses through;
+  const Ty* t = typeOfSignatureExpression(e, ctx, &typed, nullptr, true, &through);
+  if (type)
+    *type = t;
+  constWhy() = why;
+  if (!typed)
+    return true;
+  std::vector<Scope*> context;
+  accessContext(code, context);
+  return namesOnlyAccessible(typed, code->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(code) : nullptr, context, selfUnder(ctx),
+                             through, nullptr, code, note ? &note->why : nullptr);
+}
+
+auto GlobalScope::Impl::memberNamedAt(const QualifiedName& name, uint32_t token, size_t part, const TypeContext& ctx, int depth, const Ty*& through)
+  -> Decl*
+{
+  through = nullptr;
+  const uint32_t symbol = name.parts[part].symbol;
+  if (symbol == UINT32_MAX || (part == 0 && !name.typeQualifier))
+    return nullptr;
+  QualifiedName upTo = name;
+  upTo.parts.count = uint32_t(part + 1);
+  NamedType written{};
+  const Ty* q = convertType(writtenQualifier(upTo, token, written), ctx, depth + 1);
+  q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+  Scope* inside = q && q->kind == TyKind::Class && !types.isDependent(q) ? classScopeOf(q) : nullptr;
+  if (!inside)
+    return nullptr;
+  through = q;
+  Lookup member;
+  lookupMember(inside, symbol, member, depth + 1);
+  if (member.found == Found::No)
+    lookupThroughBaseInstances(q, symbol, member, depth + 1);
+  return member.found == Found::No ? nullptr : member.decl;
+}
+
+auto GlobalScope::Impl::nameAccessible(const QualifiedName& name, uint32_t token, Decl* code, const Subst* naming, const TypeContext& ctx, int depth,
+                                       FormingNote* note) -> bool
+{
+  bool decided = !naming || (name.typeQualifier && mentionsBound(name.typeQualifier, *naming));
+  for (size_t p = 0; p < name.parts.size(); ++p)
+  {
+    const Ty* through = nullptr;
+    if (Decl* member = decided ? memberNamedAt(name, token, p, ctx, depth, through) : nullptr; member && member->kind != NodeKind::FunctionDecl)
+    {
+      std::vector<Scope*> context;
+      accessContext(code, context);
+      bool unreached = false;
+      if (!mayName(member, code->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(code) : nullptr, context, classScopeOf(through),
+                   selfUnder(ctx), through, code, note ? &note->why : nullptr, &unreached))
+      {
+        if (note)
+          note->unreached = unreached;
+        if (!unreached || !note || !note->throughBases)
+          return false;
+      }
+    }
+    NamedType one{};
+    one.kind = NodeKind::NamedType;
+    one.name.parts = Span<NamePart>{name.parts.data + p, 1};
+    decided = decided || mentionsBound(&one, *naming);
+  }
+  return true;
+}
+
+auto GlobalScope::Impl::constantAccessible(Node* value, const Ty* made, Decl* code, const TypeContext& ctx, int depth, FormingNote* note) -> bool
+{
+  Expr* e = value->kind == NodeKind::FunctionType ? static_cast<FunctionType*>(value)->asCall
+            : value->kind == NodeKind::ArrayType  ? static_cast<ArrayType*>(value)->asIndex
+            : uint8_t(value->kind) > uint8_t(NodeKind::PackType) ? static_cast<Expr*>(value) : nullptr;
+  if (!code)
+    return true;
+  // `&T::info`, `T::info`: of the functions of the name the one that the parameter's type chose (templateArgument).
+  auto* address = e && e->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(e)->isKeyword && P(static_cast<UnaryExpr*>(e)->op) == P::Amp
+                    ? static_cast<UnaryExpr*>(e)->operand : nullptr;
+  const QualifiedName* chosen = !made || made->kind != TyKind::Value || !made->decl ? nullptr
+                                : address && address->kind == NodeKind::NameExpr    ? &static_cast<NameExpr*>(address)->name
+                                : value->kind == NodeKind::NamedType && made->decl->kind == NodeKind::FunctionDecl ? &static_cast<NamedType*>(value)->name
+                                                                                                                   : nullptr;
+  if (chosen)
+  {
+    const Ty* through = nullptr;
+    memberNamedAt(*chosen, value->token, chosen->parts.size() - 1, ctx, depth, through);
+    std::vector<Scope*> context;
+    accessContext(code, context);
+    return mayName(made->decl, code->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(code) : nullptr, context,
+                   through ? classScopeOf(through) : nullptr, selfUnder(ctx), through, code, note ? &note->why : nullptr) &&
+           nameAccessible(*chosen, value->token, code, nullptr, ctx, depth, note);
+  }
+  if (!e)
+    return true; // (a name read as a type: writtenForms looks at it as at one)
+  // The names of constants and types alone (`Traits<T>::small == 1 && std::isSame<T, U>`) are looked up; what else there is
+  // needs the expression's types: which function a call or a name takes, an object's members, operators and conversions, and
+  // each element of an expansion.
+  bool typed = false;
+  std::vector<Node*> names;
+  forEachNode(e, [&](Node* x) {
+    const QualifiedName* name = x->kind == NodeKind::NameExpr ? &static_cast<NameExpr*>(x)->name : x->kind == NodeKind::NamedType ? &static_cast<NamedType*>(x)->name : nullptr;
+    if (name && (name->parts.size() > 1 || name->typeQualifier))
+      names.push_back(x);
+    typed = typed || !(name || isTypeNode(x) || x->kind == NodeKind::ParenExpr || x->kind == NodeKind::LiteralExpr || x->kind == NodeKind::SizeofExpr ||
+                       x->kind == NodeKind::BinaryExpr || x->kind == NodeKind::ConditionalExpr ||
+                       (x->kind == NodeKind::UnaryExpr && (static_cast<UnaryExpr*>(x)->isKeyword || P(static_cast<UnaryExpr*>(x)->op) != P::Ellipsis)));
+  });
+  for (Node* x : names)
+  {
+    if (typed)
+      break;
+    const QualifiedName& name = x->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(x)->name : static_cast<NamedType*>(x)->name;
+    const Ty* through = nullptr;
+    Decl* member = memberNamedAt(name, x->token, name.parts.size() - 1, ctx, depth, through);
+    if (member && (member->kind == NodeKind::VariableDecl || member->kind == NodeKind::UsingNameDecl))
+    {
+      const Subst qs = memberSubst(through, member->parent ? member->parent->ownScope : nullptr, depth);
+      const Ty* t = member->kind == NodeKind::VariableDecl ? declaredTypeOf(member, &qs, depth + 1) : nullptr;
+      t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+      typed = !t || !(t->isArithmetic() || t->kind == TyKind::Bool || t->kind == TyKind::Enum || t->kind == TyKind::Pointer);
+    }
+    else
+      typed = member && member->kind == NodeKind::FunctionDecl;
+    if (!typed && !nameAccessible(name, x->token, code, nullptr, ctx, depth, note))
+      return false;
+  }
+  return !typed || names.empty() || expressionAccessible(e, code, ctx, note);
 }
 
 auto GlobalScope::Impl::baseAccessibleAt(const Ty* derived, const Ty* base, FunctionDecl* fn, const std::vector<Scope*>& context) -> bool
