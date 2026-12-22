@@ -3,6 +3,7 @@
 // namespace codegen (a file of its own since 2026-11-05). What is the current function's is its base,
 // FunctionState.
 #pragma once
+#include <array>
 #include <map>
 
 #include "CodegenShared.hpp"
