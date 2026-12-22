@@ -1,0 +1,14 @@
+// spec: a whole number given to a floating template parameter is its value (`twice<3>()` of `template<f32 V>`), as one of a type an earlier argument names is, and the instance the same number written with a point names (C++ refuses the conversion, kpp takes it as it takes 0.5f for a double)
+template<f32 V> f32 twice() { return V * 2; }
+template<f64 V> f64 half() { return V / 2; }
+template<typename T, T V> T typed() { return V; }
+template<f32 V> struct Held { static constexpr f32 value = V; };
+template<typename T, T... Vs> struct Row { static constexpr T sum = (Vs + ...); };
+template<f64... Vs> f64 total() { return (Vs + ... + 0.0); }
+constexpr i32 count = 7;
+static_assert(std::isSame<Held<3>, Held<3.0f>> && !std::isSame<Held<3>, Held<4>> && std::isSame<Held<count>, Held<7.0f>>);
+i32 main()
+{
+  std::println(twice<3>(), " ", half<-7>(), " ", typed<f32, 3>(), " ", typed<f64, -2>(), " ", Held<count>::value, " ", Row<f32, 1, 2>::sum, " ", total<1, 2, 5>());
+  return 0;
+}

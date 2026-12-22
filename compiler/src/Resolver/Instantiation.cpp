@@ -1284,6 +1284,10 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     of = v->type && (v->type->isArithmetic() || v->type->kind == TyKind::Enum || v->type->kind == TyKind::Nullptr) ? v->type : types.intType(); // (`N<nullptr>` is no N<0>: until 2026-11-07 an int 0, the same instance)
   if (!v)
     return types.unknown();
+  if (v->isFloat())
+    // `twice<3>()` of `template<f32 V>`: the number's value, kept by its bits as a floating argument's is (C++ refuses the
+    // conversion; kpp takes it, as it takes 0.5f for a double). Until 2026-12-22 always 0, silently.
+    return types.valueType(u, TypeTable::floatBits(v->f, u->bits));
   return types.valueType(of, v->i);
 }
 
