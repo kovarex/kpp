@@ -77,13 +77,34 @@ auto GlobalScope::Impl::withPacksWhole(const TypeContext& ctx, Subst& storage, c
   return &storage;
 }
 
+auto GlobalScope::Impl::argumentPerParameter(Decl* d) -> bool
+{
+  Span<Decl*> params = effectiveParams(d);
+  for (size_t i = std::min(enclosingArgCount(d), params.size()); i + 1 < params.size(); ++i)
+    if (params[i]->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(params[i])->isPack)
+      return true;
+  for (Decl* c = params.empty() ? nullptr : d; c && (c->kind == NodeKind::ClassDecl || c->kind == NodeKind::EnumDecl); c = c->parent)
+    if (!c->templateParams.empty()) // (the one whose parameters they are)
+      return c->kind == NodeKind::ClassDecl && (c->flags & DF_Specialization);
+  return false;
+}
+
+auto GlobalScope::Impl::enclosingInstance(const Ty* t, int depth) -> const Ty*
+{
+  Decl* around = t->decl->parent;
+  if (t->args.empty())
+    return types.classType(around, {});
+  const Subst arguments = substFor(t);
+  return substitute(selfType(around), arguments, depth);
+}
+
 auto GlobalScope::Impl::enumTypeIn(Decl* e, const Subst* subst) -> const Ty*
 {
   Span<Decl*> params = effectiveParams(e);
   if (params.empty())
     return types.enumType(e);
   std::vector<const Ty*> args;
-  size_t first = enclosingArgCount(e); // (a pack of the class template around a member class template: one argument)
+  const size_t first = argumentPerParameter(e) ? params.size() : enclosingArgCount(e);
   for (size_t i = 0; i < params.size(); ++i)
   {
     const Ty* a = subst ? subst->find(params[i]) : nullptr;
@@ -2950,15 +2971,12 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         // `const Row* self = &this;` did not convert, and Unreal's TVariant's `const_cast<TVariant*>(&this)->TryGet<U>()`
         // reached a storage whose sizes were no constants.
         args.clear();
-        bool packPerArgument = false;
-        size_t first = std::min(enclosingArgCount(def), params.size()); // (the enclosing template's: an argument per parameter)
-        for (size_t i = first; i + 1 < params.size(); ++i)
-          packPerArgument = packPerArgument || static_cast<TemplateParamDecl*>(params[i])->isPack;
+        const size_t first = argumentPerParameter(def) ? params.size() : enclosingArgCount(def);
         for (size_t i = 0; i < params.size(); ++i)
         {
           Decl* p = params[i];
           const Ty* a = own && own->find(p) ? own->find(p) : types.param(p);
-          if (i >= first && !packPerArgument && a && a->kind == TyKind::Pack && static_cast<TemplateParamDecl*>(p)->isPack)
+          if (i >= first && a && a->kind == TyKind::Pack && static_cast<TemplateParamDecl*>(p)->isPack)
             args.insert(args.end(), a->args.begin(), a->args.end());
           else
             args.push_back(a);
@@ -7262,8 +7280,9 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
       if (t->args.empty())
         return t;
       std::vector<const Ty*> args; // `Flag<Tag>::Enum` with Tag bound: that instance's enum
-      for (const Ty* a : t->args)
-        if (const Ty* sub = substitute(a, s, depth); !spliceIfPack(sub, args))
+      const size_t first = argumentPerParameter(t->decl) && t->args.size() == effectiveParams(t->decl).size() ? t->args.size() : enclosingArgCount(t->decl);
+      for (size_t i = 0; i < t->args.size(); ++i)
+        if (const Ty* sub = substitute(t->args[i], s, depth); i < first || !spliceIfPack(sub, args))
           args.push_back(sub);
       return types.qualified(types.enumType(t->decl, Span<const Ty*>{args.data(), uint32_t(args.size())}), t->isConst, t->isVolatile);
     }
@@ -7286,14 +7305,11 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
       {
         Span<Decl*> params = effectiveParams(t->decl);
         first = std::min(enclosingArgCount(t->decl), params.size());
-        for (size_t i = first; i + 1 < params.size() && !packPerArgument; ++i)
-          packPerArgument = params[i]->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(params[i])->isPack;
         // (and a partial specialization's own type, an argument per parameter as its match makes its instances:
         // `Callable` in `template<class R, class... Ps> class Callable<R(Ps...)>` is Callable<int, [char]>, the instance
         // Callable<int(char)> resolves to; spliced, Callable<int, char> was another type, so `std::isSame<Self,
         // Callable<int(char)>>` was false, silently, and Unreal's TFunction had no assignment of its own)
-        packPerArgument = packPerArgument || ((t->decl->flags & DF_Specialization) && t->decl->kind == NodeKind::ClassDecl && !params.empty());
-        packPerArgument = packPerArgument && t->args.size() == params.size();
+        packPerArgument = t->args.size() == params.size() && argumentPerParameter(t->decl);
       }
       std::vector<const Ty*> args;
       bool valueBound = false; // (a value where a parameter was, or a pack of them: normalized below)

@@ -1,0 +1,79 @@
+// spec: [temp.mem], [basic.lookup.argdep] 3.2: an enumeration declared in a class template is its instance's, whatever packs the template or its specialization has: its values, its type's name inside and outside the class, and the friend functions of the class that a call or an operator with an enumerator finds; clang's output
+// found by converting Blender: abseil's layout.h, `enum { NumSizes = sizeof...(SizeSeq) };` in a specialization with five packs ("static assertion whose condition the compiler cannot evaluate yet"): the enumeration's type held the packs' elements in one row, of which a class was made whose first pack was all of them
+template<typename... Ts> struct List {};
+template<typename E, typename F> struct Pair;
+template<typename... Es, i32... Is> struct Pair<List<Es...>, std::IndexSequence<Is...>>
+{
+  enum
+  {
+    Types = sizeof...(Es),
+    Sizes = sizeof...(Is),
+    Sum = (Is + ... + 0),
+  };
+  static_assert(i32(Types) + 1 == i32(Sizes), "one more");
+  static_assert(Sizes != 0, "some");
+  enum class Kind
+  {
+    First = sizeof...(Es) * 10 + sizeof...(Is),
+    Second,
+  };
+  static constexpr Kind second = Kind::Second;
+  static constexpr bool same(Kind) { return true; }
+  static constexpr i32 all = Types * 100 + Sizes * 10 + Sum;
+  static i32 value(Kind k) { return i32(k); }
+  friend i32 operator+(Kind a, Kind b) { return i32(a) * 100 + i32(b) + i32(sizeof...(Es)) * 10000; }
+  friend i32 describe(Kind k) { return i32(k) * 10 + i32(sizeof...(Is)); }
+};
+
+template<typename E, typename F> struct Tail;
+template<typename E, i32... Is> struct Tail<E, std::IndexSequence<Is...>>
+{
+  enum class Kind
+  {
+    Only = sizeof...(Is) + 5,
+  };
+  struct Inner
+  {
+    i32 values[sizeof...(Is)];
+    friend i32 describe(const Inner& i) { return i.values[0] + i32(sizeof...(Is)) * 10; }
+  };
+  static constexpr bool isInner(const Inner*) { return true; }
+  static Inner inner() { return Inner{{(i32(Is) + 3)...}}; }
+  friend i32 describe(Kind k) { return i32(k) * 100 + i32(sizeof...(Is)); }
+};
+
+template<typename... Ts> struct Outer
+{
+  template<typename... Us> struct Middle
+  {
+    enum class Kind
+    {
+      Both = sizeof...(Ts) * 10 + sizeof...(Us),
+    };
+    static constexpr bool same(Kind) { return true; }
+    friend i32 describe(Kind k) { return i32(k) * 100 + i32(sizeof...(Ts)); }
+  };
+  enum class Kind
+  {
+    Mine = sizeof...(Ts),
+  };
+  friend i32 describe(Kind k) { return i32(k) * 1000 + i32(sizeof...(Ts)); }
+};
+
+i32 main()
+{
+  using P = Pair<List<i32, u8>, std::IndexSequence<4, 5, 6>>;
+  using Q = Pair<List<i32>, std::IndexSequence<7, 8>>;
+  std::println(P::all, " ", Q::all, " ", i32(P::Kind::First), " ", i32(P::second), " ", i32(Q::Kind::Second));
+  std::println(P::Kind::First + P::Kind::Second, " ", Q::Kind::First + Q::Kind::First, " ", describe(P::Kind::First), " ", describe(Q::Kind::First), " ", P::value(P::Kind::First));
+  std::println(std::isSame<P::Kind, Q::Kind>, " ", std::isSame<P::Kind, decltype(P::Kind::First)>, " ", P::same(P::second), " ", i32(P::Sum));
+  using T = Tail<i32, std::IndexSequence<1, 2>>;
+  using One = Tail<i32, std::IndexSequence<1>>;
+  const T::Inner inner = T::inner();
+  std::println(describe(T::Kind::Only), " ", describe(One::Kind::Only), " ", describe(inner), " ", describe(One::inner()), " ", T::isInner(&inner));
+  std::println(std::isSame<T::Inner, decltype(T::inner())>, " ", std::isSame<T::Inner, One::Inner>);
+  using M = Outer<i32, u8>::Middle<f64>;
+  using N = Outer<i32>::Middle<f64, u8, u16>;
+  std::println(describe(M::Kind::Both), " ", describe(N::Kind::Both), " ", M::same(M::Kind::Both), " ", describe(Outer<i32, u8, u16>::Kind::Mine));
+  return 0;
+}
