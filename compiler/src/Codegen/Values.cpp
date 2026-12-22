@@ -1350,6 +1350,8 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
       {
         if (!it->second.inlineValue.empty())
           return inlineParameterAddress(it->second);
+        if (it->second.addr.empty())
+          refuseOutsideItsFunction(d, e); // (a pack's element in a default argument: UnevaluatedPacks)
         if (it->second.isRef)
         {
           std::string r = newTemp();
