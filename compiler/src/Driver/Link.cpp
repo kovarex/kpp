@@ -304,6 +304,13 @@ std::string ltoLinkFlags(const Options& options)
     flags += msvc ? " -Wl,/opt:lldltopartitions=" + partitions : " -Wl,--lto-partitions=" + partitions;
   if (options.optLevel != 2)
     flags += msvc ? " -Wl,/opt:lldlto=" + level : " -Wl,--lto-O" + level;
+  // The link verifies no module again: clang did as it compiled each one (-fverify-intermediate-code, ModuleCompile.cpp). lld
+  // would before and after it optimizes them, and LLVM's reader each copy of a module that another imports functions from
+  // (UpgradeDebugInfo, for debug information of older versions than kpp writes): 4% of the game's release link, for the same
+  // executable. (lld's COFF drivers have no option for the first, nor has LLVM 19's ld64.lld.)
+  if (!msvc && !options.target.gnu && !options.target.mac())
+    flags += " -Wl,--disable-verify";
+  flags += msvc ? " -Wl,/mllvm:-disable-auto-upgrade-debug-info" : " -Wl,-mllvm,-disable-auto-upgrade-debug-info";
   // MinGW-w64's startup walks .ctors from its end, and LLVM writes the list reversed for that only
   // when told it has .ctors: lld's LTO back end assumes .init_array, so a release build's globals
   // were built last to first.

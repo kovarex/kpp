@@ -627,4 +627,5 @@ called from one module, into that module; from several, into one of the first ha
 for them. Long functions keep their module. An edit of a long function, or of a short one called from one module,
 optimizes that module again; an edit of a short function called from many modules optimizes most of them again.
 The instances whose code is the same are folded before they are placed (design.md 37), so ThinLTO optimizes each
-set's code once. `--lto full` (a final build) optimizes the program as one module.
+set's code once. clang verifies each module as it compiles it ([build.md](build.md)), so the link verifies none again.
+`--lto full` (a final build) optimizes the program as one module.

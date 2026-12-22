@@ -757,6 +757,10 @@ void runCodegen(Build& build)
   // personalities by itself, the others DWARF's FDEs (forTarget; ltoLinkFlags for a ThinLTO link's back end).
   std::string compileFlags = functionSections ? "-ffunction-sections -fdata-sections -ffp-contract=off -fverify-intermediate-code"
                                               : "-ffp-contract=off -fverify-intermediate-code";
+  // (LLVM's reader would run the verifier once more, for debug information of older versions than kpp writes: UpgradeDebugInfo,
+  // as the back end in kpp leaves it out, backend.cpp)
+  if (!xcodeToolchain())
+    compileFlags += " -mllvm -disable-auto-upgrade-debug-info";
   if (options.target.mac())
     compileFlags += " -femit-compact-unwind-non-canonical";
   // An unoptimized module's jumps in their long form at once (-mrelax-all), as the back end in kpp
