@@ -2250,8 +2250,10 @@ by one, again at every upstream update.
   specialization or a deduction guide of a template its file declares private, at the top level or in a block of the
   same namespace, is private as its template is, written without the word: `template <> struct Traits<f64> {...}`
   beside `private template <typename T> struct Traits;`, as the converter writes those of a C++ source file's anonymous
-  namespace. Before a class's member the word is an error that names the label (`private:`), before a friend
-  declaration one that says a friend is no member, and before an enumerator one that says it is its enumeration's.
+  namespace. In another file it names no template, an error in any namespace: "'Traits' is private to PATH (a
+  specialization names its template)". Before a class's member the word is an error that names the label (`private:`),
+  before a friend declaration one that says a friend is no member, and before an enumerator one that says it is its
+  enumeration's.
 - Every declaration of one entity says `private` alike: a file's declarations of one function (the same parameters),
   class, enumeration or variable, in one namespace, one with `private` and one without, are an error ("'measure' is
   declared private here and without private at PATH:LINE"), as C++ refuses `int f(); static int f() {...}`. A private

@@ -1783,14 +1783,7 @@ std::vector<std::string> GlobalScope::topLevelClashes()
       }
   // The global namespace and every namespace in it (each one scope however many blocks open it):
   // a namespace's members are names of the program as the global ones are.
-  std::vector<Scope*> namespaces{&root};
-  std::unordered_set<Scope*> listed{&root};
-  for (size_t n = 0; n < namespaces.size(); ++n)
-    for (uint32_t i = 0; i < namespaces[n]->shardCount; ++i)
-      for (const auto& [symbol, entries] : namespaces[n]->shards[i].map)
-        for (const Entry& e : entries)
-          if (e.scope && e.scope->kind == ScopeKind::Namespace && e.scope->parent == namespaces[n] && listed.insert(e.scope).second)
-            namespaces.push_back(e.scope);
+  std::vector<Scope*> namespaces = impl->everyNamespace();
   // Each file's private names (design.md 15), among themselves: they hide the global ones and never
   // meet another file's.
   for (auto& [file, own] : impl->privateScopes)

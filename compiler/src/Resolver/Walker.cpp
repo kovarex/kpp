@@ -737,15 +737,12 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
     for (size_t i = 0; i < name.parts.size(); ++i)
       spelledName += (i ? "::" : name.global ? "::" : "") + std::string(name.parts[i].symbol == UINT32_MAX ? "?" : symbols.name(name.parts[i].symbol));
     std::string message = "'" + spelledName + "' is not declared";
-    // (another file's private name in the namespace, design.md 15)
-    if (const ParsedFile* owner = !enumeration && q.scope && name.parts[name.parts.size() - 1].symbol != UINT32_MAX
-                                    ? impl.filePrivateTo(name.parts[name.parts.size() - 1].symbol, file, q.scope)
-                                    : nullptr)
-      message = "'" + spelledName + "' is private to " + owner->path;
-    else if (const Audience* theirs = !enumeration && q.scope && name.parts[name.parts.size() - 1].symbol != UINT32_MAX
-                                        ? impl.audienceHiding(name.parts[name.parts.size() - 1].symbol, file, q.scope)
-                                        : nullptr)
-      message = "'" + spelledName + "' is private to " + theirs->shown();
+    // (another file's private name in the namespace, or a package's or a library's, design.md 15)
+    if (std::string hidden = !enumeration && q.scope && name.parts[name.parts.size() - 1].symbol != UINT32_MAX
+                                 ? impl.hiddenBy(name.parts[name.parts.size() - 1].symbol, file, nullptr, q.scope)
+                                 : std::string();
+        !hidden.empty())
+      message = "'" + spelledName + "' is private to " + hidden;
     else if (uint32_t last = name.parts[name.parts.size() - 1].symbol; !enumeration && last != UINT32_MAX)
       if (std::string camel = camelCaseNamed(q.scope ? q.scope : q.decl->ownScope, symbols.name(last)); !camel.empty())
         message += "; did you mean " + spelledName.substr(0, spelledName.size() - symbols.name(last).size()) + camel + "?";
@@ -774,24 +771,7 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
   // Another file's private name (design.md 15): in a namespace around the code, the innermost first, else at the top level.
   // (Not in a namespace for `::name`, which names the global namespace's: deg_builder_stack.cc's `stream << ::left;`, in
   // namespace blender::deg, was "'left' is private to mathutils_noise.kpp", whose `left` is blender's.)
-  // (or another package's or library's, design.md 15, in a namespace around the code, the innermost first)
-  auto audienceHidingAround = [&](uint32_t symbol, bool global) -> const Audience*
-  {
-    for (Scope* s = global ? &impl.root : scope; s; s = s->parent)
-      if (s->kind == ScopeKind::Namespace && !s->privateTo && !s->audience)
-        if (const Audience* theirs = impl.audienceHiding(symbol, file, s))
-          return theirs;
-    return nullptr;
-  };
-  auto privateToAnotherFile = [&](uint32_t symbol) -> const ParsedFile*
-  {
-    if (impl.anyNamespacePrivate.load(std::memory_order_relaxed) && !name.global)
-      for (Scope* s = scope; s; s = s->parent)
-        if (s->kind == ScopeKind::Namespace && !s->privateTo && s != &impl.root && !s->library)
-          if (const ParsedFile* owner = impl.filePrivateTo(symbol, file, s))
-            return owner;
-    return impl.filePrivateTo(symbol, file);
-  };
+  // (or a name private to another package or library, design.md 15)
   std::string message = "'" + std::string(spelled) + "' is not declared";
   if (name.parts[0].symbol == impl.symThisType)
     message = "`This` names the class the code is in, and this code is in none";
@@ -801,10 +781,8 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
     std::string condition = conditionText(again.absent);
     message = "'" + std::string(spelled) + "' exists only when " + condition + " holds: use it inside `if constexpr (" + condition + ")` or a `when` on it";
   }
-  else if (const ParsedFile* owner = privateToAnotherFile(name.parts[0].symbol))
-    message = "'" + std::string(spelled) + "' is private to " + owner->path;
-  else if (const Audience* theirs = audienceHidingAround(name.parts[0].symbol, name.global))
-    message = "'" + std::string(spelled) + "' is private to " + theirs->shown();
+  else if (std::string hidden = impl.hiddenBy(name.parts[0].symbol, file, scope, name.global ? &impl.root : nullptr); !hidden.empty())
+    message = "'" + std::string(spelled) + "' is private to " + hidden;
   else if (std::string member = memberThroughBaseInstances(name.parts[0].symbol); !member.empty())
     message = member;
   else if (std::string helper = suiteHelperNamed(name.parts[0].symbol, UINT32_MAX); !helper.empty())

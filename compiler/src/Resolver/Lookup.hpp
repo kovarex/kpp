@@ -78,6 +78,10 @@
   // An audience's (other than one from is in) that declares symbol in the namespace s (the global scope, or a scoped
   // library's, at the top level), the first by its name, for the error of naming it (null: none).
   const Audience* audienceHiding(uint32_t symbol, const ParsedFile* from, Scope* s);
+  // What symbol is private to where file's code does not see it, as an error names it: another file (its path), else a
+  // package or a library; in the namespace in, or (null) in those around scope, the innermost first. Empty: nothing that is
+  // declared there.
+  std::string hiddenBy(uint32_t symbol, const ParsedFile* file, Scope* scope, Scope* in);
 
   Scope* lexicalScopeOf(Decl* d);
   bool implicitSuperOutsideTemplates(const Decl* d);
@@ -552,8 +556,10 @@
   // the lookup from context is made for declares there (design.md 15), which hide the others there.
   bool lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_t symbol, Lookup& out, int depth, const LocalStack* locals = nullptr);
 
-  // A class specialization at the top level whose template nothing there declares: an error (one in std is std::X).
+  // A class specialization whose template nothing in its namespace declares: an error (one in std is std::X).
   void reportSpecializationsOfNothing();
+  // The global scope and every namespace in it, each one scope however many blocks open it (not the private names' scopes).
+  std::vector<Scope*> everyNamespace();
 
   Lookup lookupWritten(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, const Subst* subst = nullptr,
                        const std::vector<Decl*>* elementPacks = nullptr, uint32_t elementIndex = 0);

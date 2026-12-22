@@ -286,6 +286,25 @@ auto GlobalScope::Impl::audienceHiding(uint32_t symbol, const ParsedFile* from, 
   return found;
 }
 
+auto GlobalScope::Impl::hiddenBy(uint32_t symbol, const ParsedFile* file, Scope* scope, Scope* in) -> std::string
+{
+  std::vector<Scope*> namespaces;
+  if (in)
+    namespaces.push_back(in);
+  for (Scope* s = in ? nullptr : scope; s; s = s->parent)
+    if (s->kind == ScopeKind::Namespace && !s->privateTo && !s->audience)
+      namespaces.push_back(s);
+  if (namespaces.empty())
+    namespaces.push_back(&root);
+  for (Scope* s : namespaces)
+    if (const ParsedFile* owner = filePrivateTo(symbol, file, s))
+      return owner->path;
+  for (Scope* s : namespaces)
+    if (const Audience* theirs = audienceHiding(symbol, file, s))
+      return theirs->shown();
+  return {};
+}
+
 auto GlobalScope::Impl::filePrivateTo(uint32_t symbol, const ParsedFile* from, Scope* s) -> const ParsedFile*
 {
   if (s && s != &root && !s->library)
@@ -3023,21 +3042,48 @@ auto GlobalScope::Impl::lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_
   return lookupMember(s, symbol, out, depth); // (`X::name`: a member of X, never X's template parameter of that name)
 }
 
+auto GlobalScope::Impl::everyNamespace() -> std::vector<Scope*>
+{
+  std::vector<Scope*> namespaces{&root};
+  std::unordered_set<Scope*> listed{&root};
+  for (size_t n = 0; n < namespaces.size(); ++n)
+    for (uint32_t i = 0; i < namespaces[n]->shardCount; ++i)
+      for (const auto& [symbol, entries] : namespaces[n]->shards[i].map)
+        for (const Entry& e : entries)
+          if (e.scope && e.scope->kind == ScopeKind::Namespace && e.scope->parent == namespaces[n] && listed.insert(e.scope).second)
+            namespaces.push_back(e.scope);
+  return namespaces;
+}
+
 auto GlobalScope::Impl::reportSpecializationsOfNothing() -> void
 {
-  for (uint32_t i = 0; i < root.shardCount; ++i)
-    for (auto& [symbol, entries] : root.shards[i].map)
-    {
-      auto isSpecialization = [](const Entry& e) { return e.decl && e.decl->kind == NodeKind::ClassDecl && (e.decl->flags & DF_Specialization); };
-      if (entries.empty() || !std::all_of(entries.begin(), entries.end(), isSpecialization))
-        continue;
-      std::string name(symbols.name(symbol));
-      std::string message = "'" + name + "' is not declared" +
-                            (stdScope && stdScope->find(symbol) ? "; did you mean std::" + name + "? (a specialization names its template)" : " (a specialization names its template)");
-      for (const Entry& e : entries)
-        if (e.decl->file && !e.decl->file->isLibrary && !e.decl->file->isImported)
-          reportCheckerError(e.decl->file, e.decl->token, message);
-    }
+  auto isSpecialization = [](const Entry& e) { return e.decl && e.decl->kind == NodeKind::ClassDecl && (e.decl->flags & DF_Specialization); };
+  std::vector<std::pair<Scope*, uint32_t>> ofNothing;
+  for (Scope* ns : everyNamespace())
+    for (uint32_t i = 0; i < ns->shardCount; ++i)
+      for (auto& [symbol, entries] : ns->shards[i].map)
+      {
+        if (entries.empty() || !std::all_of(entries.begin(), entries.end(), isSpecialization))
+          continue;
+        // (one in a named inline namespace of this one is its too)
+        if (Lookup l; std::any_of(ns->inlineScopes.begin(), ns->inlineScopes.end(), [&](Scope* s) { return lookupInScope(s, symbol, l, 0); }))
+          continue;
+        std::string name(symbols.name(symbol));
+        for (const Entry& e : entries)
+          if (e.decl->file && !e.decl->file->isLibrary && !e.decl->file->isImported)
+          {
+            // (private to another file, or to an audience this one is not in, design.md 15)
+            std::string hidden = hiddenBy(symbol, e.decl->file, nullptr, ns);
+            reportCheckerError(e.decl->file, e.decl->token,
+                               "'" + name + "' is " + (hidden.empty() ? "not declared" : "private to " + hidden) +
+                                 (ns == &root && stdScope && stdScope->find(symbol) ? "; did you mean std::" + name + "?" : "") +
+                                 " (a specialization names its template)");
+            ofNothing.push_back({ns, symbol});
+          }
+      }
+  // (they name nothing: the template that another file has of the name stays alone for its code)
+  for (auto [ns, symbol] : ofNothing)
+    ns->shardFor(symbol).map.erase(symbol);
 }
 
 auto GlobalScope::Impl::inCodeOf(Scope* context, const Scope* cls) -> bool

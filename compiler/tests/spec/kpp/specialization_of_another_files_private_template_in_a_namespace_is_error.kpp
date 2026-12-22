@@ -1,0 +1,20 @@
+// spec: a specialization of a class template private to another file (design.md 15), in the block of a named namespace, an inline one too, is an error, as at the top level: its file sees no such template
+// factorio: none; no error until 2026-12-22: the specialization was left out, and the other file's code had its template without it
+// error: other.kpp:3: error: 'Traits' is private to
+// error: other.kpp:4: error: 'Traits' is private to
+// error: other.kpp:8: error: 'Corners' is private to
+namespace geometry
+{
+  private template <typename T> struct Traits { static i32 sides() { return 4; } };
+
+  i32 sides() { return Traits<i32>::sides(); }
+
+  inline namespace v2
+  {
+    private template <typename T> struct Corners { static i32 count() { return 4; } };
+
+    i32 corners() { return Corners<i32>::count(); }
+  }
+}
+
+int main() { return geometry::sides() + geometry::corners(); }
