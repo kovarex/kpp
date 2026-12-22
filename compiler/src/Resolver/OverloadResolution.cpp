@@ -2884,18 +2884,27 @@ auto GlobalScope::Impl::primaryVariableTemplate(const Lookup& l) -> VariableDecl
 }
 
 auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth, bool dependent, Subst& out,
-                                               std::string* unsatisfied, Subst* primaryArgs) -> VariableDecl*
+                                               std::string* unsatisfied, Subst* primaryArgs, const Subst* enclosing) -> VariableDecl*
 {
   size_t n = v->templateParams.size();
   if (n == 0 || depth > 16)
     return nullptr;
   auto* lastParam = static_cast<TemplateParamDecl*>(v->templateParams[n - 1]);
+  // `template<typename E> struct Bits { template<E mask> static constexpr E same = mask; };`: mask is an E, the instance's.
+  Subst around;
+  if (enclosing)
+    for (Decl* p = v->parent; p; p = p->parent)
+      for (Decl* tp : p->templateParams)
+        if (const Ty* a = enclosing->find(tp))
+          around.pairs.push_back({tp, a});
   std::vector<const Ty*> given, packElements;
   for (Node* written : part.templateArgs)
   {
     size_t i = given.size() + packElements.size();
     Decl* param = v->templateParams[std::min(i, n - 1)];
     EarlierArguments earlier = EarlierArguments::of(v->templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())});
+    for (const Subst::Pair& p : around.pairs)
+      earlier.before.pairs.push_back(p);
     const Ty* a = templateArgument(written, param, ctx, depth + 1, earlier.get());
     if (!a || !a->isKnown() || (types.isDependent(a) && !dependent))
       return nullptr;
@@ -2916,17 +2925,33 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
     bound.pairs.push_back({lastParam, types.pack(Span<const Ty*>{packElements.data(), uint32_t(packElements.size())})});
   LocalStack own(v);
   pushEnclosingTemplateParams(v, own);
+  Subst within; // (bound, and the class instance's arguments after it)
+  auto withClasses = [&]() -> const Subst*
+  {
+    if (around.pairs.empty())
+      return &bound;
+    within = bound;
+    for (const Subst::Pair& p : around.pairs)
+      within.pairs.push_back(p);
+    return &within;
+  };
   for (size_t i = bound.pairs.size(); i < n; ++i)
   {
     auto* p = static_cast<TemplateParamDecl*>(v->templateParams[i]);
-    TypeContext dctx = contextOf(v, own, &bound);
-    const Ty* t = p->defaultArg ? templateArgument(p->defaultArg, p, dctx, depth + 1) : nullptr;
+    TypeContext dctx = contextOf(v, own, withClasses());
+    const Ty* t = p->defaultArg ? templateArgument(p->defaultArg, p, dctx, depth + 1, around.pairs.empty() ? nullptr : dctx.subst) : nullptr;
     if (!t || !t->isKnown() || (types.isDependent(t) && !dependent))
       return nullptr; // `isX<A>` naming fewer arguments than the template has, and no default
     bound.pairs.push_back({p, t});
   }
   // A value in its parameter's type where that names an earlier parameter (`typed<u8, 1>` of `template<class T, T V>`).
-  normalizeValueSubst(v->templateParams, bound, depth + 1);
+  if (withClasses() == &bound)
+    normalizeValueSubst(v->templateParams, bound, depth + 1);
+  else
+  {
+    normalizeValueSubst(v->templateParams, within, depth + 1);
+    std::copy_n(within.pairs.begin(), bound.pairs.size(), bound.pairs.begin());
+  }
   for (size_t i = 0; i < given.size(); ++i)
     given[i] = bound.pairs[i].type;
   if (const Ty* pack = lastParam->isPack ? bound.find(lastParam) : nullptr; pack && pack->kind == TyKind::Pack)
@@ -2942,7 +2967,7 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
   // The primary for arguments all known: its constraints must hold (`template<class T> requires Big<T> constexpr int
   // v = ...;` named as v<char> is an error, [temp.names] 8; until 2026-11-10 the requires clause was dropped).
   if (source == v && std::all_of(args.begin(), args.end(), [&](const Ty* a) { return a && a->isKnown() && !types.isDependent(a) && !mentionsUnknown(a); }))
-    if (std::optional<bool> holds = variableConstraintsHold(v, bound); !holds || !*holds)
+    if (std::optional<bool> holds = variableConstraintsHold(v, *withClasses()); !holds || !*holds)
     {
       if (unsatisfied)
       {
@@ -2988,7 +3013,7 @@ auto GlobalScope::Impl::variableTemplateValue(VariableDecl* v, const NamePart& p
   -> std::optional<ConstValue>
 {
   Subst sourceSubst;
-  VariableDecl* source = variableTemplateSource(v, part, ctx, depth, false, sourceSubst);
+  VariableDecl* source = variableTemplateSource(v, part, ctx, depth, false, sourceSubst, nullptr, nullptr, enclosing);
   if (!source)
     return std::nullopt;
   // A member variable template of a class template (`template<usize E> static constexpr usize val = E + K;` in Wrapper<K>):
@@ -3100,16 +3125,20 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
   return value;
 }
 
-auto GlobalScope::Impl::variableTemplateType(VariableDecl* v, const NamePart& part, const TypeContext& ctx, std::string* unsatisfied) -> const Ty*
+auto GlobalScope::Impl::variableTemplateType(VariableDecl* v, const NamePart& part, const TypeContext& ctx, std::string* unsatisfied,
+                                             const Subst* enclosing) -> const Ty*
 {
   Subst sourceSubst;
-  VariableDecl* source = variableTemplateSource(v, part, ctx, 0, true, sourceSubst, unsatisfied);
+  VariableDecl* source = variableTemplateSource(v, part, ctx, 0, true, sourceSubst, unsatisfied, nullptr, enclosing ? enclosing : ctx.subst);
   if (!source)
     return nullptr;
-  if (ctx.subst) // inside an instance: its arguments stay for what the declaration names of its own
-    for (const Subst::Pair& p : ctx.subst->pairs)
-      if (!sourceSubst.find(p.param))
-        sourceSubst.pairs.push_back(p);
+  // `Bits<u64>::same<7>`: the arguments of the class its qualifier names, also in a member of Bits<u8>, where until 2026-12-22
+  // `sizeof(Bits<u64>::same<7>)` was silently 1. Inside an instance its arguments stay for what the declaration names of its own.
+  for (const Subst* around : {enclosing, ctx.subst})
+    if (around)
+      for (const Subst::Pair& p : around->pairs)
+        if (!sourceSubst.find(p.param))
+          sourceSubst.pairs.push_back(p);
   const Ty* t = declaredTypeOf(source, &sourceSubst, 0);
   return t && t->isKnown() && !containsAuto(t) ? t : nullptr;
 }
