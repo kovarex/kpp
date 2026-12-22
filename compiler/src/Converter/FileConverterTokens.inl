@@ -2466,6 +2466,14 @@
               return false;
       return !declaredNameAt(i) && !classMemberNamedAt("ios_base", offset);
     }
+    // stdNames' entry of std's NAME: its own, or that of its NAME_t for a trait that the library has as its type alone,
+    // `typename make_unsigned<T>::type` (std::MakeUnsigned<T>). Until 2026-12-22 such a trait's bare name after a header's
+    // `using std::make_unsigned;` stayed, "not declared" (Eigen's MathFunctions.h).
+    static std::map<std::string, std::string>::const_iterator libraryNameOf(const std::string& name)
+    {
+      auto mapped = stdNames.find(name);
+      return mapped != stdNames.end() ? mapped : stdNames.find(name + "_t");
+    }
     // stdFoundBare's rules for a bare name at offset, before `::` or not: those of its place, and with token, the name's
     // token, those of the token too (a name declared there, a member reached through `.` or `->`, offsetof's member). A
     // name in a macro's text written out at offset has no token (qualifyDirectiveNames, which looks at the text itself).
@@ -2473,7 +2481,7 @@
     {
       if (stdDirectiveRanges.empty() && !headerStdNames)
         return false;
-      auto mapped = stdNames.find(name);
+      auto mapped = libraryNameOf(name);
       bool namespaceOfStd = (name == "chrono" || name == "views" || name == "ranges" || name == "regex_constants") && beforeColons;
       if (!namespaceOfStd && (mapped == stdNames.end() || mapped->second.compare(0, 5, "std::") != 0))
         return false;
@@ -2569,7 +2577,7 @@
     {
       if (!headerStdNames || headerStdNames->empty() || first == "std")
         return false;
-      auto mapped = stdNames.find(name);
+      auto mapped = libraryNameOf(name);
       if (mapped == stdNames.end() || mapped->second.compare(0, 5, "std::") != 0)
         return false;
       for (std::string around = namespaceAround(offset);;)
