@@ -18799,6 +18799,15 @@ auto GlobalScope::Impl::Walker::pushTemplateParams(Span<Decl*> params) -> void
   for (Decl* d : params)
   {
     auto* p = static_cast<TemplateParamDecl*>(d);
+    // (an instance's walk: the parameter is the template's own, shared with every instance's walk, and has its argument. Until
+    // 2026-12-22 each walked its type and default argument for the arguments at hand and left what it found there for the
+    // others: with `template<typename T, i32 N = plain(T())> i32 chained(T)`, whose body calls chained for other types,
+    // `chained(i8(5))` took one plain for all of them, silently, and which one hung on the threads' order.)
+    if (activeSubst && activeSubst->find(p))
+    {
+      locals.push(p->name, p);
+      continue;
+    }
     // `template<C auto V>`: the placeholder's concept, which typeConstraintHolds checks against V's type
     if (NamedType* constraint = p->isType ? nullptr : Impl::constraintWritten(p))
       walkType(constraint);
