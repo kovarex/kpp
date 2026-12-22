@@ -1,0 +1,47 @@
+// spec: beside an overload that takes a class with a member that is no aggregate, a function argument's list whose values spread over a member that is an array or an aggregate (brace elision, C++ [dcl.init.aggr] 14) is of the class with that member, which its braces name
+// error: a_list_spread_over_aggregate_members_names_its_type_is_error.kpp:43: error: the braces of a function argument name their type: write `Line{1, 2, 3, 4}`, not `{1, 2, 3, 4}`
+// error: a_list_spread_over_aggregate_members_names_its_type_is_error.kpp:44: error: the braces of a function argument name their type: write `Line{{1, 2}, {3, 4}}`, not `{{1, 2}, {3, 4}}`
+// error: a_list_spread_over_aggregate_members_names_its_type_is_error.kpp:45: error: the braces of a function argument name their type: write `Row{1, 2, 3, 4}`, not `{1, 2, 3, 4}`
+class Values
+{
+public:
+  Values() = default;
+  implicit Values(std::InitializerList<i32> values) : count(i32(values.size())) {}
+  i32 count = 0;
+};
+struct Holder
+{
+  static constexpr i32 hash = 3;
+  Values values = {};
+};
+struct Point
+{
+  i32 x;
+  i32 y;
+};
+struct Line
+{
+  Point from;
+  Point to;
+};
+struct Row
+{
+  i32 cells[3];
+  i32 last;
+};
+i32 taken(Line line) { return line.from.x + line.from.y + line.to.x + line.to.y; }
+i32 taken(Holder holder) { return 200 + holder.values.count; }
+i32 sum(Row row) { return row.cells[0] + row.cells[1] + row.cells[2] + row.last; }
+i32 sum(Holder holder) { return 300 + holder.values.count; }
+int main()
+{
+  i32 total = 0;
+  total += taken(Line{1, 2, 3, 4});
+  total += sum(Row{1, 2, 3, 4});
+  total += taken(Holder{}) + sum(Holder{});
+  std::println(total);
+  total += taken({1, 2, 3, 4});
+  total += taken({{1, 2}, {3, 4}});
+  total += sum({1, 2, 3, 4});
+  return 0;
+}
