@@ -6225,6 +6225,12 @@ auto GlobalScope::Impl::specializationMatches(FunctionDecl* f, FunctionDecl* spe
   const Ty* expected = declaredTypeOf(f, &written, 0);
   if (expected == st)
     return true;
+  // A constant that a parameter's type computes from the arguments, which the type without them does not hold: Eigen's
+  // `template<typename Packet> Packet pblend(const Selector<unpacket_traits<Packet>::size>&, const Packet&, const Packet&)`
+  // and `template<> Packet4f pblend(const Selector<4>&, const Packet4f&, const Packet4f&)`. The type as the template writes
+  // it, under them. (Until 2026-12-22 "no function template pblend of its scope has its type".)
+  if (declaredTypeOf(f, &written, 0) == st)
+    return true;
   // A placeholder return type (`template<> auto* getSpec<A>(i32)` of `template<typename T> auto* getSpec(i32)`, OpenTTD's
   // newgrf_act3.cpp): the specialization writes the primary's placeholder ([dcl.spec.auto] 13), and the type kept for it
   // is the signature its body deduced (the walk caches that for callers): its parameters decide, and its return type as
