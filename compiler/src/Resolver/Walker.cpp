@@ -5035,7 +5035,7 @@ auto GlobalScope::Impl::Walker::bareMemberQualifier(const Decl* d, const Lookup&
         innermost = s;
       if (reachThroughBases(s, l.foundIn, 0))
       {
-        if (s == innermost || !s->owner || s->owner->kind != NodeKind::ClassDecl || static_cast<ClassDecl*>(s->owner)->name.empty() ||
+        if ((s == innermost && !inBaseClause) || !s->owner || s->owner->kind != NodeKind::ClassDecl || static_cast<ClassDecl*>(s->owner)->name.empty() ||
             static_cast<ClassDecl*>(s->owner)->name.last().symbol == UINT32_MAX)
           return "This::";
         return std::string(symbols.name(static_cast<ClassDecl*>(s->owner)->name.last().symbol)) + "::";
@@ -18805,6 +18805,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       // sees A's Base, as in C++), not from where its definition is written.
       if (c->ownScope && c->ownScope->parent)
         scope = c->ownScope->parent;
+      const bool savedInBaseClause = std::exchange(inBaseClause, true);
       for (const ClassDecl::Base& b : c->bases)
       {
         walkType(b.type);
@@ -18823,6 +18824,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
           impl.reportCheckerError(file, b.type->token, "virtual base classes are not supported (" + base + ", a base of " + of + ")");
         }
       }
+      inBaseClause = savedInBaseClause;
       // `class alignas(uint32) FIoHash`: its name resolved, a type's or a constant's, for codegen's alignmentValue
       // (as a data member's; a typedef's name was no constant there).
       walkExpr(c->alignment);
