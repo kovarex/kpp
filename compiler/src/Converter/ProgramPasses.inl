@@ -778,6 +778,132 @@ static std::string withTopLevelStaticsDropped(const std::string& text, Counts& c
   return out;
 }
 
+// The forward declarations that the output files' texts still have, and what the texts define. The conversion removes those
+// whose definition its parse sees (convertDecls), as kpp needs none, but it parses no macro's expansion, which may hold the
+// declaration (OpenSSL's list.h ends DEFINE_LIST_OF_IMPL with `struct ossl_list_st_##name`, for the `;` after its use: an
+// error beside a .c file's struct, which is `private`) or the definition (evp.h's `const EVP_CIPHER
+// *EVP_aes_128_cbc(void);`, which e_aes.c's BLOCK_CIPHER_generic defines). Read here from the texts: the types at a
+// namespace's scope, and the functions of a C library, which C does not overload.
+struct ForwardDeclarations
+{
+  struct Declaration
+  {
+    std::string name;    // with its namespace's (pathInside), a function's `()` after it
+    bool own;            // `private`: of its file's definition alone
+    uint32_t begin, end; // its place in the text, its `;` too
+  };
+  std::map<std::string, std::vector<Declaration>> declared; // by output file
+  std::map<std::string, std::set<std::string>> defined;     // by name: the files whose own it is, "" where it is the program's
+
+  void read(const std::string& file, const std::string& text, bool c, Counts& counts);
+  std::string without(const std::string& file, const std::string& text, Counts& counts) const;
+};
+
+void ForwardDeclarations::read(const std::string& file, const std::string& text, bool c, Counts& counts)
+{
+  SymbolTable symbols;
+  LexResult lexed = lex(text, symbols);
+  const std::vector<Token>& toks = lexed.tokens;
+  ParsedFile parsed;
+  parseOutputText(lexed, text, symbols, parsed);
+  if (parsed.diagnostics.size() > parsed.topLevelStatics.size()) // (a `static` left there is one: withTopLevelStaticsDropped)
+  {
+    // (after an error a class's member may stand at its namespace's scope)
+    counts.add("files whose text does not parse yet: the forward declarations in them and of what they define left");
+    return;
+  }
+  std::function<void(Span<Decl*>, const std::string&)> collect = [&](Span<Decl*> decls, const std::string& path)
+  {
+    for (Decl* d : decls)
+    {
+      if (d->kind == NodeKind::NamespaceDecl)
+      {
+        collect(static_cast<NamespaceDecl*>(d)->decls, pathInside(path, d, symbols, toks, text));
+        continue;
+      }
+      auto* type = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d) : nullptr;
+      auto* enumeration = d->kind == NodeKind::EnumDecl ? static_cast<EnumDecl*>(d) : nullptr;
+      auto* function = c && d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
+      if ((!type && !enumeration && !function) || d->isTemplate || d->endToken <= d->token || d->endToken > toks.size())
+        continue;
+      const QualifiedName& name = type ? type->name : enumeration ? enumeration->name : function->name;
+      if (name.empty() || name.last().symbol == UINT32_MAX || name.last().special || name.last().hasTemplateArgs)
+        continue;
+      const std::string at = (path.empty() ? "" : path + "::") + nameText(name, symbols) + (function ? "()" : "");
+      const bool own = d->filePrivate || d->audience;
+      if (type ? type->isDefinition : enumeration ? enumeration->isDefinition : function->body != nullptr)
+      {
+        defined[at].insert(own ? file : std::string());
+        continue;
+      }
+      uint32_t first = d->token, last = toks[d->endToken - 1].is(P::Semi) || d->endToken == toks.size() ? d->endToken - 1 : d->endToken;
+      while (first > 0 && !toks[first - 1].is(P::Semi) && !toks[first - 1].is(P::LBrace) && !toks[first - 1].is(P::RBrace))
+        --first;
+      if (!toks[last].is(P::Semi))
+        continue;
+      const uint32_t begin = toks[first].offset, end = toks[last].offset + toks[last].length;
+      if (function)
+      {
+        // (not one that says what its definition may not: that it does not return, its C linkage)
+        if ((d->flags & DF_ExternC) || std::string_view(text).substr(begin, end - begin).find("noreturn") != std::string_view::npos)
+          continue;
+      }
+      else
+      {
+        // `struct NAME;`, `enum class NAME : u8;` alone (`struct NAME *next;` declares a variable)
+        uint32_t k = first + toks[first].is(Kw::private_);
+        if (!toks[k].is(Kw::struct_) && !toks[k].is(Kw::class_) && !toks[k].is(Kw::union_) && !toks[k].is(Kw::enum_))
+          continue;
+        k += toks[k].is(Kw::enum_) && (toks[k + 1].is(Kw::class_) || toks[k + 1].is(Kw::struct_)) ? 2 : 1;
+        if (toks[k].getKind() != TokenKind::Identifier || toks[k].id != name.last().symbol ||
+            !(toks[k + 1].is(P::Semi) || (enumeration && toks[k + 1].is(P::Colon))))
+          continue;
+      }
+      declared[file].push_back({at, own, begin, end});
+    }
+  };
+  collect(parsed.decls, "");
+}
+
+// The text without the forward declarations of what the program defines for the file to see. The merge's marks written in
+// one stay (`struct ossl_list_st_urxe/*kpp:endif ...*/;`).
+std::string ForwardDeclarations::without(const std::string& file, const std::string& text, Counts& counts) const
+{
+  auto declarations = declared.find(file);
+  if (declarations == declared.end())
+    return text;
+  std::string out;
+  size_t from = 0;
+  for (const Declaration& d : declarations->second)
+  {
+    auto definition = defined.find(d.name);
+    if (definition == defined.end() || !(definition->second.count(file) || (!d.own && definition->second.count(""))) || d.begin < from)
+      continue;
+    std::string marks;
+    for (size_t i = text.find("/*kpp:", d.begin); i < d.end; i = text.find("/*kpp:", i + 1))
+      marks.append(text, i, commentEnd(text, i) - i);
+    // (with the blanks before it, or after it at its line's start; a line it leaves blank goes with it)
+    size_t begin = d.begin, end = d.end;
+    while (begin > from && (text[begin - 1] == ' ' || text[begin - 1] == '\t'))
+      --begin;
+    if (begin == 0 || text[begin - 1] == '\n')
+    {
+      while (end < text.size() && (text[end] == ' ' || text[end] == '\t' || text[end] == '\r'))
+        ++end;
+      if (marks.empty() && end < text.size() && text[end] == '\n')
+        ++end;
+      else
+        begin = d.begin; // (its line's indentation is what follows it's)
+    }
+    out.append(text, from, begin - from);
+    out += marks;
+    from = end;
+    counts.add("forward declarations removed that a macro's expansion makes, or of what one defines");
+  }
+  out.append(text, from, std::string::npos);
+  return out;
+}
+
 // `a != b` is only ever `!(a == b)` (design.md 4, kovarex 2026-11-09): a declared operator!= that returns bool goes
 // where it provably is the negation of the class's ==, so that the checker's coming error finds none and no call
 // changes meaning. On an output file's text, after resolveInlineBodies (an out-of-line body is at its declaration):

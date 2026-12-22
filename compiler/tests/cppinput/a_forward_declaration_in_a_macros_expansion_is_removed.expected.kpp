@@ -1,0 +1,55 @@
+// kpp needs no forward declaration, and the conversion removes each whose definition its parse sees. It parses no macro's
+// expansion, which may hold the declaration (`struct Local`, for the `;` after the use, without the `private` of a source
+// file's own type: "declared without private here and private at ...") or the definition of what the code declares. A type
+// that no file defines keeps its declaration, and so do C++'s functions, one of whose overloads may be defined nowhere.
+
+class Opaque;
+
+i32 countOf(const Made& made);
+i32 countOf(const Opaque& opaque);
+
+private struct Local
+{
+  i32 count = 2;
+};
+
+i32 countOf(const Local& object) { return object.count; }
+
+private struct Later
+{
+  i32 count = 3;
+};
+
+private i32 countLater(const Later* later) { return later->count; }
+
+namespace shapes
+{
+class Region;
+
+enum class Kind : u8
+{
+  Round,
+  Square
+};
+
+class Circle
+{
+public:
+  Kind kind = Kind::Square;
+  const Region* region = nullptr;
+};
+}
+
+struct Made { i32 count = 4; };
+i32 countOf(const Made& object) { return object.count; }
+i32 countThrough(const Made* made) { return countOf(*made); }
+
+i32 main()
+{
+  Local local;
+  Later later;
+  Made made;
+  shapes::Circle circle;
+  return countOf(local) + countLater(&later) + countThrough(&made) == 9 && circle.kind == shapes::Kind::Square &&
+         !circle.region ? 0 : 1;
+}

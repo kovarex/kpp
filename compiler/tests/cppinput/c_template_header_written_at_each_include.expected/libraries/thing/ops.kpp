@@ -2,8 +2,6 @@
 
 // syms.h, written here as the preprocessor reads it (in-place-includes.txt)
 /* The functions, each SYM(name, body) of x. */
-int twice(int x);
-int thrice(int x);
 // (the end of syms.h)
 
 /* A template's header, which its includer includes again with other macros each time (SDL3's yuv_rgb_std.c, which

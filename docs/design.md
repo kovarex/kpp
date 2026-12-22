@@ -2387,6 +2387,11 @@ by one, again at every upstream update.
   writes: `FORCE_INLINE_TEMPLATE` is `private inline`); so are the types it defines that no header of its library
   spells, its anonymous enums, and its functions whose declarations name such a type. A C header given alone (a
   header-only library's implementation): its statics; its types stay global, since they may be its C interface's.
+- No forward declaration of what the program defines, where the file sees the definition: a type's or a function's, one
+  that a macro's expansion writes (`struct NAME` at the end of a macro that defines functions, for the `;` after its
+  use), and one of what a macro's expansion defines. Of those last, a function's stays in C++, where the macro may
+  define another overload, and where it says that the function does not return, which the definition may not say. A
+  type that no file defines keeps one declaration, which is the opaque type.
 - A header's own names stay global: `private` would keep them from the files that include it. A renaming list
   (private-names.txt) stays for those that would clash, renamed with their file's name.
 - A source file's alias at namespace scope whose name another file declares as an alias too (each of two files'

@@ -85,6 +85,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     bool scopeInterface = false; // converted from an interface header (overrides/interface.txt)
     std::vector<std::string> scopeFunctions; // and its functions
     bool catchTests = false; // its file includes Catch2's header (CatchTests.inl)
+    bool c = false;          // a C source or header
   };
   std::map<std::string, std::vector<Piece>> outputs; // output path -> header piece(s) then source piece(s)
   Counts total;
@@ -5480,6 +5481,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     piece.scopeInterface = in.c && cScopeHeaders.count(in.path.filename().string());
     piece.scopeFunctions = fc.scopeFunctions;
     piece.catchTests = fc.catchTests;
+    piece.c = in.c;
     outputs[key].push_back(std::move(piece));
     for (auto& [k, v] : fc.counts.values)
       total.add(k, v);
@@ -5642,6 +5644,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     }
     joinedTexts[key] = resolveInlineBodies(std::move(text), total);
   }
+  ForwardDeclarations forwardDeclarations;
+  for (const auto& [key, text] : joinedTexts)
+    forwardDeclarations.read(key, text, std::all_of(outputs[key].begin(), outputs[key].end(), [](const Piece& p) { return p.c; }), total);
+  for (auto& [key, text] : joinedTexts)
+    text = forwardDeclarations.without(key, text, total);
   NotEqualsAcross notEqualsAcross;
   for (const auto& [key, text] : joinedTexts)
   {
