@@ -1,7 +1,7 @@
 // A header's macros in a namespace whose values name another header's macros, or a built-in type in a cast: constants of
 // the program, which the files that include the header name in other namespaces (Blender's UI_TOOLBAR_COLUMN, `(1.25f *
 // ICON_DEFAULT_HEIGHT_TOOLBAR)`, and iTaSC's CONSTRAINT_ID_ALL, `((unsigned int)-1)`).
-const auto SEPARATOR = SYMBOL_DASH;
+const auto SEPARATOR = "--";
 const auto COLUMN = (1.25f * ICON_HEIGHT);
 const auto MARGIN = (0.5f * ICON_LARGE);
 const auto ALL_IDS = ((u32)-1);

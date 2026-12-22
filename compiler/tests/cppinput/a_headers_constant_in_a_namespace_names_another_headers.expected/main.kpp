@@ -5,7 +5,7 @@ private u32 ids() { return ALL_IDS; }
 }
 i32 main()
 {
-  if (!app::editor::same(SEPARATOR, "--"))
+  if (!app::editor::same("--", "--"))
     return 1;
   if (app::editor::toolbar() != 72.0f || app::ui::width() != 72.0f)
     return 2;

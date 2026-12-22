@@ -1,0 +1,9 @@
+const auto PREFIX = "lib";
+const auto MENU_SEP = "\xe2\x96\xb8";
+const auto MENU_SEP_SPACED = " " "\xe2\x96\xb8" " ";
+const auto QUOTED = "\"" "text" "\"";
+const auto NAMED_ARRAY = STACK_ARRAY;
+namespace ui {
+/** The separator of menus' texts. */
+inline const char* separator() { return "\xe2\x96\xb8"; }
+}

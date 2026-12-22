@@ -4,7 +4,7 @@
 // written Vector and is_same's value isSame, so the program held other text, silently.
 
 // It's a comment: the macro's std::Vector is renamed, as before.
-// TODO(kpp) macro: #define NAME_OF_VECTOR "std::Vector"
+private const auto NAME_OF_VECTOR = "std::vector";
 
 i32 main()
 {

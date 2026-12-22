@@ -2439,8 +2439,10 @@ by one, again at every upstream update.
   written out, in code and in a constant's value: no converted file declares them.
 - C++: an object-like macro that stands for string literals, through other macros' texts too (`#define INTRO "Tool "
   VERSION_STRING`, whose VERSION_STRING a function-like macro makes of numbers by `#a "." #b`, macros of nothing among
-  them), is those literals, as the preprocessor writes them: the value of its constant, and at its uses beside another
-  literal. One that needs the text of another file's macro to make a string of it (`#a`) is left with a TODO.
+  them), its file's and those of the headers it reaches (Blender's `#define UI_MENU_ARROW_SEP
+  BLI_STR_UTF8_BLACK_RIGHT_POINTING_SMALL_TRIANGLE`), is those literals, as the preprocessor writes them: the value of
+  its constant, and at its uses, where it may stand beside another literal. One that makes a string (`#a`) of a name that
+  no converted file defines as a macro, which may be a system header's, is left with a TODO.
 - C++: an object-like macro whose text is a name and that a file names after `namespace` (gflags'
   `#define GFLAGS_NAMESPACE google`; glog's and gflags' MUTEX_NAMESPACE, each its own library's namespace) or after `::`
   (Blender's `#define RAYTRACE_RADIANCE_FORMAT UFLOAT_11_11_10`, named `gpu::TextureFormat::RAYTRACE_RADIANCE_FORMAT`)

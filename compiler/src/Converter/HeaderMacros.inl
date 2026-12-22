@@ -46,7 +46,7 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
   std::set<std::string>* definedValues = nullptr, const std::filesystem::path* stopAtInclude = nullptr,
   const std::set<std::string>* varyingNames = nullptr, std::vector<MacroDirective>* directives = nullptr,
   std::map<std::string, std::string>* names = nullptr, std::map<std::string, std::string>* definedNames = nullptr,
-  std::set<std::string>* severalTextsOut = nullptr)
+  std::set<std::string>* severalTextsOut = nullptr, std::map<std::string, std::string>* objectTexts = nullptr)
 {
   std::map<std::string, std::pair<std::vector<std::string>, std::string>> macros;
   // (a C library's system headers' string macros, which its own may name: SDL_stdinc.h's `#define SDL_PRIu32 PRIu32`;
@@ -278,8 +278,19 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
       varyingAndSeveralTexts.insert(severalTexts.begin(), severalTexts.end());
       varying = &varyingAndSeveralTexts;
     }
-    // The file's object-like macros so far, each with its text (stringMacroText), but for those of several texts.
+    // The file's object-like macros so far, each with its text (stringMacroText), but for those of several texts, and its
+    // function-like ones.
     std::map<std::string, std::string> fileObjects;
+    const ObjectMacroLookup objectMacro = [&](const std::string& name)
+    {
+      auto o = fileObjects.find(name);
+      return o == fileObjects.end() ? nullptr : &o->second;
+    };
+    const FunctionMacroLookup functionMacro = [&](const std::string& name)
+    {
+      auto m = macros.find(name);
+      return m == macros.end() ? FunctionMacroText{} : FunctionMacroText{&m->second.first, &m->second.second};
+    };
     size_t textLine = 0;
     for (size_t pos = 0; pos < text.size();)
     {
@@ -396,13 +407,7 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
           // (splicedCallText: Eigen's `#define EIGEN_ALIGN16 EIGEN_ALIGN_TO_BOUNDARY(16)`, `alignas(16)`), written out at
           // its uses as a spliced macro's own, in the file, its includers and the shared headers that get it
           // (readCommonMacros: Eigen's GenericPacketMath.h, which Eigen/Core includes after ConfigureVectorization.h).
-          if (std::optional<std::string> spliced = splicedCallText(body,
-                                                                   [&](const std::string& name) -> FunctionMacroText
-                                                                   {
-                                                                     auto m = macros.find(name);
-                                                                     return m == macros.end() ? FunctionMacroText{}
-                                                                                              : FunctionMacroText{&m->second.first, &m->second.second};
-                                                                   }))
+          if (std::optional<std::string> spliced = splicedCallText(body, functionMacro))
             body = *spliced;
           // Another name for one of them (luaconf.h's `#define LUALIB_API LUA_API`): its text, unless that one has several
           // texts (severalTexts), whose text at each use is the one that holds there.
@@ -437,7 +442,7 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
           // Made of string macros and literals (lua.h's `#define LUA_RELEASE LUA_VERSION "."
           // LUA_VERSION_RELEASE`, luaconf.h's `#define LUA_QS LUA_QL("%s")`): their literals.
           if (!isStringLiterals(body) && objects && !placeOfUse && !namesVaryingValue(body, severalTexts))
-            if (std::string literals = stringMacroText(body, *objects, macros, systemStrings, 0, &fileObjects); !literals.empty())
+            if (std::string literals = stringMacroText(body, *objects, functionMacro, systemStrings, 0, &objectMacro); !literals.empty())
               body = literals;
           if (!isStringLiterals(body) && !isQualifiedName(body) && (isSplicedMacroBody(body) || isStreamInsertionBody(body)) &&
               objects && !namesVaryingValue(body, severalTexts))
@@ -489,6 +494,8 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
       // in each of its includers; until 2026-12-07 a header's was left out, and its uses stayed calls of nothing declared)
       macros[line.substr(p, nameEnd - p)] = functionMacroDefinition(line.substr(nameEnd + 1, close - nameEnd - 1), line.substr(close + 1));
     }
+    if (objectTexts)
+      *objectTexts = std::move(fileObjects);
   }
   return macros;
 }

@@ -112,6 +112,18 @@
            word == "__attribute__((fallthrough))" || word == "__attribute__((__fallthrough__))";
   }
 
+  // A function-like macro's parameters and text, as the place that reads a macro's text sees it: what a FunctionMacroLookup
+  // finds by the macro's name (both null where it finds none).
+  struct FunctionMacroText
+  {
+    const std::vector<std::string>* params = nullptr;
+    const std::string* body = nullptr;
+  };
+  using FunctionMacroLookup = std::function<FunctionMacroText(const std::string&)>;
+
+  // And an object-like macro's text by its name (null where it finds none).
+  using ObjectMacroLookup = std::function<const std::string*(const std::string&)>;
+
   // The text of a macro body made of string literals, string macros (in objects, or the library's system
   // headers' in system) and calls of function-like macros (in macros) that give string literals, expanded:
   // luaconf.h's `LUA_QL("%s")` with `#define LUA_QL(x) "'" x "'"` is `"'" "%s" "'"`, SDL_stdinc.h's
@@ -122,9 +134,8 @@
   // is expanded before it goes in, as the preprocessor does it, but for one after `#`. Where one after `#` came from
   // another macro's parameter and still has a name in it, which may be a macro of another file's: empty.
   std::string stringMacroText(const std::string& body, const std::map<std::string, std::string>& objects,
-                              const std::map<std::string, std::pair<std::vector<std::string>, std::string>>& macros,
-                              const std::map<std::string, std::string>* system = nullptr, int depth = 0,
-                              const std::map<std::string, std::string>* defined = nullptr)
+                              const FunctionMacroLookup& macros, const std::map<std::string, std::string>* system = nullptr,
+                              int depth = 0, const ObjectMacroLookup* defined = nullptr)
   {
     if (depth > 8)
       return "";
@@ -147,8 +158,8 @@
           while (r < argument.size() && isIdentChar(argument[r]))
             ++r;
           std::string word = argument.substr(q, r - q);
-          auto d = defined->find(word);
-          result += d == defined->end() || level > 8 ? word : expandedArgument(d->second, level + 1);
+          const std::string* text = level > 8 ? nullptr : (*defined)(word);
+          result += text ? expandedArgument(*text, level + 1) : word;
           q = r;
         }
         else
@@ -183,14 +194,14 @@
         i = e;
         skipSpace();
         std::string text;
-        auto d = defined ? defined->find(name) : objects.end();
+        const std::string* own = defined ? (*defined)(name) : nullptr;
         if (auto o = objects.find(name); o != objects.end() && isStringLiterals(o->second))
           text = o->second;
-        else if (defined && d != defined->end() && d->second.empty())
+        else if (own && own->empty())
           continue; // (a macro that is nothing)
         else if (o == objects.end() && system && system->count(name))
           text = system->at(name);
-        else if (auto m = macros.find(name); m != macros.end() && i < body.size() && body[i] == '(')
+        else if (FunctionMacroText m = i < body.size() && body[i] == '(' ? macros(name) : FunctionMacroText{}; m.body)
         {
           // The arguments, split at top-level commas, put in for the parameters by name.
           std::vector<std::string> args;
@@ -219,7 +230,8 @@
             return "";
           args.push_back(body.substr(start, k - start));
           i = k + 1;
-          const auto& [params, macroBody] = m->second;
+          const std::vector<std::string>& params = *m.params;
+          const std::string& macroBody = *m.body;
           if (args.size() != params.size())
             return "";
           std::string expanded;
@@ -291,7 +303,7 @@
     for (const std::string& name : differing)
       objects.erase(name);
     std::map<std::string, std::string> out;
-    static const std::map<std::string, std::pair<std::vector<std::string>, std::string>> noFunctions;
+    const FunctionMacroLookup noFunctions = [](const std::string&) { return FunctionMacroText{}; };
     for (bool changed = true; changed;)
     {
       changed = false;
@@ -926,15 +938,6 @@
     }
     return false;
   }
-
-  // A function-like macro's parameters and text, as the place that reads a macro's text sees it: what a FunctionMacroLookup
-  // finds by the macro's name (both null where it finds none).
-  struct FunctionMacroText
-  {
-    const std::vector<std::string>* params = nullptr;
-    const std::string* body = nullptr;
-  };
-  using FunctionMacroLookup = std::function<FunctionMacroText(const std::string&)>;
 
   // The arguments between a macro use's parentheses (without them), split at the commas no parenthesis holds, each
   // without the white space around it. None for an empty text.

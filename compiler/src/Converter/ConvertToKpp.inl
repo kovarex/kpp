@@ -2408,6 +2408,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::map<size_t, std::map<std::string, std::string>> nameMacros;    // and a C++ file's that are another macro's name
   std::map<size_t, std::map<std::string, std::string>> definedNames;  // (all it defines, one it #undefs after its uses too)
   std::map<size_t, std::set<std::string>> severalTextsOf;             // a C++ file's object-like macros of several texts
+  std::map<size_t, std::map<std::string, std::string>> objectTextsOf; // and the texts of the others it leaves defined
   // The names whose values may vary in a file's macros: varyingNames, and in the file that defines a macro of several
   // texts (severalTextsOf) that macro's name, whose text at each use is the one that holds there, so that a macro whose
   // text names it varies too (in its includers that one has the text the file leaves them).
@@ -2433,7 +2434,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       it = ownMacros.emplace(k, readHeaderMacros({inputs[k].path}, configuration, nullptr, &ownObjects[k], &definedObjects[k], &functionMacroNames,
                                                  cWrittenOutMacros.empty() ? nullptr : &cWrittenOutMacros, &ownValues[k], &definedValues[k], nullptr,
                                                  &varyingNames, &macroDirectives[k], inputs[k].c ? nullptr : &nameMacros[k],
-                                                 inputs[k].c ? nullptr : &definedNames[k], inputs[k].c ? nullptr : &severalTextsOf[k]))
+                                                 inputs[k].c ? nullptr : &definedNames[k], inputs[k].c ? nullptr : &severalTextsOf[k],
+                                                 inputs[k].c ? nullptr : &objectTextsOf[k]))
              .first;
       if (inputs[k].c)
         eraseMacrosOfNothing(it->second);
@@ -2495,10 +2497,36 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       return {};
     };
   };
+  // And the C++ inputs that leave each object-like macro's name defined, with the text of it that an input sees: the first
+  // file's, of those it reaches, to define it.
+  std::unordered_map<std::string, std::vector<size_t>> objectMacroDefiners;
+  bool objectMacroDefinersRead = false;
+  auto objectMacrosSeenFrom = [&](const std::set<size_t>& seen) -> ObjectMacroLookup
+  {
+    return [&](const std::string& name) -> const std::string*
+    {
+      if (!objectMacroDefinersRead)
+      {
+        objectMacroDefinersRead = true;
+        for (size_t h = 0; h < inputs.size(); ++h)
+          if (macrosOf(h); !inputs[h].c)
+            for (const auto& [macro, text] : objectTextsOf[h])
+              objectMacroDefiners[macro].push_back(h);
+      }
+      if (auto definers = objectMacroDefiners.find(name); definers != objectMacroDefiners.end())
+        for (size_t h : definers->second)
+          if (seen.count(h))
+            return &objectTextsOf[h].at(name);
+      return nullptr;
+    };
+  };
   // The string and name macros an input sees: all of its own (TestLuaTerritory.cpp #undefs its
   // NINE_CHUNKS at the end) and those the headers it reaches leave defined (the first to define a
   // name gives its text). functionMacros, where given, gets the function-like macros it sees (functionMacrosSeenFrom), by
   // which the file's #define lines tell what they are.
+  // (and a C++ conversion's system headers' string macros, where it has those headers: readHeaderMacros')
+  const std::map<std::string, std::string>* systemStrings =
+    configuration && configuration->impl->includedSystemHeaders() ? &configuration->impl->cSystemStrings : nullptr;
   auto visibleObjectMacros = [&](size_t k, FunctionMacroLookup* functionMacros = nullptr)
   {
     std::map<std::string, std::string> out;
@@ -2531,7 +2559,12 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     // name giving its text, as its #define lines see them (FileConverter::functionMacrosSeen).
     // And a C++ file's macro whose text is several names, of macros that are text C++ splices in (splicedNamesText:
     // abseil's `#define ABSL_CORD_INTERNAL_NO_SANITIZE ABSL_ATTRIBUTE_NO_SANITIZE_ADDRESS ABSL_ATTRIBUTE_NO_SANITIZE_MEMORY`).
+    // And a C++ file's macro whose text is another header's string macro's name, or is string literals by the macros of other
+    // headers (stringMacroText: Blender's UI_interface_c.hh `#define UI_MENU_ARROW_SEP
+    // BLI_STR_UTF8_BLACK_RIGHT_POINTING_SMALL_TRIANGLE`, bpy_props.cc's `"... in [1, " STRINGIFY(PYRNA_STACK_ARRAY) "]. "`):
+    // those literals, as one made of its own file's macros; until 2026-12-22 its name stood beside another literal.
     FunctionMacroLookup functions = functionMacrosSeenFrom(seen);
+    ObjectMacroLookup objects = objectMacrosSeenFrom(seen);
     // (one that names a macro whose own names are not read yet waits for it)
     auto unresolved = [&](const std::string& name)
     {
@@ -2548,7 +2581,13 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           const std::set<std::string>* varying = varyingOf(h);
           if (!isPlainName(target))
           {
-            if (namesMacroOfNoConstant(target, name, out, &functionMacroNames, varying, 0, &functions) ||
+            if (std::string literals = inputs[h].c ? std::string() : stringMacroText(target, out, functions, systemStrings, 0, &objects);
+                !literals.empty())
+            {
+              out.emplace(name, std::move(literals));
+              more = true;
+            }
+            else if (namesMacroOfNoConstant(target, name, out, &functionMacroNames, varying, 0, &functions) ||
                 callsMacroOfNoConstant(target, functions, out, &functionMacroNames, varying))
             {
               out.emplace(name, target);
@@ -2561,7 +2600,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             }
           }
           else if (auto text = out.find(target);
-                   text != out.end() && (isSplicedMacroBody(text->second) || isStreamInsertionBody(text->second) ||
+                   text != out.end() && (isStringLiterals(text->second) || isSplicedMacroBody(text->second) || isStreamInsertionBody(text->second) ||
                                          textCanBeNoConstant(text->second, out, &functionMacroNames, varying, 0, &functions)))
           {
             out.emplace(name, std::string(text->second));

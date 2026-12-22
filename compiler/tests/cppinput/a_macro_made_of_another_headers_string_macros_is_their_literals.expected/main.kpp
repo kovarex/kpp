@@ -1,0 +1,23 @@
+// A macro that is another header's string macro by a name of its own, or literals by the macros of other headers, is those
+// literals, as one made of its own file's macros is: beside another literal only a literal stands. Blender's
+// UI_interface_c.hh has `#define UI_MENU_ARROW_SEP BLI_STR_UTF8_BLACK_RIGHT_POINTING_SMALL_TRIANGLE`, bpy_props.cc a text
+// with `STRINGIFY(PYRNA_STACK_ARRAY)`, a name of a number in two more headers, and oneTBB's load_tbbbind.h `#define
+// LIBRARY_EXTENSION __TBB_STRING(.so.3)`: until 2026-12-22 the names stood there, "a name next to a string literal".
+
+private const auto SIZE_DOC = "Vector dimensions in [1, " "" "" "32" "]. " "Or more.\n";
+private const auto EXTENSION = "" ".so.3";
+private const auto LIBRARY = "lib" "bind" "" ".so.3";
+
+private const char* const libraries[] = {"lib" "bind" "" ".so.3", "other" "" ".so.3"};
+
+i32 main()
+{
+  const char* path = "File" " " "\xe2\x96\xb8" " " "Open" "\xe2\x96\xb8";
+  const char* doc = "size: " "Vector dimensions in [1, " "" "" "32" "]. " "Or more.\n";
+  printf("%s " "\xe2\x96\xb8" " %s"  " %s\n", path, "\"" "text" "\"", ui::separator());
+  std::print(doc, libraries[0], " ", libraries[1], "\n");
+  return strcmp(path, "File \xe2\x96\xb8 Open\xe2\x96\xb8") == 0 && strcmp(doc, "size: Vector dimensions in [1, 32]. Or more.\n") == 0 &&
+             strcmp(libraries[0], "libbind.so.3") == 0 && strcmp("\"" "text" "\"", "\"text\"") == 0
+         ? 0
+         : 1;
+}
