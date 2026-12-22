@@ -1,0 +1,34 @@
+// spec: the conditional of two lambdas without a capture list whose functions have one type is the pointer to it, as the built-in candidates of [over.built] make it ([expr.cond] 6): `auto f = c ? [](i32 x) { ... } : [](i32 x) { ... };`; noexcept where both are, beside a null pointer too, in a constant expression, passed on to a parameter; lambdas with captures stay an error (closure_from_another_lambda_is_error)
+// found by Blender's conversion (2026-12-22, resource_scope.cc's `auto free_fn = free_on_destruct ? [](void *buffer) { ... } : [](void *buffer) { ... };`)
+i32 called = 0;
+
+i32 apply(i32 (*f)(i32), i32 x) { return f(x); }
+
+struct Counted
+{
+  ~Counted() { called += 100; }
+};
+
+i32 main(i32 argc, char** argv)
+{
+  bool c = argc > 0;
+  auto f = c ? [](i32 x) { return x + 1; } : [](i32 x) { return x * 10; };
+  auto g = !c ? [](i32 x) { return x + 1; } : [](i32 x) { return x * 10; };
+  static_assert(std::isSame<decltype(f), i32 (*)(i32)>);
+  std::println(f(4), " ", g(4), " ", apply(c ? [](i32 x) { return x - 1; } : [](i32 x) { return x - 2; }, 10));
+  auto quiet = c ? [](i32 x) noexcept { return x; } : [](i32 x) noexcept { return -x; };
+  auto mixed = c ? [](i32 x) noexcept { return x; } : [](i32 x) { return -x; };
+  static_assert(std::isSame<decltype(quiet), i32 (*)(i32) noexcept> && std::isSame<decltype(mixed), i32 (*)(i32)>);
+  auto none = c ? [](i32 x) { return x + 7; } : nullptr;
+  static_assert(std::isSame<decltype(none), i32 (*)(i32)>);
+  auto nothing = c ? nullptr : [](i32 x) { return x + 7; };
+  std::println(quiet(3), " ", mixed(5), " ", none(1), " ", nothing == nullptr);
+  auto release = c ? [](void* p) { static_cast<Counted*>(p)->~Counted(); called += 1; } : [](void* p) { called += 2; (void)p; };
+  alignas(Counted) char storage[sizeof(Counted)];
+  release(new (storage) Counted());
+  std::println(called);
+  constexpr i32 chosen = (sizeof(void*) == 8 ? [](i32 x) { return x + 1; } : [](i32 x) { return x + 2; })(40);
+  static_assert(chosen == 41);
+  std::println(chosen);
+  return 0;
+}

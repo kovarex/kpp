@@ -65,6 +65,9 @@
   // top-level const aside, as a function type drops it), the type of the pointer its conversion gives
   // ([expr.prim.lambda.closure] 8), noexcept and the calling convention aside. True where a type is not known yet.
   bool sameFunctionSignature(const Ty* closure, const Ty* fn);
+  // The pointer to its function that a closure converts to, noexcept as its call operator is under s: only of a lambda that
+  // is not generic and has no lambda-capture ([expr.prim.lambda.closure] 8); null otherwise.
+  const Ty* closureFunctionPointer(const Ty* closure, const Subst* s);
 
   // Rank of list-initializing an object of type p from a brace list's elements (C++'s
   // [over.ics.list]): a scalar from its one element (from none: value-initialized); a class from

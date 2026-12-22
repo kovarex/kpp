@@ -16436,14 +16436,9 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
         // too (`[k]`, `[=]`), so `decltype(+f)` formed and the overload taking it was chosen over C++'s (Unreal Engine's
         // TFunction: "codegen does not support a lambda with captures used as a pointer to function"; a `[=]` capturing
         // nothing called through it), and `-closure`, `~closure` and `!closure` of any lambda were IR clang refused.
-        if ((op == P::Plus || op == P::Bang) && !Impl::isGenericLambda(s) && Impl::hasFunctionPointerConversion(s) && s->inner)
-        {
-          if (op == P::Bang)
-            return types.boolType();
-          ClosureCall* call = impl.closureCall(types.unqualified(s));
-          bool isNoexcept = call && impl.isNoexcept(&call->decl, activeSubst) == std::optional<bool>(true);
-          return types.pointer(types.function(s->inner, s->args, false, false, isNoexcept));
-        }
+        if (op == P::Plus || op == P::Bang)
+          if (const Ty* pointer = impl.closureFunctionPointer(s, activeSubst))
+            return op == P::Bang ? types.boolType() : pointer;
         std::string spelled(punctuatorSpelling(op));
         if (op != P::Plus && op != P::Bang)
           reportHere(u->token, "no operator" + spelled + " takes the closure of a lambda: a closure converts only to the pointer to its "
@@ -20935,8 +20930,24 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       // branch, its type and value category ([expr.cond] 2); both throw: void.
       if (Expr* beside = branchBesideThrow(c))
         return record(e, beside == c->then ? then : other);
-      // Two lambdas' closures: no common type, neither converting to the other ([expr.cond] 4 to 6), as each lambda's
-      // closure is a type of its own (`c ? [a] { ... } : [b] { ... }`; codegen's backstop refused it).
+      // Two lambdas' closures: no common type, neither converting to the other ([expr.cond] 4), as each lambda's
+      // closure is a type of its own (`c ? [a] { ... } : [b] { ... }`; codegen's backstop refused it). Two without a capture
+      // list whose functions have one type, noexcept apart, are the pointer to it, the built-in candidate that both convert to
+      // ([expr.cond] 6, [over.built]), as one beside a null pointer is (until 2026-12-22 the error too: Blender's
+      // resource_scope.cc, `auto free_fn = free_on_destruct ? [](void *buffer) { ... } : [](void *buffer) { ... };`).
+      const Ty* pointerA = types.isDependent(a) ? nullptr : impl.closureFunctionPointer(types.unqualified(a), activeSubst);
+      const Ty* pointerB = types.isDependent(b) ? nullptr : impl.closureFunctionPointer(types.unqualified(b), activeSubst);
+      if (pointerA && b->kind == TyKind::Nullptr)
+        return record(e, pointerA);
+      if (pointerB && a->kind == TyKind::Nullptr)
+        return record(e, pointerB);
+      if (types.unqualified(a) != types.unqualified(b) && pointerA && pointerB)
+      {
+        if (pointerA == pointerB)
+          return record(e, pointerA);
+        if (const Ty* plain = types.withNoexcept(pointerA->inner, false); plain == types.withNoexcept(pointerB->inner, false))
+          return record(e, types.pointer(plain));
+      }
       if (types.unqualified(a) != types.unqualified(b) && Impl::lambdaOf(types.unqualified(a)) && Impl::lambdaOf(types.unqualified(b)) &&
           !types.isDependent(a) && !types.isDependent(b))
       {

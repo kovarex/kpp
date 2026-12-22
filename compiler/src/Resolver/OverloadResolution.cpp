@@ -1390,6 +1390,14 @@ auto GlobalScope::Impl::sameFunctionSignature(const Ty* closure, const Ty* fn) -
   return true;
 }
 
+auto GlobalScope::Impl::closureFunctionPointer(const Ty* closure, const Subst* s) -> const Ty*
+{
+  if (!closure || closure->kind != TyKind::Lambda || isGenericLambda(closure) || !hasFunctionPointerConversion(closure) || !closure->inner)
+    return nullptr;
+  ClosureCall* call = closureCall(types.unqualified(closure));
+  return types.pointer(types.function(closure->inner, closure->args, false, false, call && isNoexcept(&call->decl, s) == std::optional<bool>(true)));
+}
+
 auto GlobalScope::Impl::relatedTargetsOrder(const Ty* argument, const Ty* paramA, const Ty* paramB) -> int
 {
   const Ty* pa = types.unqualified(types.stripRef(paramA));
