@@ -1773,6 +1773,23 @@
       NamedType* named = stdTemplateOf(type, 0);
       return named && stdContainerNames().count(stdTemplateName(named)) != 0;
     }
+    // Whether a type is written as one of std's: `std::string`, or one of names bare, `string`, that nothing of the program
+    // declares but a `using std::string;`: std's, found through that or a `using namespace std;` where it is written, as
+    // the token pass names it (stdFoundAt).
+    bool namesStdType(const NamedType* named, const std::set<std::string_view>& names) const
+    {
+      auto ofStd = [&](const QualifiedName& n)
+      {
+        return n.parts.size() == 2 && n.parts[0].symbol != UINT32_MAX && n.parts[1].symbol != UINT32_MAX &&
+               symbols.name(n.parts[0].symbol) == "std" && names.count(symbols.name(n.parts[1].symbol));
+      };
+      if (ofStd(named->name))
+        return true;
+      const Decl* d = named->resolved;
+      return named->name.parts.size() == 1 && named->name.parts[0].symbol != UINT32_MAX && names.count(symbols.name(named->name.parts[0].symbol)) &&
+             (!d || (d->kind == NodeKind::UsingNameDecl && !static_cast<const UsingNameDecl*>(d)->isEnum &&
+                     ofStd(static_cast<const UsingNameDecl*>(d)->name)));
+    }
     // The std container (or std::pair) a type names, written so, through aliases or as a base class:
     // the NamedType whose last part carries its template arguments. Null for any other type.
     NamedType* stdTemplateOf(Type* type, int depth)
@@ -1788,6 +1805,9 @@
       if (name.parts.size() == 2 && name.parts[0].symbol != UINT32_MAX && name.parts[1].symbol != UINT32_MAX &&
           symbols.name(name.parts[0].symbol) == "std")
         return named;
+      static const std::set<std::string_view> pair = {"pair"};
+      if (namesStdType(named, stdContainerNames()) || namesStdType(named, pair)) // (`vector<string>` bare)
+        return named;
       Decl* d = named->resolved;
       if (!d)
         return nullptr;
@@ -1801,10 +1821,10 @@
             return base;
       return nullptr;
     }
-    std::string_view stdTemplateName(NamedType* named) { return symbols.name(named->name.parts[1].symbol); }
+    std::string_view stdTemplateName(NamedType* named) { return symbols.name(named->name.last().symbol); }
     Type* stdTemplateArg(NamedType* named, uint32_t i)
     {
-      const NamePart& part = named->name.parts[1];
+      const NamePart& part = named->name.last();
       Node* arg = i < part.templateArgs.size() ? part.templateArgs[i] : nullptr;
       return arg && arg->kind <= NodeKind::PackType ? static_cast<Type*>(arg) : nullptr;
     }
@@ -2065,12 +2085,9 @@
       for (const NamePart& part : name.parts)
         if (part.symbol == UINT32_MAX)
           return false;
-      if (name.parts.size() == 2 && symbols.name(name.parts[0].symbol) == "std")
-      {
-        static const std::set<std::string_view> strings = {"string", "wstring", "u16string", "u32string", "basic_string"};
-        if (strings.count(symbols.name(name.parts[1].symbol)))
-          return true;
-      }
+      static const std::set<std::string_view> strings = {"string", "wstring", "u16string", "u32string", "basic_string"};
+      if (namesStdType(named, strings))
+        return true;
       Decl* d = named->resolved;
       if (d && d->kind == NodeKind::UsingAliasDecl)
         return isStdStringType(static_cast<UsingAliasDecl*>(d)->type, depth + 1);
