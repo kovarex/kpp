@@ -163,11 +163,12 @@
   // The instance of class scope `in` that a class around `scope` derives from: the innermost class
   // around it whose bases reach `in`, as an unqualified name's lookup goes out through the classes
   // around the code (`Internal::find(b)` in a class nested in Binned : Common<Binned, 3> is
-  // Common<Binned, 3>'s), through no base that depends on its template's parameters, and the one a
-  // class's using-declaration of the name (symbol) names. Null when `in` is a class around `scope`
+  // Common<Binned, 3>'s), through no base that depends on its template's parameters (but in the code of
+  // an explicit specialization's member, whose class is the instance: specializedMemberAround), and the one a
+  // class's using-declaration of the name (symbol) names. Null when `in` is a class around ctx's scope
   // itself or none derives from it; own: the substitution of the code's instance, which the classes'
   // own types take.
-  const Ty* baseInstanceAround(Scope* in, Scope* scope, const Subst* own, uint32_t symbol, int depth);
+  const Ty* baseInstanceAround(Scope* in, const TypeContext& ctx, const Subst* own, uint32_t symbol, int depth);
   // cls's using-declaration of symbol (`using typename TBase<T>::Nested;`), if it has one.
   UsingNameDecl* usingDeclarationOf(Scope* cls, uint32_t symbol);
   // The class u's qualifier names (`TBase<T>`) in cls's instance self (`TBase<f64>` in TDerived<f64>).

@@ -1262,11 +1262,14 @@ auto GlobalScope::Impl::lookupInClassAround(Scope* s, uint32_t symbol, Lookup& o
       (found && (!out.foundIn || out.foundIn == s || out.foundIn->kind != ScopeKind::Class)))
     return found;
   // (`template<> u64 Format<f64>::at(i64 power) { return limits[power]; }`: the member of the base Tables<f64>, which until
-  // 2026-12-22 a global `limits` was taken for, silently: fast_float's binary_format)
-  if (instance && classScopeOf(instance) == s && !(out.decl && out.decl->kind == NodeKind::TemplateParamDecl))
+  // 2026-12-22 a global `limits` was taken for, silently: fast_float's binary_format. s may also be a class around the
+  // instance's, `template<> i32 Outer<f32>::Inner::kind() const {...}`, whose bases the same arguments decide)
+  if (const Ty* here = !instance || (out.decl && out.decl->kind == NodeKind::TemplateParamDecl) ? nullptr
+                       : classScopeOf(instance) == s ? instance : substitute(selfType(s->owner), substFor(instance));
+      here && here->kind == TyKind::Class && !types.isDependent(here))
   {
     out = Lookup{};
-    lookupThroughBaseInstances(instance, symbol, out, depth + 1);
+    lookupThroughBaseInstances(here, symbol, out, depth + 1);
     return out.found != Found::No;
   }
   if (out.found == Found::Dependent || !basesVaryByInstance(s, depth))

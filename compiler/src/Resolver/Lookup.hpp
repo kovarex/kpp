@@ -208,7 +208,7 @@
   // An unqualified name in the class scope s around it: s's own and its bases' that do not depend on its parameters
   // ([temp.dep] 3), each base's as that instance has it (basesVaryByInstance), before any scope around s.
   // instance: the one whose member's explicit specialization the name is in (instanceOfMemberSpecialization), whose bases are
-  // all known where s is its class's scope.
+  // all known, as those of the classes around it are.
   bool lookupInClassAround(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withTemplateParams = true, const Ty* instance = nullptr);
   // Whether one of the classes s derives from (but through a base that depends on s's parameters) is an instance whose own
   // bases its arguments decide, `template<typename T> struct Padded : T` or `struct Via : Traits<T>`: the scopes, where a
