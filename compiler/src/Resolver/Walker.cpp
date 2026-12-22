@@ -8603,6 +8603,85 @@ auto GlobalScope::Impl::Walker::leftToInstances(Decl* d, const std::vector<Entry
   return false;
 }
 
+auto GlobalScope::Impl::Walker::told(const Ty* t) -> bool
+{
+  return t && t->isKnown() && !types.isDependent(t) && !Impl::mentionsUnknown(t);
+}
+
+auto GlobalScope::Impl::Walker::mayVary(const std::vector<Entry>* overloads) const -> bool
+{
+  if (!overloads || overloads->size() < 2)
+    return false;
+  return activeSubst ? std::any_of(activeSubst->pairs.begin(), activeSubst->pairs.end(), [&](const Subst::Pair& p) { return p.type && types.isDependent(p.type); })
+                     : inGenericTemplate();
+}
+
+auto GlobalScope::Impl::Walker::choiceVaries(const Ty* result, Decl* d, const std::vector<Entry>* overloads, const NamePart* written, const Subst* classSubst) -> bool
+{
+  if (!told(result))
+    return false;
+  // A type that names a template parameter, other than f's own, which a call deduces.
+  auto namesAnother = [](auto& self, const Ty* t, FunctionDecl* f, int depth) -> bool
+  {
+    if (!t || depth > 16)
+      return false;
+    if (t->kind == TyKind::Unknown || (t->kind == TyKind::Param && std::find(f->templateParams.begin(), f->templateParams.end(), t->decl) == f->templateParams.end()))
+      return true;
+    return self(self, t->inner, f, depth + 1) || std::any_of(t->args.begin(), t->args.end(), [&](const Ty* a) { return self(self, a, f, depth + 1); });
+  };
+  auto varies = [&](FunctionDecl* f)
+  {
+    Decl* cls = f->parent;
+    while (cls && (cls->kind != NodeKind::ClassDecl || Impl::effectiveParams(cls).empty()))
+      cls = cls->parent;
+    if (!cls)
+      return false;
+    Span<Decl*> params = Impl::effectiveParams(cls);
+    if (std::none_of(params.begin(), params.end(), [&](Decl* p)
+    {
+      const Ty* bound = classSubst ? classSubst->find(p) : nullptr;
+      bound = bound || !activeSubst ? bound : activeSubst->find(p);
+      return bound ? !told(bound) : !activeSubst;
+    }))
+      return false;
+    if (impl.constrained(f) || std::any_of(f->templateParams.begin(), f->templateParams.end(), [](Decl* p) { return static_cast<TemplateParamDecl*>(p)->defaultArg != nullptr; }))
+      return true;
+    const Ty* t = impl.declaredTypeOf(f, nullptr, 0);
+    return t && std::any_of(t->args.begin(), t->args.end(), [&](const Ty* a) { return namesAnother(namesAnother, a, f, 0); });
+  };
+  auto dependsAsWritten = [&]
+  {
+    size_t n = d->templateParams.size(), i = 0;
+    return written && std::any_of(written->templateArgs.begin(), written->templateArgs.end(), [&](Node* w)
+    {
+      return !told(explicitArgument(w, n ? d->templateParams[std::min(i++, n - 1)] : nullptr, nullptr));
+    });
+  };
+  if (std::none_of(overloads->begin(), overloads->end(), [&](const Entry& e) { return e.decl && e.decl->kind == NodeKind::FunctionDecl && varies(static_cast<FunctionDecl*>(e.decl)); }) &&
+      !dependsAsWritten())
+    return false;
+  FunctionDecl* first = nullptr; // (the declarations of one function are one candidate)
+  for (const Entry& e : *overloads)
+    if (e.decl && e.decl->kind == NodeKind::FunctionDecl)
+    {
+      auto* f = static_cast<FunctionDecl*>(e.decl);
+      if (first && !impl.sameFunction(first, f))
+        return true;
+      first = first ? first : f;
+    }
+  return false;
+}
+
+auto GlobalScope::Impl::Walker::leftUnchosen(CallExpr* c, Expr* callee, Decl*& resolved) -> const Ty*
+{
+  c->templateArgCount = 0;
+  if (!probesSharedNodes())
+    c->calleeClass = nullptr;
+  resolved = nullptr;
+  record(callee, types.unknown());
+  return unknown(Why::None);
+}
+
 auto GlobalScope::Impl::Walker::namesFunctionsWithoutTarget(Expr* e) -> bool
 {
   while (e && e->kind == NodeKind::ParenExpr)
@@ -13488,7 +13567,9 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       return t;
     }
     if (const NamePart* traitPart = impl.typeTraitPart(n->name, scope, &locals, 0))
-      if (const Ty* trait = impl.typeTrait(*traitPart, ctx(), 0); trait && trait->isKnown())
+    {
+      const Ty* trait = impl.typeTrait(*traitPart, ctx(), 0);
+      if (trait && trait->isKnown())
       {
         // `Conditional<isSigned<U>, int64_t, uint64_t>(value)`: a functional cast to the type the
         // built-in trait gives, as the same name gives in a declaration (not the library's
@@ -13500,6 +13581,15 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         record(n, trait);
         return trait;
       }
+      // (of an argument that the template's own walk does not know: until 2026-12-22 "'std::RemoveCvRef' is not declared" for
+      // `std::RemoveCvRef<decltype(pick(x))>()` of several functions pick)
+      if (!activeSubst && inGenericTemplate())
+      {
+        for (Node* arg : traitPart->templateArgs)
+          walkTemplateArgument(arg);
+        return leftUnchosen(c, n, n->resolved);
+      }
+    }
     if (n->name.parts.size() > 1 && n->name.last().special == 3 && n->name.last().convType)
     {
       // `super::operator bool()`: the conversion function of the class the qualifier names.
@@ -13889,6 +13979,9 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
           return unknown(Why::Overload);
         }
       }
+      if (mayVary(l.overloads) &&
+          choiceVaries(ambiguous ? types.voidType() : returnTypeOfCall(f, classSubst, c->args, &n->name.last(), c), d, l.overloads, &n->name.last(), classSubst))
+        return leftUnchosen(c, n, n->resolved);
       ++stats.callsResolved;
       n->resolved = f;
       const Ty* fnTy = impl.declaredTypeOf(f, classSubst, 0);
@@ -14128,6 +14221,9 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
           return unknown(Why::Overload);
         }
       }
+      if (mayVary(r.overloads) &&
+          choiceVaries(ambiguous ? types.voidType() : returnTypeOfCall(f, &r.subst, c->args, &last, c), r.decl, r.overloads, &last, &r.subst))
+        return leftUnchosen(c, m, m->resolved);
       ++stats.callsResolved;
       m->resolved = f;
       const Ty* fnTy = impl.declaredTypeOf(f, &r.subst, 0);

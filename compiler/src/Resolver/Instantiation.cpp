@@ -3691,6 +3691,12 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       if (d->expr && !d->expr->ty && !d->isAuto)
       {
         TypeContext alone = ctx;
+        LocalStack inScope = localsOf(ctx); // (with the parameters whose arguments it leaves aside: Walker::inGenericTemplate)
+        if (ctx.subst)
+          for (const Subst::Pair& p : ctx.subst->pairs)
+            if (p.param && p.param->kind == NodeKind::TemplateParamDecl)
+              inScope.push(LocalStack::parameterInScope, p.param);
+        alone.locals = &inScope;
         alone.subst = nullptr;
         alone.elementPacks = nullptr;
         alone.wholePacks = nullptr;
