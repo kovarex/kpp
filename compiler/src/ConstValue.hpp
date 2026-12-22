@@ -88,6 +88,12 @@ struct ConstValue
   // Object: a base's part of another class's object, read on its own (GlobalScope::Impl::constPartAt): which class's function a
   // virtual call on it runs is not known from it, only where it stands (target).
   bool basePart = false;
+  // Object: an element of a brace list, which has met no type yet (GlobalScope::Impl::constElements): 1 a prvalue, 2 an lvalue,
+  // 3 an xvalue, the last two where target says. The type the list meets makes an object of its own of it by that
+  // (constOwnPart): the temporary itself, a copy, a move. 0 for every other value.
+  uint8_t elementCategory = 0;
+  // Object: of a class with constructors, made of its members' values (design.md 30), none of them having run.
+  bool memberwise = false;
   // Int: an integer, char, bool or enumeration type, the value normalised to its width and
   // signedness; null for a value of no known type, read as a 64-bit signed integer (a null
   // pointer is the Int 0 of a pointer type). Float: float or double. Object: a class or array

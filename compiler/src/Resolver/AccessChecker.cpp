@@ -1415,6 +1415,8 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     }
     Expr* init = constInitializerOf(def, ofClass.empty() ? nullptr : &ofClass);
     std::optional<ConstValue> value = constInitialize(constDeducedType(v, convertType(v->type, declared, depth + 1), init), init, ictx, depth + 1);
+    if (std::vector<ConstBinding>* temps = constTempList(); evaluating && value && temps && constHasListArray(*temps))
+      value = constReleaseListArrays(*value, *temps, depth); // (the variable's: it outlives what reads it here)
     if (evaluating && value)
       constGlobalValues().emplace(std::move(key), *value);
     return value;

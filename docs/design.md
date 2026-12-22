@@ -4207,9 +4207,9 @@ brace list's elements), an Address of a declaration or of a part of a variable (
 function's name decaying to a pointer: the declaration, the class template instance it belongs to, a function
 template's arguments and the path into the value), and a MemberPointer (`&Point::y`, `&Calc::mul`). Pointers to data
 members, alone or in arrays, are constant data, and so is a scalar whose braced initializer (`{ID(-1)}`) the fold did
-not read. Brace lists are values until their type is known (an argument, an element of another list); an
-InitializerList is a constant array of the elements and the list's pointer and count, and a class's InitializerList
-constructor comes first in list-initialization. A bit field holds its value at its width, an unnamed bit field takes
+not read. Brace lists are values until their type is known (an argument, an element of another list), an object among
+their elements with its value category and its place; an InitializerList is an array of the elements and the list's
+pointer and count, and a class's InitializerList constructor comes first in list-initialization. A bit field holds its value at its width, an unnamed bit field takes
 no aggregate initializer, a member initializer is a direct-initialization, explicit(cond) with cond false converts, a
 function template called with the running function's parameters deduces from their values, and a literal is read from
 the tokens of the file it was parsed from.
@@ -4238,6 +4238,12 @@ and String (section 12):
   array's elements the last first. The run destroys only what it knows it made: a binding that copies an object it
   could not refer to is never destroyed and gives no address, and an object an operator takes by value is not
   destroyed yet.
+- The elements of a brace list are objects of their own, made as the program makes them: a prvalue is the element
+  itself, an lvalue is copied, an xvalue moved, and one of another class converted, then destroyed with the full
+  expression if it is a temporary. The array of an InitializerList is a temporary of the full expression too; one that
+  a variable's initializer makes, for the variable or a part of it, is destroyed after the variable. All elements are
+  evaluated before the first becomes an object (the program makes one of each before it evaluates the next); one whose
+  object a later one changes, `{s, T(move(s))}`, is what it was before.
 - The run takes the address of its own locals and parameters (`&x`, an array decaying to its first element) and
   works through it as through any pointer: `*p`, `p->m`, `p[i]`, member calls, arithmetic and order within an array,
   comparison; an address into a local whose lifetime ended is an error naming it, never the value it had nor what

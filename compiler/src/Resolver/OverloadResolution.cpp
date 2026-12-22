@@ -3075,6 +3075,8 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
     value = constAsDeclared(constInitialize(declared, source->init, vctx, 1), declared);
   else if (source->init)
     value = constAsDeclared(constInitValue(source->init, vctx, 1, declared), declared);
+  if (std::vector<ConstBinding>* temps = constTempList(); value && temps && constHasListArray(*temps))
+    value = constReleaseListArrays(*value, *temps, 1); // (the variable's: it outlives what reads it here)
   if (value && keep && !evaluation.tripped() && !evaluation.cutFromOutside() && !(exact && layoutNeeded))
     variableTemplateValues.keep(std::move(key), *value, collected.uses, evaluation.needed());
   if (value)

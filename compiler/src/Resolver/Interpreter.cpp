@@ -2733,6 +2733,9 @@ auto GlobalScope::Impl::constArguments(Span<Expr*> args, const TypeContext& ctx,
         places->back() = constPlaceOf(source, ctx, depth + 1);
     }
   }
+  for (size_t i = 0; i + 1 < values.size(); ++i)
+    if (values[i].type && values[i].type->isBraceList())
+      constAsEvaluated(values[i], depth);
   return true;
 }
 
@@ -6393,7 +6396,7 @@ auto GlobalScope::Impl::constArrayInit(const Ty* t, Span<Expr*> values, const Ty
   {
     const Ty* array = types.unqualified(types.stripRef(t));
     std::vector<ConstValue> given;
-    if (array->kind != TyKind::Array || !constArguments(values, ctx, depth, given) || (array->count && given.size() > array->count))
+    if (array->kind != TyKind::Array || !constElements(values, ctx, depth, given) || (array->count && given.size() > array->count))
       return std::nullopt;
     if (array->count)
     {
@@ -6406,7 +6409,7 @@ auto GlobalScope::Impl::constArrayInit(const Ty* t, Span<Expr*> values, const Ty
     std::vector<ConstValue> elements;
     for (const ConstValue& value : given)
     {
-      std::optional<ConstValue> e = constConvertTo(value, array->inner, depth + 1);
+      std::optional<ConstValue> e = constOwnPart(value, array->inner, depth + 1);
       if (!e)
         return std::nullopt;
       elements.push_back(*e);
@@ -6453,7 +6456,7 @@ auto GlobalScope::Impl::constElidedFrom(const Ty* t, const std::vector<ConstValu
       return constEmpty(types.unqualified(types.stripRef(et)), true, depth + 1);
     if (bracesElidedAround(et, given[next], depth))
       return constElidedFrom(et, given, next, depth + 1);
-    return constConvertTo(given[next++], et, depth + 1);
+    return constOwnPart(given[next++], et, depth + 1);
   };
   return constObjectOfParts(t, depth, nullptr, [&] { return given.size() - std::min(next, given.size()); }, element);
 }
@@ -7016,9 +7019,19 @@ auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue
       return constEmpty(t, true, depth + 1);
     std::vector<ConstValue> parts;
     size_t next = 0;
+    // (each value makes a part of its own, by its category, as a brace list's elements do: `Pair{a, T(2)}` copies a)
+    const bool placed = places && categories && places->size() == args.size() && categories->size() == args.size();
+    auto partOf = [&](const Ty* pt) {
+      const size_t i = next++;
+      if (!placed || args[i].elementCategory)
+        return constOwnPart(args[i], pt, depth + 1);
+      ConstValue value = args[i];
+      constMarkElement(value, (*places)[i], (*categories)[i]);
+      return constOwnPart(value, pt, depth + 1);
+    };
     for (const Ty* b : layout->bases)
     {
-      std::optional<ConstValue> part = next < args.size() ? constConvertTo(args[next++], b, depth + 1) : constEmpty(b, true, depth + 1);
+      std::optional<ConstValue> part = next < args.size() ? partOf(b) : constEmpty(b, true, depth + 1);
       if (!part)
         return std::nullopt;
       parts.push_back(*part);
@@ -7026,7 +7039,7 @@ auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue
     for (size_t i = 0; i < layout->fields.size(); ++i)
     {
       std::optional<ConstValue> part = constUnnamedField(*layout, i) ? constEmpty(layout->fieldTypes[i], true, depth + 1)
-                                      : next < args.size()          ? constConvertTo(args[next++], layout->fieldTypes[i], depth + 1)
+                                      : next < args.size()          ? partOf(layout->fieldTypes[i])
                                                                     : constFieldDefault(*layout, i, true, depth);
       if (!part)
         return std::nullopt;
@@ -7035,7 +7048,9 @@ auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue
     if (next < args.size())
       return std::nullopt;
     constFitBitFields(*layout, parts);
-    return ConstValue::object(t, std::move(parts));
+    ConstValue made = ConstValue::object(t, std::move(parts));
+    made.memberwise = !layout->constructors.empty();
+    return made;
   };
   if (layout->constructors.empty() && !constInheritsConstructors(*layout))
     return memberwise();
@@ -7205,7 +7220,7 @@ auto GlobalScope::Impl::constBraceList(BraceInitExpr* b, const TypeContext& ctx,
   if (!b->designators.empty() || !constMayMake(b->args.size()))
     return std::nullopt;
   std::vector<ConstValue> elements;
-  if (!constArguments(b->args, ctx, depth, elements, places, categories))
+  if (!constElements(b->args, ctx, depth, elements, places, categories))
     return std::nullopt;
   const Ty* first = nullptr;
   for (const ConstValue& v : elements)
@@ -7220,6 +7235,116 @@ auto GlobalScope::Impl::constBraceList(BraceInitExpr* b, const TypeContext& ctx,
   return v;
 }
 
+auto GlobalScope::Impl::constElements(Span<Expr*> args, const TypeContext& ctx, int depth, std::vector<ConstValue>& elements,
+                                      std::vector<std::optional<ConstPlace>>* places, std::vector<uint8_t>* categories) -> bool
+{
+  std::vector<std::optional<ConstPlace>> ownPlaces;
+  std::vector<uint8_t> ownCategories;
+  auto mayBeObject = [&](Expr* a) {
+    if (!a || a->kind == NodeKind::BraceInitExpr || a->kind == NodeKind::LiteralExpr)
+      return false; // (a list's own elements are marked)
+    const Ty* t = a->ty && a->ty->isKnown() && !types.isDependent(a->ty) ? types.unqualified(types.stripRef(a->ty)) : nullptr;
+    return !t || t->kind == TyKind::Class || t->kind == TyKind::Lambda || t->kind == TyKind::Pack;
+  };
+  if (!places && std::any_of(args.begin(), args.end(), mayBeObject))
+  {
+    places = &ownPlaces;
+    categories = &ownCategories;
+  }
+  if (!constArguments(args, ctx, depth, elements, places, categories))
+    return false;
+  if (places && categories && places->size() == elements.size() && categories->size() == elements.size())
+    for (size_t i = 0; i < elements.size(); ++i)
+    {
+      constMarkElement(elements[i], (*places)[i], (*categories)[i]);
+      if (i + 1 < elements.size())
+        constAsEvaluated(elements[i], depth);
+    }
+  return true;
+}
+
+auto GlobalScope::Impl::constAsEvaluated(ConstValue& v, int depth) -> bool
+{
+  if (!v.isObject() || !v.parts || !v.type)
+    return false;
+  if (v.type->isBraceList())
+  {
+    std::vector<ConstValue> elements;
+    for (size_t i = 0; i < v.parts->size(); ++i)
+      if (ConstValue element = (*v.parts)[i]; constAsEvaluated(element, depth))
+      {
+        if (elements.empty())
+          elements = *v.parts;
+        elements[i] = std::move(element);
+      }
+    if (elements.empty())
+      return false;
+    v.parts = std::make_shared<const std::vector<ConstValue>>(std::move(elements));
+    return true;
+  }
+  if (v.elementCategory < 2)
+    return false;
+  std::optional<ConstPlace> at = constReferredPlace(v, depth);
+  std::optional<ConstValue> now = at ? constRead(*at) : std::nullopt;
+  if (!now || now->parts == v.parts)
+    return false;
+  std::optional<ConstPlace> then = constMaterialize(v, v.type);
+  if (!then)
+    return false;
+  then->binding().owns = false; // (no object of the program: nothing destroys it)
+  then->binding().value.elementCategory = 0;
+  v.target = std::make_shared<const ConstTarget>(constStorageTarget(*then));
+  return true;
+}
+
+void GlobalScope::Impl::constMarkElement(ConstValue& v, const std::optional<ConstPlace>& at, uint8_t category)
+{
+  if (!v.isObject() || !v.type || v.type->isBraceList() || types.unqualified(types.stripRef(v.type))->kind == TyKind::Array)
+    return;
+  v.elementCategory = uint8_t(category + 1);
+  if (at && constAddressable(constResolve(*at)))
+    v.target = std::make_shared<const ConstTarget>(constStorageTarget(*at));
+}
+
+auto GlobalScope::Impl::constOwnPart(const ConstValue& v, const Ty* t, int depth) -> std::optional<ConstValue>
+{
+  if (!v.elementCategory || !t || t->isReference())
+    return constConvertTo(v, t, depth);
+  const uint8_t category = uint8_t(v.elementCategory - 1);
+  const Ty* own = types.unqualified(types.stripRef(v.type));
+  const Ty* u = types.unqualified(t);
+  std::optional<ConstPlace> at = constReferredPlace(v, depth);
+  ConstValue element = v;
+  element.elementCategory = 0;
+  if (own == u)
+  {
+    if (category == 0 && at)
+      at->binding().owns = false; // the temporary it was is the part now, which the whole object destroys
+    std::optional<ConstValue> made = constFromObject(u, element, at, category, depth);
+    if (made)
+      made->target = nullptr;
+    return made;
+  }
+  if (category == 0 && !at && constDestroyRunsCode(own))
+    at = constMaterialize(element, own);
+  if (u->kind != TyKind::Class)
+    return constConvertTo(element, t, depth);
+  if (std::optional<ConstPath> base = constBasePath(own, u, 0); base && !base->empty())
+  {
+    std::optional<ConstValue> part = constPart(element, *base);
+    if (at)
+    {
+      at->path.append(base->begin(), base->end());
+      at->type = u;
+      at->bits = 0;
+    }
+    return part ? constCopyConstruct(u, *part, at, category != 1, depth + 1) : std::nullopt;
+  }
+  std::vector<std::optional<ConstPlace>> places{at};
+  std::vector<uint8_t> categories{category};
+  return constConstruct(u, {element}, true, depth + 1, nullptr, nullptr, &places, &categories);
+}
+
 auto GlobalScope::Impl::constFromBraceList(const ConstValue& list, const Ty* t, int depth, const Span<Expr*>* written,
                                            const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories, const ConstPlace* target)
   -> std::optional<ConstValue>
@@ -7228,6 +7353,19 @@ auto GlobalScope::Impl::constFromBraceList(const ConstValue& list, const Ty* t, 
   const std::vector<ConstValue>& elements = *list.parts;
   if (depth > maxNestedLevels)
     return std::nullopt;
+  // (a list that came as a value, an argument or another list's element: its objects as constElements marked them)
+  std::vector<std::optional<ConstPlace>> markedPlaces;
+  std::vector<uint8_t> markedCategories;
+  if (!places && std::any_of(elements.begin(), elements.end(), [](const ConstValue& v) { return v.elementCategory != 0; }))
+  {
+    for (const ConstValue& v : elements)
+    {
+      markedPlaces.push_back(v.elementCategory ? constReferredPlace(v, depth) : std::nullopt);
+      markedCategories.push_back(v.elementCategory ? uint8_t(v.elementCategory - 1) : uint8_t(0));
+    }
+    places = &markedPlaces;
+    categories = &markedCategories;
+  }
   if (isInitializerList(u))
     return constInitializerList(u, elements, depth);
   if (u->kind == TyKind::Array)
@@ -7244,7 +7382,7 @@ auto GlobalScope::Impl::constFromBraceList(const ConstValue& list, const Ty* t, 
     std::vector<ConstValue> parts;
     for (size_t i = 0; i < count; ++i)
     {
-      std::optional<ConstValue> e = constConvertTo(elements[i], u->inner, depth + 1);
+      std::optional<ConstValue> e = constOwnPart(elements[i], u->inner, depth + 1);
       if (!e)
         return std::nullopt;
       parts.push_back(*e);
@@ -7322,7 +7460,7 @@ auto GlobalScope::Impl::constInitializerList(const Ty* u, const std::vector<Cons
   std::vector<ConstValue> converted;
   for (const ConstValue& e : elements)
   {
-    std::optional<ConstValue> c = constConvertTo(e, u->args[0], depth + 1);
+    std::optional<ConstValue> c = constOwnPart(e, u->args[0], depth + 1);
     if (!c)
       return std::nullopt;
     converted.push_back(*c);
@@ -7335,9 +7473,104 @@ auto GlobalScope::Impl::constInitializerList(const Ty* u, const std::vector<Cons
   {
     const Ty* backingType = types.array(pt->inner, uint32_t(converted.size())); // (before the move: constString's note)
     ConstValue backing = ConstValue::object(backingType, std::move(converted));
-    items = ConstValue::pointer(pt, backing.parts, 0);
+    if (std::optional<ConstPlace> array = constDestroyRunsCode(backingType) ? constMaterialize(backing, backingType) : std::nullopt)
+    {
+      array->binding().listArray = true;
+      ConstTarget first = constStorageTarget(*array);
+      first.path.push_back(0);
+      items = ConstValue::address(pt, std::move(first));
+    }
+    else
+      items = ConstValue::pointer(pt, backing.parts, 0);
   }
   return ConstValue::object(u, {items, *count});
+}
+
+auto GlobalScope::Impl::constHasPartsAsGiven(const ConstValue& v, const Ty* t, int depth) -> bool
+{
+  if (t->kind == TyKind::Array || t->kind == TyKind::Lambda || v.memberwise)
+    return true;
+  const ConstClassLayout* layout = t->kind == TyKind::Class ? constLayoutOf(t, depth) : nullptr;
+  return layout && ((layout->decl && layout->decl->isTypedUnion) || constIsAggregate(t, depth, true));
+}
+
+auto GlobalScope::Impl::constKeepListArrays(std::vector<ConstBinding>& env, size_t at, int depth) -> size_t
+{
+  std::vector<ConstBinding>* temps = constTempList();
+  if (!temps || temps == &env || !constHasListArray(*temps))
+    return at;
+  std::vector<ConstBinding> kept;
+  std::function<void(const ConstValue&)> keep = [&](const ConstValue& value) {
+    const Ty* t = value.isObject() && value.type && value.parts ? types.unqualified(types.stripRef(value.type)) : nullptr;
+    if (t && isInitializerList(t))
+    {
+      const ConstValue& first = value.parts->front();
+      if (first.isPointer() && first.parts)
+        for (const ConstValue& element : *first.parts) // (`{{a}, {b}}`: lists, whose destruction runs no code, with arrays of theirs)
+          keep(element);
+      auto it = first.isAddress() && first.target && first.target->storage ? constStorage().find(first.target->storage) : constStorage().end();
+      if (it == constStorage().end() || it->second.env != temps || !(*temps)[it->second.index].listArray)
+        return;
+      ConstBinding& temporary = (*temps)[it->second.index];
+      temporary.listArray = false;
+      const ConstValue array = temporary.value;
+      keep(array); // (made before it, destroyed after it)
+      kept.push_back(temporary);
+      kept.back().symbol = constHiddenSymbol;
+      temporary.owns = false;
+      temporary.serial = 0; // (its serial names the array where it is now)
+    }
+    else if (t && constHasPartsAsGiven(value, t, depth))
+      for (const ConstValue& part : *value.parts)
+        keep(part);
+  };
+  const ConstValue value = env[at].value;
+  keep(value);
+  if (kept.empty())
+    return at;
+  env.insert(env.begin() + ptrdiff_t(at), std::make_move_iterator(kept.begin()), std::make_move_iterator(kept.end()));
+  for (size_t i = at; i < env.size(); ++i)
+    if (auto it = env[i].serial ? constStorage().find(env[i].serial) : constStorage().end(); it != constStorage().end())
+    {
+      it->second.env = &env;
+      it->second.index = i;
+    }
+  return at + kept.size();
+}
+
+auto GlobalScope::Impl::constReleaseListArrays(const ConstValue& v, std::vector<ConstBinding>& temps, int depth) -> ConstValue
+{
+  const Ty* t = v.isObject() && v.type && v.parts ? types.unqualified(types.stripRef(v.type)) : nullptr;
+  if (!t)
+    return v;
+  auto releasedParts = [&](const std::vector<ConstValue>& given) {
+    std::vector<ConstValue> parts;
+    for (const ConstValue& part : given)
+      parts.push_back(constReleaseListArrays(part, temps, depth));
+    return std::make_shared<const std::vector<ConstValue>>(std::move(parts));
+  };
+  ConstValue released = v;
+  if (isInitializerList(t))
+  {
+    std::vector<ConstValue> parts = *v.parts;
+    ConstValue& first = parts.front();
+    if (first.isPointer() && first.parts) // (a list of lists: theirs too, as below)
+      first = ConstValue::pointer(first.type, releasedParts(*first.parts), first.i);
+    else
+    {
+      auto it = first.isAddress() && first.target && first.target->storage ? constStorage().find(first.target->storage) : constStorage().end();
+      if (it == constStorage().end() || it->second.env != &temps || !temps[it->second.index].listArray)
+        return v;
+      ConstBinding& array = temps[it->second.index];
+      array.owns = array.listArray = false;
+      const ConstValue elements = constReleaseListArrays(ConstValue(array.value), temps, depth);
+      first = ConstValue::pointer(first.type, elements.parts, 0);
+    }
+    released.parts = std::make_shared<const std::vector<ConstValue>>(std::move(parts));
+  }
+  else if (constHasPartsAsGiven(v, t, depth))
+    released.parts = releasedParts(*v.parts);
+  return released;
 }
 
 auto GlobalScope::Impl::constByInitializerList(const Ty* u, const std::vector<ConstValue>& elements, int depth, const ConstPlace* target,
@@ -13742,13 +13975,19 @@ auto GlobalScope::Impl::constRangeFor(RangeForStmt* r, const TypeContext& ctx, s
     range = constStaticPlace(r->range, ctx, depth + 1);
   if (!range)
   {
-    std::optional<ConstValue> value = ran ? ran : constValue(r->range, ctx, depth + 1);
+    // (`for (const String& name : {a, String("b")})`: an InitializerList of objects of its own, as any `auto&&` holds)
+    const Ty* list = r->range->kind == NodeKind::BraceInitExpr ? initializerListOfElements(static_cast<BraceInitExpr*>(r->range)) : nullptr;
+    if (list && !(list->isKnown() && !types.isDependent(list) && !list->args.empty() && list->args[0]->kind == TyKind::Class))
+      list = nullptr;
+    std::optional<ConstValue> value = ran ? ran : list ? constInitialize(list, r->range, ctx, depth + 1) : constValue(r->range, ctx, depth + 1);
     if (!value || !value->isObject())
       return ConstFlow::Failed;
     env.push_back(constBinding(constRangeSymbol, *value, value->type)); // the temporary the loop holds
     Expr* source = nullptr;
     env.back().owns = constCategory(r->range, source) == 0;
     env.back().writable = env.back().owns && !(value->type && value->type->isConst);
+    if (env.back().owns)
+      constKeepListArrays(env, env.size() - 1, depth);
     range = ConstPlace{&env, env.size() - 1, {}, value->type};
   }
   std::optional<ConstValue> held = constRead(*range);
@@ -14034,7 +14273,8 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
     env.back().owns = constCategory(init, source) == 0; // `const T& r = make();`: the temporary lives as r
     if (env.back().owns && type->kind == TyKind::RRef && !(type->inner && type->inner->isConst))
       env.back().writable = true; // `String&& t = String("de");`: the temporary is t's to change (`move(t)` empties it), as a parameter's is
-    return named(env.size() - 1);
+    const size_t held = env.size() - 1;
+    return named(env[held].owns ? constKeepListArrays(env, held, depth) : held); // (`const InitializerList<T>& list = {a, b};`)
   }
   if (type && types.unqualified(type)->kind == TyKind::Array && !types.unqualified(type)->count && !v->init)
     return ConstFlow::Failed;
@@ -14055,7 +14295,7 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
       return ConstFlow::Failed;
     env[at].value = *made;
     env[at].writable = writable;
-    return named(at);
+    return named(constKeepListArrays(env, at, depth));
   }
   if (type && types.unqualified(type)->kind == TyKind::Array && types.unqualified(type)->count && v->init && v->init->kind == NodeKind::BraceInitExpr)
   {
@@ -14072,7 +14312,7 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
       return ConstFlow::Failed;
     env[at].value = *made;
     env[at].writable = writable;
-    return named(at);
+    return named(constKeepListArrays(env, at, depth));
   }
   // `bool b{x}` of a class: direct-list-initialization, whose conversion takes an explicit operator bool as a
   // condition's does (constTruth), where `bool b = x;` takes only an implicit one (constInitialize: until 2026-11-08
@@ -14096,7 +14336,7 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
     return ConstFlow::Failed;
   env.push_back(constBinding(symbol, *value, type));
   env.back().owns = true;
-  return named(env.size() - 1);
+  return named(constKeepListArrays(env, env.size() - 1, depth)); // (an array's elements by their defaults, a closure's captures)
 }
 
 auto GlobalScope::Impl::constBindNames(VariableDecl* v, std::vector<ConstBinding>& env, size_t hidden, const TypeContext& ctx, int depth) -> bool

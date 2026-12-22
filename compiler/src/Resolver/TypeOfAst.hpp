@@ -27,6 +27,9 @@
     // by-value parameter, a temporary, a reference's that extends its life. Not a reference's that
     // copies an lvalue it cannot alias, nor `this`.
     bool owns = false;
+    // A temporary that is the array of an InitializerList (constInitializerList), which lives as long as the list does where
+    // the list is a variable (constKeepListArrays).
+    bool listArray = false;
     // The hidden object of `auto [a, b] = e;` (the declaration, whose name it has none of): what a
     // tuple-like binding's get<i>(object) names (Walker::tupleBindings).
     const Decl* hiddenOf = nullptr;

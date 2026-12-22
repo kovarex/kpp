@@ -249,6 +249,8 @@
       {
         ConstTemps temps;
         v = evaluate();
+        if (v && constHasListArray(temps.list))
+          v = constReleaseListArrays(*v, temps.list, depth);
         if (!constEndTemps(temps, depth, v.has_value()))
           v.reset();
       }
@@ -931,6 +933,24 @@
   std::optional<ConstValue> constBraceList(BraceInitExpr* b, const TypeContext& ctx, int depth, std::vector<std::optional<ConstPlace>>* places = nullptr,
                                            std::vector<uint8_t>* categories = nullptr);
 
+  // The elements of a brace list: constArguments', each class object marked with its value category and where it is
+  // (ConstValue::elementCategory), as the type the list meets later needs them.
+  bool constElements(Span<Expr*> args, const TypeContext& ctx, int depth, std::vector<ConstValue>& elements, std::vector<std::optional<ConstPlace>>* places = nullptr,
+                     std::vector<uint8_t>* categories = nullptr);
+
+  // Marks v, a class object, as an element of value category `category` that is at `at` (constElements).
+  void constMarkElement(ConstValue& v, const std::optional<ConstPlace>& at, uint8_t category);
+
+  // An element of a brace list, or the elements of a list among them, where another evaluated after it changed the object it
+  // names: a copy of the object as it was. The elements are converted once all of them are evaluated, in C++ each before the
+  // next (`{s, T(std::move(s))}`: s before it is moved from, [dcl.init.list] 4). Whether v is another now.
+  bool constAsEvaluated(ConstValue& v, int depth);
+
+  // The object of type t, a part of its own of an aggregate or an array, that element v of a brace list makes, converted to t
+  // and by its value category: one of class t itself is copied by t's copy constructor, moved, or the temporary it is; one of
+  // another class is converted where it is, a prvalue as a temporary of the full expression, destroyed when that ends.
+  std::optional<ConstValue> constOwnPart(const ConstValue& v, const Ty* t, int depth);
+
   // A brace list value given the type it initializes: an InitializerList of its elements, an
   // array's elements, a class's InitializerList constructor (C++'s list-initialization tries
   // those first) or else the constructor the elements choose (an aggregate's members), a scalar's
@@ -948,8 +968,28 @@
 
   // An InitializerList<E> of these elements: a constant array of them converted to E (what the
   // brace list makes) and the list's two fields, a pointer to its first element and the count
-  // (InitializerList.kpp keeps them first); an empty list's pointer is null.
+  // (InitializerList.kpp keeps them first); an empty list's pointer is null. Elements whose destruction runs code are objects
+  // of the run: their array is a temporary of the full expression ([dcl.init.list] 6), the pointer its first element's address.
   std::optional<ConstValue> constInitializerList(const Ty* u, const std::vector<ConstValue>& elements, int depth);
+
+  // Whether the parts of v, an object of type t, are what its initializer gives them, with the arrays of the lists it writes
+  // there: an array's elements, an aggregate's members, a closure's captures, a typed union's alternative; not what a
+  // constructor made of its arguments.
+  bool constHasPartsAsGiven(const ConstValue& v, const Ty* t, int depth);
+
+  // The arrays (constInitializerList's) of the InitializerLists in what a variable's initializer made, env's binding at `at`: a
+  // list itself, or one that is a part of it (constHasPartsAsGiven) or of a list's elements. They live as long as the variable
+  // and are destroyed after it, as a temporary a reference binds is: moved from the full expression's temporaries to env,
+  // before the variable, whose binding's number there is returned.
+  size_t constKeepListArrays(std::vector<ConstBinding>& env, size_t at, int depth);
+
+  // The value of what outlives the evaluation, or the full expression that reads it (a constexpr InitializerList's): v with
+  // pointers to arrays of its own where it holds such arrays of temps, which are no longer destroyed.
+  ConstValue constReleaseListArrays(const ConstValue& v, std::vector<ConstBinding>& temps, int depth);
+  static bool constHasListArray(const std::vector<ConstBinding>& bindings)
+  {
+    return std::any_of(bindings.begin(), bindings.end(), [](const ConstBinding& b) { return b.listArray; });
+  }
 
   // `Flags f = {A, B};`: the object of class u the InitializerList constructor the list chooses (chooseListConstructor,
   // [over.match.list] 1.1) makes of the elements (written: as written, where given, by which the walk typed them), nullopt
