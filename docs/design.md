@@ -1545,7 +1545,8 @@ are plain accesses.
   operator).
 - An array captured by copy is copied element by element.
 - A variable template that is not const is one object for each arguments, linkonce, from a constant initializer, a
-  number, a class object or an array; one built at startup is a compile error.
+  number, a class object or an array; one that is a reference is what it refers to, whose address is a constant. One
+  built at startup is a compile error.
 - The built-in subscript takes the pointer on either side: `2[a]` is `a[2]`, its left operand evaluated first.
 - A character literal of two to four characters is an `int`.
 

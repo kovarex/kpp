@@ -1180,7 +1180,8 @@ auto codegen::Emitter::variableInstance(VariableDecl* v, TemplateArgs own, const
     of.args = of.own;
   }
   ArgsScope scope(*this, &of.args);
-  of.isConst = isConstValue(of.source);
+  const Ty* declared = declType(of.source);
+  of.isConst = isConstValue(of.source) && !(declared && declared->isReference());
   return of;
 }
 
@@ -1192,6 +1193,26 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
 auto codegen::Emitter::variableInstanceObject(VariableDecl* v, const VariableInstance& of, const Ty* t, Node* at) -> std::string
 {
   GlobalScope::clearConstantReason();
+  bool isConst = of.isConst;
+  {
+    ArgsScope scope(*this, &of.args);
+    if (const Ty* declared = declType(of.source); declared && declared->isReference())
+    {
+      // (until 2026-12-22 a constexpr one was an object that held a copy: `&second<T> == &numbers[1]` was false of `constexpr
+      // const i32 &second = numbers[1];`, silently)
+      Restore<ParsedFile*> file(currentFile);
+      currentFile = of.source->file;
+      if (std::optional<std::string> target = of.source->init ? referenceConstant(declared, of.source->init, of.source, of.args, at) : std::nullopt)
+      {
+        noteInlined(of.source);
+        return *target;
+      }
+      // (`constexpr const i32 &size = i32(sizeof(T));`: the temporary that it keeps is the object, of the reference's name)
+      if (!of.source->init || !keepsTemporary(declared, of.source->init, of.source, at))
+        unsupported(at, "a variable template that is a reference bound at startup (" + writtenName(v) + ")");
+      isConst = types.stripRef(declared)->isConst;
+    }
+  }
   std::string spelled;
   std::vector<const Ty*> named; // (the types its name holds: Shared::VariableObject)
   for (const auto& pair : of.own.pairs)
@@ -1226,7 +1247,7 @@ auto codegen::Emitter::variableInstanceObject(VariableDecl* v, const VariableIns
       declared = variableAlignment(of.source, of.source, at);
     }
     const bool destroyed = needsDestruction(type, at);
-    const bool constant = of.isConst && !destroyed && !hasMutableMember(type, at);
+    const bool constant = isConst && !destroyed && !hasMutableMember(type, at);
     std::string before = name + " = linkonce_odr " + (constant ? "constant " : "global ") + llType(type, at) + " ";
     std::string after = ", comdat" + alignSuffix(type, declared, at) + "\n";
     if (!declaredNames.claim(name))

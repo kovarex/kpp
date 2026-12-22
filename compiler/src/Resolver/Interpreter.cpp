@@ -8390,10 +8390,22 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
 auto GlobalScope::Impl::constReferredTo(const ConstTarget& reference, const Ty* type, const TypeContext& ctx, int depth) -> std::optional<ConstDesignated>
 {
   auto* v = static_cast<VariableDecl*>(reference.decl);
-  if (!type || types.unqualified(type)->kind == TyKind::Function || v->kind != NodeKind::VariableDecl || !v->templateParams.empty())
+  if (!type || types.unqualified(type)->kind == TyKind::Function || v->kind != NodeKind::VariableDecl)
     return std::nullopt;
   std::optional<ConstValue> p;
-  if (v->parent && v->parent->kind == NodeKind::FunctionDecl) // (a function's own: under the context it is used in, as constValueOfDecl)
+  if (!v->templateParams.empty())
+  {
+    // (a variable template's, for its arguments: `constexpr const i32 &second = numbers<T>[1];`)
+    Subst s;
+    VariableDecl* source = constVariableTemplate(reference) ? constVariableInstance(reference, s) : nullptr;
+    if (!source || !source->init)
+      return std::nullopt;
+    readInitializer(source);
+    LocalStack params(source);
+    pushEnclosingTemplateParams(source, params);
+    p = constAddressOf(source->init, contextOf(source, params, &s), depth + 1);
+  }
+  else if (v->parent && v->parent->kind == NodeKind::FunctionDecl) // (a function's own: under the context it is used in, as constValueOfDecl)
     p = v->init ? constAddressOf(v->init, ctx, depth + 1) : std::nullopt;
   else
   {

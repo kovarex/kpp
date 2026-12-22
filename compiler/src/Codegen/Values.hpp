@@ -189,7 +189,8 @@
     // A variable template's object for the arguments of its use n (`&hasBegin<Vector<int>>`, a
     // reference bound to it): a global per argument list, holding the value the evaluator computes for them. Never one global
     // named by the template alone: that would be every instance's, its initializer evaluated without the arguments
-    // (`hasBegin<Vector<int>>` read false). One whose value is no constant is refused: none is built at startup.
+    // (`hasBegin<Vector<int>>` read false). One whose value is no constant is refused: none is built at startup. One that is a
+    // reference has no object, but the address of what it refers to, or the temporary that it keeps.
     std::string variableTemplateObject(NameExpr* n, VariableDecl* v, Node* at);
     // The same of the instance of, whose object is of type t.
     std::string variableInstanceObject(VariableDecl* v, const VariableInstance& of, const Ty* t, Node* at);

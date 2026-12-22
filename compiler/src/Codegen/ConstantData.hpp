@@ -73,6 +73,9 @@
     // What a reference of static storage initialized by value holds when that is an object of static
     // storage the interpreter can name: its address, as an LLVM constant.
     std::optional<std::string> referenceConstant(const Ty* t, Expr* value, VariableDecl* def, const TemplateArgs& args, Node* at);
+    // Whether the reference of type t that def is, initialized with value, keeps a temporary of the type it refers to (as
+    // staticReferenceTarget makes one: no object that value names, no base class's part, nothing an operator gives).
+    bool keepsTemporary(const Ty* t, Expr* value, VariableDecl* def, Node* at);
     // Why constantData's evaluation gave no value (the interpreter's reason, maybe none): said by
     // the error for a constexpr variable that is no constant.
     std::string notConstantWhy;

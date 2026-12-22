@@ -735,6 +735,21 @@ auto codegen::Emitter::referenceConstant(const Ty* t, Expr* value, VariableDecl*
   return addressConstant(*v->target, at);
 }
 
+auto codegen::Emitter::keepsTemporary(const Ty* t, Expr* value, VariableDecl* def, Node* at) -> bool
+{
+  Expr* init = referenceInitializer(def, value, t);
+  const Ty* target = types.unqualified(types.stripRef(t));
+  const Ty* given = init->ty && init->ty->isKnown() && !types.isDependent(init->ty) ? withCurrentArgs(types.unqualified(types.stripRef(init->ty))) : nullptr;
+  const bool named = isLvalueExpression(init) || (init->ty && init->ty->isReference());
+  if (target->kind == TyKind::Function)
+    return false;
+  if (isClass(target))
+    return !named && (!given || (isClass(given) && sameClass(given, target, at)));
+  if (named)
+    return bindsBitField(init) || (given && given != target && given->isArithmetic() && target->isArithmetic());
+  return !given || !isClass(given);
+}
+
 auto codegen::Emitter::takePreEvaluated(PreEvaluated& pre) -> void
 {
   if (pre.used)
