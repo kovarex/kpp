@@ -1,0 +1,61 @@
+// spec: an empty base takes no byte, but the class has the alignment that is written on it, `struct alignas(16) Vector {};`, also a [[packed]] class and one with another such base (design.md, the layout of a class); every object of the class is there
+// found by comparing random classes with clang (2026-12-22): the class had its members' alignment alone, silently
+struct alignas(16) Vector {};
+struct alignas(8) Word {};
+
+struct Point : Vector
+{
+  f32 x = 1, y = 2;
+};
+
+struct Small : Word
+{
+  u8 value = 3;
+};
+
+struct Both : Word, Vector
+{
+  u8 value = 4;
+};
+
+struct [[packed]] Packed : Word
+{
+  u8 kind = 5;
+  u32 value = 6;
+};
+
+struct Nothing : Vector {};
+
+struct Holder
+{
+  u8 first = 7;
+  Point point;
+};
+
+template<usize Size, usize Alignment>
+struct Sizes
+{
+  static constexpr usize size = Size, alignment = Alignment;
+};
+
+template<typename T>
+void sizes()
+{
+  using Known = Sizes<sizeof(T), alignof(T)>;
+  std::println(sizeof(T), " ", alignof(T), " ", Known::size, " ", Known::alignment);
+}
+
+i32 main()
+{
+  sizes<Point>();
+  sizes<Small>();
+  sizes<Both>();
+  sizes<Packed>();
+  sizes<Nothing>();
+  sizes<Holder>();
+  Point points[3];
+  Holder holder;
+  std::println((const u8*)&points[2] - (const u8*)&points[0], " ", (const u8*)&holder.point - (const u8*)&holder);
+  std::println(usize(&points[1]) % 16, " ", usize(&holder) % 16, " ", points[1].y, " ", holder.point.x);
+  return 0;
+}

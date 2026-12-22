@@ -1,0 +1,15 @@
+// spec: the bit fields of an imported C struct that GCC's attribute packs are laid out as the target's C lays them out (c_bit_fields_packed_by_gccs_attribute_match_c.c): at the next free bit off Windows, in MSVC's units there, at any byte; its size and alignment are C's, the fields C writes read in kpp and the fields kpp writes read in C
+// pending on windows-gnu: the clang 19 of the bundled MinGW-w64 toolchain leaves such bit fields at their types' alignment (32 bytes for this struct), where clang 23 and MSVC's target pack them (18), as kpp does
+// found converting curl 7.71.1 (2026-11-30): until 2026-12-22 the layout of such a struct was an error off Windows
+extern "C" import "c_bit_fields_packed_by_gccs_attribute_match_c.h";
+
+i32 main()
+{
+  std::println(i32(sizeof(SpecPackedByAttribute) * 100 + alignof(SpecPackedByAttribute)) == specSizeOfPackedByAttribute());
+  SpecPackedByAttribute attribute{};
+  specFillAttribute(&attribute);
+  std::println(i32(attribute.kind), " ", u32(attribute.low), " ", u32(attribute.high), " ", u64(attribute.wide), " ", i32(attribute.last));
+  const SpecPackedByAttribute mine{100, 6, 0x15555555, 0x0fedcba987654321, 7};
+  std::println(specSameAttribute(&mine));
+  return 0;
+}
