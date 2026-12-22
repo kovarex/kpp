@@ -1,0 +1,11 @@
+// cppinput: the using-directives of the library's literals (std::stringLiterals, std::string_view_literals, std::literals::string_literals) go, as the chrono ones do, and "text"s and "text"sv are the library's String and StringView of the text
+private std::String joined(const std::String& a) { return a + " and "s + "more"s; }
+template <typename T> i32 sized(T text) { return i32(sizeof(T)) * 100 + i32(text.size()); }
+i32 main()
+{
+  std::StringView view = "a\0b"sv;
+  auto text = "c\0de"s;
+  if (joined("some") != "some and more"s || view.size() != 3 || text.size() != 4)
+    return 1;
+  return sized("abc"sv) == i32(sizeof(std::StringView)) * 100 + 3 && sized("abcd"s) == i32(sizeof(std::String)) * 100 + 4 ? 0 : 2;
+}
