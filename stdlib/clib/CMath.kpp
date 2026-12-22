@@ -5,6 +5,8 @@
 // C's constants of math.h, macros there (compiler builtins, which the importer cannot bring over), global as they are.
 const float INFINITY = 1e39f;
 const double HUGE_VAL = 1e309;
+const float HUGE_VALF = 1e39f;
+const double HUGE_VALL = 1e309; // (C's is a long double, a double in kpp)
 // The positive quiet NaN, a float as C's NAN and INFINITY are ([math.h] 7.12; a double until 2026-12-22, which `f(NAN)`
 // gave to another overload), as Limits' quiet_NaN (0.0 / 0.0 at startup was the processor's default NaN, a negative one:
 // signbit(NAN) was true where C's is false).
