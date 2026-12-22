@@ -1,0 +1,62 @@
+// spec: what a range-for's iterator gives by value is the loop variable's through the whole body and is destroyed after it, however the variable is declared, as `const Line& line = *iterator;` keeps what it is given ([stmt.ranged] 1, [class.temporary] 6)
+// factorio: none; until 2026-12-22 `for (const Line& line : lines)` destroyed each line before the body read it, silently
+struct Line
+{
+  Line(i32 number) : number(number) { std::println("made ", number); }
+  Line(const Line& other) : number(other.number) { std::println("copied ", this.number); }
+
+  ~Line()
+  {
+    std::println("destroyed ", this.number);
+    this.number = -1;
+  }
+
+  i32 number = 0;
+};
+
+struct LineIterator
+{
+  Line operator*() const { return Line(this.at); }
+  void operator++() { ++this.at; }
+  bool operator==(const LineIterator& other) const { return this.at == other.at; }
+
+  i32 at = 0;
+};
+
+struct Lines
+{
+  LineIterator begin() const { return LineIterator{this.first}; }
+  LineIterator end() const { return LineIterator{this.first + 2}; }
+
+  i32 first = 1;
+};
+
+i32 main()
+{
+  for (const Line& line : Lines{1})
+  {
+    std::println("reads ", line.number);
+    std::println("reads ", line.number, " again");
+  }
+  for (Line&& line : Lines{3})
+  {
+    line.number += 10;
+    std::println("reads ", line.number);
+  }
+  for (auto&& line : Lines{5})
+    std::println("reads ", line.number);
+  for (const auto& [number] : Lines{7})
+    std::println("reads ", number);
+  for (Line line : Lines{9})
+  {
+    if (line.number == 9)
+      continue;
+    std::println("reads ", line.number);
+  }
+  for (const Line& line : Lines{11})
+  {
+    std::println("reads ", line.number);
+    break;
+  }
+  return 0;
+}

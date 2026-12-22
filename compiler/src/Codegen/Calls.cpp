@@ -2404,10 +2404,10 @@ auto codegen::Emitter::namesBitField(Expr* e) -> bool
   return d && d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->bitfield;
 }
 
-auto codegen::Emitter::conversionReturns(FunctionDecl* op, const Ty* owner) -> const Ty*
+auto codegen::Emitter::conversionReturns(FunctionDecl* op, const Ty* owner, const TemplateArgs* opArgs) -> const Ty*
 {
-  TemplateArgs classArgs = global.classArgsOf(owner);
-  ArgsScope scope(*this, &classArgs);
+  TemplateArgs args = !opArgs || opArgs->pairs.empty() || op->templateParams.empty() ? global.classArgsOf(owner) : *opArgs;
+  ArgsScope scope(*this, &args);
   const Ty* fnTy = declType(op);
   return fnTy ? fnTy->inner : nullptr;
 }

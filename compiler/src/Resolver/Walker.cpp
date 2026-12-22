@@ -18211,7 +18211,7 @@ auto GlobalScope::Impl::Walker::elementTypeOf(const Ty* range, Expr* rangeExpr) 
       iterator = freeBeginType(t, rangeExpr);
     if (!iterator || !iterator->isKnown())
       return types.unknown();
-    const Ty* it = types.stripRef(iterator);
+    const Ty* it = types.unqualified(types.stripRef(iterator)); // (`auto __begin = range.begin();`, [stmt.ranged] 1: not const)
     if (it->kind == TyKind::Pointer)
       return types.lref(it->inner);
     if (it->kind == TyKind::Class && !types.isDependent(it))
@@ -18221,7 +18221,7 @@ auto GlobalScope::Impl::Walker::elementTypeOf(const Ty* range, Expr* rangeExpr) 
       {
         bool ambiguous;
         Span<Expr*> none;
-        if (FunctionDecl* f = pickOverload(deref.decl, deref.overloads, {}, &deref.subst, it, ambiguous))
+        if (FunctionDecl* f = pickOverload(deref.decl, deref.overloads, {}, &deref.subst, types.lref(it), ambiguous))
           return returnTypeOfCall(f, &deref.subst, none, nullptr);
       }
     }

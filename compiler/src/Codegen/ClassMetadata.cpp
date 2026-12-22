@@ -2998,13 +2998,6 @@ auto codegen::Emitter::bindingMember(const Ty* owner, size_t index, Node* at) ->
   return nullptr;
 }
 
-auto codegen::Emitter::elementOfOtherClass(const Ty* elementTy, const Ty* vt, Node* at) -> bool
-{
-  const Ty* target = types.unqualified(types.stripRef(vt));
-  const Ty* et = elementTy ? types.unqualified(types.stripRef(elementTy)) : nullptr;
-  return et && isClass(target) && isClass(et) && !types.isDependent(et) && canonicalClass(et, at) != canonicalClass(target, at);
-}
-
 auto codegen::Emitter::elementIsOwnerRead(const Ty* elementTy, const Ty* vt) -> bool
 {
   if (!elementTy || vt->kind != TyKind::LRef)
@@ -3032,71 +3025,6 @@ auto codegen::Emitter::elementIsOwnerRead(const Ty* elementTy, const Ty* vt) -> 
   const Ty* held = owned(et);
   return read && held && target != et && target->decl == et->decl && read->isConst && !held->isConst && !read->isVolatile && !held->isVolatile &&
          types.unqualified(read) == held;
-}
-
-auto codegen::Emitter::elementAs(const std::string& addr, const Ty* elementTy, const Ty* vt, Node* at) -> std::string
-{
-  // A reference loop variable of another scalar type than the elements (`for (const double& d :
-  // ints)`): a temporary holding the converted element, which a const reference (or an rvalue one)
-  // binds as in C++; a non-const lvalue reference binds none ([dcl.init.ref] 5). Until 2026-11-05 it
-  // bound the element's own bytes: an int read as a double.
-  if (elementIsOwnerRead(elementTy, vt))
-    return addr;
-  const Ty* target = types.unqualified(types.stripRef(vt));
-  const Ty* et = elementTy ? types.unqualified(types.stripRef(elementTy)) : nullptr;
-  if (vt->isReference() && et && target->isKnown() && et->isKnown() && !types.isDependent(target) && !types.isDependent(et) &&
-      !isAggregate(target) && !isAggregate(et) && et != target)
-  {
-    if (vt->kind == TyKind::LRef && !types.stripRef(vt)->isConst)
-    {
-      if (llType(et, at) != llType(target, at))
-        fail(at, "the loop variable of type " + types.toString(vt, &symbols) + " over elements of type " + types.toString(et, &symbols) +
-                     ": a non-const lvalue reference binds only an element of its type");
-      return addr; // (`long&` over ints where both are 32 bits: one representation)
-    }
-    Value converted = convert(load(addr, et, at), target, at);
-    std::string slot = newObjectSlot(target, at);
-    append(fn, "  store ", llType(target, at), " ", converted.text, ", ptr ", slot, "\n");
-    return slot;
-  }
-  if (!elementOfOtherClass(elementTy, vt, at))
-    return addr;
-  return convert(Value{addr, types.unqualified(types.stripRef(elementTy)), false}, types.unqualified(types.stripRef(vt)), at).text;
-}
-
-auto codegen::Emitter::elementMadeInto(const Ty* elementTy, const Ty* vt) -> bool
-{
-  return isClass(types.unqualified(types.stripRef(vt))) && elementTy && !isAggregate(types.unqualified(types.stripRef(elementTy)));
-}
-
-auto codegen::Emitter::elementConstructsInto(const Ty* elementTy, const Ty* vt, Node* at) -> bool
-{
-  // (Until 2026-12-01 every element of another class went to elementAs, whose conversion takes a base's object and a
-  // conversion operator only: Unreal's `for (TArrayView<FNameDisplayLoad> LoadShard : LoadShards)` over TArrays was "a
-  // conversion from TArray<FNameDisplayLoad, FDefaultAllocator> to TArrayView<FNameDisplayLoad, int32>".)
-  if (!elementOfOtherClass(elementTy, vt, at))
-    return false;
-  if (elementIsOwnerRead(elementTy, vt))
-    return false;
-  const Ty* target = types.unqualified(types.stripRef(vt));
-  const Ty* et = types.unqualified(types.stripRef(elementTy));
-  std::vector<std::pair<std::string, uint32_t>> path;
-  return !basePath(et, target, path, at) && !conversionOperator(elementTy, target, at);
-}
-
-auto codegen::Emitter::makeFromElement(const std::string& slot, const Ty* cls, const std::string& elementAddr, const Ty* elementTy, Node* at) -> void
-{
-  VariableDecl element{};
-  element.kind = NodeKind::VariableDecl;
-  element.token = at->token;
-  NameExpr name{};
-  name.kind = NodeKind::NameExpr;
-  name.token = at->token;
-  name.resolved = &element;
-  name.ty = types.stripRef(elementTy);
-  locals[&element] = {elementAddr, types.stripRef(elementTy), false};
-  struct Forget { ~Forget() { locals.erase(d); } std::unordered_map<Decl*, Local>& locals; Decl* d; } forget{locals, &element};
-  initializeFrom(slot, cls, &name, at);
 }
 
 auto codegen::Emitter::constructFromPlace(const std::string& dst, const Ty* cls, const std::string& addr, const Ty* objectTy, Node* at, bool copyInit) -> void
@@ -3219,7 +3147,9 @@ auto codegen::Emitter::builtInResult(VariableDecl* v, Node* at) -> VariableDecl*
 
 auto codegen::Emitter::rvalueReferenceGivenLvalue(const Ty* t, Expr* init, Node* at) -> bool
 {
-  if (!t || t->kind != TyKind::RRef || !isLvalueExpression(init) || !init->ty || !init->ty->isKnown() || types.isDependent(init->ty))
+  // (`T&& r = given();` of a function that returns a T& too)
+  if (!t || t->kind != TyKind::RRef || !init->ty || !(isLvalueExpression(init) || init->ty->kind == TyKind::LRef) || !init->ty->isKnown() ||
+      types.isDependent(init->ty))
     return false;
   const Ty* given = types.unqualified(types.stripRef(init->ty)), *bound = types.unqualified(types.stripRef(t));
   std::vector<std::pair<std::string, uint32_t>> path;

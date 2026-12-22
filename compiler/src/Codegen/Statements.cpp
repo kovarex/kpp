@@ -723,8 +723,9 @@ auto codegen::Emitter::declareTupleBindings(VariableDecl* v) -> void
     }
 }
 
-auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
+auto codegen::Emitter::declareLocal(VariableDecl* v, Expr* given) -> void
 {
+  Expr* const initializer = given ? given : v->init;
   const Ty* t = localType(v);
   if ((!t || !t->isKnown() || types.isDependent(t)) && v->init && v->init->kind == NodeKind::NameExpr)
     if (auto local = locals.find(static_cast<NameExpr*>(v->init)->resolved); local != locals.end() && local->second.ty && local->second.ty->kind == TyKind::Vector)
@@ -776,12 +777,12 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
     debugVariable(sym(v->name.last().symbol), v, slot, t);
   if (isRef)
   {
-    if (!v->init)
+    if (!initializer)
       unsupported(v, "a reference without an initializer");
     // `const Sprite& s(expr);`, `T& r{expr};`: a reference initialised directly binds to the one
     // value, as `= expr` does (a copy into a temporary needs a copy constructor, Sprite's is
     // deleted).
-    Expr* init = referenceInitializer(v, v->init, t);
+    Expr* init = referenceInitializer(v, initializer, t);
     // An rvalue reference binds no lvalue of its type (C++'s [dcl.init.ref] 5.4.4, as for a parameter:
     // argumentText). Until 2026-11-05 `S&& r = a;` bound a itself, and a move from r moved a.
     // (`auto&& value = this->state;` is an lvalue reference since D's cee07bff, as in C++.)
@@ -890,6 +891,16 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
       {
         std::vector<std::pair<std::string, uint32_t>> path;
         toBase = basePath(o.ty, target, path, v);
+        // (`Label&& l = wrapper;` with `operator const Label&()`: what the function gives is an lvalue, which a `T&&` binds no
+        // more than one named, [dcl.init.ref] 5.4)
+        const Ty* owner = nullptr;
+        TemplateArgs opArgs;
+        if (t->kind == TyKind::RRef && !toBase)
+          if (FunctionDecl* op = conversionOperator(conversionObject(o), target, v, &owner, false, &opArgs))
+            if (const Ty* returned = conversionReturns(op, owner, &opArgs); returned && returned->kind == TyKind::LRef)
+              fail(v, "the " + types.toString(t, &symbols) + " variable given the lvalue that a conversion function of " +
+                          types.toString(o.ty, &symbols) + " gives (" + types.toString(returned, &symbols) +
+                          "): an rvalue reference binds only a temporary or what move() gives");
         o = convert(o, target, v);
       }
       addr = o.text;
@@ -931,8 +942,8 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
         }
     }
     else
-      addr = scalarReferenceTarget(t, init, v, {}, v->init && v->init->kind == NodeKind::BraceInitExpr && init != v->init,
-                                   v->bracedInit || (v->init && v->init->kind == NodeKind::FunctionalCastExpr && init != v->init));
+      addr = scalarReferenceTarget(t, init, v, {}, initializer->kind == NodeKind::BraceInitExpr && init != initializer,
+                                   v->bracedInit || (initializer->kind == NodeKind::FunctionalCastExpr && init != initializer));
     extendTemporaryBase();
     append(fn, "  store ptr ", addr, ", ptr ", slot, "\n");
     // Each use reads it as this address, as a reference parameter's: a reference is never bound again, and its use
@@ -948,10 +959,10 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
     constant = staticConstant(v, t);
   if (constant)
     append(fn, "  store ", llType(t, v), " ", *constant, ", ptr ", slot, "\n");
-  else if (v->init && (isAggregate(t) || (t->kind == TyKind::Array && v->init->kind == NodeKind::BraceInitExpr))) // (`Holder hs[2] = {{T(1)}, {T(2)}}` keeps its T's too, as clang and g++ do; until 2026-11-08 they died with the declaration)
-    initializeExtending(slot, t, v, v->init, "", false, v->bracedInit ? ConversionContext::Direct : ConversionContext::Copy);
-  else if (v->init)
-    initializeFrom(slot, t, v->init, v, scalarContext(t, v->bracedInit)); // (`T x = v;` and `T x = {v};` copy-initialize, `T x{v}` does not; `T x(v)` is a cast)
+  else if (initializer && (isAggregate(t) || (t->kind == TyKind::Array && initializer->kind == NodeKind::BraceInitExpr))) // (`Holder hs[2] = {{T(1)}, {T(2)}}` keeps its T's too, as clang and g++ do; until 2026-11-08 they died with the declaration)
+    initializeExtending(slot, t, v, initializer, "", false, v->bracedInit ? ConversionContext::Direct : ConversionContext::Copy);
+  else if (initializer)
+    initializeFrom(slot, t, initializer, v, scalarContext(t, v->bracedInit)); // (`T x = v;` and `T x = {v};` copy-initialize, `T x{v}` does not; `T x(v)` is a cast)
   else if (isClass(t))
     defaultConstructVariable(slot, t, v, "", false);
   else if (t->kind == TyKind::Array && needsConstruction(t, v))
@@ -1610,6 +1621,112 @@ auto codegen::Emitter::findMember(const Ty* classTy, const std::string& name, No
   return findMemberFunction(classTy, name, {}, classTy, at, foundIn);
 }
 
+auto codegen::Emitter::elementTypeOf(const Ty* iterator, Node* at) -> const Ty*
+{
+  if (iterator->kind == TyKind::Pointer)
+    return types.lref(iterator->inner);
+  const Ty* foundIn = nullptr;
+  FunctionDecl* f = findMemberFunction(iterator, operatorName(P::Star), {}, types.lref(iterator), at, &foundIn, true);
+  if (!f)
+    missingOperator(at, iterator, operatorName(P::Star));
+  TemplateArgs args = global.classArgsOf(foundIn);
+  if (!f->templateParams.empty())
+    global.deduceArgs(f, {}, args);
+  ArgsScope scope(*this, &args);
+  const Ty* t = declType(f);
+  if (!t || t->kind != TyKind::Function || !t->inner || !t->inner->isKnown() || types.isDependent(t->inner))
+    unsupported(at, "a range-for over " + types.toString(iterator, &symbols) + ", whose operator* gives a value of unknown type");
+  return t->inner;
+}
+
+auto codegen::Emitter::elementIsOfVariable(const Ty* elementTy, const Ty* vt, Node* at) -> bool
+{
+  if (elementTy->kind != TyKind::LRef || vt->kind == TyKind::RRef)
+    return false;
+  const Ty* element = types.unqualified(types.stripRef(elementTy)), *variable = types.unqualified(types.stripRef(vt));
+  if (element != variable && !(isClass(element) && isClass(variable) && sameClass(element, variable, at)))
+    return elementIsOwnerRead(elementTy, vt);
+  return vt->isReference() || !(isLambda(variable) || templateTakesObjectOf(vt, elementTy, at, true));
+}
+
+auto codegen::Emitter::variableRefersToElement(const Ty* elementTy, const Ty* vt, Node* at) -> bool
+{
+  const Ty* element = types.unqualified(types.stripRef(elementTy)), *variable = types.unqualified(types.stripRef(vt));
+  const bool lvalue = elementTy->kind == TyKind::LRef;
+  if (!isAggregate(element))
+    return lvalue && !isAggregate(variable) && llType(element, at) == llType(variable, at); // (`long&` over ints of its bits: one representation)
+  if (!isClass(element))
+    return lvalue && element == variable;
+  std::vector<std::pair<std::string, uint32_t>> path;
+  if (isClass(variable) && (sameClass(element, variable, at) || basePath(element, variable, path, at)))
+    return lvalue;
+  const Ty* owner = nullptr;
+  TemplateArgs args;
+  return conversionOf(elementTy, types.stripRef(vt), GlobalScope::ConversionKind::ToLvalue, false, at, &owner, &args) != nullptr;
+}
+
+auto codegen::Emitter::declareLoopVariable(VariableDecl* v, const std::string& iterator, const Ty* iteratorTy, Node* at) -> void
+{
+  const Ty* vt = declType(v);
+  if (!vt || !vt->isKnown() || types.isDependent(vt))
+    unsupported(v, "a loop variable of unknown type");
+  const Ty* elementTy = elementTypeOf(iteratorTy, at);
+  if (elementIsOfVariable(elementTy, vt, v))
+  {
+    // An element of the variable's own type, which a reference refers to and a value copies.
+    std::string element;
+    if (iteratorTy->kind == TyKind::Pointer)
+    {
+      element = newTemp();
+      append(fn, "  ", element, " = load ptr, ptr ", iterator, "\n");
+    }
+    else
+      element = operatorCall(Value{iterator, iteratorTy, false, Value::Category::Lvalue}, operatorName(P::Star), {}, at, true).text;
+    std::string slot = "%v" + std::to_string(temp++);
+    if (vt->isReference())
+    {
+      append(allocas, "  ", slot, " = alloca ptr\n");
+      append(fn, "  store ptr ", element, ", ptr ", slot, "\n");
+      locals[v] = {slot, vt, true, scopes.size()};
+      referenceByValue(locals[v], element); // (each iteration's: the body follows it)
+    }
+    else
+    {
+      if (v == namedReturn)
+        slot = sretAddr; // built in the caller's result, each iteration (builtInResult)
+      else
+        append(allocas, "  ", slot, " = alloca ", llType(vt, v), alignSuffix(vt, variableAlignment(v, typingContext(), v), v), "\n");
+      if (isClass(vt))
+        copyConstruct(slot, element, vt, v);
+      else if (const Ty* array = types.unqualified(vt); array->kind == TyKind::Array)
+        transferArray(slot, element, array, v, false, false); // (`for (auto [u, w] : pairs)` over arrays, [dcl.struct.bind] 1)
+      else
+        store(load(element, elementTy, v), slot, vt, v);
+      locals[v] = {slot, vt, false, scopes.size()};
+      if (needsDestruction(vt, v))
+        scopes.back().push_back({slot, vt});
+    }
+    if (!v->name.empty())
+      debugVariable(sym(v->name.last().symbol), v, slot, vt); // the loop variable, each iteration's
+  }
+  else
+  {
+    if (vt->kind == TyKind::LRef && !types.stripRef(vt)->isConst && !variableRefersToElement(elementTy, vt, v))
+      fail(v, "the loop variable of type " + types.toString(vt, &symbols) + " over elements of type " + types.toString(types.stripRef(elementTy), &symbols) +
+                  ": a non-const lvalue reference binds only an element of its type");
+    PlaceName place(*this, iterator, iteratorTy, v->token);
+    UnaryExpr dereference{};
+    dereference.kind = NodeKind::UnaryExpr;
+    dereference.token = v->token;
+    dereference.op = uint32_t(P::Star);
+    dereference.operand = &place.name;
+    dereference.ty = iteratorTy->kind == TyKind::Pointer ? types.stripRef(elementTy) : elementTy;
+    declareLocal(v, &dereference);
+  }
+  destroyTemps(); // (the initializer's, before the body: a temporary that the variable refers to is the scope's)
+  declareTupleBindings(v); // `for (auto& [a, b] : tuples)`: each element's get<i>
+}
+
 auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> void
 {
   auto own = [&](const Value& v)
@@ -1623,15 +1740,20 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
   own(begin);
   own(end);
   destroyTemps();
+  // `auto __begin = range.begin(), __end = range.end();` ([stmt.ranged] 1): lvalues, not const whatever the two functions give.
+  begin.ty = types.unqualified(begin.ty);
+  begin.category = Value::Category::Lvalue;
+  if (isClass(end.ty))
+    end.ty = types.unqualified(end.ty);
   // `it != end`, or `!(it == end)`; end may be of another type than the iterator (a sentinel:
   // CircleIterator's `nullptr_t end()` and `bool operator!=(nullptr_t)`).
   const Ty* in = nullptr;
-  std::vector<const Ty*> argTypes{isClass(end.ty) ? types.lref(types.qualified(end.ty, true, false)) : end.ty};
+  std::vector<const Ty*> argTypes{isClass(end.ty) ? types.lref(end.ty) : end.ty};
   bool negate = false;
-  FunctionDecl* compare = findMemberFunction(begin.ty, "operator!=", argTypes, begin.ty, f, &in);
+  FunctionDecl* compare = findMemberFunction(begin.ty, "operator!=", argTypes, types.lref(begin.ty), f, &in);
   if (!compare)
   {
-    compare = findMemberFunction(begin.ty, "operator==", argTypes, begin.ty, f, &in);
+    compare = findMemberFunction(begin.ty, "operator==", argTypes, types.lref(begin.ty), f, &in);
     negate = true;
     if (freeOperatorBeats(compare, in, P::EqEq, types.lref(types.stripRef(begin.ty)), isClass(end.ty) ? types.lref(types.stripRef(end.ty)) : end.ty, f))
       compare = nullptr;
@@ -1717,82 +1839,11 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
   for (auto [name, op] : {std::pair<const char*, P>{"operator*", P::Star}, {"operator++", P::PlusPlus}})
   {
     const Ty* declaring = nullptr;
-    FunctionDecl* inherited = findMemberFunction(begin.ty, name, {}, begin.ty, f, &declaring);
+    FunctionDecl* inherited = findMemberFunction(begin.ty, name, {}, types.lref(begin.ty), f, &declaring);
     if (freeOperatorBeats(inherited, declaring, op, types.lref(types.stripRef(begin.ty)), nullptr, f))
       unsupported(f, "a range-for over " + types.toString(types.stripRef(begin.ty), &symbols) + ", whose free " + name + " takes it better than the one it inherits");
   }
-  // The loop variable from `*it`: a reference binds to the element, a value copies it.
-  auto* v = static_cast<VariableDecl*>(f->var);
-  const Ty* vt = declType(v);
-  if (!vt || !vt->isKnown() || types.isDependent(vt))
-    unsupported(v, "a loop variable of unknown type");
-  Value element = operatorCall(begin, "operator*", {}, f, true);
-  std::string slot = "%v" + std::to_string(temp++);
-  if (vt->isReference())
-  {
-    std::string addr = element.text;
-    if (!element.ty->isReference() && !isClass(element.ty))
-    {
-      addr = newObjectSlot(element.ty, v);
-      append(fn, "  store ", llType(element.ty, v), " ", element.text, ", ptr ", addr, "\n");
-    }
-    bool constructs = elementConstructsInto(element.ty, vt, v); // (an element of another class a constructor takes)
-    if (constructs && vt->kind == TyKind::LRef && !types.stripRef(vt)->isConst)
-      fail(v, "the loop variable of type " + types.toString(vt, &symbols) + " over elements of type " + types.toString(element.ty, &symbols) +
-                  ": a non-const lvalue reference binds only an element of its type");
-    if (constructs || elementMadeInto(element.ty, vt))
-    {
-      // `for (const String& name : names)` over a Vector<const char*>: a String made from the
-      // element, the reference's (it lives for the iteration).
-      const Ty* cls = types.unqualified(types.stripRef(vt));
-      std::string made = newObjectSlot(cls, v);
-      makeFromElement(made, cls, addr, element.ty, v);
-      if (needsDestruction(cls, v))
-        scopes.back().push_back({made, cls});
-      addr = made;
-    }
-    else
-      addr = elementAs(addr, element.ty, vt, v);
-    append(allocas, "  ", slot, " = alloca ptr\n");
-    append(fn, "  store ptr ", addr, ", ptr ", slot, "\n");
-    locals[v] = {slot, vt, true};
-    referenceByValue(locals[v], addr); // (each iteration's: the body follows it)
-    if (!v->name.empty())
-      debugVariable(sym(v->name.last().symbol), v, slot, vt); // the loop variable, each iteration's
-  }
-  else
-  {
-    if (v == namedReturn)
-      slot = sretAddr; // built in the caller's result, each iteration (builtInResult)
-    else
-      append(allocas, "  ", slot, " = alloca ", llType(vt, v), "\n");
-    if (elementMadeInto(element.ty, vt) || elementConstructsInto(element.ty, vt, v) || templateTakesObjectOf(vt, element.ty, v, true))
-    {
-      // `for (String name : names)` over a Vector<const char*>: made from the element (`for (Span<i32> shard : vectors)`
-      // over Vectors: by Span's constructor; `for (W w : ws)` by a constructor template that takes the element, an lvalue,
-      // better than the copy constructor, templateTakesObject).
-      std::string addr = resultAddress(element, v);
-      makeFromElement(slot, vt, addr, element.ty, v);
-    }
-    else if (isClass(vt) && elementOfOtherClass(element.ty, vt, v))
-      copyConstruct(slot, elementAs(element.text, element.ty, vt, v), vt, v); // an element of another class, converted
-    else if (isClass(vt))
-    {
-      if (element.ty->isReference() || !element.isTemporary)
-        copyConstruct(slot, element.text, vt, v);
-      else
-        moveTemporary(slot, element, vt, v);
-    }
-    else
-      store(callRvalue(element, v), slot, vt, v);
-    locals[v] = {slot, vt, false};
-    if (!v->name.empty())
-      debugVariable(sym(v->name.last().symbol), v, slot, vt); // the loop variable, each iteration's
-    if (needsDestruction(vt, v))
-      scopes.back().push_back({slot, vt});
-  }
-  destroyTemps();
-  declareTupleBindings(v); // `for (auto& [a, b] : tuples)`: each element's get<i>
+  declareLoopVariable(static_cast<VariableDecl*>(f->var), begin.text, types.stripRef(begin.ty), f);
   loops.push_back({eL, sL, outside});
   subStatement(f->body);
   loops.pop_back();

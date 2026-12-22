@@ -150,7 +150,8 @@
     // offset in the hidden object, as clang describes one. Not a bit-field's or a reference member's.
     void debugAggregateBindings(VariableDecl* v);
 
-    void declareLocal(VariableDecl* v);
+    // given: the variable's initializer where the code has none written (a range-for's variable: declareLoopVariable).
+    void declareLocal(VariableDecl* v, Expr* given = nullptr);
 
     // --debug-info: the instructions from here on are at the line `at` starts on (debugLines makes
     // the marker their location): a statement's, a loop's step or condition emitted after its body.
@@ -184,4 +185,18 @@
     // A range whose begin()/end() return iterator objects: `it != end`, `*it` and `++it` go through
     // the iterator class's operators. Both iterators live in the loop's scope (already open).
     void iteratorLoop(RangeForStmt* f, Value begin, Value end);
+
+    // A range-for's variable v, each iteration's: `T v = *__begin;` ([stmt.ranged] 1), __begin being the iterator of type
+    // iteratorTy at iterator (a pointer's slot, or an object of a class). A temporary that v refers to lives in the
+    // iteration's scope, already open; the initializer's others are destroyed before the body.
+    void declareLoopVariable(VariableDecl* v, const std::string& iterator, const Ty* iteratorTy, Node* at);
+    // The type of `*__begin`: a pointer's pointee as an lvalue, else the result of the operator* that it calls.
+    const Ty* elementTypeOf(const Ty* iterator, Node* at);
+    // Whether an element of elementTy is an lvalue of the loop variable's own type vt, which a reference refers to and a
+    // value copies, by no constructor template that takes it better (templateTakesObject); or an owner that vt reads
+    // (elementIsOwnerRead).
+    bool elementIsOfVariable(const Ty* elementTy, const Ty* vt, Node* at);
+    // Whether a loop variable of type vt, a non-const lvalue reference, binds an object that an element of elementTy names:
+    // the element, its base's part, or the lvalue that a conversion function of it gives.
+    bool variableRefersToElement(const Ty* elementTy, const Ty* vt, Node* at);
 

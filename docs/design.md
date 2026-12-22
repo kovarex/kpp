@@ -4414,6 +4414,11 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   `private` pair makes a library's class a range there. Two that take the range equally well are an error, as in any
   call, and so are functions private to other code: "a range-for over Shelf, which has no begin() and end(), neither
   members nor free functions that take it (begin is private to load)". A loop in a constant calls the same functions.
+- **A range-for's variable** is declared from each element as `T x = *iterator;` declares it, where the iterator is a
+  variable, no const one and no object that ends: an element that `operator*` returns by value is the variable itself,
+  or the object that `const T& x` and `auto&& x` refer to, and lives until the body has run. `T&& x` binds such an
+  element, and one of another type converted; over elements that are lvalues of `T` it is an error, as `T&& x = lvalue;`
+  is.
 - **Class template argument deduction, as in C++.** `Box b("hi")` deduces the class's arguments from a constructor,
   from a deduction guide (`Box(const char*) -> Box<String>;`, `template<typename... Ts> Overload(Ts...) ->
   Overload<Ts...>;`), or, for an aggregate, from its bases and data members in order (C++20; a pack of bases, `struct

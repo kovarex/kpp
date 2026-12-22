@@ -1,0 +1,67 @@
+// spec: a range-for calls the operators of its iterator as those of a variable that is not const, whatever begin() returns, as C++'s `auto begin = range.begin();` is: of an `operator*() const` and an `operator*()` the second, of one for `&` and one for `&&` the first ([stmt.ranged] 1); a constant's loop alike
+// factorio: none; until 2026-12-22 a begin() returning `const Iterator` had its `operator*() const` called, silently
+struct Item
+{
+  i32 id = 0;
+};
+
+struct Iterator
+{
+  constexpr const Item& operator*() const { return this.at[0]; }
+  constexpr Item operator*() { return Item{this.at->id * 10}; }
+  constexpr void operator++() { ++this.at; }
+  constexpr bool operator==(const Iterator& other) const { return this.at == other.at; }
+
+  const Item* at = nullptr;
+};
+
+struct Items
+{
+  constexpr const Iterator begin() const { return Iterator{&this.items[0]}; }
+  constexpr const Iterator end() const { return Iterator{&this.items[0] + 3}; }
+
+  Item items[3] = {{1}, {2}, {3}};
+};
+
+struct Cursor
+{
+  constexpr i32 operator*() & { return this.at; }
+  constexpr i32 operator*() && { return -this.at; }
+  constexpr void operator++() & { ++this.at; }
+  constexpr void operator++() && { this.at += 100; }
+  constexpr bool operator==(const Cursor& other) const { return this.at == other.at; }
+
+  i32 at = 0;
+};
+
+struct Range
+{
+  constexpr Cursor begin() const { return Cursor{1}; }
+  constexpr Cursor end() const { return Cursor{4}; }
+};
+
+constexpr i32 ids()
+{
+  i32 result = 0;
+  for (const Item& item : Items())
+    result = result * 100 + item.id;
+  return result;
+}
+
+constexpr i32 numbers()
+{
+  i32 result = 0;
+  for (i32 number : Range())
+    result = result * 100 + number;
+  return result;
+}
+
+constexpr i32 IDS = ids();
+constexpr i32 NUMBERS = numbers();
+
+i32 main()
+{
+  std::println(ids(), " ", IDS);
+  std::println(numbers(), " ", NUMBERS);
+  return 0;
+}

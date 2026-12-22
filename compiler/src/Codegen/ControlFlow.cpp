@@ -588,70 +588,7 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
   // The iteration's scope, the loop variable's: break and continue leave it too (iteratorLoop's).
   size_t outside = scopes.size();
   pushScope();
-  // The loop variable: a reference binds to the element, a value copies it.
-  auto* v = static_cast<VariableDecl*>(f->var);
-  const Ty* vt = declType(v);
-  if (!vt || !vt->isKnown() || types.isDependent(vt))
-    unsupported(v, "a loop variable of unknown type");
-  std::string element = newTemp();
-  append(fn, "  ", element, " = load ptr, ptr ", itSlot, "\n");
-  std::string slot = "%v" + std::to_string(temp++);
-  if (vt->isReference())
-  {
-    // (an element of another class that a constructor of the variable's class takes: no elementAs of it, which converts
-    // to a base or by a conversion operator only)
-    bool constructs = elementConstructsInto(elementTy, vt, v);
-    if (constructs && vt->kind == TyKind::LRef && !types.stripRef(vt)->isConst)
-      fail(v, "the loop variable of type " + types.toString(vt, &symbols) + " over elements of type " + types.toString(elementTy, &symbols) +
-                  ": a non-const lvalue reference binds only an element of its type");
-    std::string target = constructs ? element : elementAs(element, elementTy, vt, v);
-    if (constructs || elementMadeInto(elementTy, vt))
-    {
-      // `for (const String& name : {"ref"})`: a String made from the element, the reference's
-      // (it lives for the iteration).
-      const Ty* cls = types.unqualified(types.stripRef(vt));
-      target = newObjectSlot(cls, v);
-      makeFromElement(target, cls, element, elementTy, v);
-      if (needsDestruction(cls, v))
-        scopes.back().push_back({target, cls});
-    }
-    append(allocas, "  ", slot, " = alloca ptr\n");
-    append(fn, "  store ptr ", target, ", ptr ", slot, "\n");
-    locals[v] = {slot, vt, true, scopes.size()};
-    referenceByValue(locals[v], target); // (each iteration's: the body follows it)
-    if (!v->name.empty())
-      debugVariable(sym(v->name.last().symbol), v, slot, vt); // the loop variable, each iteration's
-  }
-  else
-  {
-    if (v == namedReturn)
-      slot = sretAddr; // built in the caller's result, each iteration (builtInResult)
-    else
-      append(allocas, "  ", slot, " = alloca ", llType(vt, v), "\n");
-    // (`for (Span<i32> shard : vectors)`: by Span's constructor; `for (W w : ws)` by a constructor template that takes the
-    // element, an lvalue, better than the copy constructor, templateTakesObject)
-    if (elementMadeInto(elementTy, vt) || elementConstructsInto(elementTy, vt, v) || templateTakesObjectOf(vt, types.lref(types.stripRef(elementTy)), v, true))
-      makeFromElement(slot, vt, element, elementTy, v);
-    else if (isClass(vt))
-      copyConstruct(slot, elementAs(element, elementTy, vt, v), vt, v);
-    else if (const Ty* array = types.unqualified(vt); array->kind == TyKind::Array)
-    {
-      // `for (auto [u, w] : pairs)` over arrays: the hidden object a copy of each element array
-      // ([dcl.struct.bind] 1), element by element (its value as a scalar's stored nothing).
-      const Ty* from = types.unqualified(types.stripRef(elementTy));
-      if (from->kind != TyKind::Array || from->count != array->count || types.unqualified(from->inner) != types.unqualified(array->inner))
-        unsupported(v, "a loop variable of " + types.toString(vt, &symbols) + " over elements of " + types.toString(elementTy, &symbols));
-      transferArray(slot, element, array, v, false, false);
-    }
-    else
-      store(load(element, elementTy, v), slot, vt, v);
-    locals[v] = {slot, vt, false, scopes.size()};
-    if (!v->name.empty())
-      debugVariable(sym(v->name.last().symbol), v, slot, vt); // the loop variable, each iteration's
-    if (needsDestruction(vt, v))
-      scopes.back().push_back({slot, vt});
-  }
-  declareTupleBindings(v); // `for (auto& [a, b] : tuples)`: each element's get<i>
+  declareLoopVariable(static_cast<VariableDecl*>(f->var), itSlot, types.pointer(types.stripRef(elementTy)), f);
   loops.push_back({eL, sL, outside});
   subStatement(f->body);
   loops.pop_back();

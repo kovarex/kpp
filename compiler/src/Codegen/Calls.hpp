@@ -368,8 +368,9 @@
     // 5.1.2), called on value, an object of the class `have`; none when no operator gives one.
     // explicitCast: a direct-initialization's (`int& r(object);`), which takes an explicit `operator int&()` too.
     std::optional<std::string> lvalueByConversion(Expr* value, const Ty* have, const Ty* referenced, Node* at, bool explicitCast = false);
-    // What a conversion operator returns, in terms of the class that declares it.
-    const Ty* conversionReturns(FunctionDecl* op, const Ty* owner);
+    // What a conversion operator returns, in terms of the class that declares it (opArgs: an operator template's own
+    // arguments with the class's, as conversionOperator gives them).
+    const Ty* conversionReturns(FunctionDecl* op, const Ty* owner, const TemplateArgs* opArgs = nullptr);
 
     // A temporary of class type cls built from a non-class value through a converting
     // constructor, alive until the end of the full expression: what a reference parameter binds to.

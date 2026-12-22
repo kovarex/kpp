@@ -409,34 +409,10 @@
 
     // `return result;` naming a local object or a by-value parameter of the returned class: it is
     // moved into the result, not copied (C++'s implicit move on return).
-    // Whether a loop variable of type vt, given an element of elementTy, is of another class than
-    // the element (`for (const Label& l : wrappers)`), which the element converts to.
-    bool elementOfOtherClass(const Ty* elementTy, const Ty* vt, Node* at);
-
     // Whether a loop variable of type vt is a reference to an owner of a const T (`const T^&`) over elements that are
     // owners of a T (`T^`, const or not), both with the default deleter: one layout, so the variable refers to the
     // element itself, as a `const T*` reads a `T*`'s object.
     bool elementIsOwnerRead(const Ty* elementTy, const Ty* vt);
-
-    // What a loop variable of type vt refers to or copies, from the element at addr: the element,
-    // or the element converted to vt's class (to its base, or through its conversion operator:
-    // a Vector of reference_wrapper read as references), never the element read as that class.
-    std::string elementAs(const std::string& addr, const Ty* elementTy, const Ty* vt, Node* at);
-
-    // Whether a loop variable of type vt (or referring to one) is of a class and the element is no
-    // object (`for (String name : {"stone-wall", "transport-belt"})`): the variable is made from it.
-    bool elementMadeInto(const Ty* elementTy, const Ty* vt);
-
-    // Whether a loop variable of type vt (or referring to one) is of a class that an element of another class converts to
-    // neither as its base's object nor by a conversion operator (elementAs's): by a constructor of vt's class, which makes
-    // the variable from it (makeFromElement), as `TArrayView<T> view = array;` makes it.
-    bool elementConstructsInto(const Ty* elementTy, const Ty* vt, Node* at);
-
-    // Builds the loop variable's object of class cls at slot from the element at elementAddr as
-    // `String name = element;` would (a converting constructor), never from the element's bytes:
-    // TestDragBuilding's `for (std::string blockingEntity : {"stone-wall", ...})` read each
-    // `const char*` as a String, and every name came out empty.
-    void makeFromElement(const std::string& slot, const Ty* cls, const std::string& elementAddr, const Ty* elementTy, Node* at);
 
     // A vector the checker could not type (an SSE operation clang's intrin.h has as a macro,
     // _mm_shuffle_ps: the walker leaves its name to codegen, which builds it by name) made into an
