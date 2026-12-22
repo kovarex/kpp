@@ -5504,6 +5504,15 @@
             counts.add("file-local aliases renamed");
             continue;
           }
+        if (t.getKind() == TokenKind::Identifier && i > 0 && toks[i - 1].is(P::ColonColon) && fileAliasRenames.count(std::string(spelling(i))) &&
+            (in.c || !objectMacroUseAt(std::string(spelling(i)), t.offset)))
+          if (std::optional<std::string> qualifier = namespaceWrittenBefore(i - 1))
+            if (const std::string* renamed = fileAliasRenamedIn(*qualifier, std::string(spelling(i)), t.offset))
+            {
+              replace(t.offset, t.length, *renamed);
+              counts.add("file-local aliases renamed behind their namespace's name");
+              continue;
+            }
         if (t.is(P::LParen) && i + 4 < toks.size() && toks[i + 1].getKind() == TokenKind::Identifier && isAllCapsName(spelling(i + 1)) &&
             toks[i + 2].is(P::RParen) && (toks[i + 3].is(P::Amp) || toks[i + 3].is(P::Star)) && toks[i + 4].getKind() == TokenKind::Identifier &&
             !(i > 0 && (toks[i - 1].getKind() == TokenKind::Identifier || toks[i - 1].is(P::RParen) || toks[i - 1].is(P::RBracket) ||

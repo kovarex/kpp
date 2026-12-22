@@ -1086,6 +1086,49 @@
       }
       return innermost && !scopes->second.count(innermost->key);
     }
+    // The new name of the one of this file's renamed aliases (fileAliasRenames) that `name` is behind `qualifier`, a
+    // namespace's name as written at offset (namespaceNamedAt; "" for the global one's, `::name`), or null: Unreal's
+    // ConsoleSlateDebugger.cpp names its `using TString = TStringBuilder<64>;` of namespace ConsoleSlateDebugger as
+    // `ConsoleSlateDebugger::TString`. Until 2026-12-22 it kept its old name there: "not declared", or, silently, the alias
+    // of a header that the file does not read.
+    const std::string* fileAliasRenamedIn(const std::string& qualifier, const std::string& name, uint32_t offset) const
+    {
+      auto rename = fileAliasRenames.find(name);
+      if (rename == fileAliasRenames.end())
+        return nullptr;
+      auto scopes = fileAliasScopes.find(name);
+      if (scopes == fileAliasScopes.end()) // (a global name)
+        return qualifier.empty() ? &rename->second : nullptr;
+      // (a namespace that declares none of the name has that of those its using-directives name, [namespace.qual] 2, and an
+      // alias of one, `namespace shades = game::tone;`, that of the one it stands for)
+      std::vector<std::string> spaces{qualifier.empty() ? "(global)" : namespaceNamedAt(qualifier, offset)};
+      for (size_t at = 0; at < spaces.size(); ++at)
+      {
+        if (scopes->second.count(spaces[at]))
+          return &rename->second;
+        if (!namespaceDirectives || (namespaceNameFiles && namespaceNameFiles->count(spaces[at] + name)))
+          continue;
+        if (auto its = namespaceDirectives->find(spaces[at]); its != namespaceDirectives->end())
+          for (const std::string& next : its->second)
+            if (std::find(spaces.begin(), spaces.end(), next) == spaces.end())
+              spaces.push_back(next);
+      }
+      return nullptr;
+    }
+    // The namespace's name before the `::` at token colons, as written: "" where it is the global one's, none where what is
+    // before it is no plain name (`Holder<int>::`, `decltype(x)::`).
+    std::optional<std::string> namespaceWrittenBefore(uint32_t colons) const
+    {
+      std::string out;
+      for (uint32_t k = colons;; k -= 2)
+      {
+        if (k == 0 || toks[k - 1].getKind() != TokenKind::Identifier)
+          return k > 0 && (toks[k - 1].is(P::Greater) || toks[k - 1].is(P::RParen)) ? std::optional<std::string>() : out.empty() ? out : "::" + out;
+        out = std::string(spelling(k - 1)) + (out.empty() ? "" : "::") + out;
+        if (k < 2 || !toks[k - 2].is(P::ColonColon))
+          return out;
+      }
+    }
     // The function definitions of the file: where each starts and ends, where its body starts, and its qualified name;
     // in C also where its name is (nameFunctionAsWritten).
     struct FunctionRange

@@ -1,0 +1,9 @@
+namespace game::tone { using DomainOfmain = Pair<i16, 50>; }
+using TextOfmain = Pair<i16, 60>;
+i32 main()
+{
+  game::tone::DomainOfmain domain;
+  if (domain.count + ::TextOfmain().count != 110 || game::tone::Permutation().count != 40 || game::tone::permuted() != 40)
+    return 10;
+  return one();
+}
