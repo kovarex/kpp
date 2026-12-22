@@ -1987,6 +1987,20 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
   std::vector<const Ty*> pointers;
   bool pointerComparison = r && pointerComparisonCandidates(op, l, r, pointers);
   bool anyClass = pointerComparison;
+  // `buffer + n` and `end - buffer` of a class converting to pointers to objects: the candidates `T* operator+(T*,
+  // std::ptrdiff_t)`, `T* operator+(std::ptrdiff_t, T*)`, `T* operator-(T*, std::ptrdiff_t)` and `std::ptrdiff_t
+  // operator-(T*, T*)` ([over.built] 13, 14) of those pointer types and of a pointer operand's; a comparison of two such
+  // classes, `bool operator==(T*, T*)`; and `T* operator+(T*)`. (Until 2026-12-22 none: OpenEXR's Array, `operator T*()`
+  // beside `operator const T*() const`, "has no operator+".)
+  const bool additive = r && (op == P::Plus || op == P::Minus);
+  const bool takesPointers = additive || op == P::Plus || op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq ||
+                             op == P::EqEq || op == P::NotEq || op == P::Spaceship;
+  auto addPointer = [&](const Ty* t) {
+    const Ty* pointee = t && t->inner ? types.unqualified(t->inner) : nullptr;
+    if (pointee && !(additive && (pointee->kind == TyKind::Function || pointee->kind == TyKind::Void)) &&
+        std::find(pointers.begin(), pointers.end(), t) == pointers.end())
+      pointers.push_back(t);
+  };
   for (size_t i = 0; i < count && !pointerComparison; ++i)
   {
     const Ty* t = operands[i] ? types.unqualified(types.stripRef(operands[i])) : nullptr;
@@ -2015,6 +2029,12 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
           const Ty* res = ft && ft->kind == TyKind::Function && ft->inner ? types.unqualified(types.stripRef(ft->inner)) : nullptr;
           if (!res || !res->isKnown() || types.isDependent(res))
             other = true;
+          else if (res->kind == TyKind::Pointer)
+          {
+            // (none of the promoted arithmetic types takes a pointer)
+            if (takesPointers && !isExplicit(static_cast<FunctionDecl*>(m), ks.empty() ? nullptr : &ks))
+              addPointer(res);
+          }
           else if (!(res->isArithmetic() && res->kind != TyKind::Vector) && res->kind != TyKind::Class)
             other = true; // (a class result converts the operand to no scalar)
         }
@@ -2028,11 +2048,19 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
         return false;
       anyClass = true;
     }
+    else if (additive && (t->kind == TyKind::Pointer || t->kind == TyKind::Array))
+      addPointer(types.decay(t));
     else if (!(t->isArithmetic() && t->kind != TyKind::Vector) && !(t->kind == TyKind::Enum && !(t->decl && static_cast<EnumDecl*>(t->decl)->isClass)))
       return false;
   }
   if (!anyClass)
     return false;
+  // (two operands' pointers: each pair's composite pointer type too, `const Node*` of a Node* and a const Node*)
+  if (!pointerComparison && op != P::Plus)
+    for (size_t i = 0, n = pointers.size(); i < n; ++i)
+      for (size_t j = 0; j < i; ++j)
+        if (const Ty* composite = compositePointer(pointers[i], pointers[j]))
+          addPointer(composite);
   // The promoted arithmetic types ([over.built] 2), the integral ones first.
   std::vector<const Ty*> promoted{types.intType(32), types.intType(32, true), types.longType(), types.longType(true), types.intType(64), types.intType(64, true)};
   if (!integralOnly)
@@ -2091,6 +2119,7 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
   {
     const Ty* params[2];
     Sequence sequences[2];
+    bool ofPointers = false;
   };
   std::vector<Candidate> viable;
   auto consider = [&](const Ty* p0, const Ty* p1) {
@@ -2101,10 +2130,21 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
     if (ok)
       viable.push_back(c);
   };
-  if (pointerComparison)
-    for (const Ty* p : pointers)
-      consider(p, p);
-  else
+  for (const Ty* p : pointers)
+    if (!r)
+      consider(p, nullptr);
+    else
+    {
+      if (op != P::Plus)
+        consider(p, p);
+      if (additive)
+        consider(p, types.ptrdiffType());
+      if (op == P::Plus)
+        consider(types.ptrdiffType(), p);
+    }
+  for (Candidate& c : viable)
+    c.ofPointers = additive;
+  if (!pointerComparison)
     for (const Ty* p0 : promoted)
       for (size_t j = 0; j < (r ? promoted.size() : 1); ++j)
         consider(p0, r ? promoted[j] : nullptr);
@@ -2145,10 +2185,15 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
       *ambiguousOut = !viable.empty();
     return false;
   }
+  // (in pointer arithmetic an operand of no class is as it is: [over.match.oper] 9 converts the class ones alone)
+  auto taken = [&](size_t i) {
+    const Ty* t = i < count ? types.unqualified(types.stripRef(operands[i])) : nullptr;
+    return best->ofPointers && t && t->kind != TyKind::Class ? types.decay(operands[i]) : best->params[i];
+  };
   if (lc)
-    *lc = best->params[0];
+    *lc = taken(0);
   if (rc)
-    *rc = best->params[1];
+    *rc = taken(1);
   return true;
 }
 

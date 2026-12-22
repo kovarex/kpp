@@ -1,0 +1,89 @@
+// spec: + and - of a class that converts to pointers take the built-in candidates of those pointer types, T* + ptrdiff_t, ptrdiff_t + T*, T* - ptrdiff_t and T* - T*: a non-const object's `operator T*()`, a const one's `operator const T*() const` ([over.built] 13, 14, [over.ics.rank] 3.3)
+// found converting Blender: OpenEXR's Array has both operators, and its `_lineBuffer->buffer + offset` and `writePtr - _tileBuffer->buffer` were "Array has no operator+" in the code generator, --check silent
+template <typename T>
+class Array
+{
+public:
+  Array(i32 size) : data(new T[size]), size(size)
+  {
+    for (i32 i = 0; i < size; ++i)
+      this.data[i] = T(i * 10);
+  }
+  ~Array() { delete[] this.data; }
+  implicit operator T*() { return this.data; }
+  implicit operator const T*() const { return this.data; }
+
+private:
+  T* data;
+  i32 size;
+};
+
+class Names : public Array<char>
+{
+public:
+  Names() : Array<char>(4) {}
+};
+
+// (a pointer and a number: + takes the number for a literal, an exact match beside a conversion to ptrdiff_t, * only the number)
+struct Mixed
+{
+  i32 values[4] = {1, 2, 3, 4};
+  implicit operator i32*() { return this.values; }
+  implicit operator i32() const { return 7; }
+};
+
+template <typename A, typename B>
+i32 kind(A, B)
+{
+  if constexpr (std::isSame<A, i32*>)
+    return std::isSame<B, const i32*> ? 1 : 2;
+  else
+    return 3;
+}
+
+template <typename A, typename B>
+concept Adds = requires(A a, B b) { a + b; };
+
+template <typename A, typename B>
+concept Subtracts = requires(A a, B b) { a - b; };
+
+struct Holder
+{
+  Array<i32>* buffer;
+  i64 used(i32* end) { return end - *this.buffer; }
+};
+
+i32 main()
+{
+  Array<i32> values(6);
+  const Array<i32>& fixed = values;
+  std::println(*(values + 2), " ", *(3 + values), " ", *(fixed + 4), " ", *((values + 5) - 1));
+  std::println(kind(values + 1, fixed + 1), " ", kind(fixed + 1, values + 1));
+  *(values + 1) = 11;
+  std::println(fixed[1], " ", *fixed, " ", *values);
+  *values = 5;
+  std::println(*fixed);
+
+  i32* end = values + 6;
+  const i32* last = fixed + 5;
+  std::println(end - values, " ", end - fixed, " ", last - values, " ", last - fixed, " ", values - end, " ", fixed - values, " ", values - fixed);
+  u8 offset = 2;
+  std::println(*(end - offset), " ", *(values + offset), " ", *(values + 'a' - 'a' + 1));
+
+  Names names;
+  char* at = names + 1;
+  std::println(at - names, " ", i32(*(names + 2)), " ", names + 1 == at, " ", at == names, " ", values == values, " ", values != fixed);
+
+  Holder holder{&values};
+  std::println(holder.used(end), " ", *(*holder.buffer + 3));
+
+  Mixed mixed;
+  std::println(mixed * 2, " ", mixed % 4, " ", mixed + 1);
+  static_assert(std::isSame<decltype(values + 1), i32*>);
+  static_assert(std::isSame<decltype(fixed + 1), const i32*>);
+  static_assert(std::isSame<decltype(*fixed), const i32&>);
+  static_assert(std::isSame<decltype(*values), i32&>);
+  static_assert(Subtracts<Array<i32>&, const Array<i32>&> && !Adds<Array<i32>&, const Array<i32>&>);
+  static_assert(Adds<Array<i32>&, i32> && Adds<char, const Array<i32>&> && !Adds<const Array<i32>&, i32*>);
+  return 0;
+}

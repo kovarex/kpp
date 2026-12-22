@@ -16714,6 +16714,10 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
     const Ty* c = op == P::PlusPlus || op == P::MinusMinus ? nullptr : builtinOperand(t);
     if (!c && (op == P::Minus || op == P::Plus || op == P::Tilde))
       c = builtinOperandsOf(op, u->operand, t, nullptr, nullptr, u->token).first; // (a class converting to several scalar types)
+    // `*buffer` of a class converting to several pointers: the candidates `T& operator*(T*)`, those of its subscript
+    // ([over.built] 6; until 2026-12-22 of an unknown type)
+    if (!c && op == P::Star)
+      c = impl.subscriptPointerOf(impl.conversionObject(argumentType(u->operand, t, types)), nullptr);
     if (!c)
       return unknown(Why::Operator);
     t = c;
