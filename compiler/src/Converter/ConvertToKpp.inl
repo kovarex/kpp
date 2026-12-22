@@ -1398,15 +1398,16 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           privateOverloads[files[0]].insert(name);
     }
   }
-  // C++: a source file's own names, its `static` functions and variables at the global namespace's scope, its
-  // using-declarations there and what its anonymous namespaces there declare, that a header only it includes names
+  // C++: a source file's own names, its `static` functions and variables, its using-declarations and what its anonymous
+  // namespaces declare, at the global namespace's scope and in named namespaces' blocks, that a header only it includes names
   // (FileConverter::headerSharedNames). C++ compiles the header's text in the file; in kpp the header is a file of its
   // own, from which the file's private names are hidden (design.md 15). So they stay global, as the header's own
   // statics do, where no other input spells them: no other file's lookup can find them then, or overload them with its
   // own. (OpenTTD's table/settings.h, the settings table that settings_table.cpp alone includes, declares and names its
   // callbacks, `static void TownFoundingChanged(int32_t new_value);`; table/newgrf_debug_data.h calls
   // newgrf_debug_gui.cpp's GetInspectWindowNumber.) A name another input spells stays private, and the header's use of
-  // it an error.
+  // it an error; but one of a using-declaration in a named namespace's block is the program's then too, a name of that
+  // namespace: its header is most often included in the block, after it.
   std::map<const ConvertInput*, std::set<std::string>> headerSharedNames;
   {
     auto isSource = [&](size_t k)
@@ -1429,6 +1430,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           ownHeaders[k].insert(h);
     std::map<std::string, std::vector<size_t>, std::less<>> owners; // a name -> the source files that keep one of it
     std::set<std::string, std::less<>> usingNames;                    // (those of using-declarations)
+    std::set<std::string, std::less<>> namespaceUsingNames;           // (and of those in named namespaces' blocks)
     for (const auto& [k, headers] : ownHeaders)
     {
       std::set<std::string> own;
@@ -1437,16 +1439,18 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         if (symbol != UINT32_MAX)
           own.insert(std::string(symbols.name(symbol)));
       };
-      auto addUsing = [&](Decl* u)
+      auto addUsing = [&](Decl* u, bool named)
       {
         const QualifiedName& name = static_cast<UsingNameDecl*>(u)->name;
         if (static_cast<UsingNameDecl*>(u)->isEnum || name.parts.empty() || name.last().special != 0 || name.last().symbol == UINT32_MAX)
           return;
         add(name.last().symbol); // (a using-declaration's name: the file's, convertDecls)
         usingNames.insert(std::string(symbols.name(name.last().symbol)));
+        if (named)
+          namespaceUsingNames.insert(std::string(symbols.name(name.last().symbol)));
       };
-      // (at the global namespace's scope and in named namespaces' blocks, whose statics and unnamed namespaces' names are
-      // private too, convertDecls; a using-declaration only at the global one's)
+      // (at the global namespace's scope and in named namespaces' blocks, whose statics, using-declarations and unnamed
+      // namespaces' names are private too, convertDecls)
       // (everything a named namespace in an unnamed one declares is the file's own as well)
       auto collectInUnnamed = [&](auto& self, Span<Decl*> decls) -> void
       {
@@ -1462,7 +1466,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           else if (inner->kind == NodeKind::UsingAliasDecl)
             add(static_cast<UsingAliasDecl*>(inner)->name);
           else if (inner->kind == NodeKind::UsingNameDecl)
-            addUsing(inner);
+            addUsing(inner, false);
           else if (inner->kind == NodeKind::NamespaceDecl)
             self(self, static_cast<NamespaceDecl*>(inner)->decls);
       };
@@ -1477,8 +1481,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             if (name.parts.size() == 1)
               add(name.last().symbol);
           }
-          if (d->kind == NodeKind::UsingNameDecl && !named)
-            addUsing(d);
+          if (d->kind == NodeKind::UsingNameDecl)
+            addUsing(d, named);
           auto* n = static_cast<NamespaceDecl*>(d);
           if (d->kind == NodeKind::NamespaceDecl && !n->isInline && (n->name != UINT32_MAX || !n->nested.empty()))
             self(self, n->decls, true);
@@ -1545,7 +1549,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             inHeader = inHeader || !(usingNames.count(name) && namespaceDeclares(k, name));
           else if (k != files[0])
             elsewhere = true;
-        if (inHeader && !elsewhere)
+        if (inHeader && (!elsewhere || namespaceUsingNames.count(name)))
           headerSharedNames[&inputs[files[0]]].insert(name);
       }
     }
@@ -3931,7 +3935,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       for (auto& [key, names] : ownTypes)
         scopeTypeNames[key].insert(names.begin(), names.end());
       collectClassBases(in.parsed->decls, "", symbols, classBases);
-      if (!in.c)
+      // (a source file's are its own, private: FileConverter::usingDeclaredNames)
+      if (std::string ext = in.path.extension().string(); !in.c && ext != ".cpp" && ext != ".cc")
         collectUsingDeclarationNames(in.parsed->decls, "", symbols, usingDeclarationNames);
       if (!in.c && in.tokens)
         collectUsingDeclarationTargets(in.parsed->decls, "", symbols, *in.tokens, uint32_t(&in - inputs.data()), usingDeclarationTargets);

@@ -160,8 +160,9 @@
       return definedFunctions->count(global.qualifiedName(d)) != 0;
     }
 
-    // The name a C++ source file's using-declaration at the global namespace's scope declares, which the file keeps to
-    // itself (convertDecls): none for std's (the token pass removes them), an operator's or an enumeration's.
+    // The name a C++ source file's using-declaration at the global namespace's scope or in a named namespace's block
+    // declares, which the file keeps to itself (convertDecls): none for std's (the token pass removes them), an
+    // operator's or an enumeration's.
     std::string privateUsingName(const UsingNameDecl* u) const
     {
       const QualifiedName& name = u->name;
@@ -356,8 +357,11 @@
         // `using mv::Region;` in an anonymous namespace beside X11's Region). Not std's, which the token pass removes,
         // nor an operator's or an enumeration's, which stay the program's. A header's at file scope is private too, and
         // the files that read the header get it as their own (fileScopeUsings: the token pass writes it at their start).
-        if (!in.c && namespaceScope && (!isHeader() || prefix.empty()) && (prefix.empty() || unwrapped) && d->kind == NodeKind::UsingNameDecl &&
-            !(d->flags & DF_ExternC))
+        // One in a named namespace's block of a source file as well (until 2026-12-22 the program's: Blender's
+        // grease_pencil_io_import_svg.cc says `using bke::greasepencil::Layer;` in namespace blender, and the Layer of
+        // anim_channels_edit.cc's `using namespace blender::animrig;` was that one).
+        if (!in.c && namespaceScope && (!isHeader() || prefix.empty()) && (prefix.empty() || unwrapped || namedNamespace) &&
+            d->kind == NodeKind::UsingNameDecl && !(d->flags & DF_ExternC))
           if (std::string name = privateUsingName(static_cast<UsingNameDecl*>(d)); !name.empty())
           {
             if (headerSharedNames.count(name))

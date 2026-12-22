@@ -22,7 +22,7 @@ struct Thing {
 
 ThingOrChar early;
 
-using a::Thing;
+private using a::Thing;
 
 ThingOrCharVariant late;
 }  // namespace outer

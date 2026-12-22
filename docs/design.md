@@ -2405,10 +2405,11 @@ by one, again at every upstream update.
 - C++: a source file's `static` functions, variables and operators at the global namespace's scope and its anonymous
   namespaces at that scope, unwrapped, their declarations each `private`, and its using-declarations there (`using
   libmv::Marker;`, which C++ keeps to its translation unit), but std's, which go, and an operator's or an enumeration's,
-  which stay the program's. So are its `static` functions and variables in a named namespace's block and the
-  declarations of an anonymous namespace there, unwrapped, but for operators, which stay the namespace's, their `static`
-  gone. A named namespace inside an unwrapped anonymous one keeps its block, its declarations each `private` in it. (An
-  anonymous namespace that holds an unnamed or inline namespace or a using-directive keeps its braces.) A constant
+  which stay the program's. So are its `static` functions and variables and its using-declarations in a named
+  namespace's block and the declarations of an anonymous namespace there, unwrapped, but for operators, which stay the
+  namespace's, their `static` gone. A named namespace inside an unwrapped anonymous one keeps its block, its
+  declarations each `private` in it. (An anonymous namespace that holds an unnamed or inline namespace or a
+  using-directive keeps its braces.) A constant
   without `static` at namespace scope (`const int DECIMALS = 7;`, `constexpr`), which C++ keeps to its translation unit
   too, is `private` where a file that its own does not include spells its name; one that no other file names, and one
   the program declares `extern`, stay global. Not in a header (other files include it; a header's `static` goes), but

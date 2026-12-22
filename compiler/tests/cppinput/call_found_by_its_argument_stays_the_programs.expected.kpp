@@ -38,7 +38,7 @@ inline V4 exp(V4 a) { return V4{a.v + 41.0}; }
 // The class named through a using-declaration, an `auto` local's initializer, an array's element and a container's
 // element (the container's template argument is the argument's class too).
 namespace app {
-using sky::V4;
+private using sky::V4;
 
 class Holder {
  public:
