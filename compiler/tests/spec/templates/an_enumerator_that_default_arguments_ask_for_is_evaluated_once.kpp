@@ -1,0 +1,55 @@
+// spec: an enumerator of a class template that the class's own code names alone is evaluated once for an instance ([temp.inst] 3), however many of its functions' default template arguments ask for it: a chain of twelve, each asked for four times by the one after it
+// found 2026-12-22 in Unreal's Iris, whose serializer builder asks its enumerators so: one of them was typed 470,000 times for five instances
+template<bool Holds, typename T = void> struct Enable { };
+template<typename T> struct Enable<true, T> { using Type = T; };
+
+template<typename T> struct Builder
+{
+  enum : i32 { V0 = i32(sizeof(T)) };
+  template<typename V = void, typename U = typename Enable<(V0 > 2), V>::Type, bool B = true> static constexpr i32 f1() { return 3; }
+  template<typename V = void, typename U = typename Enable<(V0 <= 2), V>::Type, char C = 0> static constexpr i32 f1() { return 1; }
+  enum : i32 { V1 = Builder::f1() + Builder::f1() - 3 };
+  template<typename V = void, typename U = typename Enable<(V1 > 2), V>::Type, bool B = true> static constexpr i32 f2() { return 3; }
+  template<typename V = void, typename U = typename Enable<(V1 <= 2), V>::Type, char C = 0> static constexpr i32 f2() { return 1; }
+  enum : i32 { V2 = Builder::f2() + Builder::f2() - 3 };
+  template<typename V = void, typename U = typename Enable<(V2 > 2), V>::Type, bool B = true> static constexpr i32 f3() { return 3; }
+  template<typename V = void, typename U = typename Enable<(V2 <= 2), V>::Type, char C = 0> static constexpr i32 f3() { return 1; }
+  enum : i32 { V3 = Builder::f3() + Builder::f3() - 3 };
+  template<typename V = void, typename U = typename Enable<(V3 > 2), V>::Type, bool B = true> static constexpr i32 f4() { return 3; }
+  template<typename V = void, typename U = typename Enable<(V3 <= 2), V>::Type, char C = 0> static constexpr i32 f4() { return 1; }
+  enum : i32 { V4 = Builder::f4() + Builder::f4() - 3 };
+  template<typename V = void, typename U = typename Enable<(V4 > 2), V>::Type, bool B = true> static constexpr i32 f5() { return 3; }
+  template<typename V = void, typename U = typename Enable<(V4 <= 2), V>::Type, char C = 0> static constexpr i32 f5() { return 1; }
+  enum : i32 { V5 = Builder::f5() + Builder::f5() - 3 };
+  template<typename V = void, typename U = typename Enable<(V5 > 2), V>::Type, bool B = true> static constexpr i32 f6() { return 3; }
+  template<typename V = void, typename U = typename Enable<(V5 <= 2), V>::Type, char C = 0> static constexpr i32 f6() { return 1; }
+  enum : i32 { V6 = Builder::f6() + Builder::f6() - 3 };
+  template<typename V = void, typename U = typename Enable<(V6 > 2), V>::Type, bool B = true> static constexpr i32 f7() { return 3; }
+  template<typename V = void, typename U = typename Enable<(V6 <= 2), V>::Type, char C = 0> static constexpr i32 f7() { return 1; }
+  enum : i32 { V7 = Builder::f7() + Builder::f7() - 3 };
+  template<typename V = void, typename U = typename Enable<(V7 > 2), V>::Type, bool B = true> static constexpr i32 f8() { return 3; }
+  template<typename V = void, typename U = typename Enable<(V7 <= 2), V>::Type, char C = 0> static constexpr i32 f8() { return 1; }
+  enum : i32 { V8 = Builder::f8() + Builder::f8() - 3 };
+  template<typename V = void, typename U = typename Enable<(V8 > 2), V>::Type, bool B = true> static constexpr i32 f9() { return 3; }
+  template<typename V = void, typename U = typename Enable<(V8 <= 2), V>::Type, char C = 0> static constexpr i32 f9() { return 1; }
+  enum : i32 { V9 = Builder::f9() + Builder::f9() - 3 };
+  template<typename V = void, typename U = typename Enable<(V9 > 2), V>::Type, bool B = true> static constexpr i32 f10() { return 3; }
+  template<typename V = void, typename U = typename Enable<(V9 <= 2), V>::Type, char C = 0> static constexpr i32 f10() { return 1; }
+  enum : i32 { V10 = Builder::f10() + Builder::f10() - 3 };
+  template<typename V = void, typename U = typename Enable<(V10 > 2), V>::Type, bool B = true> static constexpr i32 f11() { return 3; }
+  template<typename V = void, typename U = typename Enable<(V10 <= 2), V>::Type, char C = 0> static constexpr i32 f11() { return 1; }
+  enum : i32 { V11 = Builder::f11() + Builder::f11() - 3 };
+};
+
+template<typename T> void show()
+{
+  using B = Builder<T>;
+  std::println(i32(B::V0), " ", i32(B::V1), " ", i32(B::V2), " ", i32(B::V11), " ", B::f11());
+}
+
+i32 main()
+{
+  show<i8>();
+  show<i32>();
+  show<f64>();
+}
