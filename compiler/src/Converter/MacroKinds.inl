@@ -62,6 +62,22 @@
     return parts >= 2;
   }
 
+  // Whether text is one number, `1`, `0x10u`, `202002L` or `0.5f`, a sign and parentheses around it allowed.
+  bool isNumberText(std::string_view text)
+  {
+    while (text.size() > 2 && text.front() == '(' && text.back() == ')')
+      text = text.substr(1, text.size() - 2);
+    if (text.size() > 1 && (text[0] == '-' || text[0] == '+'))
+      text.remove_prefix(1);
+    if (text.empty() || !(isdigit((unsigned char)text[0]) || (text[0] == '.' && text.size() > 1 && isdigit((unsigned char)text[1]))))
+      return false;
+    for (size_t i = 1; i < text.size(); ++i)
+      if (!(isalnum((unsigned char)text[i]) || text[i] == '_' || text[i] == '.' || (text[i] == '\'' && i + 1 < text.size()) ||
+            ((text[i] == '-' || text[i] == '+') && (text[i - 1] == 'e' || text[i - 1] == 'E' || text[i - 1] == 'p' || text[i - 1] == 'P'))))
+        return false;
+    return true;
+  }
+
   // Whether text is one name, `gflags`.
   bool isPlainName(const std::string& text)
   {

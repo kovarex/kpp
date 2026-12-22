@@ -674,7 +674,8 @@
             body = fileRenamesIn(body, offset);
           // In C++ a NULL in its value is nullptr, as the conversion writes it in code (knownMacros): kpp's import of the
           // C library's headers has C's NULL, `((void*)0)`, which converts to no other pointer without a cast (a
-          // header's `#define NO_OVERLAY_TEXT NULL`, passed for a `const char*`).
+          // header's `#define NO_OVERLAY_TEXT NULL`, passed for a `const char*`). And a number the build defines, which no
+          // converted file declares, is that number (Eigen's `#define EIGEN_CPLUSPLUS __cplusplus`).
           if (!in.c)
             for (size_t k = 0; k < body.size();)
             {
@@ -698,6 +699,11 @@
                 {
                   body.replace(k, 4, "nullptr");
                   e += 3;
+                }
+                else if (auto number = objectMacros.find(body.substr(k, e - k)); number != objectMacros.end() && isNumberText(number->second))
+                {
+                  body.replace(k, e - k, number->second);
+                  e = k + number->second.size();
                 }
                 k = e;
               }

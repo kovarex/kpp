@@ -1,0 +1,21 @@
+// cppinput: a number the build defines (a -D flag, OpenImageIO's `-DOIIO_OPENEXR_CORE_DEFAULT=1`, which reaches the
+// converter in --convert-predefines' file: a_number_the_build_defines_is_its_value.predefines here) is that number at its
+// uses: the source defines it only where the build does not, so no converted file declares it. The language's
+// `__cplusplus` is the number that the file's #if lines were read with. (Until 2026-12-22 the uses stayed names, "not
+// declared": OpenImageIO's one and __cplusplus in Eigen, abseil, oneTBB, json, toml11 and ufbx.)
+
+i32 tool_core = 7;
+private const auto TOOL_LANGUAGE = 202002L;
+const auto kLanguage = TOOL_LANGUAGE;
+
+private bool newer() { return 202002L >= 202002L; }
+
+i32 main()
+{
+  f64 scaled = 3 * 0.5;
+  std::print(i32(tool_core), " ", std::fixed(scaled, 1), " ", i32(7 + 1), "\n");
+  // (a string's text and a longer name stay)
+  const char* text = "TOOL_CORE_DEFAULT";
+  i32 TOOL_CORE_DEFAULT_COUNT = 7 * 2;
+  return tool_core == 7 && scaled == 1.5 && TOOL_CORE_DEFAULT_COUNT == 14 && text[0] == 'T' && kLanguage == 202002L && newer() ? 0 : 1;
+}

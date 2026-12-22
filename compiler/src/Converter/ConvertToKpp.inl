@@ -5223,15 +5223,18 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       // header's definition of the name stands). So does a flag of that file that is text C++ splices in (nothing, a
       // type, storage words, isSplicedMacroBody: Blender's `-DGFLAGS_DLL_DECLARE_FLAG=`, which gflags' header defines
       // only where the build does not) or a name (`-DLIBMV_GFLAGS_NAMESPACE=gflags`, used as
-      // `LIBMV_GFLAGS_NAMESPACE::SetCommandLineOption`): until 2026-12-07 its uses stayed names. The implementation's
-      // (`__VERSION__ "Clang 19.1.5"`, `__INT64_FMTd__`, names reserved to it) are the C++ compiler's, which kpp is not:
-      // a use of one stays an error (but __STDCPP_DEFAULT_NEW_ALIGNMENT__, which the standard defines, is kpp's own
-      // malloc alignment: kppNumberNames).
+      // `LIBMV_GFLAGS_NAMESPACE::SetCommandLineOption`): until 2026-12-07 its uses stayed names; and one that is a number
+      // (OpenImageIO's `-DOIIO_OPENEXR_CORE_DEFAULT=1`, whose source defines it only where the build does not: until
+      // 2026-12-22 `openexr_core(OIIO_OPENEXR_CORE_DEFAULT)` named nothing). The implementation's (`__VERSION__ "Clang
+      // 19.1.5"`, `__INT64_FMTd__`, names reserved to it) are the C++ compiler's, which kpp is not: a use of one stays an
+      // error (but __STDCPP_DEFAULT_NEW_ALIGNMENT__, which the standard defines, is kpp's own malloc alignment,
+      // kppNumberNames, and __cplusplus the number that the file's #if lines were read with: Eigen's
+      // `#define EIGEN_CPLUSPLUS __cplusplus`).
       if (!in.c)
         for (const auto& [name, body] : buildDefines())
-          if ((isStringLiterals(body) || (convertPredefines.count(name) && (isSplicedMacroBody(body) || isQualifiedName(body) ||
+          if ((isStringLiterals(body) || (convertPredefines.count(name) && (isSplicedMacroBody(body) || isQualifiedName(body) || isNumberText(body) ||
                                                                             (isPlainName(body) && body != name)))) &&
-              !(name.size() > 1 && name[0] == '_' && (name[1] == '_' || isupper((unsigned char)name[1]))))
+              (!(name.size() > 1 && name[0] == '_' && (name[1] == '_' || isupper((unsigned char)name[1]))) || name == "__cplusplus"))
             fc.objectMacros.emplace(name, body);
       // The converter's own rewrite of a name stands over a header's definition of it, which may
       // differ by configuration: AlwaysInline.hpp's ALWAYS_INLINE is nothing in DEBUG and

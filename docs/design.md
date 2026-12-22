@@ -2385,7 +2385,9 @@ by one, again at every upstream update.
   before the first label a label after it would jump past its initialization, and in a case it would be that case's
   alone, so it is written before the switch (the outermost one whose body holds it), where its value is literals, the
   file defines it once and its block names it neither from the switch to the #define nor after the macro's #undef. A
-  `NULL` in a constant's value is `nullptr`, as in code.
+  `NULL` in a constant's value is `nullptr`, as in code. A number that the build defines (`-DCORE_DEFAULT=1`, which the
+  source defines only where the build does not) and `__cplusplus`, the one the conversion reads the #if lines with, are
+  written out, in code and in a constant's value: no converted file declares them.
 - C++: an object-like macro that stands for string literals, through other macros' texts too (`#define INTRO "Tool "
   VERSION_STRING`, whose VERSION_STRING a function-like macro makes of numbers by `#a "." #b`, macros of nothing among
   them), is those literals, as the preprocessor writes them: the value of its constant, and at its uses beside another
