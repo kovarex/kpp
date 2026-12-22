@@ -5,6 +5,10 @@
 template<typename T, typename Container = Vector<T>, typename Compare = Less<T>>
 class PriorityQueue
 {
+protected: // as C++'s priority_queue's c and comp
+  Container heap;
+  Compare compare;
+
 public:
   using container_type = Container;
   using value_compare = Compare;
@@ -108,8 +112,4 @@ private:
       i = largest;
     }
   }
-
-protected: // as C++'s priority_queue's c and comp
-  Container heap;
-  Compare compare;
 };

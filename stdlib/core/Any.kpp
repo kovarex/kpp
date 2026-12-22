@@ -33,6 +33,9 @@ struct AnyValue
 // `anyCast<i32>(a)` its value or BadAnyCast.
 class Any
 {
+  void* value = nullptr;
+  AnyOperations* operations = nullptr;
+
 public:
   Any() {}
 
@@ -114,10 +117,6 @@ public:
   // The held value as a T, null when there is none or it is of another type (anyCast's pointer form).
   template<typename T>
   const T* holding() const noexcept { return this.operations == &AnyValue<T>::operations ? (const T*)this.value : nullptr; }
-
-private:
-  void* value = nullptr;
-  AnyOperations* operations = nullptr;
 };
 
 // A pointer to a's value when it is a T, else null; null for a null a (std::any_cast of a pointer). T's const is the

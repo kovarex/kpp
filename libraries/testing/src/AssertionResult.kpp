@@ -1,6 +1,9 @@
 // What a function that GoogleTest's checks call returns: whether it passed, and its message.
 class AssertionResult
 {
+  bool passed;
+  std::String message;
+
 public:
   AssertionResult(bool passed) : passed(passed) {}
   operator bool() const { return this.passed; }
@@ -13,10 +16,6 @@ public:
   }
 
   const char* failure_message() const { return this.message.c_str(); }
-
-private:
-  bool passed;
-  std::String message;
 };
 
 AssertionResult AssertionSuccess() { return AssertionResult(true); }

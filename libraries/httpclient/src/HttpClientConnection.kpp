@@ -3,7 +3,10 @@ requires config::platform == Platform::FreeBSD;
 // One connection: TCP, with TLS over it for https.
 struct HttpClientConnection
 {
- // for the errors
+  net::TcpStream stream;
+  void* context = nullptr;
+  void* ssl = nullptr;
+  std::String url; // for the errors
 
   HttpClientConnection() {}
   HttpClientConnection(const HttpClientConnection&) = delete;
@@ -118,9 +121,4 @@ struct HttpClientConnection
       return 0;
     this.fail("reading from", got);
   }
-
-  net::TcpStream stream;
-  void* context = nullptr;
-  void* ssl = nullptr;
-  std::String url;
 };

@@ -3,6 +3,12 @@
 // SHA-256 of data given in parts: update() any number of times, then finish() once.
 struct Sha256
 {
+  u32 state[8];
+  u8 block[64];
+  i32 blockLength = 0;      // bytes in block
+  u64 totalLength = 0; // bytes given
+  bool finished = false;
+
   Sha256() { this.reset(); }
 
   // Starts again, as a new Sha256.
@@ -143,12 +149,6 @@ struct Sha256
     this.state[6] += g;
     this.state[7] += h;
   }
-
-  u32 state[8];
-  u8 block[64];
-  i32 blockLength = 0;      // bytes in block
-  u64 totalLength = 0; // bytes given
-  bool finished = false;
 };
 
 // SHA-256 of the bytes.

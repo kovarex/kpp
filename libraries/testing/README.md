@@ -10,8 +10,9 @@ well.
 class QueueTest : public testing::Test
 {
 protected:
-  void SetUp() override { this.queue.push_back(1); }
   std::Vector<i32> queue;
+
+  void SetUp() override { this.queue.push_back(1); }
 };
 
 test QueueTest_StartsWithOne : testing::Running<QueueTest>  // TEST_F(QueueTest, StartsWithOne)

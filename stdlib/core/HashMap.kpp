@@ -32,6 +32,12 @@ u8 hashTagOf(usize hash) { return (u8)(0x80 | (hash >> 57)); }
 template<typename E, bool stable>
 class HashIterator
 {
+  u8* tags = nullptr;
+  char* slots = nullptr;
+  ContainerSize index = 0;
+  ContainerSize capacity = 0;
+  E* node = nullptr; // stable: the entry at index, or null at end()
+
 public:
   using value_type = RemoveConst<E>;
   using difference_type = i64;
@@ -97,12 +103,6 @@ private:
   template<typename K, typename V, typename Hasher, typename KeyEqual, bool s> friend class HashMap;
   template<typename T, typename Hasher, typename KeyEqual, bool s> friend class HashSet;
   template<typename F, typename G> friend class HashMultiIterator; // (its group's position: at the table's end or not)
-
-  u8* tags = nullptr;
-  char* slots = nullptr;
-  ContainerSize index = 0;
-  ContainerSize capacity = 0;
-  E* node = nullptr; // stable: the entry at index, or null at end()
 };
 
 // The table behind the four containers: entries E with keys KeyOf::of(entry) of type K, in nodes
@@ -110,6 +110,14 @@ private:
 template<typename E, typename K, typename KeyOf, typename Hasher, typename KeyEqual, bool stable>
 class HashTable
 {
+  u8* tags = nullptr;
+  char* slots = nullptr; // capacity slots of E* (stable) or E
+  ContainerSize capacity = 0;      // always a power of two
+  ContainerSize count = 0;         // used slots
+  ContainerSize used = 0;          // used + deleted slots: what the load limit counts
+  Hasher hasher;
+  KeyEqual equal;
+
 public:
   ContainerSize size() const { return this.count; }
   const Hasher& hashFunction() const { return this.hasher; }
@@ -568,14 +576,6 @@ private:
     other.count = 0;
     other.used = 0;
   }
-
-  u8* tags = nullptr;
-  char* slots = nullptr; // capacity slots of E* (stable) or E
-  ContainerSize capacity = 0;      // always a power of two
-  ContainerSize count = 0;         // used slots
-  ContainerSize used = 0;          // used + deleted slots: what the load limit counts
-  Hasher hasher;
-  KeyEqual equal;
 };
 
 template<typename K, typename V>
@@ -594,6 +594,9 @@ struct HashSetKey
 template<typename K, typename V, typename Hasher = Hash<K>, typename KeyEqual = EqualTo<K>, bool stable = true>
 class HashMap
 {
+protected: // a derived class may see the table (tests/run/containers2.kpp)
+  HashTable<Pair<K, V>, K, HashMapKey<K, V>, Hasher, KeyEqual, stable> table;
+
 public:
   using iterator = HashIterator<Pair<K, V>, stable>;
   using const_iterator = HashIterator<const Pair<K, V>, stable>;
@@ -879,9 +882,6 @@ public:
         f(entry->first, entry->second);
       }
   }
-
-protected: // a derived class may see the table (tests/run/containers2.kpp)
-  HashTable<Pair<K, V>, K, HashMapKey<K, V>, Hasher, KeyEqual, stable> table;
 };
 
 // Equal with the same keys, each with an equal value, in any order (common.md). A function template, as
@@ -904,6 +904,8 @@ bool operator==(const HashMap<K, V, Hasher, KeyEqual, stable>& a, const HashMap<
 template<typename T, typename Hasher = Hash<T>, typename KeyEqual = EqualTo<T>, bool stable = true>
 class HashSet
 {
+  HashTable<T, T, HashSetKey<T>, Hasher, KeyEqual, stable> table;
+
 public:
   using iterator = HashIterator<const T, stable>; // a set's elements are its keys: const through every position
   using const_iterator = HashIterator<const T, stable>;
@@ -1038,9 +1040,6 @@ public:
   void rehash(ContainerSize n) { this.table.rehashFor(n); }
   Hasher hash_function() const { return this.table.hashFunction(); }
   KeyEqual key_eq() const { return this.table.keyEqual(); }
-
-private:
-  HashTable<T, T, HashSetKey<T>, Hasher, KeyEqual, stable> table;
 };
 
 // Equal with the same values, in any order (common.md). A function template, as std's is: only a

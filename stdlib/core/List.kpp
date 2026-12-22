@@ -36,6 +36,8 @@ void listUnlink(ListLinks* node)
 template<typename T>
 class ListIterator
 {
+  ListLinks* node = nullptr;
+
 public:
   using value_type = RemoveConst<T>;
   using difference_type = i64;
@@ -85,13 +87,14 @@ public:
 private:
   template<typename U> friend class List;
   template<typename F> friend class ListIterator;
-
-  ListLinks* node = nullptr;
 };
 
 template<typename T>
 class List
 {
+  ListLinks sentinel;
+  ContainerSize length = 0;
+
 public:
   using iterator = ListIterator<T>;
   using const_iterator = ListIterator<const T>;
@@ -587,9 +590,6 @@ private:
     this.length = other.length;
     other.becomeEmpty();
   }
-
-  ListLinks sentinel;
-  ContainerSize length = 0;
 };
 
 // Equal with the same elements in the same order, ordered lexicographically (common.md). Function

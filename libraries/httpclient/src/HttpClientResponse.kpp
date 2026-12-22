@@ -1,5 +1,9 @@
 struct HttpClientResponse
 {
+  i32 status = 0;
+  std::Vector<HttpClientHeader> headers; // names as the server sent them
+  std::String body;
+
   // The first header of that name (any case), or nullptr.
   const std::String* header(std::StringView name) const
   {
@@ -8,8 +12,4 @@ struct HttpClientResponse
         return &h.value;
     return nullptr;
   }
-
-  i32 status = 0;
-  std::Vector<HttpClientHeader> headers; // names as the server sent them
-  std::String body;
 };

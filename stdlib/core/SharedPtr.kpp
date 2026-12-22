@@ -104,6 +104,9 @@ constexpr bool sharedPtrOwns =
 template<typename T>
 class SharedPtr
 {
+  element_type* pointer = nullptr;
+  SharedControl* control = nullptr;
+
 public:
   using element_type = RemoveExtent<T>; // an array's element: what get() points to
 
@@ -328,9 +331,6 @@ private:
   template<typename U> friend class SharedPtr;
   template<typename U> friend class WeakPtr;
   template<typename U> friend struct Atomic; // Atomic<SharedPtr<T>>
-
-  element_type* pointer = nullptr;
-  SharedControl* control = nullptr;
 };
 
 // A SharedPtr owning a new T made of the arguments (std::make_shared): built in a block of its own with the global
@@ -405,6 +405,9 @@ SharedPtr<T> reinterpretPointerCast(SharedPtr<U>&& p)
 template<typename T>
 class WeakPtr
 {
+  element_type* pointer = nullptr;
+  SharedControl* control = nullptr;
+
 public:
   using element_type = RemoveExtent<T>;
 
@@ -487,9 +490,6 @@ public:
 private:
   template<typename U> friend class SharedPtr;
   template<typename U> friend class WeakPtr;
-
-  element_type* pointer = nullptr;
-  SharedControl* control = nullptr;
 };
 
 // What shared_from_this() throws for an object no SharedPtr owns.
@@ -575,10 +575,10 @@ bool atomicIsLockFree([[maybe_unused]] const SharedPtr<T>* p) { return false; }
 template<typename T>
 struct Atomic<SharedPtr<T>>
 {
-  using value_type = SharedPtr<T>;
-
   SharedPtr<T> value;
   mutable platform::SharedLock lock;
+
+  using value_type = SharedPtr<T>;
 
   Atomic() {}
   implicit Atomic(SharedPtr<T> initial) : value(move(initial)) {}

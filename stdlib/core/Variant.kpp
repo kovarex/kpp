@@ -60,6 +60,10 @@ constexpr i32 variantChoice()
 template<typename... Ts>
 class Variant
 {
+  VariantStorage<Ts...> storage;
+  // The alternative held, by its index; This::size for none.
+  i32 held = This::size;
+
 public:
   // The number of alternatives (variantSize).
   static constexpr i32 size = i32(sizeof...(Ts));
@@ -278,10 +282,6 @@ private:
       default: return strong_ordering::equal;
     }
   }
-
-  VariantStorage<Ts...> storage;
-  // The alternative held, by its index; This::size for none.
-  i32 held = This::size;
 };
 
 // holdsAlternative<T>(v), get<T>(v) and getIf<T>(&v) by type (std::holds_alternative, std::get and

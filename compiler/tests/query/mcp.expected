@@ -340,7 +340,7 @@
 < isError false
   unpack calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
     Seal::~Seal  src/Parcel.kpp:7  (called at src/Parcel.kpp:22)
-    std::UniquePtr::~UniquePtr  <std>/core/UniquePtr.kpp:39  (called at src/Parcel.kpp:24)
+    std::UniquePtr::~UniquePtr  <std>/core/UniquePtr.kpp:41  (called at src/Parcel.kpp:24)
 
 > {"jsonrpc":"2.0","id":47,"method":"tools/call","params":{"name":"path","arguments":{"names":["main","Box::grow"]}}}
 < isError false

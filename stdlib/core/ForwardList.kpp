@@ -16,6 +16,8 @@ struct ForwardNode : ForwardLinks
 template<typename T>
 class ForwardIterator
 {
+  ForwardLinks* node = nullptr;
+
 public:
   using value_type = T;
   using difference_type = i64;
@@ -46,13 +48,13 @@ public:
 private:
   template<typename F> friend class ForwardIterator;
   template<typename U> friend class ForwardList;
-
-  ForwardLinks* node = nullptr;
 };
 
 template<typename T>
 class ForwardList
 {
+  ForwardLinks beforeHead; // its next is the first node; end() is null
+
 public:
   using iterator = ForwardIterator<T>;
   using const_iterator = ForwardIterator<T>;
@@ -453,8 +455,6 @@ private:
       ++position;
     return position;
   }
-
-  ForwardLinks beforeHead; // its next is the first node; end() is null
 };
 
 // Equal with the same elements in the same order, ordered lexicographically (common.md). Function

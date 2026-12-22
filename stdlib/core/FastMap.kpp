@@ -41,6 +41,9 @@ BTreeNode<E>** bTreeChildren(BTreeNode<E>* node) { return ((BTreeInterior<E>*)no
 template<typename E>
 class BTreeIterator
 {
+  BTreeNode<RemoveConst<E>>* node = nullptr;
+  i32 index = 0;
+
 public:
   using value_type = RemoveConst<E>;
   using difference_type = i64;
@@ -133,15 +136,16 @@ private:
   template<typename E2, typename K, typename KeyOf> friend class BTree;
   template<typename K, typename V> friend class FastMap;
   template<typename T> friend class FastSet;
-
-  BTreeNode<RemoveConst<E>>* node = nullptr;
-  i32 index = 0;
 };
 
 // The tree behind FastMap and FastSet: entries E, ordered by their keys KeyOf::of(entry), of type K.
 template<typename E, typename K, typename KeyOf>
 class BTree
 {
+  BTreeNode<E>* root = nullptr;
+  BTreeNode<E>* rightmost = nullptr; // the last leaf: end() is (rightmost, its count)
+  ContainerSize count = 0;
+
   // Entries move between nodes on every insert and erase. A move that threw midway would leave a
   // node with a hole in it and the keys out of order, which nothing could undo (a move back may
   // throw too), so an entry that may throw when moved is a compile error, not a broken tree.
@@ -613,10 +617,6 @@ private:
       this.clone(other.root, nullptr, 0, this.root);
     this.count = other.count;
   }
-
-  BTreeNode<E>* root = nullptr;
-  BTreeNode<E>* rightmost = nullptr; // the last leaf: end() is (rightmost, its count)
-  ContainerSize count = 0;
 };
 
 template<typename K, typename V>
@@ -635,6 +635,8 @@ struct FastSetKey
 template<typename K, typename V>
 class FastMap
 {
+  BTree<Pair<K, V>, K, FastMapKey<K, V>> tree;
+
 public:
   using iterator = BTreeIterator<Pair<K, V>>;
   using const_iterator = BTreeIterator<const Pair<K, V>>;
@@ -824,9 +826,6 @@ public:
   }
 
   void clear() { this.tree.clear(); }
-
-private:
-  BTree<Pair<K, V>, K, FastMapKey<K, V>> tree;
 };
 
 // Equal with equal entries in the same order, ordered lexicographically by them (common.md). Function
@@ -841,6 +840,8 @@ strong_ordering operator<=>(const FastMap<K, V>& a, const FastMap<K, V>& b) { re
 template<typename T>
 class FastSet
 {
+  BTree<T, T, FastSetKey<T>> tree;
+
 public:
   using iterator = BTreeIterator<const T>; // a set's elements are its keys: const through every position
   using const_iterator = BTreeIterator<const T>;
@@ -957,9 +958,6 @@ public:
   }
 
   void clear() { this.tree.clear(); }
-
-private:
-  BTree<T, T, FastSetKey<T>> tree;
 };
 
 // Equal with equal entries in the same order, ordered lexicographically by them (common.md). Function

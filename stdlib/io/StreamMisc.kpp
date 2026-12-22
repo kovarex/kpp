@@ -11,6 +11,8 @@ using StreamSize = i64;
 template<typename Char = char>
 class IstreambufIterator
 {
+  InStream* stream = nullptr;
+
 public:
   static_assert(isSame<Char, char>, "IstreambufIterator reads the chars of an InStream");
   using value_type = Char;
@@ -35,8 +37,6 @@ public:
 
 private:
   bool atEnd() const { return !this.stream || this.stream->peekByte() == -1; }
-
-  InStream* stream = nullptr;
 };
 
 // IstreamIterator<T> (std::istream_iterator<T>): an input iterator over the values of T that `stream >> value` reads, the
@@ -45,6 +45,9 @@ private:
 template<typename T>
 class IstreamIterator
 {
+  InStream* stream = nullptr;
+  T value = T();
+
 public:
   using value_type = T;
   using difference_type = i64;
@@ -79,9 +82,6 @@ private:
     if (this.stream && !(*this.stream >> this.value))
       this.stream = nullptr;
   }
-
-  InStream* stream = nullptr;
-  T value = T();
 };
 
 // OstreamIterator<T> (std::ostream_iterator<T>): an output iterator that writes each T assigned through it with
@@ -89,6 +89,9 @@ private:
 template<typename T>
 class OstreamIterator
 {
+  OutStream* stream;
+  const char* delimiter = nullptr;
+
 public:
   using value_type = void;
   using difference_type = i64;
@@ -110,10 +113,6 @@ public:
   OstreamIterator& operator*() { return this; }
   OstreamIterator& operator++() { return this; }
   OstreamIterator& operator++(i32) { return this; }
-
-private:
-  OutStream* stream;
-  const char* delimiter = nullptr;
 };
 
 // quoted(text) (std::quoted): `out << quoted(text)` writes the text between quotes, a backslash before each quote and

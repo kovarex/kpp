@@ -28,6 +28,10 @@ struct FunctionOperations
 template<typename R, typename... Args>
 struct FunctionImpl
 {
+  R (*invoke)(void* storage, Args...) = nullptr;   // calls the callable; null when the Function is empty
+  const FunctionOperations* operations = nullptr;  // null where the bytes in the storage are all of the callable
+  void* storage[This::capacity / sizeof(void*)];   // the callable, or its address on the heap
+
   // The bytes of a callable held in the Function itself: as many as MSVC's std::function holds (64 bytes in all), which
   // the game was written against. A larger callable is on the heap, the storage holding its address.
   static constexpr usize capacity = 48;
@@ -156,10 +160,6 @@ struct FunctionImpl
   static R callInPlace(void* storage, Args... args) { return (*(F*)storage)(forward<Args>(args)...); }
   template<typename F>
   static R callOnHeap(void* storage, Args... args) { return (**(F**)storage)(forward<Args>(args)...); }
-
-  R (*invoke)(void* storage, Args...) = nullptr;   // calls the callable; null when the Function is empty
-  const FunctionOperations* operations = nullptr;  // null where the bytes in the storage are all of the callable
-  void* storage[This::capacity / sizeof(void*)];   // the callable, or its address on the heap
 };
 
 // The operations of a callable of type F held in a Function's storage: copied, moved and destroyed by its own
@@ -226,6 +226,8 @@ struct FunctionBytes
 template<typename T>
 class ReferenceWrapper
 {
+  T* pointer;
+
 public:
   using type = T;
 
@@ -242,9 +244,6 @@ public:
   {
     return (*this.pointer)(forward<CallArgs>(args)...);
   }
-
-private:
-  T* pointer;
 };
 
 // A ReferenceWrapper to value (std::ref, std::cref).
@@ -368,6 +367,8 @@ struct IsNothrowInvocableR : BoolConstant<isNothrowInvocableR<R, F, Args...>> {}
 template<typename F>
 class NotFn
 {
+  F f;
+
 public:
   NotFn(F f) : f(move(f)) {}
 
@@ -379,9 +380,6 @@ public:
   decltype(auto) operator()(Args&&... args) && { return !invoke(move(this.f), forward<Args>(args)...); }
   template<typename... Args>
   decltype(auto) operator()(Args&&... args) const&& { return !invoke(move(this.f), forward<Args>(args)...); }
-
-private:
-  F f;
 };
 
 // The negation of f (std::not_fn): a NotFn holding a copy of f, moved from an rvalue.

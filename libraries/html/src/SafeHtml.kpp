@@ -3,6 +3,8 @@
 // through trusted), so text never reaches a page unescaped by accident.
 class SafeHtml
 {
+  std::String html;
+
 public:
   // HTML its writer vouches for: a constant, a template's rendering.
   static SafeHtml trusted(std::StringView html)
@@ -30,7 +32,4 @@ public:
   bool empty() const { return this.html.empty(); }
   const std::String& str() const { return this.html; }
   bool operator==(const SafeHtml& other) const = default;
-
-private:
-  std::String html;
 };

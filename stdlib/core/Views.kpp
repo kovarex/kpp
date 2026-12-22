@@ -143,6 +143,9 @@ struct ViewedRange<Range, true>
 template<typename It>
 class Subrange : public ViewBase
 {
+  It first;
+  It last;
+
 public:
   Subrange() {}
   Subrange(It first, It last) : first(first), last(last) {}
@@ -151,10 +154,6 @@ public:
   It end() const { return this.last; }
   bool empty() const { return this.first == this.last; }
   i64 size() const { return std::distance(this.first, this.last); }
-
-private:
-  It first;
-  It last;
 };
 
 // --- iotaView ---
@@ -162,6 +161,8 @@ private:
 template<typename T>
 class IotaIterator
 {
+  T value;
+
 public:
   using value_type = T;
   using difference_type = i64;
@@ -221,15 +222,15 @@ public:
   bool operator>(const IotaIterator<T>& other) const { return other.value < this.value; }
   bool operator<=(const IotaIterator<T>& other) const { return !(other.value < this.value); }
   bool operator>=(const IotaIterator<T>& other) const { return !(this.value < other.value); }
-
-private:
-  T value;
 };
 
 // The numbers first, first + 1, ... up to last, last excluded (std::views::iota(first, last)).
 template<typename T>
 class IotaView : public ViewBase
 {
+  T first;
+  T last;
+
 public:
   IotaView() : first(), last() {}
   IotaView(T first, T last) : first(first), last(last) {}
@@ -238,10 +239,6 @@ public:
   IotaIterator<T> end() const { return IotaIterator<T>(this.last); }
   bool empty() const { return !(this.first < this.last); }
   i64 size() const { return this.first < this.last ? (i64)this.last - (i64)this.first : 0; }
-
-private:
-  T first;
-  T last;
 };
 
 template<typename T, typename U>
@@ -252,6 +249,9 @@ IotaView<T> iotaView(T first, U last) { return IotaView<T>(first, (T)last); }
 template<typename It, typename F>
 class TransformIterator
 {
+  It position;
+  const F* f = nullptr;
+
 public:
   // What f gives, without its reference and const (C++'s transform_view: remove_cvref_t of invoke_result_t), which
   // was the viewed range's element type until 2026-12-02.
@@ -325,16 +325,15 @@ public:
 
   // The viewed range's iterator at the same element.
   It base() const { return this.position; }
-
-private:
-  It position;
-  const F* f = nullptr;
 };
 
 // f(x) for every element x of a range, computed when read (std::views::transform(range, f)).
 template<typename Range, typename F>
 class TransformView : public ViewBase
 {
+  ViewedRange<Range> base;
+  F f;
+
 public:
   TransformView(const Range& range, F f) : base(range), f(f) {}
 
@@ -353,10 +352,6 @@ public:
     --last;
     return *last;
   }
-
-private:
-  ViewedRange<Range> base;
-  F f;
 };
 
 template<typename Range, typename F>
@@ -390,6 +385,8 @@ TransformView<RemoveCvRef<Range>, F> operator|(Range&& range, const TransformAda
 template<typename It>
 class ReverseViewIterator
 {
+  It position; // one past the element *this yields
+
 public:
   using value_type = typename IteratorTraits<It>::value_type;
   using difference_type = i64;
@@ -423,15 +420,14 @@ public:
 
   // The viewed range's iterator one past the element (std::reverse_iterator's base()).
   It base() const { return this.position; }
-
-private:
-  It position; // one past the element *this yields
 };
 
 // The elements of a bidirectional range from the last to the first (std::views::reverse(range)).
 template<typename Range>
 class ReverseView : public ViewBase
 {
+  ViewedRange<Range> base;
+
 public:
   ReverseView(const Range& range) : base(range) {}
 
@@ -439,9 +435,6 @@ public:
   auto end() const { return ReverseViewIterator<decltype(this.base.get().end())>(this.base.get().begin()); }
   bool empty() const { return this.base.get().begin() == this.base.get().end(); }
   i64 size() const { return std::distance(this.base.get().begin(), this.base.get().end()); }
-
-private:
-  ViewedRange<Range> base;
 };
 
 template<typename Range>
@@ -459,6 +452,9 @@ ReverseView<RemoveCvRef<Range>> reverseView(Range&& range)
 template<typename It>
 class TakeIterator
 {
+  It position;
+  i64 left = 0;
+
 public:
   using value_type = typename IteratorTraits<It>::value_type;
   using difference_type = i64;
@@ -491,10 +487,6 @@ public:
 
   // The viewed range's iterator at the same element (std::counted_iterator's base()).
   It base() const { return this.position; }
-
-private:
-  It position;
-  i64 left = 0;
 };
 
 // The first count elements of a range, or all of a shorter one (std::views::take(range, count)). Over a random access
@@ -502,6 +494,9 @@ private:
 template<typename Range>
 class TakeView : public ViewBase
 {
+  ViewedRange<Range> base;
+  i64 count = 0;
+
 public:
   TakeView(const Range& range, i64 count) : base(range), count(count) { assert(count >= 0, "takeView of ", count, " elements"); }
 
@@ -528,10 +523,6 @@ public:
     i64 all = std::distance(this.base.get().begin(), this.base.get().end());
     return all < this.count ? all : this.count;
   }
-
-private:
-  ViewedRange<Range> base;
-  i64 count = 0;
 };
 
 template<typename Range>
@@ -566,6 +557,9 @@ TakeView<RemoveCvRef<Range>> operator|(Range&& range, TakeAdaptor adaptor)
 template<typename Range>
 class DropView : public ViewBase
 {
+  ViewedRange<Range> base;
+  i64 count = 0;
+
 public:
   DropView(const Range& range, i64 count) : base(range), count(count) { assert(count >= 0, "dropView of ", count, " elements"); }
 
@@ -592,10 +586,6 @@ public:
     i64 all = std::distance(this.base.get().begin(), this.base.get().end());
     return all < this.count ? 0 : all - this.count;
   }
-
-private:
-  ViewedRange<Range> base;
-  i64 count = 0;
 };
 
 template<typename Range>
@@ -627,6 +617,10 @@ DropView<RemoveCvRef<Range>> operator|(Range&& range, DropAdaptor adaptor)
 template<typename It, typename F>
 class FilterIterator
 {
+  It position;
+  It last;
+  const F* f = nullptr;
+
 public:
   using value_type = typename IteratorTraits<It>::value_type;
   using difference_type = i64;
@@ -668,10 +662,6 @@ private:
     while (this.position != this.last && !invoke(*this.f, *this.position))
       ++this.position;
   }
-
-  It position;
-  It last;
-  const F* f = nullptr;
 };
 
 // The elements of a range that f accepts, in order (std::views::filter(range, f)); f a pointer to a member reads it
@@ -679,6 +669,9 @@ private:
 template<typename Range, typename F>
 class FilterView : public ViewBase
 {
+  ViewedRange<Range> base;
+  F f;
+
 public:
   FilterView(const Range& range, F f) : base(range), f(f) {}
 
@@ -693,10 +686,6 @@ public:
   }
 
   bool empty() const { return this.begin() == this.end(); }
-
-private:
-  ViewedRange<Range> base;
-  F f;
 };
 
 template<typename Range, typename F>

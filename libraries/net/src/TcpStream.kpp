@@ -1,6 +1,8 @@
 // A TCP connection. It closes when destroyed; it moves but does not copy.
 struct TcpStream
 {
+  i64 handle = -1;
+
   TcpStream() {}
   TcpStream(i64 handle) : handle(handle) {}
   TcpStream(const TcpStream&) = delete;
@@ -98,6 +100,4 @@ struct TcpStream
     if (this.handle == -1)
       throw NetError("the TcpStream is closed");
   }
-
-  i64 handle = -1;
 };

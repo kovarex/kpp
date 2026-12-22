@@ -96,6 +96,8 @@ namespace platform
   // read-write lock.
   class Lock
   {
+    void* srw = nullptr;
+
   public:
     Lock() {}
     Lock(const Lock&) = delete;
@@ -110,8 +112,6 @@ namespace platform
 
   private:
     friend class Condition; // waits on srw
-
-    void* srw = nullptr;
   };
 
   using SharedLock = Lock;
@@ -120,6 +120,8 @@ namespace platform
   // initialised.
   class Condition
   {
+    void* condition = nullptr;
+
   public:
     Condition() {}
     Condition(const Condition&) = delete;
@@ -136,9 +138,6 @@ namespace platform
     {
       return win32::SleepConditionVariableSRW(win32::conditionVariable(&this.condition), win32::srwLock(&lock.srw), waitMilliseconds(d), 0) != 0;
     }
-
-  private:
-    void* condition = nullptr;
   };
 
   // What a thread runs: a function of one pointer, and what it returns (CreateThread's).

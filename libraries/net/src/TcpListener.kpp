@@ -1,6 +1,8 @@
 // A listening TCP socket. It closes when destroyed; it moves but does not copy.
 struct TcpListener
 {
+  i64 handle = -1;
+
   TcpListener() {}
   TcpListener(i64 handle) : handle(handle) {}
   TcpListener(const TcpListener&) = delete;
@@ -35,6 +37,4 @@ struct TcpListener
 
   // Waits for the next connection.
   TcpStream accept() { return TcpStream(netAccept(this.handle)); }
-
-  i64 handle = -1;
 };

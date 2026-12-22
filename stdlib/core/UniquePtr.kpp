@@ -18,6 +18,8 @@ struct DefaultDelete
 template<typename T, typename D = DefaultDelete<T>>
 class UniquePtr
 {
+  T* held = nullptr;
+
 public:
   using element_type = T;
   using deleter_type = D;
@@ -107,8 +109,6 @@ public:
 
 private:
   template<typename U, typename E> friend class UniquePtr;
-
-  T* held = nullptr;
 };
 
 // With a deleter that has state, a function's pointer (`UniquePtr<FILE, i32(*)(FILE*)> file(fopen(...), fclose)`), a
@@ -117,6 +117,9 @@ private:
 template<typename T, typename D> requires (!isEmpty<D>)
 class UniquePtr<T, D>
 {
+  T* held = nullptr;
+  D deleter;
+
 public:
   using element_type = T;
   using deleter_type = D;
@@ -201,10 +204,6 @@ public:
     std::swap(this.held, other.held);
     std::swap(this.deleter, other.deleter);
   }
-
-private:
-  T* held = nullptr;
-  D deleter;
 };
 
 template<typename T, typename... Args>

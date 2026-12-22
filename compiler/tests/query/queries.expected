@@ -1193,7 +1193,7 @@ the primary template; its specializations (members Pair<bool> gives one's):
   Pair<bool>  src/Pair.kpp:13
   Pair<T*>  src/Pair.kpp:22
 also named Pair (a qualified name gives its members):
-  struct std::Pair  <std>/core/Utility.kpp:269
+  struct std::Pair  <std>/core/Utility.kpp:267
 fields:
   7 T first
   8 T second
@@ -1204,7 +1204,7 @@ methods:
 struct Pair<bool>  src/Pair.kpp:13
 the specialization Pair<bool> of the template at src/Pair.kpp:3
 also named Pair (a qualified name gives its members):
-  struct std::Pair  <std>/core/Utility.kpp:269
+  struct std::Pair  <std>/core/Utility.kpp:267
 fields:
   17 u8 bits = 0
 methods:
@@ -1213,7 +1213,7 @@ methods:
 struct Pair<T*>  src/Pair.kpp:22
 the specialization Pair<T*> of the template at src/Pair.kpp:3
 also named Pair (a qualified name gives its members):
-  struct std::Pair  <std>/core/Utility.kpp:269
+  struct std::Pair  <std>/core/Utility.kpp:267
 fields:
   24 T* first = nullptr
   25 T* second = nullptr
@@ -1223,7 +1223,7 @@ the primary template; its specializations (members Pair<bool> gives one's):
   Pair<bool>  src/Pair.kpp:13
   Pair<T*>  src/Pair.kpp:22
 also named Pair (a qualified name gives its members):
-  struct std::Pair  <std>/core/Utility.kpp:269
+  struct std::Pair  <std>/core/Utility.kpp:267
 fields:
   7 T first
   8 T second
@@ -1252,23 +1252,23 @@ methods:
 
 ShapeList is an alias of std::Vector<geometry::Shape*> (src/main.kpp:1)
 class std::Vector  <std>/core/Vector.kpp:13
-95 members, 7963 characters listed: what gives one kind (fields, methods, types) or all of them (all), filter those whose names hold a text
+95 members, 7957 characters listed: what gives one kind (fields, methods, types) or all of them (all), filter those whose names hold a text
   types: 13
   fields: 3
   methods: 79
 
 > members std::Pair --what fields
-struct std::Pair  <std>/core/Utility.kpp:269
+struct std::Pair  <std>/core/Utility.kpp:267
 fields:
-  274 A first
-  275 B second
+  269 A first
+  270 B second
 
 > declaration Ledger::grow
 nothing is named Ledger::grow in the program of <project> (branch query-tests); did you mean:
   function Box::grow  src/Box.kpp:11
   function geometry::Shape::grow  src/geometry/Shape.kpp:9
   function geometry::Square::grow  src/geometry/Square.kpp:10
-  function std::HashTable::grow  <std>/core/HashMap.kpp:404
+  function std::HashTable::grow  <std>/core/HashMap.kpp:412
 [exit 1]
 
 > references Circle::volume
@@ -1456,9 +1456,9 @@ Depot
   last  written in Depot::receive  src/Depot.kpp:9
   received  written in Depot::note  src/Depot.kpp:16
 std::Vector
-  allocated  written in std::Vector::push_back  <std>/core/Vector.kpp:283
-  items  written in std::Vector::push_back  <std>/core/Vector.kpp:283
-  length  written in std::Vector::push_back  <std>/core/Vector.kpp:300
+  allocated  written in std::Vector::push_back  <std>/core/Vector.kpp:287
+  items  written in std::Vector::push_back  <std>/core/Vector.kpp:287
+  length  written in std::Vector::push_back  <std>/core/Vector.kpp:304
 calls deeper than depth 1, not followed (9)
 
 > effects Depot::receive --depth 0
@@ -1484,8 +1484,8 @@ std::FunctionImpl: invoke, operations, storage (3)
 calls deeper than depth 2, not followed (4)
 calls it cannot follow (3): through a function pointer or a std::Function, whose target may write anything
   Depot::each  src/Depot.kpp:25: visit(*box);
-  std::FunctionImpl::operator()  <std>/core/Function.kpp:128: return this.invoke((void*)&this.storage, forward<Args>(args)...);
-  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:94: this.operations->destroy(&this.storage);
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:132: return this.invoke((void*)&this.storage, forward<Args>(args)...);
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:98: this.operations->destroy(&this.storage);
 
 > effects Depot::paint
 Depot::paint writes 2 data members and globals, itself and the 2 functions it can call (a virtual call: every override; the destructors it runs too)
@@ -1518,7 +1518,7 @@ Depot::growAll calls 5 functions in its own code (a virtual call: every override
   Box::grow  src/Box.kpp:15  (called at src/Depot.kpp:30)
   Depot::each  src/Depot.kpp:22  (called at src/Depot.kpp:30)
   Depot::note  src/Depot.kpp:14  (called at src/Depot.kpp:35)
-  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:46  (called at src/Depot.kpp:30)
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:50  (called at src/Depot.kpp:30)
 calls deeper than depth 1, not followed (7)
 calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
   Depot::each  src/Depot.kpp:25: visit(*box);
@@ -1527,21 +1527,21 @@ calls it cannot follow (1): through a function pointer or a std::Function, whose
 Depot::receive calls 10 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
 depth 1 (2):
   Depot::note  src/Depot.kpp:14  (called at src/Depot.kpp:11)
-  std::Vector::push_back  <std>/core/Vector.kpp:269  (called at src/Depot.kpp:10)
+  std::Vector::push_back  <std>/core/Vector.kpp:273  (called at src/Depot.kpp:10)
 depth 2 (8):
-  std::OwnedBlock::release  <std>/core/Utility.kpp:156  (called in std::Vector::push_back at <std>/core/Vector.kpp:292)
-  std::OwnedBlock::~OwnedBlock  <std>/core/Utility.kpp:149  (called in std::Vector::push_back at <std>/core/Vector.kpp:290)
-  std::Vector::adoptBlock  <std>/core/Vector.kpp:950  (called in std::Vector::push_back at <std>/core/Vector.kpp:293)
-  std::Vector::moveToBlock  <std>/core/Vector.kpp:923  (called in std::Vector::push_back at <std>/core/Vector.kpp:280)
-  std::allocateElements  <std>/core/Sizes.kpp:126  (called in std::Vector::push_back at <std>/core/Vector.kpp:289)
-  std::growElementBytes  <std>/core/Vector.kpp:1063  (called in std::Vector::push_back at <std>/core/Vector.kpp:283)
-  std::move  <std>/core/Utility.kpp:6  (called in std::Vector::push_back at <std>/core/Vector.kpp:284)
-  std::vectorCapacityFor  <std>/core/Vector.kpp:1034  (called in std::Vector::push_back at <std>/core/Vector.kpp:280)
+  std::OwnedBlock::release  <std>/core/Utility.kpp:158  (called in std::Vector::push_back at <std>/core/Vector.kpp:296)
+  std::OwnedBlock::~OwnedBlock  <std>/core/Utility.kpp:151  (called in std::Vector::push_back at <std>/core/Vector.kpp:294)
+  std::Vector::adoptBlock  <std>/core/Vector.kpp:952  (called in std::Vector::push_back at <std>/core/Vector.kpp:297)
+  std::Vector::moveToBlock  <std>/core/Vector.kpp:925  (called in std::Vector::push_back at <std>/core/Vector.kpp:284)
+  std::allocateElements  <std>/core/Sizes.kpp:126  (called in std::Vector::push_back at <std>/core/Vector.kpp:293)
+  std::growElementBytes  <std>/core/Vector.kpp:1061  (called in std::Vector::push_back at <std>/core/Vector.kpp:287)
+  std::move  <std>/core/Utility.kpp:6  (called in std::Vector::push_back at <std>/core/Vector.kpp:288)
+  std::vectorCapacityFor  <std>/core/Vector.kpp:1032  (called in std::Vector::push_back at <std>/core/Vector.kpp:284)
 calls deeper than depth 2, not followed (8)
 
 unpack calls 2 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
   Seal::~Seal  src/Parcel.kpp:7  (called at src/Parcel.kpp:22)
-  std::UniquePtr::~UniquePtr  <std>/core/UniquePtr.kpp:39  (called at src/Parcel.kpp:24)
+  std::UniquePtr::~UniquePtr  <std>/core/UniquePtr.kpp:41  (called at src/Parcel.kpp:24)
 
 > callees Depot::paint strengthOfNew
 Depot::paint calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
@@ -1550,7 +1550,7 @@ Depot::paint calls 2 functions in its own code (a virtual call: every override; 
 
 strengthOfNew calls 3 functions in its own code (a virtual call: every override; the destructors it runs too)
   Seal::~Seal  src/Parcel.kpp:7  (called at src/Parcel.kpp:36)
-  std::UniquePtr::~UniquePtr  <std>/core/UniquePtr.kpp:39  (called at src/Parcel.kpp:36)
+  std::UniquePtr::~UniquePtr  <std>/core/UniquePtr.kpp:41  (called at src/Parcel.kpp:36)
   wrapped  src/Parcel.kpp:28  (called at src/Parcel.kpp:36)
 
 > callees Depot

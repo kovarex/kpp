@@ -25,6 +25,8 @@ struct RandomDevice
 
 class DefaultRandomEngine
 {
+  u64 state[4];
+
 public:
   // The seed a default-constructed engine starts from, so that its sequence is the same in every run
   // (std::default_random_engine's default_seed); RandomDevice is the nondeterministic source.
@@ -72,9 +74,6 @@ public:
     for (u64 i = 0; i < count; ++i)
       (this)();
   }
-
-private:
-  u64 state[4];
 };
 
 // The Mersenne twister (std::mersenne_twister_engine, [rand.eng.mers]) of stateWords words of wordBits bits: its numbers are
@@ -83,6 +82,9 @@ template<typename UInt, i32 wordBits, i32 stateWords, i32 shiftWords, i32 lowBit
          i32 shiftT, UInt maskT, i32 shiftL, UInt seedFactor>
 class MersenneTwisterEngine
 {
+  UInt state[stateWords];
+  i32 next;
+
 public:
   using result_type = UInt;
   static constexpr UInt default_seed = 5489;
@@ -130,9 +132,6 @@ public:
 
 private:
   static constexpr UInt wordMask = ~UInt(0) >> (i32(sizeof(UInt)) * 8 - wordBits);
-
-  UInt state[stateWords];
-  i32 next;
 
   static UInt twisted(UInt high, UInt low)
   {
@@ -207,6 +206,9 @@ u64 uniformUpTo(Engine& engine, u64 top)
 template<typename IntType = i32>
 class UniformIntDistribution
 {
+  IntType low;
+  IntType high;
+
 public:
   // [0, IntType's greatest value], as std's default b.
   UniformIntDistribution() : low(0), high(Limits<IntType>::max()) {}
@@ -225,10 +227,6 @@ public:
   IntType min() const { return this.low; }
   IntType max() const { return this.high; }
   void reset() {}
-
-private:
-  IntType low;
-  IntType high;
 };
 
 // A number from 0 to below 1 of at least `bits` random bits (at most all that Real holds) (std::generate_canonical): the
@@ -259,6 +257,9 @@ Real generateCanonical(Engine& engine)
 template<typename Real = f64>
 class UniformRealDistribution
 {
+  Real low;
+  Real high;
+
 public:
   using result_type = Real;
 
@@ -278,10 +279,6 @@ public:
   Real min() const { return this.low; }
   Real max() const { return this.high; }
   void reset() {}
-
-private:
-  Real low;
-  Real high;
 };
 
 // The normal distribution of a mean and a standard deviation (std::normal_distribution), by Marsaglia's polar method, which
@@ -289,6 +286,11 @@ private:
 template<typename Real = f64>
 class NormalDistribution
 {
+  Real center;
+  Real deviation;
+  Real kept = 0;
+  bool hasKept = false;
+
 public:
   using result_type = Real;
 
@@ -324,17 +326,13 @@ public:
   Real max() const { return Limits<Real>::max(); }
   // The next number is of the engine's next ones, not the one kept.
   void reset() { this.hasKept = false; }
-
-private:
-  Real center;
-  Real deviation;
-  Real kept = 0;
-  bool hasKept = false;
 };
 
 // true with the probability p (std::bernoulli_distribution).
 class BernoulliDistribution
 {
+  f64 probability;
+
 public:
   using result_type = bool;
 
@@ -348,9 +346,6 @@ public:
   bool min() const { return false; }
   bool max() const { return true; }
   void reset() {}
-
-private:
-  f64 probability;
 };
 
 // The elements of [first, last) (random access) in a random order, each order equally likely

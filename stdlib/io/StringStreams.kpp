@@ -12,6 +12,11 @@ public:
   String text;
   OpenMode mode = Ios::in | Ios::out;
 
+private:
+  ContainerSize putAt = 0;
+  ContainerSize getAt = 0;
+
+public:
   StringStreamText(const String& text, OpenMode mode) : text(text), mode(mode) { this.startOver(); }
   StringStreamText(OpenMode mode) : mode(mode) {}
 
@@ -87,14 +92,13 @@ private:
     at = (ContainerSize)to;
     return to;
   }
-
-  ContainerSize putAt = 0;
-  ContainerSize getAt = 0;
 };
 
 // std::stringstream: a String read and written, in|out unless a mode is given.
 class StringStream : public IoStream
 {
+  StringStreamText buffer = StringStreamText(Ios::in | Ios::out);
+
 public:
   StringStream(const String& text, OpenMode mode = Ios::in | Ios::out) : buffer(text, mode) {}
   StringStream(OpenMode mode) : buffer(mode) {}
@@ -110,15 +114,14 @@ public:
   StreamPos seekRead(StreamOff offset, SeekDir dir) override { return this.buffer.seekRead(offset, dir); }
   void writeBytes(const char* data, ContainerSize count) override { this.buffer.writeBytes(data, count); }
   StreamPos seekWrite(StreamOff offset, SeekDir dir) override { return this.buffer.seekWrite(offset, dir); }
-
-private:
-  StringStreamText buffer = StringStreamText(Ios::in | Ios::out);
 };
 
 // std::istringstream: a String read; the mode always has in (another char put back replaces the one before only
 // where it has out too).
 class InStringStream : public InStream
 {
+  StringStreamText buffer = StringStreamText(Ios::in);
+
 public:
   InStringStream(const String& text, OpenMode mode = Ios::in) : buffer(text, mode | Ios::in) {}
   InStringStream(OpenMode mode) : buffer(mode | Ios::in) {}
@@ -132,14 +135,13 @@ public:
   ContainerSize readBytes(char* data, ContainerSize count) override { return this.buffer.readBytes(data, count); }
   bool ungetByte(i32 c) override { return this.buffer.ungetByte(c); }
   StreamPos seekRead(StreamOff offset, SeekDir dir) override { return this.buffer.seekRead(offset, dir); }
-
-private:
-  StringStreamText buffer = StringStreamText(Ios::in);
 };
 
 // std::ostringstream: a String written; the mode always has out.
 class OutStringStream : public OutStream
 {
+  StringStreamText buffer = StringStreamText(Ios::out);
+
 public:
   OutStringStream(const String& text, OpenMode mode = Ios::out) : buffer(text, mode | Ios::out) {}
   OutStringStream(OpenMode mode) : buffer(mode | Ios::out) {}
@@ -150,7 +152,4 @@ public:
 
   void writeBytes(const char* data, ContainerSize count) override { this.buffer.writeBytes(data, count); }
   StreamPos seekWrite(StreamOff offset, SeekDir dir) override { return this.buffer.seekWrite(offset, dir); }
-
-private:
-  StringStreamText buffer = StringStreamText(Ios::out);
 };

@@ -2,6 +2,9 @@
 // bytes and is not zero-terminated; copy it into a String to keep it.
 class StringView
 {
+  const char* chars = nullptr;
+  ContainerSize byteCount = 0;
+
 public:
   using iterator = const char*;
   using const_iterator = const char*;
@@ -306,9 +309,6 @@ private:
 
   // Where a backward search from `from` starts: one past the last index it looks at.
   ContainerSize lastFrom(ContainerSize from) const { return from < this.byteCount ? from + 1 : this.byteCount; }
-
-  const char* chars = nullptr;
-  ContainerSize byteCount = 0;
 };
 
 String toString(StringView text) { return text.toString(); }

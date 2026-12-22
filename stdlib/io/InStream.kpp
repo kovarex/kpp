@@ -7,6 +7,8 @@
 // and `>>` skips whitespace first when skipws is set (meeting the end there fails and sets the end).
 class InStream : public Ios
 {
+  StreamSize count = 0;
+
 public:
   // The source, past the stream's state (what std::streambuf's sbumpc and sgetc are): the next byte, moved past, or
   // -1 at the end; the next byte, not moved past, or -1.
@@ -642,8 +644,6 @@ private:
     value = converted;
     return state;
   }
-
-  StreamSize count = 0;
 };
 
 // The rest of an InStream, which `out << in.rdbuf()` copies.

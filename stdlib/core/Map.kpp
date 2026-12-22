@@ -375,6 +375,8 @@ void rbEraseAndRebalance(RbNodeBase* node, RbNodeBase& header)
 template<typename E>
 class RbIterator
 {
+  RbNodeBase* node = nullptr;
+
 public:
   using value_type = RemoveConst<E>;
   using difference_type = i64;
@@ -428,8 +430,6 @@ private:
   template<typename T, typename Compare> friend class Set;
   template<typename K, typename V, typename Compare> friend class MultiMap;
   template<typename T, typename Compare> friend class MultiSet;
-
-  RbNodeBase* node = nullptr;
 };
 
 // The tree behind the four containers: entries E ordered by their keys KeyOf::of(entry), of type
@@ -438,6 +438,10 @@ private:
 template<typename E, typename K, typename KeyOf, typename Compare>
 class RbTree
 {
+  RbNodeBase header;
+  ContainerSize count = 0;
+  Compare compare;
+
 public:
   ContainerSize size() const { return this.count; }
   const Compare& keyCompare() const { return this.compare; }
@@ -762,10 +766,6 @@ private:
     this.header.right = rbMaximum(this.header.parent);
     this.count = other.count;
   }
-
-  RbNodeBase header;
-  ContainerSize count = 0;
-  Compare compare;
 };
 
 // What extract() returns: an entry taken out of a Map or MultiMap together with its node, without
@@ -781,6 +781,8 @@ void rbFreeNode(RbNode<E>* node)
 template<typename K, typename V>
 class MapNodeHandle
 {
+  RbNode<Pair<K, V>>* node = nullptr;
+
 public:
   MapNodeHandle() {}
   MapNodeHandle(RbNode<Pair<K, V>>* node) : node(node) {}
@@ -814,14 +816,14 @@ public:
 private:
   template<typename K2, typename V2, typename Compare> friend class Map;
   template<typename K2, typename V2, typename Compare> friend class MultiMap;
-
-  RbNode<Pair<K, V>>* node = nullptr;
 };
 
 // The same for Set and MultiSet.
 template<typename T>
 class SetNodeHandle
 {
+  RbNode<T>* node = nullptr;
+
 public:
   SetNodeHandle() {}
   SetNodeHandle(RbNode<T>* node) : node(node) {}
@@ -854,8 +856,6 @@ public:
 private:
   template<typename T2, typename Compare> friend class Set;
   template<typename T2, typename Compare> friend class MultiSet;
-
-  RbNode<T>* node = nullptr;
 };
 
 // What inserting a node handle into a unique-key container returns: where the key's entry is,
@@ -885,22 +885,25 @@ struct SetKey
 template<typename K, typename V, typename Compare>
 class MapValueCompare
 {
+protected: // as std::map::value_compare's comp and constructor
+  Compare comp;
+
 public:
   bool operator()(const Pair<K, V>& a, const Pair<K, V>& b) const { return this.comp(a.first, b.first); }
 
-protected: // as std::map::value_compare's comp and constructor
+protected:
   template<typename, typename, typename> friend class Map;
   template<typename, typename, typename> friend class MultiMap;
 
   MapValueCompare(const Compare& comp) : comp(comp) {}
-
-  Compare comp;
 };
 
 // An ordered map with unique keys: entries are Pair<K, V> in key order, ordered by Compare.
 template<typename K, typename V, typename Compare = Less<K>>
 class Map
 {
+  RbTree<Pair<K, V>, K, MapKey<K, V>, Compare> tree;
+
 public:
   using iterator = RbIterator<Pair<K, V>>;
   using const_iterator = RbIterator<const Pair<K, V>>;
@@ -1247,9 +1250,6 @@ public:
 
   void swap(Map<K, V, Compare>& other) noexcept(isNothrowCopyConstructible<Compare> && isNothrowCopyAssignable<Compare>) { this.tree.swap(other.tree); }
   void clear() { this.tree.clear(); }
-
-private:
-  RbTree<Pair<K, V>, K, MapKey<K, V>, Compare> tree;
 };
 
 // Equal with equal entries in the same order, ordered lexicographically by them (common.md). Function
@@ -1264,6 +1264,8 @@ strong_ordering operator<=>(const Map<K, V, Compare>& a, const Map<K, V, Compare
 template<typename T, typename Compare = Less<T>>
 class Set
 {
+  RbTree<T, T, SetKey<T>, Compare> tree;
+
 public:
   using iterator = RbIterator<const T>; // a set's elements are its keys: const through every position
   using const_iterator = RbIterator<const T>;
@@ -1466,9 +1468,6 @@ public:
 
   void swap(Set<T, Compare>& other) noexcept(isNothrowCopyConstructible<Compare> && isNothrowCopyAssignable<Compare>) { this.tree.swap(other.tree); }
   void clear() { this.tree.clear(); }
-
-private:
-  RbTree<T, T, SetKey<T>, Compare> tree;
 };
 
 // Equal with equal entries in the same order, ordered lexicographically by them (common.md). Function
@@ -1483,6 +1482,8 @@ strong_ordering operator<=>(const Set<T, Compare>& a, const Set<T, Compare>& b) 
 template<typename K, typename V, typename Compare = Less<K>>
 class MultiMap
 {
+  RbTree<Pair<K, V>, K, MapKey<K, V>, Compare> tree;
+
 public:
   using iterator = RbIterator<Pair<K, V>>;
   using const_iterator = RbIterator<const Pair<K, V>>;
@@ -1678,9 +1679,6 @@ public:
 
   void swap(MultiMap<K, V, Compare>& other) noexcept(isNothrowCopyConstructible<Compare> && isNothrowCopyAssignable<Compare>) { this.tree.swap(other.tree); }
   void clear() { this.tree.clear(); }
-
-private:
-  RbTree<Pair<K, V>, K, MapKey<K, V>, Compare> tree;
 };
 
 // Equal with equal entries in the same order, ordered lexicographically by them (common.md). Function
@@ -1695,6 +1693,8 @@ strong_ordering operator<=>(const MultiMap<K, V, Compare>& a, const MultiMap<K, 
 template<typename T, typename Compare = Less<T>>
 class MultiSet
 {
+  RbTree<T, T, SetKey<T>, Compare> tree;
+
 public:
   using iterator = RbIterator<const T>; // a set's elements are its keys: const through every position
   using const_iterator = RbIterator<const T>;
@@ -1866,9 +1866,6 @@ public:
 
   void swap(MultiSet<T, Compare>& other) noexcept(isNothrowCopyConstructible<Compare> && isNothrowCopyAssignable<Compare>) { this.tree.swap(other.tree); }
   void clear() { this.tree.clear(); }
-
-private:
-  RbTree<T, T, SetKey<T>, Compare> tree;
 };
 
 // Equal with equal entries in the same order, ordered lexicographically by them (common.md). Function

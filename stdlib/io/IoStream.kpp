@@ -3,6 +3,8 @@
 // names Ios's members once, for the two bases' would be ambiguous.
 class IoStream : public InStream, public OutStream
 {
+  StreamState state;
+
 public:
   bool good() const { return this.InStream::good(); }
   bool eof() const { return this.InStream::eof(); }
@@ -41,7 +43,4 @@ public:
 
 protected:
   StreamState& streamState() override { return this.state; }
-
-private:
-  StreamState state;
 };

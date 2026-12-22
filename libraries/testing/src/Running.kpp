@@ -64,6 +64,9 @@ public:
 class CurrentSuite
 {
 public:
+  const bool* fixture = nullptr; // (the address of a variable that each instance of Running has one of)
+  void (*tearDown)() = nullptr;
+
   ~CurrentSuite() { this.end(); }
 
   void end()
@@ -74,9 +77,6 @@ public:
     if (tearDown)
       tearDown();
   }
-
-  const bool* fixture = nullptr; // (the address of a variable that each instance of Running has one of)
-  void (*tearDown)() = nullptr;
 };
 
 CurrentSuite& currentSuite()

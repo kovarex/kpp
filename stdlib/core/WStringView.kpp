@@ -4,6 +4,9 @@
 // into a WString to keep it.
 class WStringView
 {
+  const wchar_t* units = nullptr;
+  ContainerSize unitCount = 0;
+
 public:
   using iterator = const wchar_t*;
   using const_iterator = const wchar_t*;
@@ -303,9 +306,6 @@ private:
 
   // Where a backward search from `from` starts: one past the last index it looks at.
   ContainerSize lastFrom(ContainerSize from) const { return from < this.unitCount ? from + 1 : this.unitCount; }
-
-  const wchar_t* units = nullptr;
-  ContainerSize unitCount = 0;
 };
 
 // A WString's hash for the same units (std::hash<std::wstring_view>, equal to std::hash<std::wstring>'s).

@@ -14,6 +14,9 @@
 template<typename E, typename G>
 class HashMultiIterator
 {
+  HashIterator<G, true> group;
+  ListIterator<E> entry; // not set at the end
+
 public:
   using value_type = RemoveConst<E>;
   using difference_type = i64;
@@ -75,15 +78,15 @@ private:
   template<typename T, typename Hasher, typename KeyEqual> friend class HashMultiSet;
 
   bool atEnd() const { return this.group.index >= this.group.capacity; }
-
-  HashIterator<G, true> group;
-  ListIterator<E> entry; // not set at the end
 };
 
 // An unordered map whose keys may repeat; entries are Pair<K, V>.
 template<typename K, typename V, typename Hasher = Hash<K>, typename KeyEqual = EqualTo<K>>
 class HashMultiMap
 {
+  HashMap<K, List<Pair<K, V>>, Hasher, KeyEqual> groups; // never an empty list
+  ContainerSize length = 0;                              // the entries of every group
+
 public:
   using iterator = HashMultiIterator<Pair<K, V>, Pair<K, List<Pair<K, V>>>>;
   using const_iterator = HashMultiIterator<const Pair<K, V>, const Pair<K, List<Pair<K, V>>>>;
@@ -282,10 +285,6 @@ public:
   void rehash(ContainerSize n) { this.groups.rehash(n); }
   Hasher hash_function() const { return this.groups.hash_function(); }
   KeyEqual key_eq() const { return this.groups.key_eq(); }
-
-private:
-  HashMap<K, List<Pair<K, V>>, Hasher, KeyEqual> groups; // never an empty list
-  ContainerSize length = 0;                              // the entries of every group
 };
 
 // Equal with the same keys, each with the same entries in any order (common.md). A function template, as
@@ -310,6 +309,9 @@ bool operator==(const HashMultiMap<K, V, Hasher, KeyEqual>& a, const HashMultiMa
 template<typename T, typename Hasher = Hash<T>, typename KeyEqual = EqualTo<T>>
 class HashMultiSet
 {
+  HashMap<T, List<T>, Hasher, KeyEqual> groups; // never an empty list
+  ContainerSize length = 0;                     // the values of every group
+
 public:
   using iterator = HashMultiIterator<const T, const Pair<T, List<T>>>; // a set's elements are its keys: const through every position
   using const_iterator = HashMultiIterator<const T, const Pair<T, List<T>>>;
@@ -490,10 +492,6 @@ public:
   void rehash(ContainerSize n) { this.groups.rehash(n); }
   Hasher hash_function() const { return this.groups.hash_function(); }
   KeyEqual key_eq() const { return this.groups.key_eq(); }
-
-private:
-  HashMap<T, List<T>, Hasher, KeyEqual> groups; // never an empty list
-  ContainerSize length = 0;                     // the values of every group
 };
 
 // Equal with the same values, each as often, in any order (common.md). A function template, as std's

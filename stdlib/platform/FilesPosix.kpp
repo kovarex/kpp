@@ -199,6 +199,9 @@ namespace platform
   // and readdir, and lstat of each entry for what it is.
   class DirectoryReader
   {
+    posix::DIR* directory = nullptr;
+    filesystem::path path;
+
   public:
     DirectoryReader() {}
     DirectoryReader(const DirectoryReader&) = delete;
@@ -247,10 +250,6 @@ namespace platform
         return true;
       }
     }
-
-  private:
-    posix::DIR* directory = nullptr;
-    filesystem::path path;
   };
 
   filesystem::path currentPath(ErrorCode& ec)

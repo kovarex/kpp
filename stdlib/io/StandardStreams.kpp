@@ -5,6 +5,8 @@
 // An OutStream over stdout (1) or stderr (2).
 class StandardOutStream : public OutStream
 {
+  i32 which = 1;
+
 public:
   StandardOutStream(i32 which, bool unitBuffered, OutStream* tied) : which(which)
   {
@@ -26,14 +28,14 @@ public:
 
 private:
   FILE* file() { return this.which == 1 ? stdout : stderr; }
-
-  i32 which = 1;
 };
 
 // An InStream over stdin. unget steps back over the byte last read once (ungetc), and the end clears C's end flag, so
 // that a read after it asks again.
 class StandardInStream : public InStream
 {
+  i32 last = -1;
+
 public:
   StandardInStream(OutStream* tied) { this.tie(tied); }
 
@@ -64,9 +66,6 @@ public:
     this.last = -1;
     return back != -1 && ungetc(back, stdin) != -1;
   }
-
-private:
-  i32 last = -1;
 };
 
 StandardOutStream cout{1, false, nullptr};

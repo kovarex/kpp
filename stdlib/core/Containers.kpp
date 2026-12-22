@@ -246,6 +246,9 @@ concept SpanOfElements = isClass<RemoveCvRef<R>> && !spanNamesRange<RemoveCvRef<
 template<typename T, ContainerSize Extent = dynamicExtent>
 class Span
 {
+  T* items = nullptr;
+  ContainerSize length = Extent == dynamicExtent ? 0 : Extent;
+
 public:
   static constexpr ContainerSize extent = Extent;
 
@@ -349,10 +352,6 @@ public:
   Span<T> subspan(ContainerSize offset) const { return Span<T>(this.items + offset, this.length - offset); }
   Span<T> first(ContainerSize count) const { return Span<T>(this.items, count); }
   Span<T> last(ContainerSize count) const { return Span<T>(this.items + this.length - count, count); }
-
-private:
-  T* items = nullptr;
-  ContainerSize length = Extent == dynamicExtent ? 0 : Extent;
 };
 
 // Whether a Span of T may view a String's characters (T char or const char), and a StringView's or a const String's

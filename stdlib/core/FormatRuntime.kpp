@@ -891,6 +891,13 @@ private void appendValue(String& out, const FormatValue& value, const FieldSpecs
 // One run of a pattern over its arguments: {fmt}'s format_handler with its parse_context.
 private class RuntimeFormatter
 {
+  String& out;
+  const char* data = nullptr;
+  i64 size = 0;
+  Span<const FormatArgument> arguments;
+  // {fmt}'s next_arg_id_: the next `{}`'s argument, -1 once a field numbered or named its own
+  i32 nextID = 0;
+
 public:
   RuntimeFormatter(String& out, StringView pattern, Span<const FormatArgument> arguments)
     : out(out), data(pattern.data()), size(i64(pattern.size())), arguments(arguments)
@@ -1273,11 +1280,4 @@ private:
       c = this.data[begin];
     }
   }
-
-  String& out;
-  const char* data = nullptr;
-  i64 size = 0;
-  Span<const FormatArgument> arguments;
-  // {fmt}'s next_arg_id_: the next `{}`'s argument, -1 once a field numbered or named its own
-  i32 nextID = 0;
 };

@@ -158,6 +158,9 @@ i32 errcOfWindowsError(i32 error)
 // value 0, as std's system category maps 0 to the generic 0.
 class ErrorCode
 {
+  i32 value_ = 0;
+  ErrorCategory category_ = ErrorCategory{true};
+
 public:
   ErrorCode() {}
   ErrorCode(i32 value, ErrorCategory category) : value_(value), category_(category) {}
@@ -198,10 +201,6 @@ public:
     i32 meant = platform::errcOfSystemError(this.value_);
     return meant != 0 && meant == i32(condition);
   }
-
-private:
-  i32 value_ = 0;
-  ErrorCategory category_ = ErrorCategory{true};
 };
 
 // An Errc as an error code of the generic category (std::make_error_code).
@@ -242,6 +241,8 @@ public:
 
 class ExceptionPtr
 {
+  SharedPtr<ExceptionHolderBase> holder;
+
 public:
   ExceptionPtr() {}
   implicit ExceptionPtr(nullptr_t) {}
@@ -252,8 +253,6 @@ private:
   template<typename E> friend ExceptionPtr makeExceptionPtr(const E& exception);
   friend void rethrowException(const ExceptionPtr& pointer);
   friend ExceptionPtr currentException();
-
-  SharedPtr<ExceptionHolderBase> holder;
 };
 
 // An ExceptionPtr to a copy of exception (std::make_exception_ptr); rethrowing it throws an E.

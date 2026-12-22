@@ -5,11 +5,12 @@ std::Vector<std::String> steps;
 class Fixture : public Test
 {
 public:
+  i32 value = 0;
+
   static void SetUpTestSuite() { steps.push_back("suite"); }
   static void TearDownTestSuite() { steps.push_back("suite ends"); }
   Fixture() { steps.push_back("constructor"); }
   ~Fixture() override { steps.push_back("destructor"); }
-  i32 value = 0;
 
 private:
   void SetUp() override

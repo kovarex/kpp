@@ -898,6 +898,9 @@ void mergeRelocating(T* a, T* middle, T* end, T* out, F& less)
 template<typename It>
 class ReverseIterator
 {
+protected: // as std::reverse_iterator's current
+  It current; // one past the element *this refers to
+
 public:
   using iterator_type = It;
   using value_type = typename IteratorTraits<It>::value_type;
@@ -992,10 +995,8 @@ public:
   template<typename U>
   bool operator>=(const ReverseIterator<U>& other) const { return !(other.current < this.current); }
 
-protected: // as std::reverse_iterator's current
+protected:
   template<typename U> friend class ReverseIterator;
-
-  It current; // one past the element *this refers to
 };
 
 // n + it, as it + n.

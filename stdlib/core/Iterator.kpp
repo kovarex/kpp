@@ -53,6 +53,9 @@ struct IteratorTraits<T*>
 template<typename It>
 class MoveIterator
 {
+protected: // as std::move_iterator's current
+  It current;
+
 public:
   using value_type = typename IteratorTraits<It>::value_type;
   using difference_type = i64;
@@ -114,10 +117,8 @@ public:
   bool operator>(const MoveIterator<It>& other) const { return this.current > other.current; }
   bool operator>=(const MoveIterator<It>& other) const { return this.current >= other.current; }
 
-protected: // as std::move_iterator's current
+protected:
   template<typename U> friend class MoveIterator;
-
-  It current;
 };
 
 template<typename It>
@@ -127,6 +128,9 @@ MoveIterator<It> makeMoveIterator(It it) { return MoveIterator<It>(it); }
 template<typename Container>
 class BackInsertIterator
 {
+protected: // as the standard's container
+  Container* container;
+
 public:
   using container_type = Container;
   using value_type = void;
@@ -152,9 +156,6 @@ public:
   BackInsertIterator<Container>& operator*() { return this; }
   BackInsertIterator<Container>& operator++() { return this; }
   BackInsertIterator<Container> operator++(i32) { return this; }
-
-protected: // as the standard's container
-  Container* container;
 };
 
 template<typename Container>
@@ -164,6 +165,9 @@ BackInsertIterator<Container> backInserter(Container& c) { return BackInsertIter
 template<typename Container>
 class FrontInsertIterator
 {
+protected: // as the standard's container
+  Container* container;
+
 public:
   using container_type = Container;
   using value_type = void;
@@ -189,9 +193,6 @@ public:
   FrontInsertIterator<Container>& operator*() { return this; }
   FrontInsertIterator<Container>& operator++() { return this; }
   FrontInsertIterator<Container> operator++(i32) { return this; }
-
-protected: // as the standard's container
-  Container* container;
 };
 
 template<typename Container>
@@ -201,6 +202,10 @@ FrontInsertIterator<Container> frontInserter(Container& c) { return FrontInsertI
 template<typename Container>
 class InsertIterator
 {
+protected: // as the standard's container
+  Container* container;
+  typename Container::iterator position;
+
 public:
   using container_type = Container;
   using value_type = void;
@@ -221,10 +226,6 @@ public:
   InsertIterator<Container>& operator*() { return this; }
   InsertIterator<Container>& operator++() { return this; }
   InsertIterator<Container> operator++(i32) { return this; }
-
-protected: // as the standard's container
-  Container* container;
-  typename Container::iterator position;
 };
 
 template<typename Container>

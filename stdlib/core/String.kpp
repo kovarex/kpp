@@ -15,6 +15,18 @@
 // running a build.kpp is mostly copying and appending texts.
 class String
 {
+  union
+  {
+    struct
+    {
+      char* heapChars;
+      ContainerSize heapLength;
+      ContainerSize heapCapacity; // characters that fit, not counting the terminating zero
+    };
+
+    char smallChars[String::objectBytes]; // [markIndex] is the length of a small string, or largeMark
+  };
+
 public:
   // The object's bytes: the heap fields (a pointer and two sizes) and, after them, the mark byte.
   static const i32 objectBytes = 32;
@@ -1101,18 +1113,6 @@ private:
     block[newLength] = 0;
     this.adopt(block, newLength, newCapacity);
   }
-
-  union
-  {
-    struct
-    {
-      char* heapChars;
-      ContainerSize heapLength;
-      ContainerSize heapCapacity; // characters that fit, not counting the terminating zero
-    };
-
-    char smallChars[String::objectBytes]; // [markIndex] is the length of a small string, or largeMark
-  };
 };
 
 // A const char* on the left of an ordering comparison with a String (`"b" < name`), byte-wise as

@@ -21,6 +21,15 @@ void htmlTemplateFail(const char* text, i32 offset, const char* what)
 
 class HtmlTemplate
 {
+  const char* text;
+  i32 partCount = 0;
+  HtmlTemplatePart parts[256];
+  // While reading: the literal text not yet added, and the open elements' names.
+  i32 literalStart = 0;
+  i32 depth = 0;
+  i32 openStart[64];
+  i32 openLength[64];
+
 public:
   constexpr HtmlTemplate(const char* text) : text(text)
   {
@@ -400,15 +409,6 @@ private:
     }
     return k + 1;
   }
-
-  const char* text;
-  i32 partCount = 0;
-  HtmlTemplatePart parts[256];
-  // While reading: the literal text not yet added, and the open elements' names.
-  i32 literalStart = 0;
-  i32 depth = 0;
-  i32 openStart[64];
-  i32 openLength[64];
 };
 
 // Whether a URL's scheme, if it has one, is http, https or mailto: the scheme is what comes before

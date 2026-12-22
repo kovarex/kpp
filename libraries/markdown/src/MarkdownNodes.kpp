@@ -1,6 +1,8 @@
 // Owns the nodes of one document.
 struct MarkdownNodes
 {
+  std::Deque<MarkdownNode> nodes;
+
   MarkdownNode* make(MarkdownType type)
   {
     MarkdownNode& node = this.nodes.emplace_back();
@@ -14,6 +16,4 @@ struct MarkdownNodes
     node->literal = std::String(literal);
     return node;
   }
-
-  std::Deque<MarkdownNode> nodes;
 };

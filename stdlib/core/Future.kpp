@@ -203,6 +203,8 @@ struct SharedState<void>
 template<typename T>
 class Future
 {
+  SharedPtr<SharedState<T>> state;
+
 public:
   Future() {}
   Future(SharedPtr<SharedState<T>> state) : state(move(state)) {}
@@ -235,13 +237,13 @@ public:
 
 private:
   template<typename U> friend class SharedFuture;
-
-  SharedPtr<SharedState<T>> state;
 };
 
 template<>
 class Future<void>
 {
+  SharedPtr<SharedState<void>> state;
+
 public:
   Future() {}
   Future(SharedPtr<SharedState<void>> state) : state(move(state)) {}
@@ -268,14 +270,13 @@ public:
   FutureStatus wait_for(const Duration<Rep, Period>& d) const { return this.state->waitFor(d); }
   template<typename Rep, typename Period>
   FutureStatus waitFor(const Duration<Rep, Period>& d) const { return this.state->waitFor(d); }
-
-private:
-  SharedPtr<SharedState<void>> state;
 };
 
 template<typename T>
 class SharedFuture
 {
+  SharedPtr<SharedState<T>> state;
+
 public:
   SharedFuture() {}
   implicit SharedFuture(Future<T>&& f) noexcept : state(move(f.state)) {}
@@ -286,14 +287,13 @@ public:
   void wait() const { this.state->wait(); }
   template<typename Rep, typename Period>
   FutureStatus wait_for(const Duration<Rep, Period>& d) const { return this.state->waitFor(d); }
-
-private:
-  SharedPtr<SharedState<T>> state;
 };
 
 template<typename T>
 class Promise
 {
+  SharedPtr<SharedState<T>> state;
+
 public:
   Promise() : state(makeShared<SharedState<T>>()) {}
   Promise(const Promise<T>&) = delete;
@@ -324,14 +324,13 @@ public:
   void setValue(T&& value) { this.state->set(move(value)); }
 
   void set_exception(ExceptionPtr e) { this.state->setException(e); }
-
-private:
-  SharedPtr<SharedState<T>> state;
 };
 
 template<>
 class Promise<void>
 {
+  SharedPtr<SharedState<void>> state;
+
 public:
   Promise() : state(makeShared<SharedState<void>>()) {}
   Promise(const Promise<void>&) = delete;
@@ -357,9 +356,6 @@ public:
   void set_value() { this.state->set(); }
   void setValue() { this.state->set(); }
   void set_exception(ExceptionPtr e) { this.state->setException(e); }
-
-private:
-  SharedPtr<SharedState<void>> state;
 };
 
 // Calls callable and stores what it returns in state (a void callable just completes it), or what
@@ -391,6 +387,11 @@ class PackagedTask;
 template<typename R, typename... Args>
 class PackagedTask<R(Args...)>
 {
+  Function<R(Args...)> callable;
+  SharedPtr<SharedState<R>> state;
+  bool called = false;
+  bool retrieved = false;
+
 public:
   PackagedTask() noexcept {}
   template<typename F> requires (!isSame<RemoveCvRef<F>, PackagedTask<R(Args...)>>)
@@ -448,11 +449,6 @@ public:
   }
 
 private:
-  Function<R(Args...)> callable;
-  SharedPtr<SharedState<R>> state;
-  bool called = false;
-  bool retrieved = false;
-
   void check() const
   {
     if (!this.state)

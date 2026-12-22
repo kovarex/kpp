@@ -32,6 +32,11 @@ class StreamFile
 public:
   FILE* handle = nullptr;
 
+private:
+  bool writing = false;
+  bool reading = false;
+
+public:
   StreamFile() = default;
   StreamFile(const StreamFile&) = delete;
 
@@ -188,13 +193,12 @@ private:
     this.writing = true;
     return true;
   }
-
-  bool writing = false;
-  bool reading = false;
 };
 
 class InFileStream : public InStream
 {
+  StreamFile file;
+
 public:
   InFileStream() = default;
   InFileStream(const char* filename, OpenMode mode = Ios::in) { this.open(filename, mode); }
@@ -235,12 +239,12 @@ private:
     else
       this.setstate(Ios::failbit);
   }
-
-  StreamFile file;
 };
 
 class OutFileStream : public OutStream
 {
+  StreamFile file;
+
 public:
   OutFileStream() = default;
   OutFileStream(const char* filename, OpenMode mode = Ios::out) { this.open(filename, mode); }
@@ -282,13 +286,13 @@ private:
     else
       this.setstate(Ios::failbit);
   }
-
-  StreamFile file;
 };
 
 // std::fstream: a file read and written, one place for both (C's), in|out unless a mode is given.
 class FileStream : public IoStream
 {
+  StreamFile file;
+
 public:
   FileStream() = default;
   FileStream(const char* filename, OpenMode mode = Ios::in | Ios::out) { this.open(filename, mode); }
@@ -333,6 +337,4 @@ private:
     else
       this.setstate(Ios::failbit);
   }
-
-  StreamFile file;
 };

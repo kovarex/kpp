@@ -1,5 +1,14 @@
 struct MarkdownInlineParser
 {
+  MarkdownNodes* nodes;
+  MarkdownBlockParser* blocks;
+  std::StringView subject;
+  i32 position = 0;
+  MarkdownDelimiter* delimiters = nullptr;
+  MarkdownBracket* brackets = nullptr;
+  std::Deque<MarkdownDelimiter> delimiterStore;
+  std::Deque<MarkdownBracket> bracketStore;
+
   MarkdownInlineParser(MarkdownNodes* nodes, MarkdownBlockParser* blocks) : nodes(nodes), blocks(blocks) {}
 
   i32 peek() const { return this.position < this.subject.size() ? (u8)this.subject[this.position] : -1; }
@@ -710,13 +719,4 @@ struct MarkdownInlineParser
     }
     return false;
   }
-
-  MarkdownNodes* nodes;
-  MarkdownBlockParser* blocks;
-  std::StringView subject;
-  i32 position = 0;
-  MarkdownDelimiter* delimiters = nullptr;
-  MarkdownBracket* brackets = nullptr;
-  std::Deque<MarkdownDelimiter> delimiterStore;
-  std::Deque<MarkdownBracket> bracketStore;
 };

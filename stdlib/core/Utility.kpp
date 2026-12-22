@@ -107,6 +107,10 @@ void destroyObjects(void* first, i64 count)
 // classes).
 class BuiltObjects
 {
+  void (*destroy)(void*, i64);
+  void* first = nullptr;
+  i64 built = 0;
+
 public:
   BuiltObjects(void (*destroy)(void*, i64)) : destroy(destroy) {}
   BuiltObjects(const BuiltObjects&) = delete;
@@ -129,11 +133,6 @@ public:
   i64 count() const { return this.built; }
   // The objects built stay: the destructor leaves them.
   void keep() { this.built = 0; }
-
-private:
-  void (*destroy)(void*, i64);
-  void* first = nullptr;
-  i64 built = 0;
 };
 
 // A block from allocateArray or allocateBytes that is freed when the owner goes, unless it is released first: a
@@ -141,6 +140,9 @@ private:
 // type instantiates it: it is told the block's alignment, and gives the block back as it was taken.
 class OwnedBlock
 {
+  void* block;
+  usize alignment;
+
 public:
   OwnedBlock(void* block, usize alignment) : block(block), alignment(alignment) {}
   OwnedBlock(const OwnedBlock&) = delete;
@@ -154,10 +156,6 @@ public:
 
   // The block stays: the destructor leaves it.
   void release() { this.block = nullptr; }
-
-private:
-  void* block;
-  usize alignment;
 };
 
 // As relocate, into memory apart from the source (a new block). When the move constructor may
@@ -268,11 +266,11 @@ const InPlaceSecond inPlaceSecond;
 template<typename A, typename B>
 struct Pair
 {
-  using first_type = A;
-  using second_type = B;
-
   A first;
   B second;
+
+  using first_type = A;
+  using second_type = B;
 
   // Both value-initialized, as std::pair's: a Pair<int, double>() is (0, 0).
   Pair() : first(), second() {}

@@ -8,6 +8,19 @@ void urlFail(i32 offset, const char* what) { throw UrlError(std::toString(offset
 // component from a missing one: "http://a?" has an empty query, "http://a" none.
 struct Url
 {
+  std::String scheme; // without ':'; empty for a relative reference
+  bool hasAuthority = false;
+  std::String userInfo;
+  bool hasUserInfo = false;
+  std::String host; // an IP literal keeps its brackets: [::1]
+  std::String port; // digits, maybe empty ("http://a:/")
+  bool hasPort = false;
+  std::String path;
+  bool hasQuery = false;
+  std::String query;
+  bool hasFragment = false;
+  std::String fragment;
+
   bool isRelative() const { return this.scheme.empty(); }
 
   // The port as a number, or -1 when there is none or it is empty.
@@ -61,19 +74,6 @@ struct Url
   }
 
   bool operator==(const Url& other) const { return this.str() == other.str(); }
-
-  std::String scheme; // without ':'; empty for a relative reference
-  bool hasAuthority = false;
-  std::String userInfo;
-  bool hasUserInfo = false;
-  std::String host; // an IP literal keeps its brackets: [::1]
-  std::String port; // digits, maybe empty ("http://a:/")
-  bool hasPort = false;
-  std::String path;
-  bool hasQuery = false;
-  std::String query;
-  bool hasFragment = false;
-  std::String fragment;
 };
 
 bool urlIsUnreserved(char c)

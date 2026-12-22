@@ -3,6 +3,11 @@ requires config::platform == Platform::FreeBSD;
 // The bytes a response arrives in, read from its connection as they are needed.
 struct HttpClientReader
 {
+  HttpClientConnection* connection = nullptr;
+  std::String data;
+  std::ContainerSize at = 0;
+  bool closed = false;
+
   // Reads more; false when the connection has closed.
   bool more()
   {
@@ -59,9 +64,4 @@ struct HttpClientReader
     this.at = this.data.size();
     return text;
   }
-
-  HttpClientConnection* connection = nullptr;
-  std::String data;
-  std::ContainerSize at = 0;
-  bool closed = false;
 };

@@ -1,6 +1,13 @@
 // One connection. It closes (COM_QUIT) when destroyed; it moves but does not copy.
 struct MariaDbConnection
 {
+  net::TcpStream stream;
+  std::String buffer;               // bytes read and not used yet, from bufferStart
+  std::ContainerSize bufferStart = 0;
+  u8 sequence = 0;
+  u32 serverCapabilities = 0;
+  std::String serverVersion;
+
   MariaDbConnection() {}
   MariaDbConnection(const MariaDbConnection&) = delete;
   MariaDbConnection& operator=(const MariaDbConnection&) = delete;
@@ -304,11 +311,4 @@ struct MariaDbConnection
     this.bufferStart += n;
     return out;
   }
-
-  net::TcpStream stream;
-  std::String buffer;               // bytes read and not used yet, from bufferStart
-  std::ContainerSize bufferStart = 0;
-  u8 sequence = 0;
-  u32 serverCapabilities = 0;
-  std::String serverVersion;
 };

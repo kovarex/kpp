@@ -51,6 +51,8 @@ struct StreamState
 
 class Ios
 {
+  StreamState own;
+
 public:
   using fmtflags = FormatFlags;
   using iostate = IoState;
@@ -203,7 +205,4 @@ protected:
   virtual StreamState& streamState() { return this.own; }
 
   const StreamState& stateOf() const { return const_cast<Ios&>(this).streamState(); }
-
-private:
-  StreamState own;
 };

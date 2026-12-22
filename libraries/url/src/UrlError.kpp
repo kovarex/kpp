@@ -3,7 +3,8 @@
 class UrlError : public std::RuntimeError
 {
 public:
+  i32 offset = 0;
+
   UrlError() {}
   UrlError(const std::String& message, i32 offset) : RuntimeError(message), offset(offset) {}
-  i32 offset = 0;
 };

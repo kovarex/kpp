@@ -4,6 +4,10 @@
 // of the program using it (and in Filesystem's path).
 class WString
 {
+  wchar_t* chars = nullptr;
+  ContainerSize unitCount = 0;
+  ContainerSize capacity = 0;
+
 public:
   // Not found, or to the end: the largest size, as C++'s npos is the largest size_t, so that a
   // search result compares with sizes as in C++ (`min(s.find(x), s.size())`).
@@ -407,11 +411,6 @@ public:
     i32 c = this.compare(other);
     return c < 0 ? strong_ordering::less : c > 0 ? strong_ordering::greater : strong_ordering::equal;
   }
-
-private:
-  wchar_t* chars = nullptr;
-  ContainerSize unitCount = 0;
-  ContainerSize capacity = 0;
 };
 
 WString operator+(const wchar_t* left, const WString& right)
