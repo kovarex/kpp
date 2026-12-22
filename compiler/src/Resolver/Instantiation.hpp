@@ -212,6 +212,8 @@
   // The library's `Function` (stdlib/core/Function.kpp's `template<typename Signature> struct
   // Function;`, a name for FunctionImpl<R, Args...>) and its FunctionImpl: whether d is that one.
   bool isLibraryFunction(const Decl* d, bool impl);
+  uint32_t referenceWrapperSymbol_ = UINT32_MAX;
+  bool isReferenceWrapper(const Ty* t); // whether t is an instance of the library's ReferenceWrapper
   // `Function<T>` written with T a parameter (`template<class T> struct is_std_function<Function<T>>`)
   // and T now a signature: the FunctionImpl<R, Args...> it means, as `Function<void()>` written is.
   const Ty* functionOfSignature(const Ty* signature);

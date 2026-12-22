@@ -1401,6 +1401,16 @@ auto GlobalScope::Impl::isLibraryFunction(const Decl* d, bool impl) -> bool
   return lookupInScope(stdlibScope(), impl ? functionImplSymbolId() : functionSymbolId(), l, 0) && (l.decl == d || (l.scope && l.scope->owner == d));
 }
 
+auto GlobalScope::Impl::isReferenceWrapper(const Ty* t) -> bool
+{
+  if (!t || t->kind != TyKind::Class || !t->decl || t->args.size() != 1)
+    return false;
+  if (referenceWrapperSymbol_ == UINT32_MAX)
+    referenceWrapperSymbol_ = symbols.intern("ReferenceWrapper");
+  Lookup l;
+  return lookupInScope(stdlibScope(), referenceWrapperSymbol_, l, 0) && l.scope && l.scope->owner == t->decl;
+}
+
 auto GlobalScope::Impl::functionOfSignature(const Ty* signature) -> const Ty*
 {
   if (!signature || signature->kind != TyKind::Function)

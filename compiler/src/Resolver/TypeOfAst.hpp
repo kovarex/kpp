@@ -464,6 +464,9 @@
   // reference type for an lvalue, as in C++'s declval). result, when given, is the call's type
   // where it is known; asked for a generic lambda's, its body is typed for the arguments.
   std::optional<bool> invocable(const Ty* f, const std::vector<const Ty*>& args, const Ty** result);
+  // What `*` of a class's object gives (object: its type, a reference type for an lvalue): the result of the member or free
+  // operator* it chooses; null where there is none, nullopt where its type is not known.
+  std::optional<const Ty*> dereferencedObject(const Ty* object);
 
   // Walk a class's own members and its bases to find `static constexpr bool value`.
   // Returns the VariableDecl if found, nullptr otherwise.  Used by constEval to fold

@@ -3574,31 +3574,93 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
     }
     return true;
   }
-  if (c->kind == TyKind::MemberPointer && c->inner && c->inner->kind == TyKind::Function && !c->args.empty() && c->args[0])
+  if (c->kind == TyKind::MemberPointer && c->inner && !c->args.empty() && c->args[0])
   {
-    // A pointer to a member function takes the object first (a reference to it, or a pointer),
-    // then the function's arguments, as std::invoke does: isInvocableR<bool, bool (W::*)(int),
-    // W&, int>. The function's own const-ness is not in its type here, so not checked.
-    if (args.empty())
+    // A pointer to a member takes the object first, as std::invoke does ([func.require] 1): one of the member's class or
+    // of a class derived from it, what a ReferenceWrapper refers to, or what `*` of anything else gives (a pointer, a
+    // SharedPtr, an iterator); then a member function's arguments (isInvocableR<bool, bool (W::*)(int), W&, int>), and
+    // none for a data member, whose call gives the member. Until 2026-12-22 an object of any other class was none:
+    // isInvocable<void (W::*)(), std::SharedPtr<W>> was false, silently, though std::invoke makes the call. (The
+    // function's own const-ness is not in its type here, so not checked.)
+    bool ofFunction = c->inner->kind == TyKind::Function;
+    if (args.empty() || (!ofFunction && args.size() != 1))
       return false;
     const Ty* cls = types.unqualified(c->args[0]);
-    const Ty* object = types.unqualified(types.stripRef(args[0]));
-    if (object->kind == TyKind::Pointer && object->inner)
-      object = types.unqualified(object->inner);
-    if (cls->kind != TyKind::Class || object->kind != TyKind::Class)
-      return object->kind == TyKind::Class || object->kind == TyKind::Unknown ? std::nullopt : std::optional<bool>(false);
-    if (object != cls && !isBaseClass(cls, object))
-      return false;
-    if (object != cls) // (a base's member through a public base alone: `(hidden.*f)()` of a private base's is no call)
-      if (std::optional<bool> reached = publicBaseOf(object, cls, 0); !reached || !*reached)
+    const Ty* object = args[0];
+    auto bare = [&] { return types.unqualified(types.stripRef(object)); };
+    auto holdsMember = [&] { return bare() == cls || (bare()->kind == TyKind::Class && isBaseClass(cls, bare())); };
+    if (cls->kind != TyKind::Class)
+      return bare()->kind == TyKind::Class || bare()->kind == TyKind::Unknown ? std::nullopt : std::optional<bool>(false);
+    if (!holdsMember())
+    {
+      if ((bare()->kind == TyKind::Pointer || bare()->kind == TyKind::Array) && bare()->inner)
+        object = types.lref(bare()->inner);
+      else if (bare()->kind != TyKind::Class)
+        return bare()->kind == TyKind::Unknown ? std::nullopt : std::optional<bool>(false);
+      else if (isReferenceWrapper(bare()))
+        object = types.lref(bare()->args[0]);
+      else
+      {
+        std::optional<const Ty*> pointee = dereferencedObject(object);
+        if (!pointee || !*pointee)
+          return pointee ? std::optional<bool>(false) : std::nullopt;
+        object = *pointee;
+      }
+      if (!object->isKnown() || types.isDependent(object))
+        return std::nullopt;
+      if (!holdsMember())
+        return false;
+    }
+    if (bare() != cls) // (a base's member through a public base alone: `(hidden.*f)()` of a private base's is no call)
+      if (std::optional<bool> reached = publicBaseOf(bare(), cls, 0); !reached || !*reached)
         return reached;
+    if (ofFunction)
+    {
+      if (result)
+        *result = c->inner->inner;
+      return accepts(c->inner->args, c->inner->variadic, 1);
+    }
     if (result)
-      *result = c->inner->inner;
-    return accepts(c->inner->args, c->inner->variadic, 1);
+    {
+      const Ty* holder = types.stripRef(object);
+      const Ty* member = types.qualified(types.unqualified(c->inner), c->inner->isConst || holder->isConst, c->inner->isVolatile || holder->isVolatile);
+      *result = object->kind == TyKind::LRef ? types.lref(member) : types.rref(member);
+    }
+    return true;
   }
-  if (c->kind == TyKind::MemberPointer)
-    return std::nullopt; // a pointer to a data member: not decided here
   return false; // a pointer to data, a number, an enumeration: nothing to call
+}
+
+auto GlobalScope::Impl::dereferencedObject(const Ty* object) -> std::optional<const Ty*>
+{
+  const Ty* cls = types.unqualified(types.stripRef(object));
+  ClassDecl* def = classDefinition(cls);
+  if (!def)
+    return std::nullopt;
+  const Ty* given = object->isReference() ? object : types.rref(object);
+  Subst args;
+  std::vector<FunctionDecl*> members = constMembersNamed(cls, opSymbols[uint32_t(P::Star)], args, 0);
+  bool ambiguous = false;
+  FunctionDecl* star = members.empty() ? nullptr : chooseAmong(members, {}, args.empty() ? nullptr : &args, given, ambiguous);
+  if (ambiguous || (star && !accessOf(star, nullptr, {}, classScopeOf(cls), nullptr).allowed))
+    return nullptr;
+  if (!star)
+  {
+    LocalStack own(def);
+    args = Subst{};
+    star = constFreeFunction(opSymbols[uint32_t(P::Star)], {given}, contextOf(def, own, nullptr), true, &args);
+    if (star && !star->templateParams.empty())
+    {
+      deduceCall(star, declaredTypeOf(star, args.empty() ? nullptr : &args, 0), {given}, args);
+      fillDefaultTemplateArgs(star, args);
+    }
+  }
+  if (!star)
+    return nullptr;
+  const Ty* type = declaredTypeOf(star, args.empty() ? nullptr : &args, 0);
+  if (!type || type->kind != TyKind::Function || !type->inner || !type->inner->isKnown() || types.isDependent(type->inner))
+    return std::nullopt;
+  return type->inner;
 }
 
 auto GlobalScope::Impl::traitObjectValue(const Ty* cls, int depth) -> std::optional<ConstValue>
