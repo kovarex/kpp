@@ -8595,18 +8595,33 @@ auto GlobalScope::Impl::constMemberPointerRead(BinaryExpr* b, const TypeContext&
   return path ? constPart(*object, *path) : std::nullopt;
 }
 
-auto GlobalScope::Impl::constRangeEnd(const ConstValue& range, uint32_t symbol, int depth, const ConstPlace* at, bool write) -> std::optional<ConstValue>
+auto GlobalScope::Impl::constRangeEnd(const ConstValue& range, const Ty* object, uint32_t symbol, const ConstPlace& at, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
 {
-  Subst subst;
-  std::vector<FunctionDecl*> candidates = constMembersNamed(range.type, symbol, subst, depth);
-  FunctionDecl* f = nullptr;
-  for (FunctionDecl* c : candidates)
-    if (c->params.empty() && (!f || ((c->flags & DF_Const) != 0) != write))
-      f = c; // `begin() const` where there are both, unless the elements are written
-  if (!f)
+  Scope* cls = classScopeOf(range.type);
+  if (Lookup begin, end; cls && lookupInScope(cls, symBegin, begin, depth + 1) && lookupInScope(cls, symEnd, end, depth + 1))
+  {
+    Subst subst;
+    bool ambiguous = false;
+    FunctionDecl* f = chooseAmong(constMembersNamed(range.type, symbol, subst, depth), {}, subst.empty() ? nullptr : &subst, types.lref(object), ambiguous);
+    if (!f || ambiguous)
+      return std::nullopt;
+    std::optional<ConstValue> self = range;
+    return constCallOn(f, subst, {}, &self, depth + 1, &at);
+  }
+  // Not both as members: the free function the loop calls (rangeFunction), given the range itself. (Until 2026-12-22 none:
+  // such a loop was no constant.)
+  const RangeFunction free = rangeFunction(symbol, object, ctx.scope, ctx.locals);
+  if (!free.function)
     return std::nullopt;
-  std::optional<ConstValue> self = range;
-  return constCallOn(f, subst, {}, &self, depth + 1, at);
+  Subst args = free.classArgs;
+  if (!free.function->templateParams.empty())
+  {
+    deduceCall(free.function, declaredTypeOf(free.function, args.empty() ? nullptr : &args, 0), {types.lref(object)}, args);
+    fillDefaultTemplateArgs(free.function, args);
+  }
+  const std::vector<std::optional<ConstPlace>> places{at};
+  const std::vector<uint8_t> categories{1};
+  return constCallOn(free.function, args, {range}, nullptr, depth + 1, nullptr, &places, &categories);
 }
 
 auto GlobalScope::Impl::constEnumConstruct(const Ty* t, const std::vector<ConstValue>& args, int depth) -> std::optional<ConstValue>
@@ -13556,6 +13571,7 @@ auto GlobalScope::Impl::constRangeFor(RangeForStmt* r, const TypeContext& ctx, s
     env.push_back(constBinding(constRangeSymbol, *value, value->type)); // the temporary the loop holds
     Expr* source = nullptr;
     env.back().owns = constCategory(r->range, source) == 0;
+    env.back().writable = env.back().owns && !(value->type && value->type->isConst);
     range = ConstPlace{&env, env.size() - 1, {}, value->type};
   }
   std::optional<ConstValue> held = constRead(*range);
@@ -13576,13 +13592,13 @@ auto GlobalScope::Impl::constRangeFor(RangeForStmt* r, const TypeContext& ctx, s
   }
   else if (ht->kind == TyKind::Class)
   {
-    // The begin() that is not const where the elements are written (`for (auto& v : table)`) or copied from a range that
-    // is not const, as C++'s `auto&& range` calls it: an element, a non-const lvalue, may be taken by a constructor template
-    // better than by the copy constructor (constTemplateTakes: `for (W w : ws)` with a forwarding `template<typename T>
-    // W(T&&)`; until 2026-12-02 `begin() const`, whose elements are const, copied them).
-    bool write = declared && (declared->isReference() ? declared->inner && !declared->inner->isConst : range->writable());
-    std::optional<ConstValue> b = constRangeEnd(*held, symBegin, depth + 1, &*range, write);
-    std::optional<ConstValue> e = constRangeEnd(*held, symEnd, depth + 1, &*range, write);
+    // The range as the loop holds it, `auto&& range`: const where its expression is, as the walk typed it (else as its place
+    // is), whose begin() and end() overload resolution chooses, `begin() const` for a const one alone. (Until 2026-12-22 a
+    // loop reading its elements, `for (const T& v : table)`, called `begin() const` of a table that is not const, silently.)
+    const Ty* typed = r->range->ty && r->range->ty->isKnown() && !types.isDependent(r->range->ty) ? types.stripRef(r->range->ty) : nullptr;
+    const Ty* object = types.qualified(ht, typed ? typed->isConst : !range->writable(), false);
+    std::optional<ConstValue> b = constRangeEnd(*held, object, symBegin, *range, ctx, depth + 1);
+    std::optional<ConstValue> e = constRangeEnd(*held, object, symEnd, *range, ctx, depth + 1);
     bool empty = b && e && b->kind == ConstValue::Kind::Int && e->kind == ConstValue::Kind::Int && b->i == 0 && e->i == 0; // two nulls
     if (b && e && b->isObject() && e->isObject() && b->type && types.unqualified(b->type)->kind == TyKind::Class)
       return constRangeForIterators(r, ctx, env, result, depth, *b, *e, declared, name); // a Deque's, a Map's iterators

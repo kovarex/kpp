@@ -1155,6 +1155,17 @@ union enum class UpgradeID : u8
 - **Why:** the code says move and does a copy.
 - **See:** spec `kpp/move_of_a_const_object_is_a_warning`.
 
+### A range-for finds the `begin` and `end` its code sees (built)
+
+- **C++:** over a class without both as members, `begin(range)` and `end(range)` are looked up in the namespaces of the
+  range's type alone.
+- **kpp:** there first; where they have none that takes the range, those that a call written in the loop's code finds:
+  its file's `private` pair, or its own namespace's.
+- **Why:** a program adds no function to a library's namespace, so this is how it makes a library's class a range.
+- **See:** [The core language][dv0]; specs
+  `language/range_for_free_begin_and_end_found_through_the_range`,
+  `kpp/range_for_calls_the_private_begin_and_end_its_code_sees`.
+
 ## Templates and compile time
 
 ### Any function can run at compile time (built)

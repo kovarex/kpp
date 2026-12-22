@@ -1105,9 +1105,11 @@ public:
   // Whether class t is an aggregate as C++ has it ([dcl.init.aggr] 1): no constructors (inherited ones included), no private
   // or protected data member or base, no virtual base or function. Not known (no definition): nullopt.
   std::optional<bool> aggregateClass(const Ty* t);
-  // The same for a free function by name (`begin(range)` and `end(range)` of a range-for over a
-  // class without those members).
+  // The same for a free function by name (the library's `__kppCallValue`).
   FunctionDecl* findFreeFunction(std::string_view name, const std::vector<const Ty*>& argTypes, Decl* context);
+  // The free function `begin(range)` or `end(range)` (name) that a range-for of context's code calls over a class without
+  // both as members, as the walk chooses it (Impl::rangeFunction); null if none, or if two take the range equally well.
+  FunctionDecl* rangeFunction(std::string_view name, const Ty* range, Decl* context);
   // What the compiler names in the standard library, std (design.md 16).
   FunctionDecl* libraryFunction(std::string_view name);
   bool isLibraryClass(const Ty* t, std::string_view name);

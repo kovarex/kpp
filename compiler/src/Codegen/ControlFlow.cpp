@@ -464,16 +464,16 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
     }
     else
     {
-      // No such members: begin(__range) and end(__range), the free functions found for the
-      // range's class, called with the range evaluated once (C++'s rule).
+      // Not both as members: begin(__range) and end(__range), the free functions found for the
+      // range (GlobalScope::rangeFunction), called with the range evaluated once (C++'s rule).
       // (its const kept, as the checker typed it: a const range's `begin(const Bag&)`)
       const Ty* rangeRef = types.lref(types.stripRef(withCheckedConst(range, f->range).ty));
-      FunctionDecl* freeBegin = recorded && !verifyDecisions() ? f->begin : global.findFreeFunction("begin", {rangeRef}, currentFunction);
-      FunctionDecl* freeEnd = recorded && !verifyDecisions() ? f->end : global.findFreeFunction("end", {rangeRef}, currentFunction);
+      FunctionDecl* freeBegin = recorded && !verifyDecisions() ? f->begin : global.rangeFunction("begin", rangeRef, typingContext());
+      FunctionDecl* freeEnd = recorded && !verifyDecisions() ? f->end : global.rangeFunction("end", rangeRef, typingContext());
       if (recorded && verifyDecisions())
         verifyRangeFunctions(f, false, freeBegin, freeEnd, range.ty);
-      if (!freeBegin || !freeEnd)
-        unsupported(f, "a range without begin()/end()");
+      if (!freeBegin || !freeEnd) // (the walk's error at the loop: the one shown)
+        unsupported(f, "a range without begin()/end()", !global.checkerErrorWithin(currentFile, f->token, f->token, checkerChecked));
       VariableDecl& var = rangeVariables.emplace_back();
       var.kind = NodeKind::VariableDecl;
       var.token = f->range->token;
@@ -491,14 +491,16 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
       Expr* arg = &name;
       auto call = [&](FunctionDecl* callee) -> Value
       {
-        TemplateArgs calleeArgs;
+        const Ty* classTy = friendClass(callee, {rangeRef}, f); // (`friend T* begin(Bag& bag) {...}` in Bag<T>: the range's instance's)
+        TemplateArgs calleeArgs = classTy ? global.classArgsOf(classTy) : TemplateArgs{};
         if (!callee->templateParams.empty())
         {
+          const size_t ofClass = calleeArgs.pairs.size();
           global.deduceArgs(callee, {rangeRef}, calleeArgs);
-          if (calleeArgs.pairs.size() < callee->templateParams.size())
+          if (calleeArgs.pairs.size() < ofClass + callee->templateParams.size())
             unsupported(f, "a call to " + qualifiedName(callee) + " whose template arguments could not be deduced");
         }
-        return callFunction(callee, calleeArgs, nullptr, "", "", Span<Expr*>{&arg, 1}, f);
+        return callFunction(callee, calleeArgs, classTy, "", "", Span<Expr*>{&arg, 1}, f);
       };
       b = call(freeBegin);
       e = call(freeEnd);

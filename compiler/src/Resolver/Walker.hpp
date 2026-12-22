@@ -909,7 +909,7 @@
     // types are concrete (a template's own walk decides nothing; its instances do), C++'s
     // `call is ambiguous`; behind Impl::ambiguousCallsAreErrors. In a requirement's probe or a substitution: true, the call
     // no valid expression (counted in probeErrors), and none is called.
-    bool reportAmbiguousCall(CallExpr* c, const NamePart& name, const std::vector<const Ty*>& argTypes, const std::vector<FunctionDecl*>& tied, const Subst* classSubst);
+    bool reportAmbiguousCall(uint32_t token, const NamePart& name, const std::vector<const Ty*>& argTypes, const std::vector<FunctionDecl*>& tied, const Subst* classSubst);
     // Whether a call's tie is one an argument of unknown type made (unknown types decide no overload), outside a template's
     // generic walk and a probe: no callee the code generator could trust, whose error is the argument's where one was said.
     bool tiedByUnknownArgument(const std::vector<const Ty*>& argTypes, const std::vector<FunctionDecl*>& tied);
@@ -946,7 +946,7 @@
     FunctionDecl* calledEnumOperator(FunctionDecl* f, const OperatorTie& tie, P op, const std::vector<const Ty*>& operands, uint32_t token,
                                      const Subst& subst, Subst& args);
     // A call that own, a function private to the file it is written in (design.md 15), takes and global takes better.
-    void reportPrivateTakenOver(CallExpr* c, const NamePart& name, const std::vector<const Ty*>& argTypes, FunctionDecl* own, FunctionDecl* global,
+    void reportPrivateTakenOver(uint32_t token, const NamePart& name, const std::vector<const Ty*>& argTypes, FunctionDecl* own, FunctionDecl* global,
                                 const Subst* classSubst);
 
     // A new-expression's allocation function (C++ [expr.new] 9-12, 24): the class's own operator new
@@ -1143,16 +1143,6 @@
     // The arguments of the callee's type that a call of f deduces from: classSubst, or else the enclosing instantiation's
     // (activeSubst), but never f's own parameters (outer holds those it keeps then).
     const Subst* argumentsToDeduceFrom(FunctionDecl* f, const Subst* classSubst, Subst& outer);
-
-    // l, an unqualified call's lookup, with the functions of the name that the namespaces
-    // associated with the argument types declare (Impl::associatedNamespaces) added, and the
-    // friend functions their classes define (Impl::hiddenFriendLookup), whose classes' template
-    // arguments go into friendArgs.
-    // instances: where the friends of two instances of one class template are among them, theirs (InstanceArgs), l's set
-    // made for them. privateOnly: where it holds none, the file's private functions that a namespace's were added beside
-    // (design.md 15), for the error of a call a global one takes better (reportPrivateTakenOver).
-    void addArgumentDependentCandidates(Lookup& l, uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& friendArgs, uint32_t token,
-                                        InstanceArgs* instances = nullptr, const std::vector<Entry>** privateOnly = nullptr);
 
     // An error of the code being walked: in an instance, said with the instance; in a template's
     // own walk, left to its instances.
@@ -1971,12 +1961,11 @@
 
     // --- element type for range-for ---
 
-    // The iterator type of the free begin(range) found for a class without a begin() member (in
-    // the class's namespace or from here), the call a range-for makes then; null if none.
+    // The iterator type of the free begin(range) a range-for over the class t calls (Impl::rangeFunction); null if none.
     const Ty* freeBeginType(const Ty* t, Expr* rangeExpr);
-    // The free function `symbol(range)` a range-for over class t calls (begin or end), or null.
-    FunctionDecl* freeRangeFunction(const Ty* range, uint32_t symbol);
-    // Records on f the begin and end a range-for over class range calls (design.md 24).
+    // The free function `symbol(range)` it calls, begin or end, or null; tied: where several take it equally well, reported.
+    FunctionDecl* freeRangeFunction(const Ty* range, uint32_t symbol, uint32_t token, bool& tied);
+    // Records on f the begin and end a range-for over class range calls (design.md 24); an error where it has none.
     void recordRangeFunctions(RangeForStmt* f, const Ty* range);
 
     // A data member declared as an array without a length (`int items[];`: a flexible array

@@ -1,0 +1,54 @@
+// spec: a range-for that the compiler runs calls the begin() and end() of a const object only where the range is const, whatever its loop variable is, as the same loop does in the program ([stmt.ranged] 1: `auto&& range`): over a variable, a parameter, a temporary, a member in a const and another member function, and in a template
+// factorio: none; until 2026-12-22 the variable chose: `for (const i32& v : bag)` called `begin() const` of a bag that is not const, and `for (auto& v : bag)` the other one of a const bag, silently (clang and gcc give this snippet's values)
+struct Bag
+{
+  i32 plain[2] = {1, 2};
+  i32 constant[2] = {30, 40};
+
+  constexpr i32* begin() { return this.plain; }
+  constexpr i32* end() { return this.plain + 2; }
+  constexpr const i32* begin() const { return this.constant; }
+  constexpr const i32* end() const { return this.constant + 2; }
+};
+
+struct Holder
+{
+  constexpr i32 changing() { i32 sum = 0; for (const i32& value : this.bag) sum += value; return sum; }
+  constexpr i32 reading() const { i32 sum = 0; for (auto& value : this.bag) sum += value; return sum; }
+
+  Bag bag;
+};
+
+constexpr Bag makeBag() { return Bag(); }
+constexpr const Bag& same(const Bag& bag) { return bag; }
+
+constexpr i32 constReference() { Bag bag; i32 sum = 0; for (const i32& value : bag) sum += value; return sum; }
+constexpr i32 reference() { Bag bag; i32 sum = 0; for (i32& value : bag) sum += value; return sum; }
+constexpr i32 copy() { Bag bag; i32 sum = 0; for (i32 value : bag) sum += value; return sum; }
+constexpr i32 ofConst() { const Bag bag; i32 sum = 0; for (auto& value : bag) sum += value; return sum; }
+constexpr i32 ofTemporary() { i32 sum = 0; for (const auto& value : makeBag()) sum += value; return sum; }
+constexpr i32 ofParameter(Bag& bag) { i32 sum = 0; for (const auto& value : bag) sum += value; return sum; }
+constexpr i32 ofConstParameter(const Bag& bag) { i32 sum = 0; for (auto value : bag) sum += value; return sum; }
+constexpr i32 ofResult() { Bag bag; i32 sum = 0; for (auto& value : same(bag)) sum += value; return sum; }
+template <typename T> constexpr i32 ofTemplate(T&& range) { i32 sum = 0; for (const auto& value : range) sum += value; return sum; }
+
+constexpr i32 parameters() { Bag bag; return ofParameter(bag) * 100 + ofConstParameter(bag); }
+constexpr i32 members() { Holder holder; return holder.changing() * 100 + holder.reading(); }
+constexpr i32 templates() { Bag bag; const Bag fixed; return ofTemplate(bag) * 100 + ofTemplate(fixed) + ofTemplate(Bag()); }
+
+static_assert(constReference() == 3);
+static_assert(reference() == 3);
+static_assert(copy() == 3);
+static_assert(ofConst() == 70);
+static_assert(ofTemporary() == 3);
+static_assert(ofResult() == 70);
+static_assert(parameters() == 370);
+static_assert(members() == 370);
+static_assert(templates() == 373);
+
+i32 main()
+{
+  std::println(constReference(), " ", reference(), " ", copy(), " ", ofConst(), " ", ofTemporary(), " ", ofResult());
+  std::println(parameters(), " ", members(), " ", templates());
+  return 0;
+}

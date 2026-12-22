@@ -7001,7 +7001,7 @@ auto GlobalScope::Impl::Walker::thisReachesClassScope(Scope* target) -> bool
   return instance && instance->isKnown() && !types.isDependent(instance) && impl.instantiationOfBase(instance, cls, target, 0);
 }
 
-auto GlobalScope::Impl::Walker::reportAmbiguousCall(CallExpr* c, const NamePart& name, const std::vector<const Ty*>& argTypes, const std::vector<FunctionDecl*>& tied, const Subst* classSubst) -> bool
+auto GlobalScope::Impl::Walker::reportAmbiguousCall(uint32_t token, const NamePart& name, const std::vector<const Ty*>& argTypes, const std::vector<FunctionDecl*>& tied, const Subst* classSubst) -> bool
 {
   if (!Impl::ambiguousCallsAreErrors || tied.size() < 2 || inGenericTemplate())
     return false;
@@ -7034,7 +7034,7 @@ auto GlobalScope::Impl::Walker::reportAmbiguousCall(CallExpr* c, const NamePart&
   message += ") is ambiguous between " + candidates[0];
   for (size_t i = 1; i < candidates.size(); ++i)
     message += (i + 1 == candidates.size() ? " and " : ", ") + candidates[i];
-  impl.reportCheckerError(file, c->token, message);
+  impl.reportCheckerError(file, token, message);
   return false;
 }
 
@@ -7107,7 +7107,7 @@ auto GlobalScope::Impl::Walker::sayOperatorTie(const OperatorTie& tie) -> void
                           " and a free one take the operands equally well");
 }
 
-auto GlobalScope::Impl::Walker::reportPrivateTakenOver(CallExpr* c, const NamePart& name, const std::vector<const Ty*>& argTypes, FunctionDecl* own,
+auto GlobalScope::Impl::Walker::reportPrivateTakenOver(uint32_t token, const NamePart& name, const std::vector<const Ty*>& argTypes, FunctionDecl* own,
                                                       FunctionDecl* global, const Subst* classSubst) -> void
 {
   for (const Ty* a : argTypes)
@@ -7134,7 +7134,7 @@ auto GlobalScope::Impl::Walker::reportPrivateTakenOver(CallExpr* c, const NamePa
              (!own->audience && !global->audience && !global->filePrivate
                   ? " (C++ calls the global one only where the file includes its declaration, design.md 15)"
                   : " (design.md 15)");
-  reportHere(c->token, message);
+  reportHere(token, message);
 }
 
 auto GlobalScope::Impl::Walker::alignValType() -> const Ty*
@@ -8311,94 +8311,6 @@ auto GlobalScope::Impl::Walker::listInitializationRefused(const Ty* t, Span<Expr
     return false;
   std::optional<bool> fits = elision.fill(parts, defaulted, 0);
   return fits && (!*fits || elision.next < n);
-}
-
-auto GlobalScope::Impl::Walker::addArgumentDependentCandidates(Lookup& l, uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& friendArgs, uint32_t token,
-                                                              InstanceArgs* instances, const std::vector<Entry>** privateOnly) -> void
-{
-  std::vector<Scope*> namespaces;
-  std::vector<const NamespaceDecl*> unnamed;
-  for (const Ty* a : argTypes)
-    impl.associatedNamespaces(a, namespaces, 0, nullptr, &unnamed);
-  // (ordinary lookup got that far: a file's `private` names, a package's, a library's stand before the global ones)
-  const Scope* ordinary = l.foundIn && (l.foundIn->privateTo || l.foundIn->audience) ? l.foundIn->parent : l.foundIn;
-  for (Scope* ns : namespaces)
-  {
-    if (ns == ordinary)
-      continue;
-    // In the global namespace, or a namespace the file declares private names in, as ordinary lookup has it: this file's
-    // `private` functions first (design.md 15), beside the namespace's own of the name (privateBesideGlobals; until
-    // 2026-12-13 those were none where the file had a private function of the name), and a call one of them takes and a
-    // global one takes better the walk's error (privateOnly, Walker::reportPrivateTakenOver).
-    Scope* in = ns;
-    if (ns == &impl.root || impl.anyNamespacePrivate.load(std::memory_order_relaxed))
-      if (Scope* own = Impl::filePrivateScopeIn(impl.privateFileFor(scope, &locals), ns); own && own->find(symbol))
-        in = own;
-    // (then its packages' and its library's, design.md 15, the narrowest first; another audience's are no candidates)
-    if (in == ns)
-      impl.eachAudienceScopeIn(impl.privateFileFor(scope, &locals), ns, [&](Scope* theirs) { return theirs->find(symbol) && (in = theirs); });
-    Lookup found;
-    if (!impl.lookupInScope(in, symbol, found, 0, false))
-      continue;
-    // (the namespace's `using ::count;`: the functions it names. Until 2026-12-22 they were no candidates, so that another
-    // namespace's function was called, silently: language/call_finds_functions_of_an_associated_namespaces_using_declaration)
-    found = impl.withNamespaceUsings(found, 0);
-    if (!found.decl || found.decl->kind != NodeKind::FunctionDecl || found.foundIn != in ||
-        !impl.keepArgumentDependent(found, unnamed)) // (not an unnamed namespace's function, unless an argument's class is of it)
-      continue;
-    if (in != ns)
-      if (Lookup both = impl.privateBesideGlobals(found, symbol, 0); both.overloads != found.overloads)
-      {
-        if (privateOnly && !*privateOnly)
-          *privateOnly = both.overloads;
-        found = both;
-      }
-    l = l.found == Found::No ? found : impl.mergeOverloads(l, found);
-  }
-  // (what the namespaces declare private to a list of functions and classes, for its code: beside the others' of the name)
-  for (Scope* ns : namespaces)
-    if (Lookup listed; ns != ordinary && !ns->privateTo && !ns->audience && impl.lookupListed(symbol, ns, scope, &locals, listed, 0))
-      if (listed = impl.withNamespaceUsings(listed, 0); listed.decl->kind == NodeKind::FunctionDecl && impl.keepArgumentDependent(listed, unnamed))
-        l = l.found == Found::No ? listed : impl.mergeOverloads(l, listed);
-  std::string conflict;
-  InstanceArgs friendInstances;
-  Lookup friends = impl.hiddenFriendLookup(symbol, argTypes, friendArgs, &conflict, instances ? &friendInstances : nullptr);
-  if (!conflict.empty())
-    reportHere(token, conflict);
-  if (!friends.decl)
-    return;
-  if (friendInstances.empty())
-  {
-    l = l.found == Found::No ? friends : impl.mergeOverloads(l, friends);
-    return;
-  }
-  // The friends of several instances of one class template (InstanceArgs): one set of l's functions and theirs, made here
-  // (mergeOverloads keeps one copy of a set two instances share), l's with the call's arguments.
-  bool functions = l.found == Found::No || (l.decl && l.decl->kind == NodeKind::FunctionDecl);
-  if (functions && l.found != Found::No && l.overloads)
-    for (const Entry& e : *l.overloads)
-      functions = functions && e.decl && e.decl->kind == NodeKind::FunctionDecl;
-  if (!functions)
-    return; // (as mergeOverloads: a lookup that found something else keeps its answer)
-  auto all = std::make_shared<std::vector<Entry>>();
-  std::vector<int32_t> entry;
-  if (l.found != Found::No)
-  {
-    if (l.overloads)
-      all->insert(all->end(), l.overloads->begin(), l.overloads->end());
-    else
-      all->push_back(Entry{l.decl, nullptr});
-    entry.assign(all->size(), -1);
-  }
-  all->insert(all->end(), friendInstances.owned->begin(), friendInstances.owned->end());
-  entry.insert(entry.end(), friendInstances.entry.begin(), friendInstances.entry.end());
-  if (l.found == Found::No)
-    l = friends;
-  l.decl = all->front().decl;
-  l.overloads = all.get();
-  friendInstances.owned = std::move(all);
-  friendInstances.entry = std::move(entry);
-  *instances = std::move(friendInstances);
 }
 
 auto GlobalScope::Impl::Walker::reportHere(uint32_t token, const std::string& message) -> void
@@ -13371,7 +13283,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     // unless ordinary lookup found something else than namespace functions (a member, a local).
     if (n->name.parts.size() == 1 && !c->args.empty() && (l.found == Found::No || (l.found == Found::Global && l.decl && l.decl->kind == NodeKind::FunctionDecl)) &&
         !(l.found == Found::No && impl.builtinByName(n->name.parts[0].symbol)) && !parenthesisedName && !c->parenthesisedCallee)
-      addArgumentDependentCandidates(l, n->name.parts[0].symbol, argTypesOf(c->args), friendArgs, n->token, &callInstances, &privateOnly);
+      impl.addArgumentDependentCandidates(l, n->name.parts[0].symbol, argTypesOf(c->args), scope, &locals, friendArgs, callInstances, &privateOnly);
     n->resolved = l.decl;
     noteNamingClass(n, n->name, l);
     switch (l.found)
@@ -13558,7 +13470,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         bool privateTied = false;
         FunctionDecl* own = pickOverload(d, &narrower, argTypes, classSubst, nullptr, privateTied, &n->name.last(), c->args, nullptr);
         if (own || privateTied)
-          reportPrivateTakenOver(c, n->name.last(), argTypes, own ? own : static_cast<FunctionDecl*>(narrower.front().decl), f, classSubst);
+          reportPrivateTakenOver(c->token, n->name.last(), argTypes, own ? own : static_cast<FunctionDecl*>(narrower.front().decl), f, classSubst);
       }
       if (!f)
       {
@@ -13617,7 +13529,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         // reached. Until 2026-12-13 the first was, silently: `pick(viaTrait(5))` with `viaTrait` of a return type the checker
         // could not compute called pick(i32) beside pick(f64) (kpp/call_tied_by_an_argument_of_unknown_type_calls_none).
         // And none in a requirement's probe or a substitution, where the call is no valid expression (reportAmbiguousCall).
-        if (reportAmbiguousCall(c, n->name.last(), argTypes, tied, classSubst) || tiedByUnknownArgument(argTypes, tied))
+        if (reportAmbiguousCall(c->token, n->name.last(), argTypes, tied, classSubst) || tiedByUnknownArgument(argTypes, tied))
         {
           n->resolved = nullptr;
           record(n, types.unknown());
@@ -13856,7 +13768,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       if (ambiguous)
       {
         ++stats.callsAmbiguousArity;
-        if (reportAmbiguousCall(c, last, argTypes, tied, &r.subst) || tiedByUnknownArgument(argTypes, tied)) // (as for a name: none called)
+        if (reportAmbiguousCall(c->token, last, argTypes, tied, &r.subst) || tiedByUnknownArgument(argTypes, tied)) // (as for a name: none called)
         {
           m->resolved = nullptr;
           record(m, types.unknown());
@@ -14098,7 +14010,7 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
           NamePart callOperator;
           callOperator.special = 2;
           callOperator.opToken = uint32_t(P::LParen);
-          if (reportAmbiguousCall(c, callOperator, argTypes, tied, &r.subst))
+          if (reportAmbiguousCall(c->token, callOperator, argTypes, tied, &r.subst))
             return unknown(Why::Overload); // (a probe's or a substitution's: none called)
         }
         if (ClosureCall* call = impl.closureCallOf(f))
@@ -17103,28 +17015,19 @@ auto GlobalScope::Impl::Walker::typeOfLiteral(LiteralExpr* l) -> const Ty*
   }
 }
 
-auto GlobalScope::Impl::Walker::freeRangeFunction(const Ty* range, uint32_t symbol) -> FunctionDecl*
+auto GlobalScope::Impl::Walker::freeRangeFunction(const Ty* range, uint32_t symbol, uint32_t token, bool& tied) -> FunctionDecl*
 {
-  // The range as the argument, its const kept: a const range's `begin(const Bag&)`.
-  const Ty* t = types.unqualified(types.stripRef(range));
-  std::vector<const Ty*> argTypes{types.lref(types.stripRef(range))};
-  for (Scope* place : {impl.lexicalScopeOf(t->decl), scope})
-    for (Scope* s = place; s; s = s->parent)
-    {
-      if (s->kind == ScopeKind::Class)
-        continue;
-      Lookup look;
-      if (!impl.lookupInScope(s, symbol, look, 0))
-        continue;
-      look = impl.withNamespaceUsings(look, 0); // (`using ::begin;`: the functions it names)
-      if (look.decl && look.decl->kind == NodeKind::FunctionDecl)
-      {
-        bool ambiguous = false;
-        FunctionDecl* f = pickOverload(look.decl, look.overloads, argTypes, nullptr, nullptr, ambiguous);
-        return ambiguous ? nullptr : f; // (an ambiguous call recorded as none: codegen decides, or fails, as before)
-      }
-      break;
-    }
+  const RangeFunction free = impl.rangeFunction(symbol, range, scope, &locals);
+  const std::vector<const Ty*> argTypes{types.lref(types.stripRef(range))};
+  const Subst* classArgs = free.classArgs.empty() ? nullptr : &free.classArgs;
+  NamePart name{};
+  name.symbol = symbol;
+  if (free.narrower)
+    reportPrivateTakenOver(token, name, argTypes, free.narrower, free.function, classArgs);
+  if (!(tied = !free.tied.empty()))
+    return free.function;
+  // (until 2026-12-22 the first of them was called, silently)
+  reportAmbiguousCall(token, name, argTypes, free.tied, classArgs);
   return nullptr;
 }
 
@@ -17137,50 +17040,44 @@ auto GlobalScope::Impl::Walker::recordRangeFunctions(RangeForStmt* f, const Ty* 
   const Ty* t = types.unqualified(types.stripRef(range));
   if (!t || !t->isKnown() || t->kind != TyKind::Class || types.isDependent(t))
     return;
-  // C++ [stmt.ranged]: the class's members when it has a member named begin or end, else the free
-  // functions found for the range.
+  // C++ [stmt.ranged]: the class's members when it has both a begin and an end, else the free functions found for the range.
   MemberResult begin = memberOf(range, impl.symBegin, nullptr, 0, false);
   MemberResult end = memberOf(range, impl.symEnd, nullptr, 0, false);
-  if (begin.decl || end.decl)
+  if (begin.decl && end.decl)
   {
-    if (!begin.decl || !end.decl || begin.decl->kind != NodeKind::FunctionDecl || end.decl->kind != NodeKind::FunctionDecl)
+    if (begin.decl->kind != NodeKind::FunctionDecl || end.decl->kind != NodeKind::FunctionDecl)
       return;
     bool ambiguousBegin = false, ambiguousEnd = false;
     f->begin = pickOverload(begin.decl, begin.overloads, {}, &begin.subst, range, ambiguousBegin);
     f->end = pickOverload(end.decl, end.overloads, {}, &end.subst, range, ambiguousEnd);
-    if (ambiguousBegin || ambiguousEnd)
+    if (ambiguousBegin || ambiguousEnd || !f->begin || !f->end)
       f->begin = f->end = nullptr; // (recorded as none: codegen decides, or fails, as before)
     f->rangeMembers = true;
+    return;
   }
-  else
+  if (!impl.classDefinition(t) || Impl::mentionsUnknown(t))
+    return; // (a brace list's; a class only declared, codegen's error; one with an argument the checker does not know)
+  bool beginTied = false, endTied = false;
+  FunctionDecl* freeBegin = freeRangeFunction(range, impl.symBegin, f->token, beginTied);
+  FunctionDecl* freeEnd = freeRangeFunction(range, impl.symEnd, f->token, endTied);
+  if (freeBegin && freeEnd)
   {
-    f->begin = freeRangeFunction(range, impl.symBegin);
-    f->end = freeRangeFunction(range, impl.symEnd);
+    f->begin = freeBegin;
+    f->end = freeEnd;
+    return;
   }
-  if (!f->begin || !f->end)
-    f->begin = f->end = nullptr;
+  if (beginTied || endTied)
+    return;
+  const uint32_t missing = freeBegin ? impl.symEnd : impl.symBegin;
+  const std::string hidden = impl.rangeFunctionHiddenBy(missing, range, file, scope);
+  reportHere(f->token, "a range-for over " + types.toString(t, &symbols) + ", which has no begin() and end(), neither members nor free functions that take it" +
+                           (hidden.empty() ? std::string() : " (" + std::string(symbols.name(missing)) + " is private to " + hidden + ")"));
 }
 
 auto GlobalScope::Impl::Walker::freeBeginType(const Ty* t, Expr* rangeExpr) -> const Ty*
 {
-  std::vector<const Ty*> argTypes{types.lref(t)};
-  for (Scope* place : {impl.lexicalScopeOf(t->decl), scope})
-    for (Scope* s = place; s; s = s->parent)
-    {
-      if (s->kind == ScopeKind::Class)
-        continue;
-      Lookup look;
-      if (!impl.lookupInScope(s, impl.symBegin, look, 0))
-        continue;
-      if (look.decl && look.decl->kind == NodeKind::FunctionDecl)
-      {
-        bool ambiguous;
-        if (FunctionDecl* f = pickOverload(look.decl, look.overloads, argTypes, nullptr, nullptr, ambiguous))
-          return returnTypeOfCall(f, nullptr, Span<Expr*>{&rangeExpr, 1}, nullptr);
-      }
-      break;
-    }
-  return nullptr;
+  const RangeFunction free = impl.rangeFunction(impl.symBegin, t, scope, &locals);
+  return free.function ? returnTypeOfCall(free.function, free.classArgs.empty() ? nullptr : &free.classArgs, Span<Expr*>{&rangeExpr, 1}, nullptr) : nullptr;
 }
 
 auto GlobalScope::Impl::Walker::unboundedArray(Node* e) -> VariableDecl*
@@ -17992,15 +17889,16 @@ auto GlobalScope::Impl::Walker::elementTypeOf(const Ty* range, Expr* rangeExpr) 
     if (types.isDependent(t))
       return types.unknown();
     MemberResult begin = memberOf(t, impl.symBegin, nullptr, 0, false);
+    const bool members = begin.decl && memberOf(t, impl.symEnd, nullptr, 0, false).decl; // (recordRangeFunctions)
     const Ty* iterator = nullptr;
-    if (begin.decl && begin.decl->kind == NodeKind::FunctionDecl)
+    if (members && begin.decl->kind == NodeKind::FunctionDecl)
     {
       bool ambiguous;
       Span<Expr*> none;
       if (FunctionDecl* f = pickOverload(begin.decl, begin.overloads, {}, &begin.subst, t, ambiguous))
         iterator = returnTypeOfCall(f, &begin.subst, none, nullptr);
     }
-    else if (!begin.decl && rangeExpr)
+    else if (!members && rangeExpr)
       iterator = freeBeginType(t, rangeExpr);
     if (!iterator || !iterator->isKnown())
       return types.unknown();

@@ -1,0 +1,34 @@
+// spec: a range-for over a class whose free begin(range) and end(range) are private to other code, another file or a list of functions and classes (design.md 15), is an error that says whose they are, in a function and in a template's instance
+// factorio: none; until 2026-12-22 the loop called another file's private begin and end, silently
+// error: range_for_over_a_class_whose_begin_and_end_are_private_to_other_code_is_error.kpp:21: error: a range-for over Bag, which has no begin() and end(), neither members nor free functions that take it (begin is private to
+// error: range_for_over_a_class_whose_begin_and_end_are_private_to_other_code_is_error.kpp:31: error: a range-for over Shelf, which has no begin() and end(), neither members nor free functions that take it (begin is private to load)
+// error: range_for_over_a_class_whose_begin_and_end_are_private_to_other_code_is_error.kpp:13: error: a range-for over Bag, which has no begin() and end(), neither members nor free functions that take it (begin is private to
+struct Shelf { i32 values[2] = {4, 5}; };
+private(load) const i32* begin(const Shelf& shelf) { return shelf.values; }
+private(load) const i32* end(const Shelf& shelf) { return shelf.values + 2; }
+
+template <typename T> i32 sumOf(const T& range)
+{
+  i32 sum = 0;
+  for (auto value : range) // error for a Bag
+    sum += value;
+  return sum;
+}
+
+i32 load()
+{
+  i32 sum = sumOf(Bag());
+  for (i32 value : Bag()) // error
+    sum += value;
+  for (i32 value : Shelf())
+    sum += value;
+  return sum;
+}
+
+i32 main()
+{
+  i32 sum = load();
+  for (auto value : Shelf()) // error
+    sum += value;
+  return sum;
+}

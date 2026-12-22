@@ -1456,6 +1456,12 @@ FunctionDecl* GlobalScope::findFreeFunction(std::string_view name, const std::ve
   return findFree(impl->symbols.intern(name), argTypes, context);
 }
 
+FunctionDecl* GlobalScope::rangeFunction(std::string_view name, const Ty* range, Decl* context)
+{
+  const LocalStack code(context); // (whose code the loop is in, design.md 15)
+  return impl->rangeFunction(impl->symbols.intern(name), range, impl->lexicalScopeOf(context), &code).function;
+}
+
 FunctionDecl* GlobalScope::libraryFunction(std::string_view name)
 {
   return static_cast<FunctionDecl*>(impl->libraryDecl(name, NodeKind::FunctionDecl));

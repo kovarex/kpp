@@ -1,0 +1,20 @@
+struct Bag { i32 count = 3; };
+
+namespace items
+{
+  struct Box { i32 count = 1; };
+}
+
+i32 ones[3] = {1, 2, 3};
+private const i32* begin(const Bag&) { return ones; }
+private const i32* end(const Bag& bag) { return ones + bag.count; }
+
+template <typename T> i32 sumOf(const T& range)
+{
+  i32 sum = 0;
+  for (auto value : range)
+    sum += value;
+  return sum;
+}
+
+i32 sumThere() { return sumOf(Bag()); }

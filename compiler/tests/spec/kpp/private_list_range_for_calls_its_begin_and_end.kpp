@@ -1,0 +1,56 @@
+// spec: the free begin(range) and end(range) of a range-for may be private to a list of functions and classes (design.md 15): the loops of the listed code call them, in a function, a member, a lambda, a template's instance and a constant's evaluation, beside a wider begin and end for another class
+// factorio: none
+struct Bag
+{
+  i32 values[4] = {1, 2, 3, 4};
+  i32 count = 3;
+};
+private(total, Belt, sumOf, main) constexpr const i32* begin(const Bag& bag) { return bag.values; }
+private(total, Belt, sumOf, main) constexpr const i32* end(const Bag& bag) { return bag.values + bag.count; }
+
+struct Pair { i32 values[2] = {30, 40}; };
+constexpr const i32* begin(const Pair& pair) { return pair.values; }
+constexpr const i32* end(const Pair& pair) { return pair.values + 2; }
+
+constexpr i32 total(const Bag& bag)
+{
+  i32 sum = 0;
+  for (i32 value : bag)
+    sum += value;
+  for (auto value : Pair())
+    sum += value;
+  return sum;
+}
+static_assert(total(Bag()) == 76);
+
+class Belt
+{
+public:
+  i32 load() const
+  {
+    i32 sum = 0;
+    for (const auto& value : this.bag)
+      sum += value;
+    return sum + [&this] { i32 more = 0; for (auto value : this.bag) more += value; return more; }();
+  }
+
+private:
+  Bag bag;
+};
+
+template <typename T> i32 sumOf(const T& range)
+{
+  i32 sum = 0;
+  for (auto value : range)
+    sum += value;
+  return sum;
+}
+
+i32 main()
+{
+  std::println(total(Bag()), " ", Belt().load(), " ", sumOf(Bag()), " ", sumOf(Pair()));
+  for (i32 value : Bag())
+    std::print(value, " ");
+  std::println();
+  return 0;
+}

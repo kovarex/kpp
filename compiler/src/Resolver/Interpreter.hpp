@@ -1043,10 +1043,10 @@
   // `object.*member`, `pointer->*member` of a pointer to a data member: that member of the object.
   std::optional<ConstValue> constMemberPointerRead(BinaryExpr* b, const TypeContext& ctx, int depth);
 
-  // The value of a range's begin() or end() (`for (auto v : flags)`), run on the object.
-  // at: the range's place, where begin() runs (its result may point into it); write: the loop
-  // writes the elements (`for (auto& v : table)`), so the begin() that is not const.
-  std::optional<ConstValue> constRangeEnd(const ConstValue& range, uint32_t symbol, int depth, const ConstPlace* at = nullptr, bool write = false);
+  // The value of a range's begin or end (symbol; `for (auto v : flags)`): its member function run on the object, or the free
+  // function that takes it (rangeFunction). object: the range's type, const where the range is; at: its place, where the
+  // function runs (its result may point into it).
+  std::optional<ConstValue> constRangeEnd(const ConstValue& range, const Ty* object, uint32_t symbol, const ConstPlace& at, const TypeContext& ctx, int depth);
 
   // Constructor ctor of class t run at compile time: the bases and members its initializers name
   // from them (a delegating one makes the whole object), the others from their defaults, then

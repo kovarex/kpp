@@ -4333,6 +4333,13 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   member, a local or something other than a function. Without it the converter would have to invent a qualification
   for each unqualified call that C++ resolves so (`shortNumberFormat(time, StringUtil::Compactness::Loose)` from
   namespace TimeUtil), a language rule hidden in the converter.
+- **A range-for's begin and end.** Over a class with both as members, `for (T x : range)` calls `range.begin()` and
+  `range.end()`; over any other it calls the free functions `begin(range)` and `end(range)` that argument-dependent
+  lookup finds, as C++ does ([stmt.ranged] 1). Where that finds none that takes the range, it calls those that a call
+  written in the loop's code finds: a program adds no function to a library's namespace (section 16), so its file's
+  `private` pair makes a library's class a range there. Two that take the range equally well are an error, as in any
+  call, and so are functions private to other code: "a range-for over Shelf, which has no begin() and end(), neither
+  members nor free functions that take it (begin is private to load)". A loop in a constant calls the same functions.
 - **Class template argument deduction, as in C++.** `Box b("hi")` deduces the class's arguments from a constructor,
   from a deduction guide (`Box(const char*) -> Box<String>;`, `template<typename... Ts> Overload(Ts...) ->
   Overload<Ts...>;`), or, for an aggregate, from its bases and data members in order (C++20; a pack of bases, `struct

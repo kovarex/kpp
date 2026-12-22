@@ -1,0 +1,5 @@
+struct Bag { i32 count = 3; };
+
+i32 ones[3] = {1, 2, 3};
+private const i32* begin(const Bag&) { return ones; }
+private const i32* end(const Bag& bag) { return ones + bag.count; }

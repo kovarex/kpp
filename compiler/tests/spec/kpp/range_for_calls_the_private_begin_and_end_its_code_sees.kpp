@@ -1,0 +1,23 @@
+// spec: the free begin(range) and end(range) of a range-for are found for its code (design.md 15): this file's private ones, at the top level and in the namespace of the range's class, and never the private ones of the file that declares the class, which that file's loops and its templates' instances call
+// factorio: none; until 2026-12-22 a loop called the private begin and end of the file that declares its range's class, silently, over its own file's, and found none in a namespace
+i32 tens[3] = {10, 20, 30};
+private const i32* begin(const Bag&) { return tens; }
+private const i32* end(const Bag&) { return tens + 2; }
+
+namespace items
+{
+  private const i32* begin(const Box&) { return tens + 1; }
+  private const i32* end(const Box&) { return tens + 3; }
+}
+
+i32 main()
+{
+  for (i32 value : Bag())
+    std::print(value, " ");
+  for (const auto& value : Bag())
+    std::print(value, " ");
+  for (auto value : items::Box())
+    std::print(value, " ");
+  std::println("there ", sumThere(), " ", sumOf(Bag()));
+  return 0;
+}

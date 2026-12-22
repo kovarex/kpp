@@ -46,8 +46,10 @@
   std::atomic<bool> anyNamespacePrivate{false};
 
   // Another file than from's that declares symbol private (design.md 15), at the top level, or in the namespace s where
-  // s is given, the first in file order, for the error of naming it (null: none).
-  const ParsedFile* filePrivateTo(uint32_t symbol, const ParsedFile* from, Scope* s = nullptr);
+  // s is given, the first in file order, for the error of naming it (null: none). only: one whose declarations of the
+  // symbol it is true for (the next two's as well).
+  using EntriesTest = std::function<bool(const std::vector<Entry>&)>;
+  const ParsedFile* filePrivateTo(uint32_t symbol, const ParsedFile* from, Scope* s = nullptr, const EntriesTest& only = {});
 
   // The audiences file is in between itself and the program (design.md 15): its package's, made with the packages around
   // it and its library's (by the index, one file a thread).
@@ -77,11 +79,11 @@
   }
   // An audience's (other than one from is in) that declares symbol in the namespace s (the global scope, or a scoped
   // library's, at the top level), the first by its name, for the error of naming it (null: none).
-  const Audience* audienceHiding(uint32_t symbol, const ParsedFile* from, Scope* s);
+  const Audience* audienceHiding(uint32_t symbol, const ParsedFile* from, Scope* s, const EntriesTest& only = {});
   // What symbol is private to where file's code does not see it, as an error names it: another file (its path), else a
   // package, a library or a list of functions and classes; in the namespace in, or (null) in those around scope, the
-  // innermost first. Empty: nothing that is declared there.
-  std::string hiddenBy(uint32_t symbol, const ParsedFile* file, Scope* scope, Scope* in);
+  // innermost first. Empty: nothing that is declared there (nothing only is true for).
+  std::string hiddenBy(uint32_t symbol, const ParsedFile* file, Scope* scope, Scope* in, const EntriesTest& only = {});
 
   Scope* lexicalScopeOf(Decl* d);
   bool implicitSuperOutsideTemplates(const Decl* d);
@@ -349,6 +351,31 @@
   // friends are candidates with their class's arguments there (InstanceArgs), subst the ones they share.
   Lookup hiddenFriendLookup(uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& subst, std::string* conflict = nullptr,
                             InstanceArgs* instances = nullptr);
+
+  // l, the lookup of an unqualified call's name in the code at scope (locals: whose code it is), with the functions of the
+  // name that the namespaces associated with the argument types declare (associatedNamespaces) added, those the code sees
+  // (design.md 15), and the friend functions their classes define (hiddenFriendLookup), whose classes' template arguments go
+  // into friendArgs. instances: where the friends of two instances of one class template are among them, theirs
+  // (InstanceArgs), l's set made for them. privateOnly: where it holds none, the file's private functions that a namespace's
+  // were added beside, for the error of a call a global one takes better (Walker::reportPrivateTakenOver).
+  void addArgumentDependentCandidates(Lookup& l, uint32_t symbol, const std::vector<const Ty*>& argTypes, Scope* scope, const LocalStack* locals,
+                                      Subst& friendArgs, InstanceArgs& instances, const std::vector<Entry>** privateOnly);
+
+  // The function that `begin(range)` or `end(range)` (symbol) calls in a range-for of the code at scope, over a class that
+  // has not both as members: one that argument-dependent lookup finds ([stmt.ranged] 1), else, where none of those takes the
+  // range, one the code around the loop sees, which C++ does not look for. The walk, the evaluator and codegen ask it here.
+  // (Until 2026-12-22 it was looked for from the scope of the range's class, so that the loop called the private begin and
+  // end of that class's file, silently: kpp/range_for_calls_the_private_begin_and_end_its_code_sees.)
+  struct RangeFunction
+  {
+    FunctionDecl* function = nullptr;
+    Subst classArgs;                  // a friend's: its class's instance's
+    std::vector<FunctionDecl*> tied;  // those that take the range equally well, where none is better (function null)
+    FunctionDecl* narrower = nullptr; // one of a narrower audience (design.md 15) that takes the range, which function takes better
+  };
+  RangeFunction rangeFunction(uint32_t symbol, const Ty* range, Scope* scope, const LocalStack* locals);
+  // Where it finds none for file's code at scope: what one that takes the range is private to (hiddenBy), for the error.
+  std::string rangeFunctionHiddenBy(uint32_t symbol, const Ty* range, const ParsedFile* file, Scope* scope);
 
   // An unqualified lookup's answer past the locals, the scope chain's (the classes around the name with their bases, the
   // namespaces and what their using-directives nominate, the file's private names), kept by what it depends on: the name,
