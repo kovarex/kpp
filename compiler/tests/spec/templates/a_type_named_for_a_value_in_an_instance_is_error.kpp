@@ -1,0 +1,20 @@
+// spec: [temp.res.general] 5, [expr.prim.id.qual] 2: a member of a template parameter that is a type for the instance's argument is no value there: an error for each such instance, with its argument named; an instance whose argument has a value of the name compiles
+// found 2026-12-22 by comparing small programs with clang: the checker gave the name the type itself, and code generation refused it, "codegen does not support taking the address of count yet"
+// error: a_type_named_for_a_value_in_an_instance_is_error.kpp:9: error: T::count is a type, not a value (in T = Alias)
+// error: a_type_named_for_a_value_in_an_instance_is_error.kpp:9: error: T::count is a type, not a value (in T = Class)
+// error: a_type_named_for_a_value_in_an_instance_is_error.kpp:13: error: T::count is a type, not a value (in T = Alias)
+struct Value { static constexpr i32 count = 3; };
+struct Alias { using count = i32; };
+struct Class { struct count { }; };
+template<typename T> i32 twice() { return T::count * 2; }
+template<typename T> i32 sum()
+{
+  i32 n = 1;
+  n += T::count;
+  return n;
+}
+i32 main()
+{
+  std::println(twice<Value>(), twice<Alias>(), twice<Class>());
+  std::println(sum<Value>(), sum<Alias>());
+}

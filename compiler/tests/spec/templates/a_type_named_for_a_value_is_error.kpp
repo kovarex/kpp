@@ -1,0 +1,17 @@
+// spec: [expr.prim.id.qual] 2, [temp.res.general] 5: a member that is a type is no value: an alias, a class and an enumeration named where a value stands are an error, one error for each
+// found 2026-12-22 by comparing small programs with clang: the checker gave the name the type itself, and code generation refused it, "codegen does not support taking the address of count yet"
+// error: a_type_named_for_a_value_is_error.kpp:12: error: Alias::count is a type, not a value
+// error: a_type_named_for_a_value_is_error.kpp:13: error: Alias::count is a type, not a value
+// error: a_type_named_for_a_value_is_error.kpp:14: error: Class::count is a type, not a value
+// error: a_type_named_for_a_value_is_error.kpp:15: error: Enumeration::count is a type, not a value
+struct Alias { using count = i32; };
+struct Class { struct count { }; };
+struct Enumeration { enum class count { one }; };
+i32 main()
+{
+  i32 a = Alias::count;
+  i32 b = -Alias::count;
+  bool c = Class::count == 3;
+  i32 d = true ? Enumeration::count : 2;
+  std::println(a, b, c, d);
+}

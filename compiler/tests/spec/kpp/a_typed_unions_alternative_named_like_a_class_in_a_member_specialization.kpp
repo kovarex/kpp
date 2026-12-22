@@ -1,0 +1,38 @@
+// spec: design.md 8.5: `u[Item]` names the typed union's alternative Item, also where a class of that name is in scope and the union's type is one that a class template's argument gives: in a member specialization, a template's member and a lambda in either
+// found 2026-12-22 by compiling Factorio: a check that a type's name is no value refused the name of the alternative where the walk does not know the union yet
+struct ItemID { i32 id = 0; };
+struct FluidID { i64 id = 0; };
+struct Item { i32 other = 0; };
+struct Fluid { i32 other = 0; };
+union enum class Either : u8 { { {Item, ItemID}, {Fluid, FluidID} } }
+template<typename ID, typename Extra> class Button
+{
+public:
+  Button(ID held) : held(held) { }
+  ID getID() const { return this.held; }
+  i32 read();
+  i32 first() { return this.getID()[Item].id; }
+  i32 later() { auto f = [&this] { return this.getID()[Item]; }; return f().id; }
+private:
+  ID held;
+};
+template<> i32 Button<Either, void>::read()
+{
+  switch (this.getID().tag())
+  {
+    case Either::Tag::Item:
+      return this.getID()[Item].id;
+    case Either::Tag::Fluid:
+    {
+      auto f = [&this] { return this.getID()[Fluid]; };
+      return i32(f().id) * 10;
+    }
+  }
+  return 0;
+}
+template<typename T> i32 direct(T t) { return t[Item].id + 1; }
+i32 main()
+{
+  Button<Either, void> item(Either::Item(ItemID{.id = 5})), fluid(Either::Fluid(FluidID{.id = 7}));
+  std::println(item.read(), " ", fluid.read(), " ", item.first(), " ", item.later(), " ", direct(item.getID()));
+}

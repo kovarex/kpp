@@ -438,7 +438,9 @@ int main()
 ### `typename` and `template` are not needed (built)
 
 - **C++:** required before a dependent type or member template.
-- **kpp:** the compiler knows what a dependent name is. Writing them is accepted.
+- **kpp:** the compiler knows what a dependent name is. Writing them is accepted. So a requirement that is a name alone,
+  `requires { T::Row; }`, is met by a type as by a value, where C++ asks for a value; `typename T::Row;` asks for a type
+  in both.
 - **Why:** they are noise that exists for C++'s parser.
 - **See:** [design 3][d3]; the [readme](../readme.md#less-boilerplate).
 

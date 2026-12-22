@@ -1,0 +1,29 @@
+// spec: design.md 22 (no `typename` disambiguators): a requirement that is a name alone, `T::Row;`, `Wrap<T>::Row;`, is met by a type as by a value and a function of that name, and by nothing where there is none; `typename T::Row;` is met by a type alone, and an expression of the name, `(T::Row);`, `T::Row + 1;`, `{ T::Row } noexcept;`, by a value alone
+// found 2026-12-22 by comparing OpenTTD's code with the compiler before: a check that a type's name is no value refused `requires { std::RemovePointer<T>::Pool; }` for a class Pool
+struct Class { struct Row { i32 n = 0; }; };
+struct Alias { using Row = i32; };
+struct Value { static constexpr i32 Row = 3; };
+struct Function { static i32 Row() noexcept { return 4; } };
+struct Nothing { };
+template<typename T> struct Same { using Type = T; };
+template<typename T> i32 alone() { return requires { T::Row; } ? 1 : 0; }
+template<typename T> i32 traited() { return requires { std::RemovePointer<T>::Row; } ? 1 : 0; }
+template<typename T> i32 wrapped() { return requires { Same<T>::Type::Row; } ? 1 : 0; }
+template<typename T> i32 type() { return requires { typename T::Row; } ? 1 : 0; }
+template<typename T> i32 typeOfTrait() { return requires { typename std::RemovePointer<T>::Row; } ? 1 : 0; }
+template<typename T> i32 parenthesized() { return requires { (T::Row); } ? 1 : 0; }
+template<typename T> i32 sum() { return requires { T::Row + 1; } ? 1 : 0; }
+template<typename T> i32 throwing() { return requires { { T::Row } noexcept; } ? 1 : 0; }
+template<typename T> concept HasRow = requires { T::Row; };
+template<typename T> void print(const char* name)
+{
+  std::println(name, " ", alone<T>(), traited<T*>(), wrapped<T>(), HasRow<T> ? 1 : 0, " ", type<T>(), typeOfTrait<T*>(), " ", parenthesized<T>(), sum<T>(), throwing<T>());
+}
+i32 main()
+{
+  print<Class>("class");
+  print<Alias>("alias");
+  print<Value>("value");
+  print<Function>("function");
+  print<Nothing>("nothing");
+}

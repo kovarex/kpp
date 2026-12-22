@@ -1,0 +1,51 @@
+// spec: [temp.res.general] 5, [temp.deduct] 11: a member that is a type is no value: `T::count > 2`, `-T::count`, `&T::count`, `i32(T::count)` and `T::count ? 1 : 2` do not form for a T whose count is an alias, a class or an enumeration, and `typename T::count` does for these alone
+// found 2026-12-22 by comparing small programs with clang: every one of these requirements was met by a T whose count is a type, silently
+struct A { static constexpr i32 count = 3; };
+struct Others { using count = i32; };
+struct Class { struct count { }; };
+struct Enum { enum count { X }; };
+template<typename T> i32 a() { return requires { requires T::count > 2; } ? 1 : 0; }
+template<typename T> i32 b() { return requires { T::count > 2; } ? 1 : 0; }
+template<typename T> i32 c() { return requires { T::count + 2; } ? 1 : 0; }
+template<typename T> i32 d() { return requires { { T::count } noexcept; } ? 1 : 0; }
+template<typename T> i32 e() { return requires { i32(T::count); } ? 1 : 0; }
+template<typename T> i32 f() { return requires { -T::count; } ? 1 : 0; }
+template<typename T> i32 g() { return requires { (T::count); } ? 1 : 0; }
+template<typename T> i32 h() { return requires { &T::count; } ? 1 : 0; }
+template<typename T> i32 i() { return requires { static_cast<i64>(T::count); } ? 1 : 0; }
+template<typename T> i32 j() { return requires(i32 x) { x = T::count; } ? 1 : 0; }
+template<typename T> i32 l() { return requires { T::count == 3; } ? 1 : 0; }
+template<typename T> i32 m() { return requires { T::count ? 1 : 2; } ? 1 : 0; }
+template<typename T> i32 n() { return requires { true ? T::count : 2; } ? 1 : 0; }
+template<typename T> i32 o() { return requires { T(), T::count; } ? 1 : 0; }
+template<typename T> i32 p() { return requires { "abc"[T::count]; } ? 1 : 0; }
+template<typename T> auto q(i32) -> decltype(T::count + 1) { return 1; }
+template<typename T> i32 q(...) { return 0; }
+template<typename T> auto r(i32) -> decltype(T::count, 1) { return 1; }
+template<typename T> i32 r(...) { return 0; }
+template<typename T> i32 s() { return requires { decltype(T::count)(); } ? 1 : 0; }
+template<typename T> i32 t() { return requires { noexcept(T::count); } ? 1 : 0; }
+template<typename T> i32 v() { return requires { typename T::count; } ? 1 : 0; }
+i32 main()
+{
+  std::println("a ", a<A>(), a<Others>(), a<Class>(), a<Enum>());
+  std::println("b ", b<A>(), b<Others>(), b<Class>(), b<Enum>());
+  std::println("c ", c<A>(), c<Others>(), c<Class>(), c<Enum>());
+  std::println("d ", d<A>(), d<Others>(), d<Class>(), d<Enum>());
+  std::println("e ", e<A>(), e<Others>(), e<Class>(), e<Enum>());
+  std::println("f ", f<A>(), f<Others>(), f<Class>(), f<Enum>());
+  std::println("g ", g<A>(), g<Others>(), g<Class>(), g<Enum>());
+  std::println("h ", h<A>(), h<Others>(), h<Class>(), h<Enum>());
+  std::println("i ", i<A>(), i<Others>(), i<Class>(), i<Enum>());
+  std::println("j ", j<A>(), j<Others>(), j<Class>(), j<Enum>());
+  std::println("l ", l<A>(), l<Others>(), l<Class>(), l<Enum>());
+  std::println("m ", m<A>(), m<Others>(), m<Class>(), m<Enum>());
+  std::println("n ", n<A>(), n<Others>(), n<Class>(), n<Enum>());
+  std::println("o ", o<A>(), o<Others>(), o<Class>(), o<Enum>());
+  std::println("p ", p<A>(), p<Others>(), p<Class>(), p<Enum>());
+  std::println("q ", q<A>(0), q<Others>(0), q<Class>(0), q<Enum>(0));
+  std::println("r ", r<A>(0), r<Others>(0), r<Class>(0), r<Enum>(0));
+  std::println("s ", s<A>(), s<Others>(), s<Class>(), s<Enum>());
+  std::println("t ", t<A>(), t<Others>(), t<Class>(), t<Enum>());
+  std::println("v ", v<A>(), v<Others>(), v<Class>(), v<Enum>());
+}
