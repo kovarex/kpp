@@ -17245,6 +17245,8 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
     case P::Star:
       if (s->kind == TyKind::Pointer || s->kind == TyKind::Array)
         return types.lref(s->inner);
+      if (s->kind == TyKind::Function)
+        return types.lref(s); // `(*twice)(4)`: of the pointer it converts to ([conv.func])
       return unknown(Why::Operator);
     case P::Amp: return types.pointer(s);
     case P::Bang: case P::Minus: case P::Plus: case P::Tilde:
