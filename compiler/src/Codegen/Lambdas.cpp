@@ -1666,11 +1666,15 @@ auto codegen::Emitter::callClosure(Value closure, Span<Expr*> callArgs, const st
   LambdaExpr* declared = genericBody ? genericBody : lambdaOf(t);
   for (; position < callTy->args.size(); ++position)
   {
-    auto* pd = declared && position < declared->params.size() ? static_cast<ParamDecl*>(declared->params[position]) : nullptr;
-    if (!pd || pd->isPack)
-      break;
-    if (!pd->defaultValue)
-      unsupported(at, "a call to a lambda without an argument for its parameter " + (pd->name != UINT32_MAX ? sym(pd->name) : std::to_string(position + 1)));
+    // (Counted from the last one: a pack before it, `[](Ts... values, i32 n = 5)`, is one parameter and as many arguments as
+    // it has elements. Until 2026-12-23 counted from the first: a call without n passed nothing for it, silently, and the
+    // operator read what its register held.)
+    const size_t after = callTy->args.size() - position;
+    const size_t parameter = declared && after <= declared->params.size() ? declared->params.size() - after : SIZE_MAX;
+    auto* pd = parameter != SIZE_MAX ? static_cast<ParamDecl*>(declared->params[parameter]) : nullptr;
+    if (!pd || pd->isPack || !pd->defaultValue)
+      unsupported(at, "a call to a lambda without an argument for its parameter " +
+                        (pd && pd->name != UINT32_MAX ? sym(pd->name) : std::to_string(position + 1)));
     const Ty* pt = callTy->args[position];
     append(sig, ", ", parameterType(pt, at));
     DefaultArgumentScope scope(*this, at, declared->closure && declared->closure->file ? declared->closure->file : currentFile);
