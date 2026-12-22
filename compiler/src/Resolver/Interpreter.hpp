@@ -729,8 +729,9 @@
   // aggregate's missing elements) or default-initialization (a scalar unset, `T x;`), a class's
   // members from their default member initializers either way, and its default constructor
   // run when it has a user-provided one. target: where the object lives (a local's binding), the
-  // constructor run there, its `this` that place (constRunConstructor).
-  std::optional<ConstValue> constEmpty(const Ty* t, bool zero, int depth, const ConstPlace* target = nullptr);
+  // constructor run there, its `this` that place (constRunConstructor). defaulted: t's `= default` constructor is what makes
+  // it, chosen already, so its members alone are made.
+  std::optional<ConstValue> constEmpty(const Ty* t, bool zero, int depth, const ConstPlace* target = nullptr, bool defaulted = false);
 
   // A field's value where no initializer of the object's names it: its default member
   // initializer, under the class's arguments, else empty.
@@ -1149,6 +1150,10 @@
   // function's, a parameter binds by them (constBindParameter).
   std::optional<ConstValue> constRunConstructor(FunctionDecl* ctor, const Ty* t, const std::vector<ConstValue>& args, int depth, const Subst* own = nullptr, FunctionDecl* declared = nullptr, const std::vector<std::optional<ConstPlace>>* places = nullptr, const ConstPlace* target = nullptr,
                                                 const std::vector<uint8_t>* categories = nullptr);
+  // The constructor of t that overload resolution chose for arguments of argTypes: constRunConstructor's, a constructor template's
+  // parameters deduced from them, its other ones their defaults.
+  std::optional<ConstValue> constRunChosen(FunctionDecl* ctor, const Ty* t, const ConstClassLayout& layout, const std::vector<ConstValue>& args, const std::vector<const Ty*>& argTypes, bool implicitOnly,
+                                           int depth, const std::vector<std::optional<ConstPlace>>* places, const ConstPlace* target, const std::vector<uint8_t>* categories);
   // A value of the kpp enum t made by the constructor its arguments choose (none: its default one; kovarex, 2026-11-11):
   // the body run with `this` the value, as a method's, unset until the body assigns it. No constant for an enum of a
   // class template's instance yet, nor for one whose constructors take none of these.

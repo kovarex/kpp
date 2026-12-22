@@ -1,0 +1,47 @@
+// spec: design.md "Compile-time evaluation" ([over.match], [dcl.init.general] 7): the default constructor that a constant's evaluation runs, for `T x;`, `T()`, a member and an array's elements, is the one overload resolution chooses, as at run time: among constructors with requires clauses the one whose clause holds, the more constrained of two, a constructor template with default arguments and one of an empty pack
+// found 2026-12-22 compiling Unreal's Lyra, whose TOptional has `constexpr TOptional() requires (!bUsingIntrusiveUnsetState)` beside one that requires it (until then a clause was not asked and a template or a pack passed over: `Box<i8>` ran the constructor whose clause it does not meet, silently)
+template<typename T> struct Box
+{
+  i32 x = 1;
+  constexpr Box() requires (sizeof(T) == 4) : x(4) {}
+  constexpr Box() requires (sizeof(T) == 8) : x(8) {}
+  constexpr Box() requires (sizeof(T) < 4) = default;
+};
+template<typename T> struct Defaulted
+{
+  i32 x = 1;
+  constexpr Defaulted() requires (sizeof(T) == 4) : x(4) {}
+  constexpr Defaulted() = default;
+};
+template<typename T> concept Small = sizeof(T) < 4;
+template<typename T> struct Constrained
+{
+  i32 x = 1;
+  constexpr Constrained() : x(2) {}
+  constexpr Constrained() requires Small<T> : x(3) {}
+};
+template<typename T> struct Template
+{
+  i32 x = 1;
+  template<typename U = T> constexpr Template() : x(i32(sizeof(U))) {}
+};
+struct Pack
+{
+  i32 x = 1;
+  template<typename... Ts> constexpr Pack(Ts... ts) : x(i32(sizeof...(ts)) + 5) {}
+};
+template<typename T> struct Holder { Box<T> box; T other = T(); };
+
+template<typename B> constexpr i32 made() { B b; B many[2]; return b.x * 100 + B().x * 10 + many[1].x; }
+template<typename T> constexpr i32 held() { Holder<T> h; Holder<T> i = {}; return h.box.x * 10 + i.box.x; }
+
+i32 main()
+{
+  constexpr i32 constants[] = {made<Box<i32>>(), made<Box<i64>>(), made<Box<i8>>(), made<Defaulted<i32>>(), made<Defaulted<i64>>(), made<Constrained<i32>>(),
+                               made<Constrained<i8>>(), made<Template<i16>>(), made<Pack>(), held<i32>(), held<i8>()};
+  for (i32 c : constants)
+    std::print(c, " ");
+  std::println();
+  std::println(made<Box<i32>>(), " ", made<Box<i64>>(), " ", made<Box<i8>>(), " ", made<Defaulted<i32>>(), " ", made<Defaulted<i64>>(), " ",
+               made<Constrained<i32>>(), " ", made<Constrained<i8>>(), " ", made<Template<i16>>(), " ", made<Pack>(), " ", held<i32>(), " ", held<i8>());
+}
