@@ -6479,6 +6479,11 @@ The converter writes C++'s switches by these rules (FileConverterBodies.inl's wa
   scope in C++, whose jump past it is allowed as it runs nothing) goes before the switch's first label: a variable
   without an initializer, a static one of a literal, a type, another name; not where a case before it has the name for
   something else, whose later uses stay an error.
+- A switch without a `default` whose cases leave enumerators of its enumeration out gets an empty `default:` after
+  its last case (defaultForEnumeratorsLeftOut). C++ lets their values fall out of the switch, where a kpp enum's names
+  every value (8.4) and an unscoped enumeration's is a likely slip (section 7, item 8). One that names every value
+  gets none: a value outside the enumeration stops the program there if it is a kpp enum, as in kpp's own code. Nor
+  does one with a range, or with a label that a macro writes or that is nested in a statement.
 
 ### Explicit by default
 
