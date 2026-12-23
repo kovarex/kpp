@@ -1,0 +1,53 @@
+// cppinput: a #define in a function's body between a `goto` and its label (Blender's bmesh_polygon_edgenet.cc, whose `#define
+// EDGE_IS_NEW BM_ELEM_SELECT_UV` stands behind a `goto finally;`): its constant goes to the start of the body, where the jump
+// does not pass its initialization, which C++ and kpp make an error. One that no jump passes stays where it is, and so does one
+// in a block that the label is not in.
+
+enum Flag
+{
+  Internal = 4,
+  Select = 8,
+};
+
+namespace mesh
+{
+i32 count(i32 n)
+{
+const auto IN_ARRAY = Internal;
+const auto IS_NEW = (IN_ARRAY | Select);
+  i32 sum = 0;
+const auto FIRST = 1;
+  if (n == FIRST)
+    goto finally;
+
+/* Named by the one above it. */
+  {
+const auto STEP = 2;
+    for (i32 i = 0; i < n; i += STEP)
+      sum += IS_NEW;
+  }
+  sum += IN_ARRAY;
+
+finally:
+  return sum + 100;
+}
+
+i32 plain(i32 n)
+{
+const auto HALF = 2;
+again:
+  if (n > 10)
+  {
+    n /= HALF;
+    goto again;
+  }
+  return n;
+}
+}
+
+i32 main()
+{
+  const i32 one = mesh::count(1), five = mesh::count(5), half = mesh::plain(50);
+  std::print(one, " ", five, " ", half, "\n");
+  return one == 100 && five == 140 && half == 6 ? 0 : 1;
+}

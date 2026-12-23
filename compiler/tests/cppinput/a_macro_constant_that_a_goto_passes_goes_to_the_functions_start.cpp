@@ -10,6 +10,8 @@ enum Flag
   Select = 8,
 };
 
+namespace mesh
+{
 int count(int n)
 {
   int sum = 0;
@@ -43,10 +45,11 @@ again:
   }
   return n;
 }
+}
 
 int main()
 {
-  const int one = count(1), five = count(5), half = plain(50);
+  const int one = mesh::count(1), five = mesh::count(5), half = mesh::plain(50);
   printf("%d %d %d\n", one, five, half);
   return one == 100 && five == 140 && half == 6 ? 0 : 1;
 }
