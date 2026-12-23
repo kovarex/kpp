@@ -2928,16 +2928,16 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
           runLocals.push(b.symbol, b.decl);
     TypeContext actx = ctx;
     actx.locals = &runLocals;
-    auto boundWithoutDecl = [&](Expr* a) {
+    auto boundWithoutDecl = [&](Expr* a) -> const ConstBinding* {
       while (a && a->kind == NodeKind::ParenExpr)
         a = static_cast<ParenExpr*>(a)->inner;
       if (!a || a->kind != NodeKind::NameExpr || !static_cast<NameExpr*>(a)->name.alone() || !ctx.env)
-        return false;
+        return nullptr;
       uint32_t symbol = static_cast<NameExpr*>(a)->name.parts[0].symbol;
       for (size_t i = ctx.env->size(); i-- > 0;)
         if ((*ctx.env)[i].symbol == symbol)
-          return !(*ctx.env)[i].decl;
-      return false;
+          return (*ctx.env)[i].decl ? nullptr : &(*ctx.env)[i];
+      return nullptr;
     };
     std::vector<const Ty*> argTypes;
     bool expansions = false;
@@ -2946,7 +2946,12 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
     for (size_t i = 0; i < values.size(); ++i)
     {
       Expr* a = !expansions && i < c->args.size() ? c->args[i] : nullptr;
-      const Ty* argTy = a && !boundWithoutDecl(a) ? typeOfSignatureExpression(a, actx) : nullptr;
+      const ConstBinding* undeclared = boundWithoutDecl(a);
+      const Ty* argTy = a && !undeclared ? typeOfSignatureExpression(a, actx) : nullptr;
+      // (A loop's variable that is a row of an array, `for (const auto& row : cells)`: its value is read as a pointer to its
+      // first element, so that until 2026-12-23 `sum(row)` of a `const T (&)[N]` was no constant.)
+      if (undeclared && undeclared->type && types.stripRef(undeclared->type)->kind == TyKind::Array)
+        argTy = undeclared->type;
       // (A brace list as the walk deduces from it, each element's type: `count({'a', 'b'})` of a `const C (&)[N]` is C char,
       // N 2, [temp.deduct.call] 1; until 2026-11-29 it deduced nothing here, so the call was no constant.)
       if (a && a->kind == NodeKind::BraceInitExpr)
