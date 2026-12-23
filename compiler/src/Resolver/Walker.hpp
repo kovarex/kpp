@@ -1413,6 +1413,8 @@
     // aggregate's parts (listedParts), its members by their names, a constructor's parameters
     // (`InitializerList<OperationTestCase<...>>{{"abs", constructExpression<Abs>, ...}}`).
     void bindTemplateAddresses(Expr* e, const Ty* target, int depth = 0);
+    // The same for v's initializer in the instance subst: init, its copy there.
+    void bindInitializerAddresses(VariableDecl* v, Expr* init, const Subst& subst);
     // The same of the elements of a list that makes a t, an array or an aggregate: each for the part that it initializes
     // (listedParts), one of a member whose braces are left out too.
     void bindListedAddresses(const Ty* t, Span<Expr*> elements, int depth = 0);
@@ -2805,6 +2807,14 @@
     return constWalkedCopy(v, v->init, v->file, scope, v, subst);
   }
 
+  // The copy of v's initializer in the instance of its template (or its class's) that subst makes, typed for record, which this
+  // thread claimed for them: the one that constants and code generation (GlobalScope::instanceInitializer) both read, whichever
+  // asks first.
+  void typeInitializerCopy(VariableDecl* v, const Subst& subst, InstanceRecord* record);
+  // w set up for v's initializer in that instance: in v's scope, its template parameters and the loop variables of subst named,
+  // `this` the instance's.
+  void setUpInitializerWalk(Walker& w, VariableDecl* v, const Subst& subst);
+
   // e (an expression of key's: a constant's initializer, an enumerator's value) as constInitializerOf
   // has it: a copy typed by a walk of its own in scope, with the template parameters of paramsOf and
   // its parents, under subst; the record of key keeps it.
@@ -2835,6 +2845,11 @@
     }
     RecordInto into(&record->deps); // what typing the copy reads is its own
     OwnBudget budget;
+    if (key->kind == NodeKind::VariableDecl && !s.empty())
+    {
+      typeInitializerCopy(static_cast<VariableDecl*>(paramsOf), s, record);
+      return record->init;
+    }
     InstanceCopier copier(instanceArena());
     // With no arguments, the copy is the plain walk's expression: its lambdas are the types that
     // walk gives them (as a function's no-argument instance's are, runFunctionInstance), so that a

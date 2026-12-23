@@ -1,0 +1,40 @@
+// spec: the initializer of a class template's instance is one for constants and for the running program, whichever reads it first: a member's `Fn call = &Pool::of;`, with braces, in an array's list, in an aggregate's and a static one's, is the `of` of its type also where a constant made an object of that instance before any function does
+// factorio: none; until 2026-12-24 the running program's was then the first `of` declared, called with the bits of another type for its argument, silently
+using Fn = i32 (*)(i32);
+struct Pool
+{
+  i32 of(f64) const { return 3; }
+  static constexpr i32 of(i32 x) { return x + 400; }
+};
+struct Handler
+{
+  i32 event = 0;
+  Fn call = nullptr;
+};
+template<typename T> struct Table
+{
+  constexpr i32 all() const
+  {
+    return this.call(1) + this.braced(2) + this.listed[1](3) + this.handler.call(4) + Table::shared(5) + Table::ready[1](6);
+  }
+
+  Fn call = &Pool::of;
+  Fn braced{&Pool::of};
+  Fn listed[2] = {&Pool::of, &Pool::of};
+  Handler handler{1, &Pool::of};
+  static constexpr Fn shared = &Pool::of;
+  static constexpr Fn ready[2] = {&Pool::of, &Pool::of};
+};
+constexpr i32 constant = Table<i32>{}.all();
+
+i32 main()
+{
+  std::println("the constant ", constant);
+  Table<i32> table;
+  std::println("the running program ", table.all());
+  std::println(table.call(1), " ", table.braced(1), " ", table.listed[0](1), " ", table.handler.call(1));
+  Fn shared = Table<i32>::shared;
+  Fn ready = Table<i32>::ready[1];
+  std::println(shared(1), " ", ready(1));
+  return 0;
+}

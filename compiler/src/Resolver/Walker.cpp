@@ -9719,6 +9719,15 @@ auto GlobalScope::Impl::Walker::recordNamed(Expr* e, const Ty* type) -> void
     record(e, type);
 }
 
+auto GlobalScope::Impl::Walker::bindInitializerAddresses(VariableDecl* v, Expr* init, const Subst& subst) -> void
+{
+  if (!namesAFunction(init))
+    return;
+  const Ty* declared = impl.declaredTypeOf(v, &subst, 0);
+  if (declared && declared->isKnown() && !impl.containsAuto(declared) && !Impl::mentionsUnknown(declared))
+    bindTemplateAddresses(init, declared);
+}
+
 auto GlobalScope::Impl::Walker::bindTemplateAddresses(Expr* e, const Ty* target, int depth) -> void
 {
   if (!e || !target || depth > 8 || !namesAFunction(e))

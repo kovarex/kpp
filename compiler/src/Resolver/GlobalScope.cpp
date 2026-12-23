@@ -3585,30 +3585,44 @@ bool GlobalScope::hasForeignVtable(const Ty* t)
   return impl->foreignVtableClass(t) != nullptr;
 }
 
+void GlobalScope::Impl::setUpInitializerWalk(Walker& w, VariableDecl* v, const Subst& subst)
+{
+  for (Decl* p = v; p; p = p->parent)
+    for (Decl* tp : p->templateParams)
+      w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
+  pushLoopVariables(w.locals, subst);
+  pushEnclosingLocals(v, w.locals); // (a data member's of a class a function template's body declares)
+  w.scope = lexicalScopeOf(v);
+  if (v->name.parts.size() > 1)
+    w.scope = w.semanticScopeFor(v, v->name);
+  w.activeSubst = &subst;
+  if (Decl* cls = enclosingClassDecl(w.scope))
+    w.thisType = thisTypeOf(substitute(selfType(cls), subst));
+}
+
+void GlobalScope::Impl::typeInitializerCopy(VariableDecl* v, const Subst& subst, InstanceRecord* record)
+{
+  InstanceCopier copier(instanceArena());
+  Expr* copy = copier.expression(v->init);
+  record->init = copy;
+  ResolveStats scratch;
+  Walker w(*this, scratch, LocalStack(v), *v->file->tokens, v->file->text);
+  setUpInitializerWalk(w, v, subst);
+  w.lambdaFile = v->file; // (its generic lambdas' call operators are walked for each call in v's file: lambdaCopy)
+  indexLambdaBodies(copy, w.scope, &subst); // (the classes its lambdas declare: the copy's, as a function instance's are)
+  w.walkExpr(copy);
+  // (of a name of several functions the one of the declared type, as in a class that is no template: until 2026-12-24 the first of the
+  // name, so that `Fn f = &Pool::of;` of a class template called a function of another type, silently)
+  w.bindInitializerAddresses(v, copy, subst);
+  markBuilt(record->state);
+}
+
 Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args, bool used)
 {
   if (args.empty() || !v->init || !v->file || !v->file->tokens)
     return v->init;
   Impl& impl = *this->impl;
   Subst subst = toSubst(args);
-  // A walker of v's initializer in this instance: in v's scope, its template parameters and the loop variables of subst named,
-  // `this` the instance's.
-  auto setUp = [&](Impl::Walker& w)
-  {
-    for (Decl* p = v; p; p = p->parent)
-      for (Decl* tp : p->templateParams)
-        w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
-    pushLoopVariables(w.locals, subst);
-    impl.pushEnclosingLocals(v, w.locals); // (a data member's of a class a function template's body declares)
-    w.scope = impl.lexicalScopeOf(v);
-    if (v->name.parts.size() > 1)
-    {
-      w.scope = w.semanticScopeFor(v, v->name);
-    }
-    w.activeSubst = &subst;
-    if (Decl* cls = Impl::enclosingClassDecl(w.scope))
-      w.thisType = impl.thisTypeOf(impl.substitute(impl.selfType(cls), subst));
-  };
   // Code generation uses it here (used): a data member's default initializer where it emits a construction that leaves the
   // member to it, a static member's or a variable template's where it emits the variable, which is where C++ instantiates it
   // ([class.base.init] 9, [temp.inst] 3, 7), so it is checked in this instance now, once, as walkDecl checks a plain class's
@@ -3639,7 +3653,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
       Expr* copy = copier.expression(source);
       ResolveStats scratch;
       Impl::Walker w(impl, scratch, LocalStack(v), *v->file->tokens, v->file->text);
-      setUp(w);
+      impl.setUpInitializerWalk(w, v, subst);
       if (closuresKept)
         impl.indexLambdaBodies(copy, w.scope, &subst); // (the classes its lambdas' bodies declare: `struct Box { T a; };` in one)
       w.file = v->file;
@@ -3682,24 +3696,11 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
       check(record->init, true); // (not while this thread types it: the copy so far)
     return record->init ? record->init : v->init; // (on the producing thread while it types: the copy so far)
   }
-  InstanceCopier copier(impl.instanceArena());
-  Expr* copy = copier.expression(v->init);
-  record->init = copy;
-  ResolveStats scratch;
-  Impl::Walker w(impl, scratch, LocalStack(v), *v->file->tokens, v->file->text);
-  setUp(w);
-  w.lambdaFile = v->file; // (its generic lambdas' call operators are walked for each call in v's file: lambdaCopy)
-  impl.indexLambdaBodies(copy, w.scope, &subst); // (the classes its lambdas declare: the copy's, as a function instance's are)
-  w.walkExpr(copy);
-  // (of a name of several functions the one of the declared type, as in a class that is no template: until 2026-12-24 the first of the
-  // name, so that `Fn f = &Pool::of;` of a class template called a function of another type, silently)
-  if (const Ty* declared = impl.declaredTypeOf(v, &subst, 0); declared && declared->isKnown() && !impl.containsAuto(declared) && !Impl::mentionsUnknown(declared))
-    w.bindTemplateAddresses(copy, declared);
-  markBuilt(record->state);
+  impl.typeInitializerCopy(v, subst, record);
   into.reset();
   if (checks && lambda)
-    check(copy, true);
-  return copy;
+    check(record->init, true);
+  return record->init;
 }
 
 std::optional<bool> GlobalScope::requirementsHold(RequiresExpr* r, Decl* owner, const TemplateArgs& args)
