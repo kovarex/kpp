@@ -765,6 +765,18 @@
     // specialized: ambiguous, a compile error as C++ has it ([temp.spec.partial.match] 1); the first
     // declared was taken.
     void checkSpecializationTie(NamedType* t, const Lookup& l);
+    // A built-in type trait that has no type for the arguments written, `std::EnableIf<small<i64>, i32> n = 1;`, is an error
+    // where it is written; whether it has one. (Until 2026-12-23 a variable of it took its initializer's type, and a pointer to
+    // it was one, silently.)
+    bool checkTraitForms(const QualifiedName& written, const Node* at);
+    // The outermost constant that this walk is in: the condition of an `if constexpr`, a static_assert or a `when`, a constexpr
+    // variable's initializer, a template argument or an array's length. In an instance only what its value needs must form:
+    // `isEnum<T> && isSame<UnderlyingType<T>, u8>` is false for a T that is no enumeration, as `isClass<T> && T::count > 3` is
+    // for a number. Whether the constant leaves aside the part that holds n (`A && n` of a false A, `A || n` of a true one, a
+    // branch of `?:` that is not taken).
+    Node* constantAsked = nullptr;
+    bool leftAside(const Node* n);
+    const Ty* walkConstant(Expr* e); // walkExpr of a constant whose value alone is asked for
     // `template<class T> struct F<BoolConstant<isInt<T>>>`: a partial specialization one of whose parameters no argument
     // it writes deduces never matches ([temp.spec.partial.match] 3: ill-formed), a compile error where it is declared. Until
     // 2026-12-21 it was accepted, and F<BoolConstant<true>> took the primary, silently.

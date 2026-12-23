@@ -3800,6 +3800,60 @@ auto GlobalScope::Impl::Walker::resolveTypeName(NamedType* t) -> void
   if (!inGenericTemplate())
     checkQualifierTies(t->name, t->token); // `S<const long, long*>::Inner x;`
   checkUndecidedMember(t, l);
+  checkTraitForms(t->name, t);
+}
+
+auto GlobalScope::Impl::Walker::walkConstant(Expr* e) -> const Ty*
+{
+  Restore asked(constantAsked);
+  constantAsked = constantAsked ? constantAsked : e;
+  return walkExpr(e);
+}
+
+auto GlobalScope::Impl::Walker::leftAside(const Node* n) -> bool
+{
+  auto holds = [&](Node* part) {
+    bool found = false;
+    forEachNodeExcept(part, [&](Node* x) { found = found || x == n; }, [&](Node*) { return found; });
+    return found;
+  };
+  bool aside = false;
+  forEachNodeExcept(constantAsked, [&](Node* x) {
+    if (aside)
+      return;
+    if (x->kind == NodeKind::ConditionalExpr)
+    {
+      auto* c = static_cast<ConditionalExpr*>(x);
+      const bool then = holds(c->then);
+      if (std::optional<bool> taken; (then || holds(c->else_)) && (taken = impl.constCondition(c->cond, ctx(), 0)))
+        aside = *taken != then;
+    }
+    else if (x->kind == NodeKind::BinaryExpr)
+    {
+      auto* b = static_cast<BinaryExpr*>(x);
+      const bool both = b->isKeyword ? Kw(b->op) == Kw::and_ : P(b->op) == P::AndAnd;
+      const bool either = b->isKeyword ? Kw(b->op) == Kw::or_ : P(b->op) == P::OrOr;
+      if (std::optional<bool> left; (both || either) && holds(b->rhs) && (left = impl.constCondition(b->lhs, ctx(), 0)))
+        aside = *left == either;
+    }
+  }, [&](Node*) { return aside; });
+  return aside;
+}
+
+auto GlobalScope::Impl::Walker::checkTraitForms(const QualifiedName& written, const Node* at) -> bool
+{
+  if (inGenericTemplate() || impl.traitForms(written, ctx(), 0))
+    return true;
+  if (activeSubst && constantAsked && !probing && !substituting && leftAside(at))
+    return false;
+  const NamePart* part = impl.typeTraitPart(written, scope, &locals, 0);
+  std::string name = "std::" + std::string(symbols.name(part->symbol)), why;
+  if (name == "std::EnableIf")
+    why = "its condition is false";
+  else if (name == "std::UnderlyingType")
+    why = types.toString(typeOf(static_cast<Type*>(part->templateArgs[0])), &symbols) + " is no enumeration";
+  reportCheck(at->token, name + " has no type here" + (why.empty() ? "" : ": " + why));
+  return false;
 }
 
 auto GlobalScope::Impl::Walker::checkSpecializationTie(NamedType* t, const Lookup& l) -> void
@@ -9085,6 +9139,8 @@ auto GlobalScope::Impl::Walker::walkTemplateArgument(Node* arg) -> void
 {
   bool outer = walkingTemplateArgument;
   walkingTemplateArgument = true;
+  Restore asked(constantAsked);
+  constantAsked = constantAsked || !arg || isTypeNode(arg) ? constantAsked : arg;
   walkNode(arg);
   walkingTemplateArgument = outer;
 }
@@ -13944,6 +14000,8 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
           walkTemplateArgument(arg);
         return leftUnchosen(c, n, n->resolved);
       }
+      if (!checkTraitForms(n->name, n)) // `std::UnderlyingType<T>(v)` of a T that is no enumeration
+        return unknown(Why::Overload);
     }
     if (n->name.parts.size() > 1 && n->name.last().special == 3 && n->name.last().convType)
     {
@@ -19185,7 +19243,7 @@ auto GlobalScope::Impl::Walker::walkType(Type* t) -> void
       if (element && (element->kind == NodeKind::LRefType || element->kind == NodeKind::RRefType) && !probing && !activeSubst && file && !file->isImported)
         impl.reportCheckerError(file, t->token, "an array of references is not allowed: write an array of pointers, or a reference to the array (`T (&a)[N]`)");
       walkTypeOf(t, static_cast<ArrayType*>(t)->element);
-      if (const Ty* length = walkExpr(static_cast<ArrayType*>(t)->size); (probing || substituting) && static_cast<ArrayType*>(t)->size && unformedType(length))
+      if (const Ty* length = walkConstant(static_cast<ArrayType*>(t)->size); (probing || substituting) && static_cast<ArrayType*>(t)->size && unformedType(length))
         ++probeErrors;
       if (plainEnumWarningsOn() && file && !file->isImported && !probing)
         notePlainEnumUse(static_cast<ArrayType*>(t)->size, "an array's size");
@@ -20315,7 +20373,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       // 2026-11-29 a variable's name read as a type gave the variable's type, so that it came out the same.
       if (v->init && v->init->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(v->init)->type == v->type)
         initTypeWalked = v->type;
-      const Ty* initTy = walkExpr(v->init);
+      const Ty* initTy = v->flags & DF_Constexpr ? walkConstant(v->init) : walkExpr(v->init);
       initTypeWalked = nullptr;
       if (member && v->init && !bodyOf)
         recordFieldNames(v, v->init); // (a default initializer naming another field: `int b = this.a + 1;`)
@@ -20544,7 +20602,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
     case NodeKind::StaticAssertDecl:
     {
       auto* s = static_cast<StaticAssertDecl*>(d);
-      walkExpr(s->cond);
+      walkConstant(s->cond);
       // Checked where its condition is known: not in a template's own walk (its instances
       // are), nor in a branch of an instance's `if constexpr` left undecided (it may be the
       // discarded one).
@@ -21280,7 +21338,7 @@ auto GlobalScope::Impl::Walker::whenHolds(Decl* d) -> bool
     return true;
   if (keepConstexprBranches && !inElementPattern && d->whenKnown >= 0)
     return d->whenKnown != 0;
-  walkExpr(d->when);
+  walkConstant(d->when);
   if (!activeSubst && (impl.converting || (inGenericTemplate() && !configCondition(d->when))))
     return true; // (a template's own walk decides only a condition of config constants and literals)
   std::optional<bool> known = impl.constCondition(d->when, ctx(), 0);
@@ -21426,7 +21484,11 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
         break;
       }
       i->cond = noteThisCondition(i->cond);
-      walkNode(i->cond);
+      {
+        Restore asked(constantAsked);
+        constantAsked = i->isConstexpr && !constantAsked ? i->cond : constantAsked;
+        walkNode(i->cond);
+      }
       // In an instantiation, and in a function that is no template (`if constexpr (config::debug)`,
       // whose discarded branch names what only the other configuration declares: design.md
       // 7.4, discarded branches); a template's own walk leaves both to its instances, but for a

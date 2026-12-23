@@ -575,6 +575,12 @@ values): "kpp has no macros". The C and C++ that a conversion or an import reads
      would instantiate) is checked or emitted. It must still parse. C++ checks a discarded statement outside
      templates; kpp does not, so that one source holds both configurations. A conversion's resolve of C++ walks both
      branches, as C++ does.
+   - **What a constant leaves aside.** In a template's instance the parts that a constant's value does not need are not
+     checked either: the right operand of `&&` after a false one and of `||` after a true one, and the branch of `?:`
+     that is not taken, in the condition of an `if constexpr`, a static_assert or a `when`, a constexpr variable's
+     initializer, a template argument and an array's length. So `if constexpr (std::isClass<T> && T::count > 3)` and
+     `if constexpr (std::isEnum<T> && std::isSame<std::UnderlyingType<T>, u8>)` are false for an i64, where C++ refuses
+     the instance. A constraint and a detection ask whether the whole expression forms, as in C++.
    - **The implicit else after a leaving branch.** When every branch of an `if constexpr` (or of an `else if
      constexpr` chain, every link constexpr) but one always leaves, the statements after it in its block, up to the
      next case label, are the continuation of the one that does not: its implicit else. "Always leaves" is judged by

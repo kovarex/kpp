@@ -636,6 +636,8 @@ auto GlobalScope::Impl::writtenForms(Node* n, Decl* code, const Subst* naming, c
             *note = why;
           all = std::min(all, one);
         }
+      if (all == Formed::Yes && !traitForms(named->name, ctx, depth))
+        return Formed::No;
       if (all != Formed::No && code && !nameAccessible(named->name, named->token, code, naming, ctx, depth, note))
         return Formed::No;
       // `Large<typename T::type>` of a T that declares no such type, or that is no class.
@@ -1386,6 +1388,20 @@ auto GlobalScope::Impl::typeTrait(const NamePart& part, const TypeContext& ctx, 
   return of(t);
 }
 
+auto GlobalScope::Impl::traitForms(const QualifiedName& name, const TypeContext& ctx, int depth) -> bool
+{
+  const NamePart* part = typeTraitPart(name, ctx.scope, ctx.locals, depth + 1);
+  const Ty* t = part ? typeTrait(*part, ctx, depth + 1) : nullptr;
+  if (!t || t->isKnown())
+    return true;
+  return std::any_of(part->templateArgs.begin(), part->templateArgs.end(), [&](Node* a)
+  {
+    const bool constant = isConstantArgument(a, ctx, depth + 1);
+    const Ty* given = constant ? templateArgument(constantReading(a), nullptr, ctx, depth + 1) : isTypeNode(a) ? convertType(static_cast<Type*>(a), ctx, depth + 1) : nullptr;
+    return !given || !given->isKnown() || types.isDependent(given) || mentionsUnknown(given) || (constant && given->kind != TyKind::Value);
+  });
+}
+
 auto GlobalScope::Impl::applyTypeTrait(uint32_t symbol, const Ty* t, const TypeContext& ctx, int depth) -> const Ty*
 {
   std::string_view name = symbols.name(symbol);
@@ -1415,8 +1431,10 @@ auto GlobalScope::Impl::applyTypeTrait(uint32_t symbol, const Ty* t, const TypeC
     return types.pointer(types.stripRef(t));
   if (name == "Decay")
     return types.decay(t);
+  // (a type that is no enumeration has none, [meta.trans.other]: until 2026-12-23 it was the type itself, so that
+  // `VoidT<std::UnderlyingType<T>>` told no enumeration from another type, silently)
   if (name == "UnderlyingType")
-    return t->kind == TyKind::Enum ? enumUnderlyingType(t, ctx, depth) : t;
+    return t->kind == TyKind::Enum ? enumUnderlyingType(t, ctx, depth) : nullptr;
   return nullptr;
 }
 
