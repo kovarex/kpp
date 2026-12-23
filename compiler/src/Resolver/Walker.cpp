@@ -22033,7 +22033,9 @@ auto GlobalScope::Impl::Walker::staticCastRefused(Expr* operand, const Ty* from,
         return "pointers to members of two types convert by reinterpret_cast alone ([expr.static.cast] 12, [expr.reinterpret.cast] 10)";
       const Ty* fc = f->args.empty() ? nullptr : f->args[0];
       const Ty* tc = t->args.empty() ? nullptr : t->args[0];
-      if (f->decl == t->decl || !fc || !tc || fc->kind != TyKind::Class || tc->kind != TyKind::Class || related(fc, tc))
+      // (one class, or the template's own where an instance is not known: `i32 Box<i8>::*` becomes no `i32 Box<i16>::*`)
+      const bool one = f->decl == t->decl && (!fc || !tc || types.unqualified(fc) == types.unqualified(tc) || !TypeTable::ofInstance(fc) || !TypeTable::ofInstance(tc));
+      if (one || !fc || !tc || fc->kind != TyKind::Class || tc->kind != TyKind::Class || related(fc, tc))
         return {};
       return "pointers to members of two unrelated classes convert by reinterpret_cast alone ([expr.static.cast] 12, [expr.reinterpret.cast] 10)";
     }
