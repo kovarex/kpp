@@ -6267,6 +6267,8 @@ auto GlobalScope::Impl::decltypeOfExpression(const Expr* e, const Ty* t, TypeTab
   if (t && t->kind == TyKind::Pointer)
     if (const Ty* array = stringLiteralArray(e, t, types))
       return types.lref(array); // `decltype(auto) s = "abc";`: an lvalue of its array, const char(&)[4]
+  if (e && e->kind == NodeKind::NameExpr && isTemplateObject(static_cast<const NameExpr*>(e)->resolved, t))
+    return types.unqualified(t); // `return P;` of `template<Point P>`: Point, though P names a const object ([dcl.type.decltype] 1.2)
   if (!e || !t || !t->isKnown() || e->kind == NodeKind::NameExpr)
     return t;
   if (t->kind == TyKind::RRef && isLvalueExpression(e))
