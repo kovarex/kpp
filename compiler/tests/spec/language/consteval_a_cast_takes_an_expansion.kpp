@@ -1,0 +1,25 @@
+// spec: in a constant `T(args...)` casts what the expansion has: the zero for a pack without elements, `T()`, and its one element converted, for a number, an enumeration, a bool, and a type that an alias or a built-in trait names; the packs of a cast in a pattern, `i32(i8(ts))...`, are the pattern's
+// found 2026-12-23 beside Unreal's TStaticArray: "the compiler cannot evaluate `ts...`", for a type that a template's parameter names also in an expansion of one element.
+enum class Color : i32 { Red, Green, Blue };
+template<typename T> struct Alias { using Type = T; };
+template<typename T, typename... Ts> constexpr T made(Ts... ts) { return T(ts...); }
+template<typename T, typename... Ts> constexpr T forwarded(const Ts&... ts) { return made<T>(T(ts...)); }
+template<typename... Ts> constexpr i32 aliased(Ts... ts) { using Wide = typename Alias<i64>::Type; return i32(Wide(ts...)) + i32(std::RemoveCvRef<const i64&>(ts...)); }
+template<typename... Ts> constexpr f64 half(Ts... ts) { return f64(ts...) / 2; }
+template<typename... Ts> constexpr bool truth(Ts... ts) { return bool(ts...); }
+template<typename... Ts> constexpr i32 inEach(Ts... ts) { return (0 + ... + i32(i8(ts))); }
+
+constexpr i32 integers[] = {made<i32>(), made<i32>(7.9), made<i32>(i8(-3)), forwarded<i32>(), forwarded<i32>(2.5), aliased(), aliased(3.5), inEach(), inEach(1, 300, 2.5)};
+constexpr f64 reals[] = {half(), half(5), made<f64>(i8(4))};
+constexpr bool truths[] = {truth(), truth(4), truth(0.0)};
+constexpr Color colors[] = {made<Color>(), made<Color>(2)};
+i32 main()
+{
+  const i32 integersAtRunTime[] = {made<i32>(), made<i32>(7.9), made<i32>(i8(-3)), forwarded<i32>(), forwarded<i32>(2.5), aliased(), aliased(3.5), inEach(), inEach(1, 300, 2.5)};
+  for (i32 i = 0; i < 9; ++i)
+    std::println(integers[i], " ", integersAtRunTime[i]);
+  std::println(reals[0], " ", reals[1], " ", reals[2], " ", half(), " ", half(5));
+  std::println(truths[0], " ", truths[1], " ", truths[2], " ", truth(), " ", truth(4));
+  std::println(i32(colors[0]), " ", i32(colors[1]), " ", i32(made<Color>()), " ", i32(made<Color>(2)));
+  return 0;
+}

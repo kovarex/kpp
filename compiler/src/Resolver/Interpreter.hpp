@@ -560,8 +560,10 @@
   // 4), then the standard conversion to t, as code generation converts it; else constConverted's. (Until 2026-12-02 a class
   // object's was no constant: `static_assert(u8(three) == 3)` of uLang's SToken.)
   std::optional<ConstValue> constCastTo(std::optional<ConstValue> v, const Ty* t, int depth, const ConstPlace* at = nullptr);
-  // The same of an expression, a class prvalue a temporary of the full expression.
-  std::optional<ConstValue> constCastOf(Expr* e, const Ty* t, const TypeContext& ctx, int depth);
+  // The same of what `T(...)` is written with: an expression, a class prvalue a temporary of the full expression; none, a zero; an
+  // expansion, `T(args...)`, the one element's value or, where it has none, the zero. (Until 2026-12-22 an expansion was no
+  // constant.)
+  std::optional<ConstValue> constCastOf(Span<Expr*> args, const Ty* t, const TypeContext& ctx, int depth);
 
   // Whether the operator of a class is `= default` (`operator<=>`, `operator==`).
   static bool constDefaulted(FunctionDecl* f) { return f && (f->flags & DF_Default) && !f->body; }
