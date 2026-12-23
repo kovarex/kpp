@@ -1,0 +1,120 @@
+// spec: a lambda written in a template's body is of a type that depends on the template's parameters, as a class declared there is:
+// it may capture an object of theirs. What its type is given to decides for each instance's own: a constraint on its size or its
+// traits, `std::Vector<decltype(f)>`. Until 2026-12-30 only one whose parameters or result name such a type did, and each of these
+// was an error: "the requires clause of truncate cannot be evaluated for T = __lambda_...", "the constraint on F of apply cannot be
+// evaluated"
+struct Place
+{
+  i32 x = 1;
+  i32 y = 2;
+};
+
+i32 twice(i32 n) { return n * 2; }
+
+template<typename T>
+concept Small = sizeof(T) <= 8;
+template<Small F>
+i32 apply(F f) { return f(1); }
+template<typename F>
+i32 apply(F f) { return f(1) + 1000; }
+
+template<typename F>
+i32 byTrait(F f) requires (std::isTriviallyDestructible<F>) { return f(2); }
+template<typename F>
+i32 byTrait(F f) requires (!std::isTriviallyDestructible<F>) { return f(2) + 1000; }
+
+template<usize SIZE>
+i32 bySize() { return i32(SIZE); }
+
+// (the lambda's result known without the template's arguments: a call of a plain function, one written out, a constant)
+template<typename T>
+i32 held(T value)
+{
+  auto calls = [value](i32 n) { (void)value; return twice(n); };
+  std::Vector<decltype(calls)> all;
+  all.push_back(calls);
+  all.push_back(calls);
+  auto written = [value](i32 n) -> i32 { (void)value; return n + 1; };
+  std::Optional<decltype(written)> maybe = written;
+  auto constant = [value] { (void)value; return 7; };
+  std::Array<decltype(constant), 2> both = {constant, constant};
+  return all[1](5) + maybe.value()(6) * 100 + both[1]() * 10000;
+}
+
+template<typename T>
+i32 constrained(T value)
+{
+  auto f = [value](i32 n) { (void)value; return twice(n); };
+  return apply(f) + byTrait(f) * 10 + bySize<sizeof(f)>() * 100000;
+}
+
+template<typename T>
+class Shop
+{
+public:
+  Shop(const T& stock) : stock(stock) {}
+
+  i32 sell()
+  {
+    auto f = [stock = this.stock](i32 n) -> i32 { (void)stock; return n + 1; };
+    // (a lambda that captures that one, and one that no template's parameter comes into)
+    auto g = [f](i32 n) -> i32 { return f(n) * 10; };
+    auto h = [](i32 n) { return twice(n); };
+    std::Vector<decltype(g)> more;
+    more.push_back(g);
+    std::Vector<decltype(h)> plain;
+    plain.push_back(h);
+    return more[0](1) + plain[0](2) + apply(g);
+  }
+
+private:
+  T stock;
+};
+
+// (in a generic lambda, and called there for a type that chooses)
+i32 kind(i32) { return 1; }
+i32 kind(i64) { return 2; }
+template<typename T>
+i32 inner(T value)
+{
+  auto outer = [value](auto more)
+  {
+    auto f = [value, more](i32 n) { (void)value; (void)more; return i64(twice(n)); };
+    std::Vector<decltype(f)> all;
+    all.push_back(f);
+    return kind(all[0](3)) * 10 + i32(f(4));
+  };
+  return outer(i8(1)) + outer(std::String("text"));
+}
+
+// (and in a member function of a class declared in a template's function, by what the capture's initializer names of the object, whose
+// type was not known there in the template's instances)
+template<typename T>
+i32 local(T stock)
+{
+  struct Drawer
+  {
+    T stock;
+    i32 count = 4;
+    i32 open()
+    {
+      auto f = [count = this.count, stock = this.stock](i32 n) -> i32 { (void)stock; return n + count; };
+      std::Vector<decltype(f)> all;
+      all.push_back(f);
+      return all[0](1) + kind(this.count) * 10;
+    }
+  };
+  Drawer drawer{stock};
+  return drawer.open();
+}
+
+i32 main()
+{
+  std::println("", held(1), " ", held(Place()), " ", held(std::String("text")));
+  std::println("", constrained(1), " ", constrained(Place()), " ", constrained(std::Array<i32, 4>()));
+  std::println("", constrained(std::Vector<i32>{1, 2}) % 100000);
+  std::println("", Shop<i32>(3).sell(), " ", Shop<std::String>(std::String("text")).sell());
+  std::println("", inner(1), " ", inner(Place()));
+  std::println("", local(1), " ", local(std::String("text")));
+  return 0;
+}

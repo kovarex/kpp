@@ -1732,7 +1732,7 @@ Factory::run calls 8 functions at 8 places in its own code (a virtual call: ever
   std::UniquePtr::operator->  <std>/core/UniquePtr.kpp:75  (called at src/Passes.kpp:170:14)
   std::Vector::begin  <std>/core/Vector.kpp:165  (called at src/Passes.kpp:169:5, on this.machines)
   std::Vector::end  <std>/core/Vector.kpp:166  (called at src/Passes.kpp:169:5, on this.machines)
-calls deeper than depth 1, not followed (8)
+calls deeper than depth 1, not followed (7)
 calls it cannot follow (2): through a function pointer or a std::Function, whose target is not listed
   Factory::run  src/Passes.kpp:172: this.onDone();
   std::FunctionImpl::operator()  <std>/core/Function.kpp:133: return this.invoke((void*)&this.storage, std::forward<Args>(args)...);

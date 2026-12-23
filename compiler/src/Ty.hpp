@@ -72,6 +72,7 @@ struct Ty
     const uint32_t before = count & 2 ? 1 : 0;
     return kind == TyKind::Value && (count & 4) ? Span<const Ty*>{args.data + before, args.count - before} : Span<const Ty*>{};
   }
+  bool isUnboundClosure() const { return kind == TyKind::Lambda && variadic; }   // TypeTable::lambda's unbound
   bool isZeroBound() const { return kind == TyKind::Array && value == 1; } // `T[0]` (TypeTable::array's zeroBound)
   // An array of no bound: `T[]` (not `T[0]`, nor one whose bound a template's parameters decide, `T[N]`, `T[i32(sizeof(T))]`).
   bool isUnboundedArray() const { return kind == TyKind::Array && count == 0 && value == 0 && !decl && args.empty(); }

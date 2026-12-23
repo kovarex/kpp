@@ -27928,7 +27928,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       locals.pop(mark);
       constCopyCaptures.resize(copiesMark);
       uint32_t element = expansionTrail.empty() ? 0 : expansionTrail.back() + 1;
-      const Ty* lambdaTy = types.lambda(result, Span<const Ty*>{params.data(), uint32_t(params.size())}, l->closure, instance, element);
+      const Ty* lambdaTy = types.lambda(result, Span<const Ty*>{params.data(), uint32_t(params.size())}, l->closure, instance, element, inGenericTemplate());
       if (elementCopy)
         elementCopy->ty = lambdaTy;
       if (inGenericTemplate())

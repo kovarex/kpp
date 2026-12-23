@@ -194,7 +194,8 @@ public:
   // template is a different type (with its own closure and function) in each instantiation.
   // element: for a lambda in a pack expansion's pattern, 1 + the index of the element it is made for (count), a
   // closure per element ([temp.variadic] 5), whose capture of the pack without `...` holds that element; 0 otherwise.
-  const Ty* lambda(const Ty* result, Span<const Ty*> params, Decl* closure = nullptr, int64_t instance = 0, uint32_t element = 0);
+  // unbound: made where a template's parameter in scope is bound to nothing (Walker::inGenericTemplate), so a dependent type.
+  const Ty* lambda(const Ty* result, Span<const Ty*> params, Decl* closure = nullptr, int64_t instance = 0, uint32_t element = 0, bool unbound = false);
   const Ty* memberPointer(const Ty* member, const Ty* cls); // args[0] = the class (may be a parameter), decl = its declaration
   const Ty* pack(Span<const Ty*> elements);
   // The expansion, among arguments, of a pattern whose packs are not bound (Ty::isExpansion), which may be a value that is not

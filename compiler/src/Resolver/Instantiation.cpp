@@ -9840,7 +9840,14 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
                               t->memberQualifiers());
       }
       if (t->kind == TyKind::Lambda) // (const as it is: until 2026-12-22 `const F&` of a class template's F became `F&` in its member template)
-        return !types.isDependent(t) ? t : types.qualified(types.lambda(substitute(t->inner, s, depth), span, t->decl, t->value, t->count), t->isConst, t->isVolatile);
+      {
+        if (!types.isDependent(t))
+          return t;
+        // (one written in a template's own declaration, `template<typename T, typename Less = decltype([](const T& a, const T& b) { return
+        // a < b; })>`, is its instance's with the parameters bound: what it takes and gives says whether it depends on another)
+        const bool unbound = t->isUnboundClosure() && (s.empty() || std::any_of(s.pairs.begin(), s.pairs.end(), [&](const Subst::Pair& p) { return !p.type || types.isDependent(p.type); }));
+        return types.qualified(types.lambda(substitute(t->inner, s, depth), span, t->decl, t->value, t->count, unbound), t->isConst, t->isVolatile);
+      }
       if (args.size() == 1 && args[0] && args[0]->kind == TyKind::Function && isLibraryFunction(t->decl, false))
         if (const Ty* f = functionOfSignature(args[0]))
           return types.qualified(f, t->isConst, t->isVolatile); // `Function<T>` with T = void(): FunctionImpl<void>

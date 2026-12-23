@@ -741,7 +741,7 @@ const Ty* TypeTable::dependentTrait(const Ty* of, uint32_t symbol)
   return intern(t);
 }
 
-const Ty* TypeTable::lambda(const Ty* result, Span<const Ty*> params, Decl* closure, int64_t instance, uint32_t element)
+const Ty* TypeTable::lambda(const Ty* result, Span<const Ty*> params, Decl* closure, int64_t instance, uint32_t element, bool unbound)
 {
   Ty t{TyKind::Lambda};
   t.inner = result;
@@ -749,6 +749,7 @@ const Ty* TypeTable::lambda(const Ty* result, Span<const Ty*> params, Decl* clos
   t.decl = closure;
   t.value = instance;
   t.count = element;
+  t.variadic = unbound;
   return intern(t);
 }
 
@@ -980,6 +981,14 @@ namespace
         return dependent(t->inner, bound) || (!t->args.empty() && dependent(t->args[0], bound));
       case TyKind::Lambda:
       {
+        // A lambda written in a template's body, or in a generic lambda's, where the parameters are bound to nothing, whatever its own
+        // parameters and result are: as a class declared there ([temp.dep.type] 9), it may capture an object of a parameter's type.
+        // Until 2026-12-30 it was dependent only where those name a parameter: `std::Vector<decltype(f)>` of `auto f = [value](i32 n) {
+        // return twice(n); };`, value a T, was an error, "the requires clause of truncate cannot be evaluated for T = __lambda_...", and
+        // so was a call of a function whose constraint asks for its size or a trait (spec templates/
+        // lambda_that_captures_a_template_s_object_is_dependent).
+        if (t->isUnboundClosure())
+          return true;
         BoundParams own{Span<Decl*>{}, bound, true};
         if (t->decl && t->decl->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(t->decl)->lambda)
           own.params = static_cast<ClassDecl*>(t->decl)->lambda->templateParams;
