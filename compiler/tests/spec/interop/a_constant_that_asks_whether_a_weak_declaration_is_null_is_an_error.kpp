@@ -1,0 +1,31 @@
+// spec: whether the address of a weak declaration is null is the link's to say: no constant expression asks it, as in C++; a weak definition's address is never null
+// found by Blender's oneTBB, which asks for functions with `#pragma weak` (2026-12-23)
+// error: a_constant_that_asks_whether_a_weak_declaration_is_null_is_an_error.kpp:16: error: the constexpr variable a is no constant: whether the address of a weak declaration is null, which the link decides
+// error: a_constant_that_asks_whether_a_weak_declaration_is_null_is_an_error.kpp:17: error: the constexpr variable b is no constant: whether the address of a weak declaration is null, which the link decides
+// error: a_constant_that_asks_whether_a_weak_declaration_is_null_is_an_error.kpp:18: error: the constexpr variable c is no constant: whether the address of a weak declaration is null, which the link decides
+// error: a_constant_that_asks_whether_a_weak_declaration_is_null_is_an_error.kpp:19: error: the constexpr variable d is no constant: whether the address of a weak declaration is null, which the link decides
+// error: a_constant_that_asks_whether_a_weak_declaration_is_null_is_an_error.kpp:20: error: static assertion whose condition is no constant: whether the address of a weak declaration is null, which the link decides
+extern "C" i32 hook(i32 x) __attribute__((weak));
+extern "C" i32 plain(i32 x);
+extern "C"
+{
+  extern __attribute__((weak)) i32 level;
+  __attribute__((weak)) i32 defined() { return 1; }
+}
+
+constexpr bool a = hook != nullptr;
+constexpr bool b = &level == nullptr;
+constexpr bool c = hook ? true : false;
+constexpr bool d = !hook;
+static_assert(hook != nullptr);
+// These are constants: the address itself, one that is never null, one against another function's.
+constexpr i32 (*e)(i32) = hook;
+constexpr i32* f = &level;
+constexpr bool g = plain != nullptr;
+constexpr bool h = defined != nullptr;
+constexpr bool i = hook != plain;
+
+i32 main()
+{
+  return i32(a) + i32(b) + i32(c) + i32(d) + i32(g) + i32(h) + i32(i) + i32(e == nullptr) + i32(f == nullptr);
+}

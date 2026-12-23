@@ -1287,11 +1287,18 @@ auto codegen::Emitter::writtenBeforeTheirTurn(const StructInfo& info, Span<Funct
   for (auto& [baseDef, index] : info.bases)
     if (needsConstruction(info.fieldTypes[index], at))
       return true;
+  // (with --this-pointer a bare name of a member too)
   auto namesThis = [](Expr* e)
   {
     bool named = false;
     if (e)
-      forEachNode(e, [&](Node* n) { named = named || n->kind == NodeKind::ThisExpr; });
+      forEachNode(e, [&](Node* n)
+      {
+        const Decl* d = n->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(n)->resolved : nullptr;
+        bool member = d && d->parent && d->parent->kind == NodeKind::ClassDecl && !(d->flags & DF_Static) &&
+                      (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl);
+        named = named || member || n->kind == NodeKind::ThisExpr;
+      });
     return named;
   };
   for (const FunctionDecl::CtorInit& init : inits)

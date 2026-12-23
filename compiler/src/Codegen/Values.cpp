@@ -1382,7 +1382,7 @@ auto codegen::Emitter::variableInstanceGlobal(VariableDecl* v, const VariableIns
   uint64_t alignment = 0;
   {
     ArgsScope scope(*this, args);
-    alignment = variableAlignment(of.source, of.source, at);
+    alignment = variableAlignment(of.source, t, of.source, at);
   }
   const bool destroyed = holdsObject && needsDestruction(t, at);
   if (text && !(threadLocal && destroyed))

@@ -1,0 +1,59 @@
+// spec: a pack that an expansion or a fold names only in the `decltype` that qualifies a name (`decltype(Ts())::size...`, `decltype(args)::size...` in a lambda, which captures nothing) is expanded
+// found by the code generator's part of the repair of `decltype(args)::size...` (2026-12-23): "a pack expansion that does not name a parameter pack"
+template<i32 N>
+struct Sized
+{
+  static constexpr i32 size = N;
+  static i32 twice() { return N * 2; }
+  using Inner = Sized<N + 1>;
+};
+
+i32 sum(i32 a, i32 b, i32 c) { return a * 100 + b * 10 + c; }
+
+template<typename... Ts>
+i32 ofTypes() { return sum(decltype(Ts())::size...); }
+
+template<typename... Ts>
+i32 folded() { return (decltype(Ts())::size + ...); }
+
+template<typename... Ts>
+i32 elements()
+{
+  i32 all[] = {decltype(Ts())::size...};
+  return all[1] * 100 + i32(sizeof(all) / sizeof(i32));
+}
+
+template<typename... Ts>
+i32 nested() { return sum(decltype(Ts())::Inner::size...); }
+
+template<typename... Ts>
+i32 called() { return sum(decltype(Ts())::twice()...); }
+
+template<typename... Ts>
+struct Table
+{
+  i32 all[sizeof...(Ts)] = {decltype(Ts())::size...};
+};
+
+// In a lambda, the enclosing function's parameters by their types alone, which captures nothing.
+template<typename... Ts>
+i32 inLambda([[maybe_unused]] Ts... args)
+{
+  auto plain = [] { return sum(decltype(args)::size...); };
+  auto generic = [](auto... more) { return sum(decltype(args)::size...) + (decltype(more)::size + ...); };
+  auto added = [] { return (decltype(args)::twice() + ... + 1000); };
+  return plain() * 10000 + generic(args...) + added() * 1000000;
+}
+
+i32 main()
+{
+  std::println(ofTypes<Sized<2>, Sized<3>, Sized<4>>());
+  std::println(folded<Sized<2>, Sized<3>, Sized<4>>());
+  std::println(elements<Sized<2>, Sized<3>, Sized<4>>());
+  std::println(nested<Sized<2>, Sized<3>, Sized<4>>());
+  std::println(called<Sized<1>, Sized<2>, Sized<4>>());
+  Table<Sized<5>, Sized<6>> t;
+  std::println(t.all[0], " ", t.all[1]);
+  std::println(inLambda(Sized<2>(), Sized<3>(), Sized<4>()));
+  return 0;
+}

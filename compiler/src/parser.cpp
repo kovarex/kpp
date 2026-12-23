@@ -12573,6 +12573,8 @@ void parseFile(std::vector<Token>& tokens, std::string_view text, SymbolTable& s
               typeAttribute = true;
             else if (a == "returns_twice") // (and this: a call of the function returns twice, FunctionDecl::returnsTwice)
               typeAttribute = true;
+            else if (a == "weak") // (and this: the link may have no definition of it, FunctionDecl::weak)
+              typeAttribute = true;
           }
         }
         if (!typeAttribute && end < tokens.size())

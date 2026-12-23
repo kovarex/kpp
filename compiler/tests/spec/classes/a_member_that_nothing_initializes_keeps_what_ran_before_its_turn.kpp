@@ -1,0 +1,214 @@
+// spec: a constructor does nothing at the turn of a data member that nothing initializes: what a base's constructor or an earlier member's initializer wrote into it stays, and one that nothing wrote is zero
+// found by Blender's Cycles, whose Node constructor sets the defaults of the derived class's members by their offsets (2026-12-23): each was set to zero after it, silently, and the renders came out black
+// An initializer that calls a member function, one that assigns, one that runs a lambda, a default member initializer.
+struct Early
+{
+  Early() : ready(this.setUp()) {}
+  bool setUp()
+  {
+    this.width = 10;
+    this.height = 20;
+    return true;
+  }
+
+  bool ready;
+  i32 width;
+  i32 height;
+};
+
+struct Assigned
+{
+  Assigned() : first(this.second = 9) {}
+  i32 first;
+  i32 second;
+};
+
+struct ByLambda
+{
+  ByLambda() : first([&this] { this.second = 4; return 1; }()) {}
+  i32 first;
+  i32 second;
+};
+
+struct ByDefault
+{
+  ByDefault() {}
+  i32 fill()
+  {
+    this.second = 6;
+    return 2;
+  }
+
+  i32 first = this.fill();
+  i32 second;
+};
+
+// A base's constructor that takes the object for the derived class's: with a constructor there, without one, through an
+// offset, and one that writes the base after it.
+template<typename Derived>
+struct Registers
+{
+  Registers() { static_cast<Derived&>(this).value = 5; }
+};
+
+struct Registered : Registers<Registered>
+{
+  Registered() {}
+  i32 value;
+};
+
+struct Implicit : Registers<Implicit>
+{
+  i32 value;
+};
+
+struct Sockets
+{
+  Sockets(usize offset) { *reinterpret_cast<i32*>(reinterpret_cast<char*>(&this) + offset) = 7; }
+};
+
+struct Node : Sockets
+{
+  Node();
+  i32 before;
+  i32 value;
+};
+
+Node::Node() : Sockets(offsetof(Node, value)) {}
+
+struct Mixed
+{
+  i32 value;
+};
+
+struct Both : Registers<Both>, Mixed
+{
+  Both() {}
+};
+
+// Members of every kind.
+struct Plain
+{
+  i32 x;
+  i32 y;
+};
+
+struct Vec
+{
+  Vec() = default;
+  Vec(i32 a) : x(a), y(a) {}
+  i32 x;
+  i32 y;
+};
+
+struct Counted
+{
+  i32 count = 3;
+  i32 extra;
+};
+
+struct Guard
+{
+  ~Guard() { std::println("guard ", this.id); }
+  i32 id;
+};
+
+enum class Mode
+{
+  off,
+  on
+};
+
+struct Fills
+{
+  Fills() : first(this.fill()) {}
+  i32 fill()
+  {
+    this.place.x = 3;
+    this.place.y = 4;
+    this.at.y = 5;
+    this.cells[1] = 7;
+    this.corners[1].y = 8;
+    this.counted.extra = 9;
+    this.guard.id = 10;
+    this.low = 11;
+    this.high = 12;
+    this.inner = 13;
+    this.number = 14;
+    this.mode = Mode::on;
+    this.name = "name";
+    return 1;
+  }
+
+  i32 first;
+  Plain place;
+  Vec at;
+  i32 cells[3];
+  Vec corners[2];
+  Counted counted;
+  Guard guard;
+  u32 low : 4;
+  u32 high : 4;
+  struct
+  {
+    i32 inner;
+  };
+  union
+  {
+    i32 number;
+    f32 real;
+  };
+  Mode mode;
+  const char* name;
+};
+
+// What nothing writes is zero, wherever the object is made.
+struct Partly : Registers<Partly>
+{
+  Partly() : first(this.one()) {}
+  i32 one() { return 1; }
+  i32 first;
+  i32 value;
+  i32 other;
+  Plain place;
+  i32 cells[2];
+};
+
+Early global;
+
+i32 main()
+{
+  Early e;
+  std::println("early ", e.ready, " ", e.width, " ", e.height);
+  std::println("global ", global.width, " ", global.height);
+  Early two[2];
+  std::println("elements ", two[0].width, " ", two[1].height);
+  Early* made = new Early();
+  std::println("new ", made->width);
+  delete made;
+  Assigned a;
+  std::println("assigned ", a.first, " ", a.second);
+  ByLambda l;
+  std::println("lambda ", l.first, " ", l.second);
+  ByDefault d;
+  std::println("default ", d.first, " ", d.second);
+  Registered r;
+  std::println("registered ", r.value);
+  Implicit i;
+  std::println("without a constructor ", i.value);
+  Node n;
+  std::println("node ", n.value);
+  Both b;
+  std::println("both ", b.value);
+  alignas(Partly) u8 room[sizeof(Partly)];
+  for (u8& byte : room)
+    byte = 255;
+  Partly* p = new (room) Partly();
+  std::println("partly ", p->first, " ", p->value);
+  std::println("zero ", p->other, " ", p->place.x, " ", p->place.y, " ", p->cells[0], " ", p->cells[1]);
+  Fills f;
+  std::println("fills ", f.first, " ", f.place.x, " ", f.place.y, " ", f.at.y, " ", f.cells[1], " ", f.corners[1].y, " ", f.counted.count, " ",
+               f.counted.extra);
+  std::println("more ", i32(f.low), " ", i32(f.high), " ", f.inner, " ", f.number, " ", f.mode == Mode::on, " ", f.name);
+  return 0;
+}

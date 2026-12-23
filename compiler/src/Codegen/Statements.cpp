@@ -132,7 +132,7 @@ auto codegen::Emitter::staticLocalElsewhere(VariableDecl* v, Node* at) -> std::s
     if (!t || !t->isKnown() || types.isDependent(t))
       unsupported(at, "the static local " + sym(v->name.last().symbol) + " of unknown type");
     name = staticLocalName(functionName(plain, {}, nullptr), v);
-    text = sharedStaticText(name, v, t, variableAlignment(v, plain, at));
+    text = sharedStaticText(name, v, t, variableAlignment(v, t, plain, at));
   }
   else
   {
@@ -211,7 +211,7 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
       bool destroyed = needsDestruction(t, v);
       bool writable = !isConstValue(v) || hasMutableMember(t, v) || destroyed;
       addOwnedEntry(name + " = internal " + (writable ? "global " : "constant ") + llType(t, v) + " " + *init +
-                    alignSuffix(t, variableAlignment(v, typingContext(), v), v) + "\n");
+                    alignSuffix(t, variableAlignment(v, t, typingContext(), v), v) + "\n");
       {
         auto lock = sharedLock();
         globals[v] = name;
@@ -237,7 +237,7 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
   std::string storage = (v->flags & DF_ThreadLocal) ? " = internal thread_local global " : " = internal global ";
   if (shared)
   {
-    std::string text = sharedStaticText(name, v, t, variableAlignment(v, typingContext(), v));
+    std::string text = sharedStaticText(name, v, t, variableAlignment(v, t, typingContext(), v));
     {
       auto lock = sharedLock();
       sh.sharedStatics[name] = text;
@@ -247,7 +247,7 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
   else if (isRef)
     addOwnedEntry(name + storage + "ptr null\n");
   else if (!constantValue)
-    addOwnedEntry(name + storage + llType(t, v) + " " + zeroImage(t, v) + alignSuffix(t, variableAlignment(v, typingContext(), v), v) + "\n");
+    addOwnedEntry(name + storage + llType(t, v) + " " + zeroImage(t, v) + alignSuffix(t, variableAlignment(v, t, typingContext(), v), v) + "\n");
   addOwnedEntry(guard + storage + "i8 0\n");
   {
     auto lock = sharedLock();
@@ -838,7 +838,7 @@ auto codegen::Emitter::declareLocal(VariableDecl* v, Expr* given) -> void
   else
   {
     slot = "%v" + std::to_string(temp++);
-    allocas += "  " + slot + " = alloca " + (isRef ? std::string("ptr") : llType(t, v) + alignSuffix(t, variableAlignment(v, typingContext(), v), v)) + "\n";
+    allocas += "  " + slot + " = alloca " + (isRef ? std::string("ptr") : llType(t, v) + alignSuffix(t, variableAlignment(v, t, typingContext(), v), v)) + "\n";
   }
   locals[v] = {slot, t, isRef, scopes.size()};
   if (!v->name.empty())
@@ -1783,7 +1783,7 @@ auto codegen::Emitter::declareLoopVariable(VariableDecl* v, const std::string& i
       if (v == namedReturn)
         slot = sretAddr; // built in the caller's result, each iteration (builtInResult)
       else
-        append(allocas, "  ", slot, " = alloca ", llType(vt, v), alignSuffix(vt, variableAlignment(v, typingContext(), v), v), "\n");
+        append(allocas, "  ", slot, " = alloca ", llType(vt, v), alignSuffix(vt, variableAlignment(v, vt, typingContext(), v), v), "\n");
       if (isAggregate(vt))
         constructFrom(slot, element, vt, GlobalScope::givenAs(elementTy), v);
       else if (const Ty* array = types.unqualified(vt); array->kind == TyKind::Array)

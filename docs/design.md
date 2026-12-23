@@ -409,6 +409,10 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   its `static` included: a later extern declaration takes a visible static one's linkage (C11 6.2.2p4), and a call
   reaches the header's definition when it has one (MSVC's time.h defines time, localtime, gmtime and mktime `static
   __inline`).
+- **C linkage is the entity's.** A function or a variable of a namespace that is declared `extern "C"` and declared or
+  defined again without it is C's all the same ([dcl.link] 5): after `extern "C" const char* names[];`, `const char*
+  names[] = {"a"};` defines C's `names`, the variable that C code and another namespace's `extern "C"` declaration of
+  the name mean.
 - **`#pragma pack`** in an imported header lays its structs and unions out as the C compiler does, every form of
   MSVC's and clang's (`pack(n)`, `pack()`, `push`, `pop`, labels, `show`, `_Pragma`): the import gives each definition
   under a packing `__kpp_pack(n)` after `struct` (applyPragmaPack), and a member's alignment is at most n. A required
@@ -497,6 +501,14 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   whose call passes the frame as the macro does; any other form of that macro leaves setjmp undeclared. A macro of
   such a function (`#define setjmp _setjmp`) is a call of the function itself, as C's preprocessor makes it, never
   one through the constant's pointer.
+- **GCC's `weak` attribute** (`extern "C" i32 hook(i32 x) __attribute__((weak));`, `[[gnu::weak]]`), on a function or a
+  variable of a namespace, in an imported header too. Where the link finds no definition of one that is only declared,
+  its address is null, so a program asks before it uses it: `if (hook)`, `&level != nullptr`. The link decides that: no
+  constant expression can ask it, as in C++, and `if (hook)` is no error of a condition that is always true. A
+  definition with the attribute gives way to a C library's of that name. One declaration that says it is enough. A weak
+  definition of a constant is an error, as its readers have its value. macOS's linker wants a definition of every name,
+  a weak one too, as it does of clang's (`-Wl,-U,_hook` lets one be missing). The converter writes `#pragma weak hook`
+  as the attribute of hook's declarations, and leaves a mark at `#pragma weak a = b`.
 - **Converted code imports once per library.** An import is the whole program's wherever it is written, so the
   converter writes no import into a converted file: each library's C headers are imported once, in its
   `c-imports.kpp`, in the include order of its files, not sorted (dbghelp.h and psapi.h need windows.h before them).
@@ -3613,6 +3625,11 @@ object, then the bases, the default member initializers and the members' default
 `T{}`, `new T`, arrays, a member or base a constructor leaves out, and compile-time evaluation. The rule for a union
 enum class's creators (8.5, a member of the creator's signature replaces that one) is the same idea.
 
+A constructor that is written zeroes each member that nothing initializes too, before a base's constructor or another
+member's initializer can write it, and does nothing at the member's turn: in `Early() : ready(this.setUp()) {}` the
+members that setUp sets keep what it gave them, as in C++, which leaves such a member as it is. A constructor that runs
+at compile time does the same.
+
 A class that cannot be default-constructed is the checker's error where it is asked for, naming why: `T x;` (a local,
 a global, a static member's definition, an array of T) and `new T`. docs/differences-from-cpp.md, "A class keeps its
 implicit default constructor".
@@ -4331,19 +4348,20 @@ compiler bug at the class (Emitter::checkFrontLayouts), so the two copies of the
 change to one is made in the other.
 
 *alignas* on a class, a data member, a global, a static or a local, as C++. LLVM aligns a struct field only to its
-type's ABI alignment, so where alignas asks for more (on the class, on a member, or a member's class has it) the
-padding C++ puts before such a member, and at the end of the class, is written out as `[n x i8]` fields, and the
-class keeps the size and the alignment sizeof and alignof give; an object of such a class, and a variable with its
-own alignas, gets an explicit `align` (its alloca, its global). A union's storage is integers of its alignment up to
-i128, so a member aligned to more makes the union over-aligned the same way. The heap is malloc's 16 bytes; `new` of
-a type aligned to more (C++17's aligned allocation) takes a block of its alignment, _aligned_malloc on Windows and
-aligned_alloc elsewhere, and delete, a delete through a virtual destructor (the class's deleter) and the unwinding of
-a throwing constructor give it back by _aligned_free or free; new[] of one too, with a cookie of the element's
-alignment before elements that have a destructor, as clang's. In a program with allocation functions of its own
-they are the global ones taking a std::align_val_t after the size, the library's (allocateBytes and freeBytes) or the
-program's (see "Allocation functions"). The library's containers take the blocks and nodes of such elements the same
-way: allocateBytes(bytes, alignment) and allocateArray<T> (its work, for any element's size and alignment, is
-allocateElements), given back by freeBytes and freeArray (stdlib/core/Sizes.kpp).
+type's ABI alignment, so where alignas asks for more (on the class, on a member, or a member's class has it) the padding
+C++ puts before such a member, and at the end of the class, is written out as `[n x i8]` fields, and the class keeps the
+size and the alignment sizeof and alignof give; an object of such a class, and a variable with its own alignas, gets an
+explicit `align` (its alloca, its global). So does an array variable of 16 bytes or more on x86-64, whose ABI aligns it
+to 16 whatever its elements ask for: code that reads `f32 r[4]` through an `__m128*` counts on it (the type keeps its
+own alignment). A union's storage is integers of its alignment up to i128, so a member aligned to more makes the union
+over-aligned the same way. The heap is malloc's 16 bytes; `new` of a type aligned to more (C++17's aligned allocation)
+takes a block of its alignment, _aligned_malloc on Windows and aligned_alloc elsewhere, and delete, a delete through a
+virtual destructor (the class's deleter) and the unwinding of a throwing constructor give it back by _aligned_free or
+free; new[] of one too, with a cookie of the element's alignment before elements that have a destructor, as clang's. In
+a program with allocation functions of its own they are the global ones taking a std::align_val_t after the size, the
+library's (allocateBytes and freeBytes) or the program's (see "Allocation functions"). The library's containers take the
+blocks and nodes of such elements the same way: allocateBytes(bytes, alignment) and allocateArray<T> (its work, for any
+element's size and alignment, is allocateElements), given back by freeBytes and freeArray (stdlib/core/Sizes.kpp).
 
 *Constant data.* The interpreter computes a global's or static member's value as the type it initializes
 (GlobalScope::evaluateInitializer, the declared type given, so that `Flags f = {A, B};` is a Flags); the code

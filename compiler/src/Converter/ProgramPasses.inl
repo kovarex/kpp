@@ -2585,17 +2585,26 @@ static std::set<const Decl*> collectOwnConstants(const std::vector<ConvertInput>
       return false;
     return (v->flags & DF_Constexpr) || (t && t->kind == NodeKind::ConstType && static_cast<const ConstType*>(t)->isConst);
   };
-  // (whether a macro of its line says `extern`, `API_DATA const int LIMIT;` with `#define API_DATA extern`, which the parse skips)
-  auto externByMacro = [&](const VariableDecl* v, const ConvertInput& in)
-  {
-    if (externMacros.empty() || !in.tokens)
-      return false;
-    const std::vector<Token>& toks = *in.tokens;
-    for (size_t i = std::min(size_t(v->token) + 1, toks.size()); i-- > 0 && !toks[i].is(P::Semi) && !toks[i].is(P::LBrace) && !toks[i].is(P::RBrace);)
-      if (toks[i].getKind() == TokenKind::Identifier && externMacros.count(in.text.substr(toks[i].offset, toks[i].length)))
-        return true;
-    return false;
-  };
+  // (`API_DATA const int LIMIT;` with `#define API_DATA extern`, by the tokens: the parse skips the macro's name, and all of the
+  // declaration behind another macro's use without a semicolon)
+  for (const ConvertInput& in : inputs)
+    if (in.tokens && !externMacros.empty())
+      for (size_t i = 0; i < in.tokens->size(); ++i)
+      {
+        auto name = [&]
+        {
+          const Token& t = (*in.tokens)[i];
+          return t.getKind() == TokenKind::Identifier ? in.text.substr(t.offset, t.length) : std::string_view();
+        };
+        if (!externMacros.count(name()))
+          continue;
+        auto ends = [](const Token& t) { return t.is(P::Semi) || t.is(P::Assign) || t.is(P::LParen) || t.is(P::LBracket) || t.is(P::LBrace) || t.is(P::RBrace); };
+        std::string_view declared;
+        while (++i < in.tokens->size() && !ends((*in.tokens)[i]))
+          if (std::string_view n = name(); !n.empty())
+            declared = n;
+        declaredExtern.insert(std::string(declared));
+      }
   std::map<std::string, std::vector<std::pair<const Decl*, size_t>>, std::less<>> constants; // a name -> its declarations and their files
   auto collect = [&](auto& self, Span<Decl*> decls, size_t k, bool source) -> void
   {
@@ -2607,7 +2616,7 @@ static std::set<const Decl*> collectOwnConstants(const std::vector<ConvertInput>
       }
       else if (auto* v = static_cast<VariableDecl*>(d); d->kind == NodeKind::VariableDecl && !v->name.empty() && v->name.last().symbol != UINT32_MAX)
       {
-        if ((v->flags & DF_Extern) || (internalConstant(v) && externByMacro(v, inputs[k])))
+        if (v->flags & DF_Extern)
           declaredExtern.insert(std::string(symbols.name(v->name.last().symbol)));
         else if (source && internalConstant(v))
           constants[std::string(symbols.name(v->name.last().symbol))].push_back({d, k});
