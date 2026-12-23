@@ -77,6 +77,15 @@ Wrapped<Signal> wrappedSignal;
 
 void changeIt(Signal& signal) { signal.changed(); }
 
+std::Function<void()> laterAction = []
+{
+  kept();
+  auto inner = [] { alsoKept(); };
+  inner();
+};
+
+void runsLater() { laterAction(); }
+
 class Gauge
 {
 public:

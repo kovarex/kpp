@@ -312,6 +312,8 @@ effects Laboratory::update --cut "Pass::*,std::*"
 effects countsBoth
 # A class template whose base is its parameter overrides where an instance of it derives.
 callees changeIt
+# A lambda written in a lambda that no function holds.
+callees runsLater --lambdas --depth 3 --cut "std::*"
 callees Passes::mustWait --instantiation T=Nothing
 graph --under src/Doubling.kpp --format jsonl --max-chars 300
 declaration "Amount::operator ()"

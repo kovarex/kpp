@@ -4372,8 +4372,20 @@ struct CallGraph
             lambdas.push_back(copy);
         }
       });
+      // (a lambda written in another has the function of the outermost, whose code it is part of)
+      auto ownOf = [&](LambdaExpr* l)
+      {
+        auto* own = static_cast<FunctionDecl*>(l->ownFunction);
+        if (!own)
+          forEachNode(defined, [&](Node* n)
+          {
+            if (auto* outer = n->kind == NodeKind::LambdaExpr ? static_cast<LambdaExpr*>(n) : nullptr; outer && outer->ownFunction && outer != l && !own)
+              forEachNode(outer->body, [&](Node* x) { own = x == l ? static_cast<FunctionDecl*>(outer->ownFunction) : own; });
+          });
+        return own;
+      };
       for (LambdaExpr* l : lambdas)
-        if (auto* own = static_cast<FunctionDecl*>(l->ownFunction))
+        if (FunctionDecl* own = ownOf(l))
         {
           out.body = true;
           Reader reader{*this, unit, own, this->reached(own), out, defined->file};
@@ -4426,6 +4438,18 @@ struct CallGraph
             reader.own = own;
           }
         });
+        // (one written in a generic lambda is typed in that lambda's copies alone, one for each of its instances)
+        std::vector<LambdaExpr*> generic;
+        forEachNode(const_cast<FunctionDecl*>(f), [&](Node* n)
+        {
+          if (n->kind == NodeKind::LambdaExpr && n->token != unit.lambda)
+            for (LambdaExpr* copy : this->copiesOf(f->file, static_cast<LambdaExpr*>(n)))
+              generic.push_back(copy);
+        });
+        reader.own = nullptr;
+        for (LambdaExpr* outer : generic)
+          reader.lambdasAt(outer->body, unit.lambda, [&](LambdaExpr* l) { lambda(l); });
+        reader.own = own;
       }
       else
       {
