@@ -567,6 +567,10 @@ more (a class's destructor and copies, the `begin` and `end` of a range-based fo
 them is out) stays as long as codegen's code names it, as it was typed, and is followed as before: an edit of what it
 reads drops it, and codegen makes it anew.
 
+An edit of a few names does not open every unit's list, of which a large program has hundreds of thousands. Each list
+has 32 bits beside it, one for each name or declaration in it, hashed, and the search for the readers of a change
+opens only the lists whose bits meet the change's, on all of the server's threads.
+
 ### Codegen's kept session
 
 Codegen's session is kept with the program: each definition it emitted, with the names its text uses, the bodies it

@@ -5645,6 +5645,18 @@ namespace
       return ((mask >> maskBit(symbol)) & 1) && (!isMemberName(n) ? symbols.count(symbol) != 0 : members.count(n) || anyClass.count(symbol));
     }
     bool any() const { return !symbols.empty() || !members.empty() || !anyClass.empty(); }
+    // The bits that a unit's list has which holds one (Dependencies::mayHold).
+    uint32_t bits() const
+    {
+      uint32_t out = 0;
+      for (uint32_t s : symbols)
+        out |= Dependencies::bitOf(RecordedName(s));
+      for (RecordedName n : members)
+        out |= Dependencies::bitOf(n);
+      for (uint32_t s : anyClass)
+        out |= Dependencies::bitOf(RecordedName(s));
+      return out;
+    }
     // The sets filled: the mask of their symbols, which every name a set holds has.
     void masked()
     {
@@ -7541,6 +7553,7 @@ std::vector<const Decl*> GlobalScope::walksReading(const std::vector<ChangedName
     relations = impl->relationScopes;
   }
   NameReaders names = nameReaders(changed, relations, true);
+  const uint32_t wanted = names.bits();
   std::vector<std::vector<const Decl*>> found(std::size(impl->declDependencies));
   forEachParallel(std::size(impl->declDependencies), [&](size_t i)
   {
@@ -7548,6 +7561,8 @@ std::vector<const Decl*> GlobalScope::walksReading(const std::vector<ChangedName
     std::lock_guard lock(shard.mutex);
     for (auto& [key, deps] : shard.map)
     {
+      if (!deps->mayHold(wanted))
+        continue;
       std::lock_guard l(deps->mutex);
       if (names.reads(deps->list))
         found[i].push_back(reinterpret_cast<const Decl*>(key & ~uintptr_t(7)));
@@ -7612,8 +7627,20 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
         return fail("a class's layout or an enumeration's values ran a copy of a function in a changed body's file (they are kept as they were made)");
     }
   }
+  // The bits of the names, bodies, lists and declared types asked for: a unit's list with none of them holds none (the types' again once
+  // those that follow from the change are among them, below).
+  auto bitsOf = [](uint8_t kind, const std::unordered_set<const void*>& asked)
+  {
+    uint32_t out = 0;
+    for (const void* what : asked)
+      out |= Dependencies::bitOf(kind, what);
+    return out;
+  };
+  uint32_t wanted = names.bits() | bitsOf(USE_RanBody, ran) | bitsOf(USE_ClassMembers, lists) | bitsOf(USE_DeclaredType, types);
   auto reads = [&](Dependencies& d)
   {
+    if (!d.mayHold(wanted))
+      return false;
     std::lock_guard lock(d.mutex);
     if (names.reads(d.list))
       return true;
@@ -7649,6 +7676,8 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
         for (size_t k = owners.size() * c / chunks, end = owners.size() * (c + 1) / chunks; k < end && !failed[c]; ++k)
         {
           auto [owner, deps] = owners[k];
+          if (!deps->mayHold(wanted))
+            continue;
           std::lock_guard l(deps->mutex);
           bool reads = names.reads(deps->list);
           for (auto& [kind, what] : deps->list.uses)
@@ -7718,6 +7747,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
       if (auto it = readersOf.find(owner); it != readersOf.end())
         pending.insert(pending.end(), it->second.begin(), it->second.end());
     }
+    wanted |= bitsOf(USE_DeclaredType, types);
   }
   // An enumeration's values and the type that holds them, kept as they were computed: those of one that the edit changes are
   // forgotten (forgetEnumerators), any other that read a change is made from scratch.
@@ -7766,19 +7796,28 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
         instances->insert(instances->end(), reading[i].begin(), reading[i].end());
     }
   }
-  for (Impl::InstShard& shard : impl->instShards)
+  std::atomic<bool> readByOne{false};
+  forEachParallel(std::size(impl->instShards), [&](size_t i)
   {
+    Impl::InstShard& shard = impl->instShards[i];
     std::lock_guard lock(shard.mutex);
     for (auto& [key, inst] : shard.classes)
-      if (reads(inst->deps))
-        return fail("a class instance read a changed function's name or ran a changed body");
-  }
+      if (readByOne.load(std::memory_order_relaxed) || reads(inst->deps))
+      {
+        readByOne = true;
+        return;
+      }
+  });
+  if (readByOne)
+    return fail("a class instance read a changed function's name or ran a changed body");
+  forEachParallel((relations.size() + 255) / 256, [&](size_t c)
   {
-    std::lock_guard lock(impl->relationScopesMutex);
-    for (const Scope* s : impl->relationScopes)
-      if (reads(const_cast<Scope*>(s)->relationDeps))
-        return fail("a scope's relations read a changed function's name or ran a changed body");
-  }
+    for (size_t k = c * 256, end = std::min(relations.size(), k + 256); k < end && !readByOne.load(std::memory_order_relaxed); ++k)
+      if (reads(const_cast<Scope*>(relations[k])->relationDeps))
+        readByOne = true;
+  });
+  if (readByOne)
+    return fail("a scope's relations read a changed function's name or ran a changed body");
   // The layouts codegen made that read them: a class template's instance read the changed name through its argument alone, where no walk
   // of the template's class did (`typename T::Count n;` of a Cell<Item> once `using Count = i32;` of Item is i64), and so did a class's
   // `when` condition or alignment. (Until 2026-12-23 no one read it, and a function put in or taken out, which a compile server has followed
@@ -7792,7 +7831,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
       reading.insert(instances->begin(), instances->end());
     std::lock_guard lock(impl->layoutRecordsMutex);
     for (auto& [key, deps] : impl->layoutRecords)
-      if (key->decl && !lists.count(key->decl)) // (a class whose member list changed is laid out again as it is)
+      if ((!reading.empty() || deps->mayHold(wanted)) && key->decl && !lists.count(key->decl)) // (a class whose member list changed is laid out again as it is)
       {
         std::lock_guard l(deps->mutex);
         const DependencyList& list = deps->read();
@@ -8709,8 +8748,15 @@ bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
   std::mutex foundMutex;
   const Decl* found = nullptr;
   std::atomic<bool> read{false};
+  uint32_t wanted = 0;
+  for (const auto& [what, walk] : ran)
+    wanted |= Dependencies::bitOf(USE_RanBody, what) | Dependencies::bitOf(USE_DeclaredType, what);
+  for (const auto& [what, walk] : ranNow)
+    wanted |= Dependencies::bitOf(USE_RanBody, what);
   auto runs = [&](Dependencies& d)
   {
+    if (!d.mayHold(wanted))
+      return;
     std::lock_guard lock(d.mutex);
     for (auto& [kind, what] : d.list.uses)
     {

@@ -234,10 +234,30 @@ struct Dependencies
   // is a root of the instances' reach (a walk or a declared type: GlobalScope::dropUnusedInstances).
   uint8_t program = 0;
   bool root = false;
+  // What was ever added to the list, a bit for each name and use, many to a bit (bitOf): an edit's search for the readers of a few of
+  // them opens only the lists that may hold one, of hundreds of thousands (GlobalScope::invalidateReaders). Never cleared.
+  std::atomic<uint32_t> bits{0};
+  static uint32_t bitOf(RecordedName n) { return uint32_t(1) << ((recordedSymbol(n) * 0x9E3779B1u) >> 28); }
+  static uint32_t bitOf(uint8_t kind, const void* what)
+  {
+    const uint32_t hash = uint32_t(((reinterpret_cast<uintptr_t>(what) >> 4) * 0x9E3779B97F4A7C15ull) >> 32);
+    return kind == USE_DeclaredType    ? uint32_t(1) << (16 + (hash >> 29))
+           : kind == USE_RanBody       ? uint32_t(1) << (24 + (hash >> 30))
+           : kind == USE_ClassMembers  ? uint32_t(1) << (28 + (hash >> 30))
+                                       : 0;
+  }
+  bool mayHold(uint32_t any) const { return (bits.load(std::memory_order_relaxed) & any) != 0; }
   void add(DependencyList& part)
   {
     if (part.names.empty() && part.uses.empty())
       return;
+    uint32_t added = 0;
+    for (RecordedName n : part.names)
+      added |= bitOf(n);
+    for (const auto& [kind, what] : part.uses)
+      added |= bitOf(kind, what);
+    if (added & ~bits.load(std::memory_order_relaxed))
+      bits.fetch_or(added, std::memory_order_relaxed);
     {
       std::lock_guard lock(mutex);
       list.names.insert(list.names.end(), part.names.begin(), part.names.end());
