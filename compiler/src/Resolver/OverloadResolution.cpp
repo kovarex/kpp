@@ -3005,7 +3005,7 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
         break;
       const Ty* from = a->args.empty() ? nullptr : a->args[0];
       const Ty* cls = p->args.empty() ? nullptr : p->args[0];
-      if (a->decl == p->decl && (!from || !cls || types.unqualified(from) == types.unqualified(cls) || from->args.empty() || cls->args.empty()))
+      if (a->decl == p->decl && (!from || !cls || types.unqualified(from) == types.unqualified(cls) || !TypeTable::ofInstance(from) || !TypeTable::ofInstance(cls)))
         return same ? 0 : 1;
       // `&LuaControlBehavior::luaReadEntity` for an `int32 (T::*)(lua_State*)` with T derived from
       // it: a pointer to a member of a base converts to one of the derived class.
