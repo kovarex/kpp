@@ -6311,7 +6311,7 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
       if (tool == "graph")
         answer = c.graph(text("under"), error);
       else if (tool == "changed")
-        answer = c.changed(text("since"), text("stamp"), error);
+        answer = c.changed(text("since"), text("stamp"), args.has("cursor"), error);
       else
       {
         std::vector<std::pair<std::string, int64_t>> names;

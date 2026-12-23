@@ -114,6 +114,21 @@ public:
 
 i32 readThrough(const Handle& handle) { return handle->amount; }
 
+i32 countsOnce()
+{
+  static i32 n = 0;
+  return ++n;
+}
+
+i32 countsTwice()
+{
+  static i32 n = 0;
+  n += 2;
+  return n;
+}
+
+i32 countsBoth() { return countsOnce() + countsTwice(); }
+
 struct Ink
 {
   i32 n = 0;

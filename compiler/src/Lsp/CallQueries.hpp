@@ -927,6 +927,10 @@ struct CallQueries
     std::map<std::string, std::map<std::string, std::pair<bool, std::vector<std::string>>>> byOwner;
     size_t written = 0, read = 0;
     std::vector<std::pair<std::string, const Effect*>> records;
+    // (two variables of one name, each private to its file or static in its function, are told apart by their places)
+    std::map<std::string, int> namesakes;
+    for (const auto& [d, e] : effects)
+      ++namesakes[this->qualified(d)];
     for (const auto& [d, e] : effects)
     {
       bool member = d->parent && d->parent->kind == NodeKind::ClassDecl;
@@ -941,6 +945,8 @@ struct CallQueries
       std::string own = member && colons != std::string::npos ? full.substr(colons + 2) : full;
       if (std::string storage = storageOf(d); storage == "thread_local" || (storage == "static" && !member))
         own += " [" + storage + "]";
+      if (namesakes[full] > 1)
+        own += " (" + this->q.place(d) + ")";
       std::vector<std::string> how;
       if (this->rules.sites)
         for (const auto& [in, a] : e.sites)
@@ -1804,10 +1810,13 @@ struct CallQueries
 
   static constexpr const char* STAMP = "kpp query stamp 1";
 
-  std::string changed(const std::string& since, const std::string& stamp, std::string& error)
+  // resumed: the rest of a cut answer is asked (a cursor): the stamp its first part wrote is not written again, and where
+  // that took the place of the one asked against (`--since F --stamp F`), the one it replaced, kept beside it, is read.
+  std::string changed(const std::string& since, const std::string& stamp, bool resumed, std::string& error)
   {
     std::string text, before;
-    bool fromStamp = !since.empty() && Queries::readText(since, before) && before.starts_with(STAMP);
+    const bool replaces = !stamp.empty() && since == stamp;
+    bool fromStamp = !since.empty() && Queries::readText(resumed && replaces ? since + ".before" : since, before) && before.starts_with(STAMP);
     std::map<std::string, Mark> now;
     if (!stamp.empty() || fromStamp)
       now = this->marks();
@@ -1883,8 +1892,14 @@ struct CallQueries
       for (const auto& [id, m] : now)
         written += hex(m.text) + " " + hex(m.links) + " " + id + "\n";
       written += "end " + std::to_string(now.size()) + "\n";
+      if (replaces && fromStamp && !resumed)
+        if (FILE* kept = fopen((stamp + ".before").c_str(), "wb"))
+        {
+          fwrite(before.data(), 1, before.size(), kept);
+          fclose(kept);
+        }
       // (a file that is no stamp is never written over: a source file given by mistake)
-      if (FILE* old = fopen(stamp.c_str(), "rb"))
+      if (FILE* old = resumed ? nullptr : fopen(stamp.c_str(), "rb"))
       {
         char start[32] = {};
         size_t read = fread(start, 1, strlen(STAMP), old);
@@ -1895,8 +1910,8 @@ struct CallQueries
           return std::string();
         }
       }
-      FILE* f = fopen(stamp.c_str(), "wb");
-      bool whole = f && fwrite(written.data(), 1, written.size(), f) == written.size();
+      FILE* f = resumed ? nullptr : fopen(stamp.c_str(), "wb");
+      bool whole = resumed || (f && fwrite(written.data(), 1, written.size(), f) == written.size());
       if (f)
         whole = fclose(f) == 0 && whole;
       if (!whole)

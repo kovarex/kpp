@@ -348,7 +348,8 @@ whose text is the same and whose calls now run another overload or override.
 `changed --stamp FILE` writes a mark of each function's tokens, of what it calls, reads and writes, and of each class's
 data members and bases. `changed --since FILE` with such a file gives the functions whose code changed, those whose
 calls, reads or writes resolve otherwise with their code as it was, the classes changed, and what is new and gone;
-comments and moved lines change nothing. With `--stamp` too, it writes the next one. A file that holds something else
+comments and moved lines change nothing. With `--stamp` too, it writes the next one; where that is the file
+asked against, the stamp it replaces is kept beside it (`FILE.before`) for the rest of a cut answer. A file that holds something else
 than a stamp is not written over, and a stamp that is cut short is refused.
 
 ### Records

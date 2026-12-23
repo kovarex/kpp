@@ -309,6 +309,7 @@ owners Latch
 graph --under src/Doub --format jsonl
 # What effects cut is listed; the instances an instantiation's error lists are spelled as it takes them.
 effects Laboratory::update --cut "Pass::*,std::*"
+effects countsBoth
 callees Passes::mustWait --instantiation T=Nothing
 graph --under src/Doubling.kpp --format jsonl --max-chars 300
 declaration "Amount::operator ()"
