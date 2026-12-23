@@ -224,6 +224,14 @@ struct Optional : OptionalValue<T>
     return this;
   }
 
+  // `o = {};` is `o = nullopt;` whatever T is, as std::optional's: of all these, a list is the one that takes `{}`, which
+  // would be the value 0 for an Optional<i64>'s `operator=(T&&)`.
+  Optional<T>& operator=(InitializerList<NullOpt>)
+  {
+    this.reset();
+    return this;
+  }
+
   Optional<T>& operator=(const T& v)
   {
     if (this.present)

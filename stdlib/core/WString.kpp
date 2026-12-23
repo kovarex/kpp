@@ -27,6 +27,8 @@ public:
   implicit WString(const wchar_t* text) { this.append(text, WString::lengthOf(text)); }
   WString(const wchar_t* text, ContainerSize count) { this.append(text, count); }
   WString(const wchar_t* first, const wchar_t* last) { this.append(first, checkedSize(last - first, "string too long")); }
+  // The units of a list, `WString{L'a', L'b'}`, as std::wstring's.
+  implicit WString(InitializerList<wchar_t> list) { this.append(list.begin(), list.size()); }
 
   // What input iterators of any other kind give, each converted to wchar_t: `WString(name.begin(), name.end())` of a String.
   template<typename It> requires (CharacterIterator<It, wchar_t>)
@@ -82,6 +84,14 @@ public:
   {
     WString copy(text); // text may point into this WString
     this = move(copy);
+    return this;
+  }
+
+  // The units of a list, `name = {L'a', L'b'};`, none for `name = {};`.
+  WString& operator=(InitializerList<wchar_t> list)
+  {
+    this.clear();
+    this.append(list.begin(), list.size());
     return this;
   }
 

@@ -30,9 +30,11 @@ Construction: `String()` (empty), from a zero-terminated `const char*`, from `(c
 from a `[first, last)` pair of `const char*` or of any other input iterators, each element converted to char
 (`String(bytes.begin(), bytes.end())` of a Vector<u8>), `(count, c)` (count copies of c), from a StringView,
 `(other, pos, count)` and `(other, pos)` (up to count bytes of other from pos, all the rest without count;
-OutOfRange when pos > other.size()). `"text"s` is a String of the literal's bytes, its zeros too (C++'s
-`operator""s`, found with no `using namespace std::literals`, which kpp has none of).
-Copy and move as in common.md. Assigning a char (`s = c`) makes it the whole text, one byte, as `assign(1, c)`.
+OutOfRange when pos > other.size()), from a list of chars (`String{'a', 'b'}`, two bytes).
+`"text"s` is a String of the literal's bytes, its zeros too (C++'s `operator""s`, found with no
+`using namespace std::literals`, which kpp has none of).
+Copy and move as in common.md. Assigning a char (`s = c`) makes it the whole text, one byte, as `assign(1, c)`;
+assigning a list of chars (`s = {'a', 'b'}`) makes them the whole text, `s = {}` empties it.
 
 Access:
 - `size()`, `length()`, `empty()`, `capacity()` (bytes that fit without allocating).
@@ -138,8 +140,9 @@ invalidated as String's are.
 Members, as String's of the same name but in units of wchar_t:
 - Construction: `WString()`, from a zero-terminated `const wchar_t*` (implicit), from
   `(const wchar_t*, count)`, from a `[first, last)` pair of `const wchar_t*`, `(count, c)`, from a
-  WStringView (implicit, as String's of a StringView); copy and move; assignment from a WString or a
-  `const wchar_t*`. `L"text"s` is a WString of the literal's units.
+  WStringView (implicit, as String's of a StringView), from a list of wchar_t; copy and move; assignment from a
+  WString, a `const wchar_t*` or a list of wchar_t (`w = {}` empties it). `L"text"s` is a WString of the
+  literal's units.
 - Access: `size()`, `length()`, `empty()`, `operator[](i)`, `at(i)` (throws OutOfRange), `front()`,
   `back()`, `data()`, `c_str()`, `begin()`, `end()`, `rbegin()`, `rend()`. `data()` and `c_str()`
   are never null: an empty WString's point at its terminator.

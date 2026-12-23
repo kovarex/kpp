@@ -1,0 +1,53 @@
+// spec: a String and a WString made from a braced list of characters hold those characters, and one assigned `{}` or such a list holds that one's, as std::string's initializer_list constructor and assignment have it, at compile time too
+// found by reading how braces are assigned: `text = {};` left a string of one zero character (its operator=(char) took the empty list), `text = {'x', 'y'}` one of 120 characters and `std::String{'a', 'b'}` one of 97, silently
+constexpr usize sizesAtCompileTime()
+{
+  std::String text = "abc";
+  text = {};
+  usize all = text.size();
+  text = {'x', 'y'};
+  all = all * 10 + text.size();
+  all = all * 10 + std::String{'a', 'b', 'c'}.size();
+  text = std::String{};
+  return all * 10 + text.size();
+}
+
+static_assert(sizesAtCompileTime() == 230);
+
+struct Entry
+{
+  std::String name = "none";
+  std::Vector<std::String> parts;
+};
+
+i32 main()
+{
+  std::String text = "some text that is too long for the string's own room";
+  text = {};
+  std::println(text.size(), " ", text.empty(), " [", text, "]");
+  text = {'x', 'y'};
+  std::println(text.size(), " ", text);
+  text = {'z'};
+  std::println(text.size(), " ", text);
+  text = {'a', 'l', 'o', 'n', 'g', 'e', 'r', ' ', 'l', 'i', 's', 't', ' ', 'o', 'f', ' ', 'c', 'h', 'a', 'r', 'a', 'c', 't', 'e', 'r', 's'};
+  std::println(text.size(), " ", text);
+  text = 'c';
+  std::println(text);
+  text = "plain";
+  std::println(text);
+  char c = 'd';
+  std::String two{'a', 'b'}, one{c}, mixed{c, 'e'}, none{}, literal{"abc"}, zero = {'a', '\0', 'b'};
+  std::println(two, " ", two.size(), " ", one, " ", mixed, " ", none.size(), " ", literal, " ", zero.size());
+  std::String repeated(3, 'r');
+  std::println(repeated);
+  Entry entry;
+  entry.name = {};
+  entry.parts = {{'p', 'q'}, "r", {}};
+  std::println(entry.name.empty(), " ", entry.parts.size(), " ", entry.parts[0], entry.parts[1], entry.parts[2]);
+  std::WString wide = L"abc";
+  wide = {};
+  std::print(wide.size(), " ");
+  wide = {L'x', L'y'};
+  std::println(wide.size(), " ", wide == L"xy", " ", std::WString{L'a', L'b', L'c'}.size());
+  return 0;
+}
