@@ -950,6 +950,12 @@ public:
   // generation uses it (a construction, the variable's value), where C++ instantiates it, and it is
   // checked in the instance then; false for a class's constant described in debug information.
   Expr* instanceInitializer(VariableDecl* v, const TemplateArgs& args, bool used = true);
+  // The arguments of the template instance that made the closures of the type t; none for a lambda in no template.
+  TemplateArgs argumentsOfClosure(const Ty* t);
+  // The lambda whose closure has the type t, one in the pattern of an expansion, as a constant's evaluation typed it for the
+  // closure's element, and in args the arguments under which its call operator is emitted. Null where no evaluation typed it,
+  // and where that expansion is itself in another one's pattern.
+  LambdaExpr* elementLambda(const Ty* t, TemplateArgs& args);
   // The declaration a variable template takes its value from for these arguments (the
   // primary's parameters bound, defaults included): the most specialised matching partial or
   // full specialisation, or the primary, that one's own parameters bound in sourceArgs, and those of the classes around it by

@@ -2920,6 +2920,8 @@ auto GlobalScope::Impl::Walker::ctx() const -> TypeContext
   c.elementPacks = elementPacks;
   c.elementIndex = elementIndex;
   c.wholePacks = expansionWhole; // (one element of an expansion typed: the packs whole, for the class's own name and sizeof...)
+  if (!expansionTrail.empty())
+    c.elementTrail = &expansionTrail;
   return c;
 }
 

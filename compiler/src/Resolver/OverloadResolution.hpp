@@ -437,8 +437,9 @@
   // substituting: typed under a substitution deduction made, where what does not form is a substitution failure (Walker::formedOnly).
   // through: set to the classes the typed copy's names name members through, for their access (namesOnlyAccessible).
   // ofDecltype: e is decltype's operand, which gives functions named by one name no type to choose by.
+  // keepClosures: the copy's lambdas have the closures of e's (InstanceCopier::keepClosures).
   const Ty* typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed = nullptr, const Ty* objectType = nullptr, bool substituting = false,
-                                      NamingClasses* through = nullptr, bool ofDecltype = false);
+                                      NamingClasses* through = nullptr, bool ofDecltype = false, bool keepClosures = false);
   // The answer of e, a requires-expression or a noexcept operator, for ctx's arguments: 1 true, 0 false, -1 where it depends on a
   // parameter that has none.
   int8_t decidedFor(Expr* e, const TypeContext& ctx);

@@ -1106,11 +1106,11 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
     // typed for these arguments by a walk of its own, which recorded its choices: design.md 24), or
     // from a private copy (typed by privateLambdaInstance's walk, then per element by
     // retypeLambdaFor's). For a lambda emitted on demand codegen chooses.
-    choicesRecorded = !l->templateParams.empty() || retyped.lambda;
+    choicesRecorded = !l->templateParams.empty() || retyped.lambda || !args->elementPacks.empty(); // (lambdaOfElement's: typed for it)
   }
   // In a pack expansion's pattern: what it declares is of the element's types, that of the closure.
   std::optional<ElementClosure> element;
-  if (!args && t->count > 0 && currentArgs && !currentArgs->elementPacks.empty())
+  if (t->count > 0 && currentArgs && !currentArgs->elementPacks.empty())
     element.emplace(l, currentArgs->elementPacks, currentArgs->pairs, currentArgs->elementIndex);
   if (l->closure && l->closure->file)
     currentFile = l->closure->file;
@@ -1483,6 +1483,8 @@ auto codegen::Emitter::emitOwnCallOperator(const Ty* t, const std::vector<std::p
   bool inTemplate = !args.empty() || (l->closure && global.isTemplateContext(l->closure));
   if (inTemplate && args.empty())
     return false;
+  if (t->count > 0 && !(l = lambdaOfElement(t, args)))
+    return false;
   {
     auto lock = sharedLock();
     if (!sh.closuresEmitted.insert(t).second)
@@ -1536,12 +1538,21 @@ auto codegen::Emitter::emitOwnCallOperator(const Ty* t, const std::vector<std::p
   return true;
 }
 
+auto codegen::Emitter::lambdaOfElement(const Ty* t, TemplateArgs& args) -> LambdaExpr*
+{
+  LambdaExpr* l = global.elementLambda(t, args);
+  return l && !retypedPerElement(l->body, args) ? l : nullptr;
+}
+
 auto codegen::Emitter::emitCallOperatorWrittenHere(const Ty* t) -> bool
 {
   t = types.unqualified(t);
   LambdaExpr* l = lambdaOf(t);
   Decl* writer = l && l->templateParams.empty() && l->closure ? l->closure->parent : nullptr;
   if (!writer || (writer != currentFunction && writer != checkerChecked))
+    return false;
+  TemplateArgs ofElement;
+  if (t->count > 0 && !(l = lambdaOfElement(t, ofElement)))
     return false;
   ClosureInfo info = closureFor(t, l);
   {
@@ -1559,13 +1570,14 @@ auto codegen::Emitter::emitCallOperatorWrittenHere(const Ty* t) -> bool
   // The lambda of the body being emitted: a private copy's where an expansion or a `for constexpr` in it retypes the function.
   // (Until 2026-12-22 the instance's, which stayed as its walk had typed it: `static constexpr i32 (*p)() = [] { return
   // total(pick(Ts(1))...); };` called one element's pick for all of them, silently.)
-  forEachNode(currentFunction->body, [&](Node* n)
-  {
-    if (n->kind == NodeKind::LambdaExpr && static_cast<LambdaExpr*>(n)->closure == l->closure)
-      l = static_cast<LambdaExpr*>(n);
-  });
+  if (t->count == 0)
+    forEachNode(currentFunction->body, [&](Node* n)
+    {
+      if (n->kind == NodeKind::LambdaExpr && static_cast<LambdaExpr*>(n)->closure == l->closure)
+        l = static_cast<LambdaExpr*>(n);
+    });
   NameHome home(*this, lambdaHome(l, info.functionName));
-  emitLambda(l, t, types.function(t->inner ? t->inner : types.voidType(), t->args, false), info.functionName, nullptr);
+  emitLambda(l, t, types.function(t->inner ? t->inner : types.voidType(), t->args, false), info.functionName, t->count > 0 ? &ofElement : nullptr);
   return true;
 }
 

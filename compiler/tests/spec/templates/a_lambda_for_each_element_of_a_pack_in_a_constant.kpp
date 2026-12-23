@@ -1,0 +1,75 @@
+// spec: in a constant a lambda in the pattern of an expansion is a closure of its own for each element of the pack, as at run time (C++ [temp.variadic] 5): `total([&args] { return args * 2; }...)`. Its captures and its body name that element, whose type chooses the functions it calls; so in a constructor's initializers, `cells{makers()...}`, and in an expansion inside another one's lambda. `T(args...)` takes the elements there are.
+// found 2026-12-22 in Unreal's TStaticArray, whose constructors fill it by such lambdas: no such object was a constant, "a lambda's capture the evaluator cannot make".
+template<u32... I> struct Sequence { };
+template<u32 N, u32... I> struct MakeSequence { using Type = typename MakeSequence<N - 1, N - 1, I...>::Type; };
+template<u32... I> struct MakeSequence<0, I...> { using Type = Sequence<I...>; };
+struct EachTag { };
+struct AllTag { };
+struct Filled { };
+class Number
+{
+public:
+  constexpr Number() = default;
+  implicit constexpr Number(i32 v) : value(v) { }
+  constexpr Number(const Number& other) : value(other.value + 100) { }
+  constexpr Number(Number&& other) : value(other.value) { other.value = 0; }
+  constexpr i32 get() const { return this.value; }
+
+private:
+  i32 value = 0;
+};
+template<typename T, u32 Count> class Cells
+{
+public:
+  T cells[Count];
+  template<typename... Args> constexpr Cells(AllTag, Args&&... args) : Cells(Filled(), typename MakeSequence<Count>::Type(), [&args...](u32) { return T(args...); }) { }
+  template<typename... Args> constexpr Cells(EachTag, Args&&... args) : Cells(Filled(), [&args] { return T(std::forward<Args>(args)); }...) { }
+
+private:
+  template<u32... I, typename G> constexpr Cells(Filled, Sequence<I...>, G maker) : cells{maker(I)...} { }
+  template<typename... G> constexpr Cells(Filled, G... makers) : cells{makers()...} { }
+};
+constexpr Number seven = 7;
+constexpr Cells<i32, 3> each = Cells<i32, 3>(EachTag(), 1, i8(2), 3.5);
+constexpr Cells<i32, 3> all = Cells<i32, 3>(AllTag(), 7);
+constexpr Cells<i32, 2> none = Cells<i32, 2>(AllTag());
+constexpr Cells<Number, 3> numbers = Cells<Number, 3>(EachTag(), 1, seven, Number(9));
+static_assert(each.cells[2] == 3 && all.cells[2] == 7 && none.cells[1] == 0 && numbers.cells[0].get() == 1);
+
+constexpr i32 pick(i32) { return 1; }
+constexpr i32 pick(f64) { return 2; }
+constexpr i32 pick(i8) { return 3; }
+template<typename... Fs> constexpr i32 total(Fs... fs) { return (0 + ... + i32(fs())); }
+template<typename... Ts> constexpr i32 byReference(Ts... ts) { return total([&ts] { return ts * 2; }...); }
+template<typename... Ts> constexpr i32 byCopy(Ts... ts) { return total([ts] { return ts * 2; }...); }
+template<typename... Ts> constexpr i32 byDefault(Ts... ts) { return total([&] { return ts * 2; }...) * 100 + total([=] { return ts * 2; }...); }
+template<typename... Ts> constexpr i32 chosen(Ts... ts) { return total([&] { Ts v = ts; return pick(v) * i32(sizeof(Ts)); }...); }
+template<typename... Ts> constexpr i32 folded(Ts... ts) { return ([&] { return pick(ts); }() + ... + 0); }
+template<typename... Ts> constexpr i32 parameters(Ts... ts) { return ([](Ts v, auto w) { return pick(v) * 10 + pick(w); }(ts, ts) + ... + 0); }
+template<typename... Ts> constexpr i32 changed(Ts... ts) { (([&] { ts = Ts(ts + 1); }()), ...); return (i32(ts) + ... + 0); }
+template<typename... Us> struct Outer
+{
+  template<typename... Ts> static constexpr i32 inside(Ts... ts) { return ([&] { Us u = Us(2.5); return total([&] { return ts * pick(u); }...) * 100; }() + ... + 0); }
+};
+struct Row
+{
+  i32 first, second, third;
+  template<typename... Ts> constexpr Row(Ts... ts) : first(byReference(ts...)), second(chosen(ts...)), third(total([&ts, &this] { return ts + this.first; }...)) { }
+};
+constexpr Row row = Row(1, i8(2), 3.5);
+
+constexpr i32 constants[] = {
+  byReference(1, i8(2), 3.5), byCopy(1, i8(2), 3.5), byDefault(1, i8(2), 3.5), byDefault(), chosen(1, i8(2), 3.5, 4), folded(1, i8(2), 3.5), parameters(1, i8(2), 3.5), changed(1, i8(2), 3.5),
+  Outer<i32, f64, i8, i32>::inside(1, 10), row.first, row.second, row.third};
+i32 main()
+{
+  std::println(each.cells[0], " ", each.cells[1], " ", each.cells[2], " | ", all.cells[0], all.cells[1], all.cells[2], " | ", none.cells[0], none.cells[1]);
+  std::println(numbers.cells[0].get(), " ", numbers.cells[1].get(), " ", numbers.cells[2].get());
+  const Row made(1, i8(2), 3.5);
+  const i32 atRunTime[] = {
+    byReference(1, i8(2), 3.5), byCopy(1, i8(2), 3.5), byDefault(1, i8(2), 3.5), byDefault(), chosen(1, i8(2), 3.5, 4), folded(1, i8(2), 3.5), parameters(1, i8(2), 3.5), changed(1, i8(2), 3.5),
+    Outer<i32, f64, i8, i32>::inside(1, 10), made.first, made.second, made.third};
+  for (i32 i = 0; i < 12; ++i)
+    std::println(constants[i], " ", atRunTime[i]);
+  return 0;
+}

@@ -3586,7 +3586,7 @@ auto GlobalScope::Impl::signatureNesting() -> SignatureNesting&
 }
 
 auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed, const Ty* objectType, bool substituting,
-                                                  NamingClasses* through, bool ofDecltype) -> const Ty*
+                                                  NamingClasses* through, bool ofDecltype, bool keepClosures) -> const Ty*
 {
   SignatureNesting& nesting = signatureNesting();
   FunctionDecl* f = ctx.function;
@@ -3603,9 +3603,11 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   if (nesting.depth++ == 0)
     nesting.baseLevel = cachedLevels;
   InstanceCopier copier(instanceArena());
+  copier.keepClosures = keepClosures;
   Expr* copy = copier.expression(e);
   ResolveStats scratch;
   Walker probe(*this, scratch, localsOf(ctx), *tokens, text);
+  probe.closuresKept = keepClosures;
   // (in a substitution the file of a class's or an alias template's own code too, without which some of the walk's checks,
   // each of which makes the expression not well formed there, look at nothing; without arguments, as a specialization's
   // pattern is typed, its errors would be the program's: "'T' is not declared")
@@ -3635,7 +3637,10 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
     probe.elementPattern = copy;
     probe.inElementPattern = true;
     probe.retypingElements = true;
-    probe.expansionTrail.push_back(ctx.elementIndex); // (a lambda in it: that element's closure)
+    if (ctx.elementTrail) // (a lambda in it: that element's closure)
+      probe.expansionTrail = *ctx.elementTrail;
+    else
+      probe.expansionTrail.push_back(ctx.elementIndex);
   }
   if (f)
     for (Decl* p : f->params)

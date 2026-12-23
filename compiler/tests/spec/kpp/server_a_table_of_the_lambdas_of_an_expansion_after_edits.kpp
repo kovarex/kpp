@@ -1,0 +1,105 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a constant table of functions made of an expansion's lambdas, one for each element of a pack (a class template's static member and a function template's static local), when the function that one lambda calls is edited, taken out and put back, and when the lambdas' body is edited
+//--- step: the program
+i32 main()
+{
+  std::println(Table<i32, i8>::rows[0](), " ", Table<i32, i8>::rows[1](), " ", local<i8, i64>(0), " ", local<i8, i64>(1));
+  return 0;
+}
+// expect: 203 101 11 14
+//--- file: pick.kpp
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+//--- file: table.kpp
+template<typename... Ts> struct Table
+{
+  static constexpr i32 (*rows[])() = {[] { return pick(Ts(1)) + i32(sizeof(Ts)) / 4 * 200 + i32(sizeof(Ts)) % 4 * 100; }...};
+};
+template<typename... Ts> i32 local(i32 at)
+{
+  static constexpr i32 (*rows[])() = {[] { return pick(Ts(1)) + 10; }...};
+  return rows[at]();
+}
+//--- step: the function for i8 edited
+i32 main()
+{
+  std::println(Table<i32, i8>::rows[0](), " ", Table<i32, i8>::rows[1](), " ", local<i8, i64>(0), " ", local<i8, i64>(1));
+  return 0;
+}
+// expect: 203 102 12 14
+//--- file: pick.kpp
+constexpr i32 pick(i8) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+//--- file: table.kpp
+template<typename... Ts> struct Table
+{
+  static constexpr i32 (*rows[])() = {[] { return pick(Ts(1)) + i32(sizeof(Ts)) / 4 * 200 + i32(sizeof(Ts)) % 4 * 100; }...};
+};
+template<typename... Ts> i32 local(i32 at)
+{
+  static constexpr i32 (*rows[])() = {[] { return pick(Ts(1)) + 10; }...};
+  return rows[at]();
+}
+//--- step: the function for i8 taken out: the one for i32 is called
+i32 main()
+{
+  std::println(Table<i32, i8>::rows[0](), " ", Table<i32, i8>::rows[1](), " ", local<i8, i64>(0), " ", local<i8, i64>(1));
+  return 0;
+}
+// expect: 203 103 13 14
+//--- file: pick.kpp
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+//--- file: table.kpp
+template<typename... Ts> struct Table
+{
+  static constexpr i32 (*rows[])() = {[] { return pick(Ts(1)) + i32(sizeof(Ts)) / 4 * 200 + i32(sizeof(Ts)) % 4 * 100; }...};
+};
+template<typename... Ts> i32 local(i32 at)
+{
+  static constexpr i32 (*rows[])() = {[] { return pick(Ts(1)) + 10; }...};
+  return rows[at]();
+}
+//--- step: the function for i8 back, the lambdas edited
+i32 main()
+{
+  std::println(Table<i32, i8>::rows[0](), " ", Table<i32, i8>::rows[1](), " ", local<i8, i64>(0), " ", local<i8, i64>(1));
+  return 0;
+}
+// expect: 43 11 21 24
+//--- file: pick.kpp
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+//--- file: table.kpp
+template<typename... Ts> struct Table
+{
+  static constexpr i32 (*rows[])() = {[] { return pick(Ts(1)) + i32(sizeof(Ts)) * 10; }...};
+};
+template<typename... Ts> i32 local(i32 at)
+{
+  static constexpr i32 (*rows[])() = {[] { return pick(Ts(1)) + 20; }...};
+  return rows[at]();
+}
+//--- step: the first program again
+i32 main()
+{
+  std::println(Table<i32, i8>::rows[0](), " ", Table<i32, i8>::rows[1](), " ", local<i8, i64>(0), " ", local<i8, i64>(1));
+  return 0;
+}
+// expect: 203 101 11 14
+//--- file: pick.kpp
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+//--- file: table.kpp
+template<typename... Ts> struct Table
+{
+  static constexpr i32 (*rows[])() = {[] { return pick(Ts(1)) + i32(sizeof(Ts)) / 4 * 200 + i32(sizeof(Ts)) % 4 * 100; }...};
+};
+template<typename... Ts> i32 local(i32 at)
+{
+  static constexpr i32 (*rows[])() = {[] { return pick(Ts(1)) + 10; }...};
+  return rows[at]();
+}

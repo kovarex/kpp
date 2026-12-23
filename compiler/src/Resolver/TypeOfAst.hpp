@@ -84,6 +84,9 @@
     // One element of a type's pack expansion (convertType's PackType, `Element<Types, sizeof...(Types)>...`):
     // subst binds the packs to the element, this binds them whole, for `sizeof...` to count.
     const Subst* wholePacks = nullptr;
+    // The elements that the expansions around are evaluated for, the outermost first, the element that this context is for
+    // the last (Walker::expansionTrail, which a lambda's closure type is made of).
+    const std::vector<uint32_t>* elementTrail = nullptr;
     // Set to the alias template that the name converted names, where it names one (typeOfTypeDecl): what aliasForms asks.
     AliasUse* aliasUse = nullptr;
   };

@@ -1,0 +1,32 @@
+// spec: in a constant a lambda that a pattern calls where it is written has the types of the element at hand, whatever pack the rest of the pattern names (C++ [temp.variadic] 5): `((i32(ts) + [] { return pick(Ts(one)); }()) + ...)` calls for each element the `pick` of its own type, in a fold, in a call's arguments, in an array's elements, with an init-capture of that type, and with a capture of the element
+// found 2026-12-23: the lambda was typed once, for the last element, so the constant had that one's `pick` for every element, silently: 4 where the same call at run time gives 303.
+inline constexpr i32 one = 1;
+constexpr i32 pick(i32 v) { return v; }
+constexpr i32 pick(f64 v) { return 20 * i32(v); }
+constexpr i32 pick(i8 v) { return 300 * i32(v); }
+template<typename... Is> constexpr i32 total(Is... is) { return (0 + ... + is); }
+
+template<typename... Ts> constexpr i32 arguments(Ts... ts) { return total((i32(ts) + [] { return pick(Ts(one)); }())...); }
+template<typename... Ts> constexpr i32 initialized(Ts... ts) { return total((i32(ts) + [v = Ts(one)] { return pick(v); }())...); }
+template<typename... Ts> constexpr i32 folded(Ts... ts) { return (0 + ... + (i32(ts) + [v = Ts(one)] { return pick(v); }())); }
+template<typename... Ts> constexpr i32 foldedRight(Ts... ts) { return ((i32(ts) + [] { return pick(Ts(one)); }()) + ... + 0); }
+template<typename... Ts> constexpr i32 sized(Ts... ts) { return total((i32(ts) + [] { return i32(sizeof(Ts)); }())...); }
+template<typename... Ts> constexpr i32 captured(Ts... ts) { return total((i32(sizeof(Ts)) + [ts] { return pick(ts); }())...); }
+template<typename... Ts> constexpr i32 elements(Ts... ts)
+{
+  const i32 cells[] = {(i32(ts) + [] { return pick(Ts(one)); }())...};
+  i32 r = 0;
+  for (i32 c : cells)
+    r = r * 1000 + c;
+  return r;
+}
+template<typename... Ts> constexpr i32 compared(Ts... ts) { return (0 + ... + ([] { return pick(Ts(one)); }() > i32(ts) ? 1 : 10)); }
+
+constexpr i32 constants[] = {arguments(i8(1), 1), initialized(i8(1), 1), folded(i8(1), 1), foldedRight(2.0, i8(1), 1), sized(i8(1), 1, 2.0), captured(i8(1), 1), elements(i8(1), 1, 2.0), compared(i8(1), 1, 2.0)};
+i32 main()
+{
+  const i32 atRunTime[] = {arguments(i8(1), 1), initialized(i8(1), 1), folded(i8(1), 1), foldedRight(2.0, i8(1), 1), sized(i8(1), 1, 2.0), captured(i8(1), 1), elements(i8(1), 1, 2.0), compared(i8(1), 1, 2.0)};
+  for (i32 i = 0; i < 8; ++i)
+    std::println(constants[i], " ", atRunTime[i]);
+  return 0;
+}

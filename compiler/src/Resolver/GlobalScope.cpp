@@ -2682,6 +2682,26 @@ std::vector<Decl*> GlobalScope::packsNamedIn(Node* written, const TemplateArgs& 
   return packs;
 }
 
+TemplateArgs GlobalScope::argumentsOfClosure(const Ty* t)
+{
+  TemplateArgs args;
+  if (std::optional<Subst> s = impl->lambdaInstanceSubst(t))
+    for (const Subst::Pair& p : s->pairs)
+      args.pairs.push_back({p.param, p.type});
+  return args;
+}
+
+LambdaExpr* GlobalScope::elementLambda(const Ty* t, TemplateArgs& args)
+{
+  std::optional<Impl::ElementLambda> element = impl->elementLambda(t);
+  if (!element || element->trail.size() != 1)
+    return nullptr;
+  args = argumentsOfClosure(t);
+  args.elementPacks = element->packs;
+  args.elementIndex = element->trail[0];
+  return element->lambda;
+}
+
 ElementClosure::ElementClosure(const LambdaExpr* lambda, const std::vector<Decl*>& packs, const std::vector<std::pair<Decl*, const Ty*>>& args,
                                uint32_t index)
   : lambda(lambda), index(index), around(elementClosures)
