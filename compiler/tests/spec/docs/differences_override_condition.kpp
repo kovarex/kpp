@@ -1,0 +1,29 @@
+// spec: docs/differences-from-cpp.md, "Required `override`": a function of a class template that overrides in some instances alone says in which, `override(condition)`
+class Collector
+{
+public:
+  virtual i32 collect() const { return 1; }
+};
+class Plain
+{
+};
+template<typename T>
+class List : public T
+{
+public:
+  virtual i32 collect() const override(std::isBaseOf<Collector, T>) { return 2; }   // overrides where T has a collect
+};
+class Longer : public List<Plain>
+{
+public:
+  virtual i32 collect() const override { return 3; }
+};
+i32 main()
+{
+  List<Collector> list;
+  Longer longer;
+  const Collector& collector = list;
+  const List<Plain>& plain = longer;
+  std::println(collector.collect(), " ", plain.collect());
+  return 0;
+}

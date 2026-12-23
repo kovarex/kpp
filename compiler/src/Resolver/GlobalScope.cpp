@@ -7067,7 +7067,7 @@ bool GlobalScope::virtualIntroduced(FunctionDecl* f, const std::unordered_set<co
   if (impl->polymorphicBaseOf(owner, 0, false))
     return true;
   for (Decl* m : owner->members)
-    if (m && m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override | DF_Final | DF_Pure)) && !edited.count(m))
+    if (m && m->kind == NodeKind::FunctionDecl && (saysVirtual(m) || (m->flags & (DF_Final | DF_Pure))) && !edited.count(m))
       return true;
   return why = "a class's first virtual function or its last (whether the class is polymorphic changes)", false;
 }
@@ -7781,7 +7781,7 @@ namespace
       {
         auto* f = static_cast<const FunctionDecl*>(d);
         typeNodes.insert(typeNodes.end(),
-                         {f->returnType, f->trailingReturn, f->requiresClause, f->condition, f->explicitCondition, f->noexceptCondition});
+                         {f->returnType, f->trailingReturn, f->requiresClause, f->condition, f->explicitCondition, f->noexceptCondition, f->overrideCondition});
         named(f->name);
         for (Decl* p : f->params)
           if (p && p->kind == NodeKind::ParamDecl)
