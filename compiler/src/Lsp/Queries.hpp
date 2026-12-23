@@ -26,6 +26,8 @@ struct QueryTool
   const char* description;
   std::vector<QueryParameter> parameters;
   bool writes = false; // it changes files (rename): no read-only tool for kpp --mcp
+  bool script = false; // its answers are a script's to read: kpp query's on the command line, no tool of kpp --mcp, whose
+                       // every session holds each tool's schema whether it asks it or not
 };
 
 // The tools, each that writes no file with the two parameters that cut a long answer: maxChars, after which the answer
@@ -37,9 +39,12 @@ std::vector<QueryTool> withAnswerCut(std::vector<QueryTool> tools)
   for (QueryTool& t : tools)
     if (!t.writes)
     {
-      t.parameters.push_back({"maxChars", "integer", "Cut the answer at about this many characters (default 20000); it then ends with `next: CURSOR`"});
-      t.parameters.push_back({"cursor", "string", "The CURSOR a cut answer ended with: gives what follows"});
+      t.parameters.push_back({"maxChars", "integer", "Cut the answer at about this many characters (default 20000)"});
+      t.parameters.push_back({"cursor", "string", "A cut answer's `next: CURSOR`: gives what follows"});
     }
+  for (QueryTool& t : tools)
+    for (const char* name : {"reach", "graph", "owners", "changed"})
+      t.script = t.script || std::string(t.name) == name;
   return tools;
 }
 
@@ -48,9 +53,10 @@ const std::vector<QueryTool>& queryTools()
   // The MCP schema says what a call needs; docs/code-queries.md has the rest, and the agent sees the answer's form.
   static const char* name = "A name as code writes it (Box::area; its tail is enough); NAME:LINE picks one of several so named; a place, "
                             "FILE.kpp:LINE, is the declaration holding that line";
-  static const char* names = "Names as code writes them, each answered in turn (Box::area, Box::operator==; a name's tail is enough); "
-                             "NAME:LINE picks one of several so named; a place, FILE.kpp:LINE, is the declaration holding that line";
+  static const char* names = "Names as code writes them, each answered in turn (Box::area; NAME:LINE, or a place FILE.kpp:LINE, picks one)";
   static const char* line = "Picks, of several declarations so named, the one on this line";
+  // A walk's rules are described once, at callees: a schema cannot point at another tool's, and each tool's is sent whole.
+  static const char* same = "As callees'";
   static const char* rev = "A revision (commit, branch, tag): its files, parsed, nothing resolved";
   static const std::vector<QueryTool> tools = withAnswerCut({
     {"find",
@@ -80,13 +86,17 @@ const std::vector<QueryTool>& queryTools()
       {"line", "integer", line},
       {"limit", "integer", "At most this many uses of each (default 200)"},
       {"access", "string", "Only reads, or only writes", false, false, "read,write"},
-      {"as", "string", "field: instead of a type's uses, the data members and lambda captures that hold it", false, false, "field"}}},
+      {"as", "string", "field: instead of a type's uses, the data members and lambda captures that hold it", false, false, "field"},
+      {"format", "string", "jsonl: a JSON object a line, every item", false, false, "text,jsonl"}}},
     {"callers",
      "Who calls a function or writes a variable, a line per function: ask it before references when the functions are enough.",
      {{"names", "strings", names, true, true, nullptr, "name"},
       {"line", "integer", line},
       {"limit", "integer", "At most this many functions of each (default 200)"},
-      {"access", "string", "Only the functions that read it, or only those that write it", false, false, "read,write"}}},
+      {"access", "string", "Only the functions that read it, or only those that write it", false, false, "read,write"},
+      {"runs", "boolean",
+       "Every function that runs it, not only those that name it: a destructor, a constructor, a conversion, an override of a "
+       "virtual function called. Some seconds on a large program, the first time after a change"}}},
     {"body",
      "A function's or a class's code, instead of reading its file: the text that edit and replace change. "
      "A class over 60 lines is an overview, its functions folded (body CLASS::FUNCTION gives one). rev: its text at a "
@@ -99,11 +109,15 @@ const std::vector<QueryTool>& queryTools()
       {"context", "integer", "With match: lines before and after each match (default 2)"},
       {"lines", "string", "Only the file's lines FIRST-LAST, or one LINE"},
       {"rev", "string", rev},
-      {"diff", "string", "A revision: what changed in it since then, as diff hunks"}}},
+      {"diff", "string", "A revision: what changed in it since then, as diff hunks"},
+      {"only", "string", "An error when the name (a place, too) is anything else", false, false, "function,class,variable"},
+      {"format", "string", "jsonl: a JSON object a line, every item", false, false, "text,jsonl"}}},
     {"implementations",
      "Who derives from a class or overrides a virtual function, which a text search cannot tell. "
      "Derived classes at every depth, or the overrides.",
-     {{"names", "strings", names, true, true, nullptr, "name"}, {"line", "integer", line}}},
+     {{"names", "strings", names, true, true, nullptr, "name"},
+      {"line", "integer", line},
+      {"format", "string", "jsonl: a JSON object a line, every item", false, false, "text,jsonl"}}},
     {"tests",
      "Which tests to run after a change, instead of all of them: changed, for everything changed since a revision. "
      "The tests that reach a declaration's code, and the test runner's arguments that run them.",
@@ -153,18 +167,89 @@ const std::vector<QueryTool>& queryTools()
       {"limit", "integer", "At most this many data members and globals of each (default 200)"},
       {"reads", "boolean", "Those it only reads too"},
       {"functions", "boolean", "Each on a line of its own, with the first function found to write it"},
-      {"depth", "integer", "Only what is reached through this many calls or fewer: 0 the function's own code (default: all)"}}},
+      {"depth", "integer", "Only what is reached through this many calls or fewer: 0 the function's own code (default: all)"},
+      {"sites", "boolean", "Every read and write, with its column and the path of the object"},
+      {"assume", "strings", same},
+      {"as", "string", same},
+      {"types", "strings", same},
+      {"typesUnder", "strings", same},
+      {"instantiation", "strings", same},
+      {"lambdas", "boolean", same},
+      {"withoutLambdasPassedTo", "strings", same},
+      {"cut", "strings", same},
+      {"cutFile", "string", same},
+      {"format", "string", "jsonl: a JSON object a line, every item", false, false, "text,jsonl"}}},
     {"callees",
      "What a function calls, without reading its code. "
      "Each callee once with its first call's place (operators, constructors and destructors too).",
      {{"names", "strings", names, true, true, nullptr, "name"},
       {"line", "integer", line},
       {"limit", "integer", "At most this many functions of each (default 200)"},
-      {"depth", "integer", "What is reached through this many calls or fewer (default 1: its own code's calls)"}}},
+      {"depth", "integer", "What is reached through this many calls or fewer (default 1: its own code's calls)"},
+      {"sites", "boolean", "Every call, with its column and its object, not each callee's first"},
+      {"assume", "strings", "Taken as true, so that what it rules out is left out: `Pool::running != nullptr`, `!busy`, `mode == Mode::Idle`"},
+      {"as", "string", "The class of the object the function runs on: virtual calls on `this` run that class's functions"},
+      {"types", "strings", "The classes of the objects there are (+CLASS: its derived ones too): a virtual call runs theirs alone"},
+      {"typesUnder", "strings", "With types: only for calls on objects of these classes or ones derived from them"},
+      {"instantiation", "strings", "Of a template function, the instances with this argument alone: T=Inserter"},
+      {"lambdas", "boolean", "A lambda is a function of its own, with where it goes; calls of stored ones are followed"},
+      {"withoutLambdasPassedTo", "strings", "Functions whose lambda arguments are left out (they run later)"},
+      {"cut", "strings", "Functions not entered: names, patterns (*::getDump), or paths (src/Gui/)"},
+      {"cutFile", "string", "A file of them, one a line, # before a comment"},
+      {"format", "string", "jsonl: a JSON object a line, every item", false, false, "text,jsonl"}}},
     {"path",
      "How one function reaches another, or that it cannot: whether update can end in save. "
      "One shortest chain of calls, each with its place.",
-     {{"names", "strings", "Two functions: the one the chain starts at, then the one it ends at", true, true}}},
+     {{"names", "strings", "Two functions: the one the chain starts at, then the one it ends at", true, true},
+      {"assume", "strings", same},
+      {"as", "string", same},
+      {"types", "strings", same},
+      {"typesUnder", "strings", same},
+      {"instantiation", "strings", same},
+      {"lambdas", "boolean", same},
+      {"withoutLambdasPassedTo", "strings", same},
+      {"cut", "strings", same},
+      {"cutFile", "string", same}}},
+    {"reach",
+     "Everything some functions can run, under what is known of the state and the objects: one walk from all of them. "
+     "Each function once, with the call that reaches it first.",
+     {{"names", "strings", names, true, true, nullptr, "name"},
+      {"line", "integer", line},
+      {"limit", "integer", "At most this many functions (default 200)"},
+      {"depth", "integer", "Only what is reached through this many calls or fewer (default: all)"},
+      {"effects", "boolean", "Each function's writes too"},
+      {"reads", "boolean", "With effects: its reads too"},
+      {"assume", "strings", same},
+      {"as", "string", same},
+      {"types", "strings", same},
+      {"typesUnder", "strings", same},
+      {"instantiation", "strings", same},
+      {"lambdas", "boolean", same},
+      {"withoutLambdasPassedTo", "strings", same},
+      {"cut", "strings", same},
+      {"cutFile", "string", same},
+      {"format", "string", "jsonl: a JSON object a line, every item", false, false, "text,jsonl"}}},
+    {"graph",
+     "The calls, reads and writes of every function, for a script: the whole program at once instead of a query a function. "
+     "With format jsonl; without, each function's counts.",
+     {{"under", "string", "Only the functions of the files under this path (src/Entity/)"},
+      {"limit", "integer", "At most this many functions (default 200)"},
+      {"lambdas", "boolean", "A lambda is a function of its own"},
+      {"format", "string", "jsonl: a JSON object a line, every item", false, false, "text,jsonl"}}},
+    {"owners",
+     "Where the objects of a class live, to tell whether two can share one: what holds it by value or by an owning pointer. "
+     "Then what holds those, up to what nothing owns.",
+     {{"names", "strings", names, true, true, nullptr, "name"},
+      {"line", "integer", line},
+      {"limit", "integer", "At most this many holders of each (default 200)"},
+      {"format", "string", "jsonl: a JSON object a line, every item", false, false, "text,jsonl"}}},
+    {"changed",
+     "Which functions and classes changed, to ask again only about those. "
+     "Against a revision by their text; against a stamp also those whose calls resolve otherwise.",
+     {{"since", "string", "A revision, or a file that stamp wrote"},
+      {"stamp", "string", "A file to write the program's stamp to, for a later since"},
+      {"limit", "integer", "At most this many (default 200)"},
+      {"format", "string", "jsonl: a JSON object a line, every item", false, false, "text,jsonl"}}},
     {"type",
      "What an `auto` is and which overload a call picks, without reading the declarations. "
      "The types of a line's `auto` locals and calls, or of one expression on it.",
@@ -178,7 +263,8 @@ const std::vector<QueryTool>& queryTools()
      {{"paths", "strings", "Files, each answered in turn: from the project's folder, or absolute", true, true, nullptr, "path,file,files"},
       {"depth", "integer", "Only declarations nested this deep or less: 0 a file's classes and functions, 1 their members too "
                            "(default: all)"},
-      {"rev", "string", rev}}},
+      {"rev", "string", rev},
+      {"format", "string", "jsonl: a JSON object a line, every item", false, false, "text,jsonl"}}},
     {"check",
      "Whether the program compiles now, without a build: after edits, with sinceLast, only what they broke or mended. "
      "The errors and warnings, and what was checked: configuration, folder and branch.",
@@ -229,6 +315,23 @@ struct Queries
       fclose(f);
     }
     return line.substr(0, line.find_first_of("\r\n"));
+  }
+
+  // A file's whole text; false when it cannot be read.
+  static bool readText(const std::string& path, std::string& text)
+  {
+    std::error_code ec;
+    if (!fs::is_regular_file(fs::path(path), ec))
+      return false;
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f)
+      return false;
+    char buffer[65536];
+    text.clear();
+    for (size_t n; (n = fread(buffer, 1, sizeof buffer, f)) > 0;)
+      text.append(buffer, n);
+    fclose(f);
+    return true;
   }
 
   // The branch of the git checkout the folder is in (a worktree's own), empty when it is in none or on no branch.
@@ -479,6 +582,96 @@ struct Queries
     return shownName(name);
   }
 
+  // A function's parameters as its id has them: `(i32, const Box&) const`.
+  std::string signatureOf(Decl* d)
+  {
+    const Ty* t = this->program.global ? this->global().typeOfDecl(d) : nullptr;
+    std::string out = "(";
+    if (t && t->kind == TyKind::Function)
+      for (size_t i = 0; i < t->args.size(); ++i)
+        out += (i ? ", " : "") + this->typeText(t->args[i]);
+    return out + ((d->flags & DF_Const) ? ") const" : ")");
+  }
+
+  // What names a declaration whatever lines are written above it, and what a query takes as its name: the qualified name, a
+  // function's with its parameters' types, a file's private one's with the file's tag.
+  // Where several functions share a name and parameters (each private to its file, overloads that differ by a constraint,
+  // a specialization beside its template), the id is the function's place, which names it too.
+  std::string idOf(Decl* d)
+  {
+    std::string id = this->nameAndParameters(d);
+    if (d->kind != NodeKind::FunctionDecl || !this->program.global || !hasTokens(d))
+      return id;
+    std::call_once(this->idsCounted, [&]
+    {
+      std::unordered_set<Decl*> seen;
+      std::function<void(Span<Decl*>)> walk = [&](Span<Decl*> decls)
+      {
+        for (Decl* x : decls)
+        {
+          if (x->kind == NodeKind::FunctionDecl && (static_cast<FunctionDecl*>(x)->body || (x->flags & DF_Default)) && hasTokens(x))
+          {
+            Decl* c = this->server.canonical(this->global(), x);
+            Decl* defined = this->global().definitionOf(c);
+            if (seen.insert(defined ? defined : c).second)
+              ++this->idCounts[this->nameAndParameters(c)];
+          }
+          walk(childrenOf(x));
+        }
+      };
+      for (const ParsedFile* file : this->program.files)
+        if (file->tokens && !file->path.empty() && file->path[0] != '<' && !file->isImported)
+          walk(file->decls);
+    });
+    auto count = this->idCounts.find(id);
+    if (count == this->idCounts.end() || count->second < 2)
+      return id;
+    // (a test with a fixture is its body, a member of the fixture's class, and the function the parser writes to run it,
+    // both at the test's place)
+    if (id.starts_with("test ") || id.starts_with("generate "))
+      return d->parent && d->parent->kind == NodeKind::ClassDecl ? id : id + " (its runner)";
+    Decl* defined = this->global().definitionOf(d);
+    return this->place(defined && hasTokens(defined) ? defined : d);
+  }
+
+  std::once_flag idsCounted;
+  std::unordered_map<std::string, int> idCounts;
+
+  std::string nameAndParameters(Decl* d)
+  {
+    std::string id = this->qualified(d);
+    if (std::string tagged = this->server.qualifiedNameShown(this->program, d); tagged.find("__kpp_") == std::string::npos)
+      id = tagged;
+    if (d->kind != NodeKind::FunctionDecl || id.compare(0, 5, "test ") == 0 || id.compare(0, 9, "generate ") == 0)
+      return id;
+    return id + this->signatureOf(d);
+  }
+
+  // A name written with a function's parameters (an id, `Box::grow(i32)`) without them, and them; a name without any, and a
+  // call's empty parentheses, as it is.
+  static std::string withoutSignature(const std::string& name, std::string& signature)
+  {
+    std::string head = name;
+    if (head.size() > 6 && head.compare(head.size() - 6, 6, " const") == 0)
+      head.resize(head.size() - 6);
+    if (head.empty() || head.back() != ')')
+      return name;
+    int open = 0;
+    for (size_t i = head.size(); i-- > 0;)
+      if (open += head[i] == ')' ? 1 : head[i] == '(' ? -1 : 0; open == 0)
+      {
+        // (`operator()` and `operator ()` alone are a name)
+        size_t before = i;
+        while (before > 0 && head[before - 1] == ' ')
+          --before;
+        if (before >= 8 && head.compare(before - 8, 8, "operator") == 0)
+          return name;
+        signature = name.substr(i);
+        return name.substr(0, i);
+      }
+    return name;
+  }
+
   // What an answer about the declarations a name found calls them: their one qualified name (Radar::getPictureBox is
   // Entity::getPictureBox, which Radar inherits; overloads share theirs), else the name as written.
   std::string named(const std::vector<Decl*>& found, const std::string& name)
@@ -712,10 +905,30 @@ struct Queries
   // unqualified name that names a type means the type, not its constructors. An enum's member functions too (the
   // symbols' list has its enumerators), and a class's member that only a base declares, the nearest base's. None:
   // error says so, with the names most like it.
-  std::vector<Decl*> lookup(const std::string& name, std::string& error)
+  std::vector<Decl*> lookup(const std::string& written, std::string& error)
   {
-    if (isPlace(name))
-      return this->declarationAt(name, error);
+    if (isPlace(written))
+      return this->declarationAt(written, error);
+    std::string signature;
+    std::string name = withoutSignature(written, signature);
+    std::vector<Decl*> named = this->lookupNamed(name, error);
+    if (signature.empty() || named.empty())
+      return named;
+    // (an id's parameters pick its overload; parentheses that are a call's, `grow()` and `grow(by)`, pick none)
+    auto plain = [](std::string s)
+    {
+      std::erase(s, ' ');
+      return s;
+    };
+    std::vector<Decl*> kept;
+    for (Decl* d : named)
+      if (d->kind == NodeKind::FunctionDecl && plain(this->signatureOf(d)) == plain(signature))
+        kept.push_back(d);
+    return kept.empty() ? named : kept;
+  }
+
+  std::vector<Decl*> lookupNamed(const std::string& name, std::string& error)
+  {
     std::vector<std::string> parts = nameParts(withoutWord(name));
     // (a private declaration's name as an older answer or the IR writes it: the tag picks its file's)
     std::string fileTag;
@@ -3514,6 +3727,7 @@ struct Queries
   struct Held
   {
     bool value = false, pointer = false, reference = false, owning = false;
+    bool elements = false; // the pointers are a container's elements (`std::Vector<Box*>`)
 
     bool any() const { return this->value || this->pointer || this->reference || this->owning; }
 
@@ -3525,7 +3739,7 @@ struct Queries
         if (is)
           out += (out.empty() ? "" : ", ") + std::string(word);
       };
-      add(this->pointer, "pointer");
+      add(this->pointer, this->elements ? "elements: pointer" : "pointer");
       add(this->reference, "reference");
       add(this->owning, "owning pointer");
       add(this->value, "by value");
@@ -3534,22 +3748,23 @@ struct Queries
   };
 
   // how: 0 itself, 1 behind a pointer, 2 a reference, 3 an owning pointer.
-  void holds(const Ty* t, Decl* target, int how, int depth, Held& out)
+  void holds(const Ty* t, Decl* target, int how, int depth, Held& out, bool element = false)
   {
     if (!t || depth > 24)
       return;
+    auto note = [&] { (how == 0 ? out.value : how == 1 ? out.pointer : how == 2 ? out.reference : out.owning) = true, out.elements = out.elements || (how == 1 && element); };
     switch (t->kind)
     {
     case TyKind::Pointer:
-      this->holds(t->inner, target, how == 0 ? 1 : how, depth + 1, out);
+      this->holds(t->inner, target, how == 0 ? 1 : how, depth + 1, out, element);
       break;
     case TyKind::LRef:
     case TyKind::RRef:
-      this->holds(t->inner, target, how == 0 ? 2 : how, depth + 1, out);
+      this->holds(t->inner, target, how == 0 ? 2 : how, depth + 1, out, element);
       break;
     case TyKind::Array:
     case TyKind::Vector:
-      this->holds(t->inner, target, how, depth + 1, out);
+      this->holds(t->inner, target, how, depth + 1, out, true);
       break;
     case TyKind::Pack:
       for (const Ty* a : t->args)
@@ -3561,10 +3776,12 @@ struct Queries
       if (!t->decl)
         break;
       if (this->server.canonical(this->global(), t->decl) == target)
-        (how == 0 ? out.value : how == 1 ? out.pointer : how == 2 ? out.reference : out.owning) = true;
-      bool owns = how == 0 && t->kind == TyKind::Class && declarationName(t->decl, *this->program.symbols) == "UniquePtr";
+        note();
+      const std::string name = t->kind == TyKind::Class ? declarationName(t->decl, *this->program.symbols) : std::string();
+      bool owns = how == 0 && name == "UniquePtr";
+      // (a function's parameters are no elements of it)
       for (const Ty* a : t->args)
-        this->holds(a, target, owns ? 3 : how, depth + 1, out);
+        this->holds(a, target, owns ? 3 : how, depth + 1, out, element || (how == 0 && !owns && !name.starts_with("Function")));
       break;
     }
     default:
@@ -3574,7 +3791,9 @@ struct Queries
 
   // references' answer with as field: the data members whose types hold the class or enum named, and the lambda
   // captures written out that do. One pass over the program's classes and lambdas; nothing is kept.
-  std::string holders(const std::string& name, int64_t line, size_t limit, std::string& error)
+  // each: called for each holder instead, when given: the data member or null, its or the captures' file and token, how.
+  using EachHolder = std::function<void(Decl* member, const ParsedFile* f, uint32_t token, const std::string& how, const std::string& captured)>;
+  std::string holders(const std::string& name, int64_t line, size_t limit, std::string& error, const EachHolder& each = nullptr)
   {
     std::vector<Decl*> found = this->atLine(this->lookup(name, error), line, name, error);
     if (found.empty())
@@ -3621,6 +3840,11 @@ struct Queries
           if (!held.any())
             continue;
           ++fieldCount;
+          if (each)
+          {
+            each(d, d->file, placeToken(d), held.words(), std::string());
+            continue;
+          }
           fields[this->pathOf(d->file)].push_back({this->lineOf(d->file, placeToken(d)), this->qualified(d) + ": " + this->text(d, false) + "  (" + held.words() + ")"});
         }
       }
@@ -3673,6 +3897,8 @@ struct Queries
         if (names.empty())
           return;
         ++captureCount;
+        if (each)
+          return each(nullptr, f, n->token, all.words(), names);
         size_t at = this->lineOf(f, n->token);
         captures[this->pathOf(f)].push_back({at, this->enclosing(f, n->token) + " captures " + names + "  (" + all.words() + "): " + this->lineText(f, at, 120)});
       });
@@ -3708,506 +3934,7 @@ struct Queries
     return out + this->errorsNote();
   }
 
-  // ---- what a function can write (effects) ----
-
-  // Whether a type is one a call goes through without naming a function: a function pointer, a member function pointer
-  // or a std::Function.
-  bool isFunctionValue(const Ty* t)
-  {
-    for (int depth = 0; t && depth < 8 && (t->kind == TyKind::LRef || t->kind == TyKind::RRef || t->kind == TyKind::Pointer); ++depth)
-    {
-      if (t->kind == TyKind::Pointer && t->inner && t->inner->kind == TyKind::Function)
-        return true;
-      t = t->inner;
-    }
-    if (!t)
-      return false;
-    return t->kind == TyKind::Function || t->kind == TyKind::MemberPointer ||
-           (t->kind == TyKind::Class && t->decl && declarationName(t->decl, *this->program.symbols).compare(0, 8, "Function") == 0 &&
-            this->qualified(t->decl).compare(0, 13, "std::Function") == 0);
-  }
-
-  // What a function's code calls, for the walks from a function down (effects, callees, path): the functions its text
-  // names, a virtual one's overrides, the operators and constructors its text calls without a name, and the destructors
-  // it runs: its locals', its by-value parameters', its temporaries', a delete's, and a destructor's own members' and
-  // bases'. Made for one answer and freed with it.
-  struct Calls
-  {
-    Queries& q;
-    GlobalScope& global;
-    // (the operators and constructions of each file, by token)
-    std::unordered_map<const ParsedFile*, std::vector<std::pair<uint32_t, const Decl*>>> operators;
-    std::unordered_map<const ParsedFile*, std::vector<std::pair<uint32_t, const Server::Cache::Construction*>>> constructions;
-    std::unordered_map<Decl*, Decl*> canonicals;
-
-    explicit Calls(Queries& q) : q(q), global(q.global())
-    {
-      q.server.knowReferences(q.program);
-      q.server.knowConstructions(q.program);
-      for (const Server::Cache::OperatorUse& u : q.server.cache.operatorUses)
-        this->operators[u.file].push_back({u.token, u.callee});
-      for (const Server::Cache::Construction& c : q.server.cache.constructions)
-        this->constructions[c.file].push_back({c.token, &c});
-      for (auto& [f, list] : this->operators)
-        std::sort(list.begin(), list.end());
-      for (auto& [f, list] : this->constructions)
-        std::sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    }
-
-    Decl* canonical(Decl* d)
-    {
-      auto [it, fresh] = this->canonicals.emplace(d, nullptr);
-      if (fresh)
-        it->second = this->q.server.canonical(this->global, d);
-      return it->second;
-    }
-
-    // A function's definition with its body, null when it has none here.
-    FunctionDecl* bodyOf(Decl* function)
-    {
-      Decl* defined = this->global.definitionOf(function);
-      if (!defined || !hasTokens(defined))
-        defined = function;
-      if (defined->kind != NodeKind::FunctionDecl || !static_cast<FunctionDecl*>(defined)->body || !hasTokens(defined))
-        return nullptr;
-      return static_cast<FunctionDecl*>(defined);
-    }
-
-    ClassDecl* classOf(const Ty* t)
-    {
-      while (t && t->kind == TyKind::Array)
-        t = t->inner;
-      if (!t || t->kind != TyKind::Class || t->isBraceList() || !t->decl)
-        return nullptr;
-      Decl* defined = this->global.definitionOf(t->decl);
-      Decl* cls = defined ? defined : t->decl;
-      return cls->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(cls) : nullptr;
-    }
-
-    // The destructors that destroying an object of a class runs first: the one it writes, else (it writes none) those
-    // of its data members and bases. A std::UniquePtr's (a `T^`'s) also what deleting its object runs.
-    template<class F>
-    void destructorsOf(const Ty* t, std::unordered_set<const Decl*>& seen, int depth, F&& found)
-    {
-      ClassDecl* c = this->classOf(t);
-      if (!c || depth > 16 || !seen.insert(c).second)
-        return;
-      while (t->kind == TyKind::Array)
-        t = t->inner;
-      if (!t->args.empty() && t->args[0] && this->q.qualified(c).compare(0, 14, "std::UniquePtr") == 0)
-        this->deleted(t->args[0], seen, depth + 1, found);
-      for (Decl* m : c->members)
-        if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor))
-        {
-          found(m);
-          return;
-        }
-      this->membersDestroyed(c, seen, depth, found);
-    }
-
-    template<class F>
-    void membersDestroyed(ClassDecl* c, std::unordered_set<const Decl*>& seen, int depth, F&& found)
-    {
-      if (!c->templateParams.empty())
-        return; // (a template's members have their types in its instances)
-      for (Decl* m : c->members)
-        if (m->kind == NodeKind::VariableDecl && !(m->flags & DF_Static))
-          this->destructorsOf(this->global.typeOfDecl(m), seen, depth + 1, found);
-      for (const ClassDecl::Base& b : c->bases)
-        if (b.type)
-          this->destructorsOf(this->global.typeOfAst(b.type, c), seen, depth + 1, found);
-    }
-
-    // `delete p` of a pointer to t: its class's destructors, and those of the classes derived from it, any of which the
-    // object may be.
-    template<class F>
-    void deleted(const Ty* t, std::unordered_set<const Decl*>& seen, int depth, F&& found)
-    {
-      ClassDecl* c = this->classOf(t);
-      if (!c)
-        return;
-      this->destructorsOf(t, seen, depth, found);
-      for (ClassDecl* x : this->q.server.derivedOf(this->q.program, this->canonical(c)))
-        if (seen.insert(x).second)
-        {
-          bool written = false;
-          for (Decl* m : x->members)
-            if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor))
-              found(m), written = true;
-          if (!written)
-            this->membersDestroyed(x, seen, depth, found);
-        }
-    }
-
-    // Each call in a function's code (defined: bodyOf's): call(callee, file, token, virtualFunction), the last the
-    // virtual function called when callee is an override that call may run instead; use(occurrence, variable) for each
-    // variable, data member or parameter its text names; unfollowed(file, token) for a call through a function's value.
-    template<class Call, class Use, class Unfollowed>
-    void each(FunctionDecl* defined, Call&& call, Use&& use, Unfollowed&& unfollowed)
-    {
-      const ParsedFile* f = defined->file;
-      const std::vector<Token>& tokens = *f->tokens;
-      uint32_t from = defined->token, to = std::min<uint32_t>(defined->endToken, uint32_t(tokens.size()));
-      const std::vector<Occurrence>& list = this->q.server.occurrencesOf(f);
-      for (auto o = std::lower_bound(list.begin(), list.end(), from, [](const Occurrence& x, uint32_t t) { return x.token < t; }); o != list.end() && o->token < to; ++o)
-      {
-        if (o->declaration || o->listed || !o->decl)
-          continue;
-        Decl* used = this->canonical(o->decl);
-        if (used->kind == NodeKind::FunctionDecl)
-        {
-          call(used, f, o->token, static_cast<Decl*>(nullptr));
-          // (a virtual call runs any override)
-          if (used->flags & (DF_Virtual | DF_Override | DF_Pure))
-            if (Decl* owner = this->global.owningClass(used))
-              for (ClassDecl* x : this->q.server.derivedOf(this->q.program, this->canonical(owner)))
-                for (Decl* m : x->members)
-                  if (m->kind == NodeKind::FunctionDecl &&
-                      this->q.server.sameVirtualFunction(this->global, static_cast<FunctionDecl*>(used), static_cast<FunctionDecl*>(m)))
-                    call(m, f, o->token, used);
-          continue;
-        }
-        if (used->kind != NodeKind::VariableDecl && used->kind != NodeKind::ParamDecl)
-          continue;
-        // (a call through a function's value: `visit(x)`, `(*visit)(x)`)
-        uint32_t next = o->token + 1;
-        if (next < to && tokens[next].is(P::RParen))
-          ++next;
-        if (next < to && tokens[next].is(P::LParen) && this->q.isFunctionValue(this->global.typeOfDecl(used)))
-          unfollowed(f, o->token);
-        use(*o, used);
-      }
-      if (auto found = this->operators.find(f); found != this->operators.end())
-        for (auto u = std::lower_bound(found->second.begin(), found->second.end(), std::pair<uint32_t, const Decl*>{from, nullptr}); u != found->second.end() && u->first < to; ++u)
-          call(const_cast<Decl*>(u->second), f, u->first, static_cast<Decl*>(nullptr));
-      if (auto found = this->constructions.find(f); found != this->constructions.end())
-        for (auto c = std::lower_bound(found->second.begin(), found->second.end(), from, [](const auto& x, uint32_t t) { return x.first < t; });
-             c != found->second.end() && c->first < to; ++c)
-          if (c->second->cls && c->second->cls->decl)
-            if (Decl* chosen = this->global.chooseConstructor(c->second->cls, c->second->args, nullptr, nullptr, c->second->copyInit))
-              call(chosen, f, c->first, static_cast<Decl*>(nullptr));
-      // The destructors it runs.
-      if (!defined->templateParams.empty())
-        return; // (a template's own code has no types: its instances do)
-      std::unordered_set<const Decl*> seen;
-      uint32_t at = defined->token;
-      auto destroyed = [&](Decl* destructor) { call(destructor, f, at, static_cast<Decl*>(nullptr)); };
-      if (defined->flags & DF_Destructor)
-        if (Decl* owner = this->global.owningClass(defined))
-          if (Decl* cls = this->global.definitionOf(owner); cls && cls->kind == NodeKind::ClassDecl)
-            this->membersDestroyed(static_cast<ClassDecl*>(cls), seen, 0, destroyed);
-      for (Decl* p : defined->params)
-        if (p && p->kind == NodeKind::ParamDecl)
-          at = p->token, this->destructorsOf(this->global.typeOfDecl(p), seen, 0, destroyed);
-      // (a returned value is the caller's to destroy)
-      std::unordered_set<const Node*> returned;
-      auto resultOf = [&](Expr* e, Decl* callee) -> const Ty*
-      {
-        if (returned.count(e))
-          return nullptr;
-        if (callee && callee->kind == NodeKind::FunctionDecl && callee->templateParams.empty())
-          if (const Ty* ft = this->global.typeOfDecl(callee); ft && ft->kind == TyKind::Function)
-            return ft->inner;
-        return e->ty;
-      };
-      forEachNode(defined->body, [&](Node* n)
-      {
-        at = n->token;
-        switch (n->kind)
-        {
-        case NodeKind::ReturnStmt:
-          if (Expr* value = static_cast<ReturnStmt*>(n)->value)
-            returned.insert(value);
-          return;
-        case NodeKind::VariableDecl:
-          if (!(static_cast<Decl*>(n)->flags & DF_Static) && static_cast<Decl*>(n)->templateParams.empty())
-            this->destructorsOf(this->global.typeOfDecl(static_cast<Decl*>(n)), seen, 0, destroyed);
-          return;
-        case NodeKind::DeleteExpr:
-          if (Expr* operand = static_cast<DeleteExpr*>(n)->operand; operand && operand->ty)
-            if (const Ty* pointer = this->global.types().stripRef(operand->ty); pointer && pointer->kind == TyKind::Pointer)
-              this->deleted(pointer->inner, seen, 0, destroyed);
-          return;
-        case NodeKind::CallExpr:
-        {
-          auto* c = static_cast<CallExpr*>(n);
-          this->destructorsOf(resultOf(c, c->callOperator ? c->callOperator : c->callee ? resolvedOf(c->callee) : nullptr), seen, 0, destroyed);
-          return;
-        }
-        case NodeKind::FunctionalCastExpr:
-          if (!returned.count(n))
-            this->destructorsOf(static_cast<Expr*>(n)->ty, seen, 0, destroyed);
-          return;
-        case NodeKind::BinaryExpr:
-          if (auto* b = static_cast<BinaryExpr*>(n); b->call == OperatorCall::Function && b->callee)
-            this->destructorsOf(resultOf(b, b->callee), seen, 0, destroyed);
-          return;
-        case NodeKind::UnaryExpr:
-          if (auto* u = static_cast<UnaryExpr*>(n); u->call == OperatorCall::Function && u->callee)
-            this->destructorsOf(resultOf(u, u->callee), seen, 0, destroyed);
-          return;
-        case NodeKind::IndexExpr:
-          if (auto* i = static_cast<IndexExpr*>(n); i->callee)
-            this->destructorsOf(resultOf(i, i->callee), seen, 0, destroyed);
-          return;
-        default:
-          return;
-        }
-      });
-    }
-  };
-
-  // The data members and globals a function and everything it can call write (reads: read too), by class. A walk over
-  // the calls in each function's code, from the one named; what it visited is freed with the answer.
-  std::string effects(const std::string& name, int64_t line, size_t limit, bool reads, int64_t maxDepth, std::string& error, bool functions = false)
-  {
-    std::vector<Decl*> found = this->atLine(this->lookup(name, error), line, name, error);
-    if (found.empty())
-      return std::string();
-    for (Decl* d : found)
-      if (d->kind != NodeKind::FunctionDecl)
-      {
-        error = "effects: of a function, not " + this->title(d) + "  " + this->place(d);
-        return std::string();
-      }
-    Calls calls(*this);
-    auto canonical = [&](Decl* d) { return calls.canonical(d); };
-    struct Effect
-    {
-      bool written = false;
-      Decl* in = nullptr; // the first function found to write it (else to read it)
-      const ParsedFile* file = nullptr;
-      uint32_t token = 0;
-      size_t writers = 0, readers = 0;
-      Decl* lastWriter = nullptr; // (a function's uses come together: one count per function)
-      Decl* lastReader = nullptr;
-    };
-    std::unordered_map<Decl*, Effect> effects;
-    std::vector<std::tuple<Decl*, const ParsedFile*, uint32_t>> unfollowed;
-    std::vector<Decl*> bodiless;
-    std::unordered_map<Decl*, int64_t> visited; // each function with its depth
-    std::deque<Decl*> pending;
-    size_t beyond = 0;
-    auto reach = [&](Decl* callee, int64_t depth)
-    {
-      if (!callee || callee->kind != NodeKind::FunctionDecl)
-        return;
-      callee = canonical(callee);
-      if (visited.count(callee))
-        return;
-      if (maxDepth >= 0 && depth > maxDepth)
-      {
-        ++beyond;
-        return;
-      }
-      visited.emplace(callee, depth);
-      pending.push_back(callee);
-    };
-    for (Decl* d : found)
-      reach(d, 0);
-    while (!pending.empty())
-    {
-      Decl* function = pending.front();
-      pending.pop_front();
-      int64_t depth = visited[function];
-      FunctionDecl* defined = calls.bodyOf(function);
-      if (!defined)
-      {
-        // (a pure virtual function's overrides are reached where it is called)
-        if (!(function->flags & DF_Pure))
-          bodiless.push_back(function);
-        continue;
-      }
-      calls.each(defined, [&](Decl* callee, const ParsedFile*, uint32_t, Decl*) { reach(callee, depth + 1); }, [&](const Occurrence& o, Decl* used)
-      {
-        bool member = used->parent && used->parent->kind == NodeKind::ClassDecl;
-        bool atFileScope = !used->parent || used->parent->kind == NodeKind::NamespaceDecl;
-        if (used->kind != NodeKind::VariableDecl || !(member || atFileScope) || (atFileScope && enclosingFunction(used->file->decls, used->token)))
-          return; // (a local, a parameter)
-        if (!o.write && !reads)
-          return;
-        Effect& e = effects[used];
-        if (!e.in || (o.write && !e.written))
-          e.written = e.written || o.write, e.in = function, e.file = defined->file, e.token = o.token;
-        if (o.write && e.lastWriter != function)
-          ++e.writers, e.lastWriter = function;
-        else if (!o.write && e.lastReader != function)
-          ++e.readers, e.lastReader = function;
-      }, [&](const ParsedFile* f, uint32_t token) { unfollowed.push_back({function, f, token}); });
-    }
-    // By class (globals first), each name once: `name  written in FUNCTION  place`; without functions, `name (N)` on the
-    // class's line, those only read after `reads`.
-    std::map<std::string, std::map<std::string, std::pair<bool, std::string>>> byOwner;
-    size_t written = 0, read = 0;
-    for (const auto& [d, e] : effects)
-    {
-      bool member = d->parent && d->parent->kind == NodeKind::ClassDecl;
-      std::string full = this->qualified(d);
-      size_t colons = member ? full.rfind("::") : std::string::npos;
-      (e.written ? written : read) += 1;
-      std::string how;
-      if (functions)
-        how = std::string(e.written ? "written in " : "read in ") + this->qualified(e.in) + "  " + this->pathOf(e.file) + ":" +
-              std::to_string(this->lineOf(e.file, e.token));
-      else if (size_t n = e.written ? e.writers : e.readers; n > 1)
-        how = " (" + std::to_string(n) + ")";
-      byOwner[member && colons != std::string::npos ? full.substr(0, colons) : std::string()][member && colons != std::string::npos ? full.substr(colons + 2) : full] =
-        {e.written, how};
-    }
-    std::string out = this->named(found, name) + " writes " + std::to_string(written) + (written == 1 ? " data member or global" : " data members and globals");
-    if (reads)
-      out += " and only reads " + std::to_string(read);
-    out += ", itself and the " + std::to_string(visited.size() - found.size()) + (visited.size() - found.size() == 1 ? " function" : " functions") +
-           " it can call" + (maxDepth >= 0 ? " through " + std::to_string(maxDepth) + (maxDepth == 1 ? " call" : " calls") + " or fewer" : "") +
-           " (a virtual call: every override; the destructors it runs too)";
-    bool counts = false;
-    for (const auto& [owner, names] : byOwner)
-      for (const auto& [own, how] : names)
-        counts = counts || (!functions && !how.second.empty());
-    if (counts)
-      out += "; (N): in N functions";
-    size_t shown = 0, left = 0;
-    for (const auto& [owner, names] : byOwner)
-    {
-      if (shown >= limit)
-      {
-        left += names.size();
-        continue;
-      }
-      out += "\n" + (owner.empty() ? std::string("globals") : owner);
-      if (functions)
-      {
-        for (const auto& [own, how] : names)
-          if (shown++ < limit)
-            out += "\n  " + own + "  " + how.second;
-          else
-            ++left;
-        continue;
-      }
-      // (written, then only read)
-      std::string line[2];
-      for (const auto& [own, how] : names)
-        if (shown++ < limit)
-          line[how.first] += (line[how.first].empty() ? "" : ", ") + own + how.second;
-        else
-          ++left;
-      out += ": " + line[1] + (line[0].empty() ? "" : (line[1].empty() ? "reads " : "; reads ") + line[0]);
-    }
-    if (left)
-      out += "\n... " + std::to_string(left) + " more (limit shows more)";
-    if (beyond)
-      out += "\ncalls deeper than depth " + std::to_string(maxDepth) + ", not followed (" + std::to_string(beyond) + ")";
-    out += this->cannotFollow(unfollowed, "whose target may write anything");
-    if (!bodiless.empty())
-    {
-      std::set<std::string> names;
-      for (Decl* d : bodiless)
-        names.insert(this->qualified(d));
-      out += "\nfunctions it can call that have no body here (" + std::to_string(names.size()) + "): imported C, built in or declared alone";
-      size_t k = 0;
-      for (const std::string& n : names)
-      {
-        if (k++ == 20)
-        {
-          out += "\n  ... " + std::to_string(names.size() - 20) + " more";
-          break;
-        }
-        out += "\n  " + n;
-      }
-    }
-    return out + this->errorsNote();
-  }
-
-  // ---- what a function calls (callees, path) ----
-
-  struct CallStep
-  {
-    Decl* by = nullptr;            // the function whose code calls it (null: one of those named)
-    const ParsedFile* file = nullptr;
-    uint32_t token = 0;            // where it is called
-    Decl* overrides = nullptr;     // the virtual function called there, when this is an override that call may run
-    int64_t depth = 0;
-    bool body = true;
-  };
-
-  struct CallWalk
-  {
-    std::unordered_map<Decl*, CallStep> steps;
-    std::vector<Decl*> order; // as reached, breadth first: those named, then what they call
-    size_t beyond = 0;
-    std::vector<std::tuple<Decl*, const ParsedFile*, uint32_t>> unfollowed;
-    Decl* hit = nullptr;
-  };
-
-  // The functions reached from some through the calls that can be followed, breadth first, each with the call that
-  // reached it first; it ends where one of until is reached, when given.
-  CallWalk walkCalls(Calls& calls, const std::vector<Decl*>& from, int64_t maxDepth, const std::unordered_set<Decl*>* until)
-  {
-    CallWalk walk;
-    std::deque<Decl*> pending;
-    for (Decl* d : from)
-      if (Decl* c = calls.canonical(d); walk.steps.emplace(c, CallStep{}).second)
-      {
-        walk.order.push_back(c);
-        pending.push_back(c);
-      }
-    while (!pending.empty() && !walk.hit)
-    {
-      Decl* function = pending.front();
-      pending.pop_front();
-      int64_t depth = walk.steps[function].depth;
-      FunctionDecl* defined = calls.bodyOf(function);
-      if (!defined)
-      {
-        walk.steps[function].body = false;
-        continue;
-      }
-      calls.each(defined, [&](Decl* callee, const ParsedFile* f, uint32_t token, Decl* overrides)
-      {
-        if (!callee || callee->kind != NodeKind::FunctionDecl || walk.hit)
-          return;
-        callee = calls.canonical(callee);
-        if (walk.steps.count(callee))
-          return;
-        if (maxDepth >= 0 && depth + 1 > maxDepth)
-        {
-          ++walk.beyond;
-          return;
-        }
-        walk.steps.emplace(callee, CallStep{function, f, token, overrides, depth + 1, true});
-        walk.order.push_back(callee);
-        pending.push_back(callee);
-        if (until && until->count(callee))
-          walk.hit = callee;
-      }, [](const Occurrence&, Decl*) {}, [&](const ParsedFile* f, uint32_t token) { walk.unfollowed.push_back({function, f, token}); });
-    }
-    return walk;
-  }
-
-  // The calls a walk could not follow, as an answer lists them.
-  std::string cannotFollow(const std::vector<std::tuple<Decl*, const ParsedFile*, uint32_t>>& unfollowed, const char* why)
-  {
-    if (unfollowed.empty())
-      return std::string();
-    std::set<std::string> rows;
-    for (const auto& [in, file, token] : unfollowed)
-    {
-      size_t at = this->lineOf(file, token);
-      rows.insert(this->qualified(in) + "  " + this->pathOf(file) + ":" + std::to_string(at) + ": " + this->lineText(file, at, 100));
-    }
-    std::string out = "\ncalls it cannot follow (" + std::to_string(rows.size()) + "): through a function pointer or a std::Function, " + why;
-    size_t k = 0;
-    for (const std::string& row : rows)
-    {
-      if (k++ == 20)
-      {
-        out += "\n  ... " + std::to_string(rows.size() - 20) + " more";
-        break;
-      }
-      out += "\n  " + row;
-    }
-    return out;
-  }
+  // ---- functions, for the walks over the calls (CallQueries) ----
 
   // The functions of a name, for a tool that is of functions alone; empty, with error, when it names anything else.
   std::vector<Decl*> functionsNamed(const char* tool, const std::string& name, int64_t line, std::string& error)
@@ -4220,98 +3947,6 @@ struct Queries
         return {};
       }
     return found;
-  }
-
-  // The functions a function calls, to a depth (1: its own code's), each once, by depth.
-  std::string callees(const std::string& name, int64_t line, size_t limit, int64_t maxDepth, std::string& error)
-  {
-    std::vector<Decl*> found = this->functionsNamed("callees", name, line, error);
-    if (found.empty())
-      return std::string();
-    Calls calls(*this);
-    CallWalk walk = this->walkCalls(calls, found, maxDepth, nullptr);
-    std::map<int64_t, std::vector<std::string>> byDepth;
-    size_t count = 0;
-    for (Decl* d : walk.order)
-    {
-      const CallStep& step = walk.steps[d];
-      if (!step.by)
-        continue;
-      ++count;
-      std::string row = this->qualified(d) + "  " + this->place(d) + "  (called " + (step.depth > 1 ? "in " + this->qualified(step.by) + " " : "") + "at " +
-                        this->pathOf(step.file) + ":" + std::to_string(this->lineOf(step.file, step.token));
-      if (step.overrides)
-        row += ", an override of " + this->qualified(step.overrides);
-      if (!step.body && !(d->flags & DF_Pure))
-        row += ", no body here";
-      byDepth[step.depth].push_back(row + ")");
-    }
-    std::string out = this->named(found, name) + " calls " + std::to_string(count) + (count == 1 ? " function" : " functions") +
-                      (maxDepth == 1 ? " in its own code" : maxDepth >= 0 ? " through " + std::to_string(maxDepth) + " calls or fewer" : " at any depth") +
-                      " (a virtual call: every override; the destructors it runs too)";
-    size_t shown = 0;
-    for (auto& [depth, rows] : byDepth)
-    {
-      std::sort(rows.begin(), rows.end());
-      if (byDepth.size() > 1 && shown < limit)
-        out += "\ndepth " + std::to_string(depth) + " (" + std::to_string(rows.size()) + "):";
-      for (const std::string& row : rows)
-        if (shown++ < limit)
-          out += "\n  " + row;
-    }
-    if (shown > limit)
-      out += "\n... " + std::to_string(shown - limit) + " more (limit shows more)";
-    if (walk.beyond)
-      out += "\ncalls deeper than depth " + std::to_string(maxDepth) + ", not followed (" + std::to_string(walk.beyond) + ")";
-    return out + this->cannotFollow(walk.unfollowed, "whose target is not listed") + this->errorsNote();
-  }
-
-  // One shortest chain of calls from a function to another.
-  std::string path(const std::string& from, int64_t fromLine, const std::string& to, int64_t toLine, std::string& error)
-  {
-    std::vector<Decl*> a = this->functionsNamed("path", from, fromLine, error);
-    if (a.empty())
-      return std::string();
-    std::vector<Decl*> b = this->functionsNamed("path", to, toLine, error);
-    if (b.empty())
-      return std::string();
-    Calls calls(*this);
-    std::unordered_set<Decl*> targets;
-    for (Decl* d : b)
-      targets.insert(calls.canonical(d));
-    std::string first = this->named(a, from), last = this->named(b, to);
-    for (Decl* d : a)
-      if (targets.count(calls.canonical(d)))
-        return first + " is " + last + ": no call between";
-    CallWalk walk = this->walkCalls(calls, a, -1, &targets);
-    if (!walk.hit)
-    {
-      size_t reached = walk.order.size() - a.size();
-      return first + " cannot reach " + last + " (through the calls that can be followed: " + std::to_string(reached) +
-             (reached == 1 ? " function" : " functions") + " reached, a virtual call's every override and the destructors run among them)" +
-             this->cannotFollow(walk.unfollowed, "any of which may call it") + this->errorsNote();
-    }
-    std::vector<Decl*> chain;
-    for (Decl* d = walk.hit; d; d = walk.steps[d].by)
-      chain.push_back(d);
-    std::reverse(chain.begin(), chain.end());
-    std::string out = first + " reaches " + last + " through " + std::to_string(chain.size() - 1) + (chain.size() == 2 ? " call" : " calls") +
-                      ", a shortest chain (calls at: the line of the next call):";
-    std::vector<FiledRow> rows;
-    for (size_t k = 0; k < chain.size(); ++k)
-    {
-      Decl* d = chain[k];
-      const CallStep& step = walk.steps[d];
-      std::string head = this->qualified(d) + (step.overrides ? " (an override of " + this->qualified(step.overrides) + ")" : std::string());
-      if (k + 1 < chain.size())
-      {
-        const CallStep& next = walk.steps[chain[k + 1]];
-        std::string line = std::to_string(this->lineOf(next.file, next.token));
-        head += ", calls at " + (next.file == d->file ? line : this->pathOf(next.file) + ":" + line);
-      }
-      rows.push_back(this->filedRow(d, head));
-    }
-    return out + "\n" + byFile(rows, true) + this->errorsNote();
   }
 
   // ---- the tests of what changed (tests, changed) ----
@@ -4347,20 +3982,25 @@ struct Queries
             uint32_t(std::lower_bound(tokens.begin(), tokens.end(), to, before) - tokens.begin())};
   }
 
-  // The tests that run a function whose code the working tree's files change against a revision. A changed line outside
-  // any function (a data member, a global, a class's head) is named, and what it reaches is not guessed at.
-  std::string testsChanged(const std::string& rev, size_t limit, std::string& error)
+  // What the working tree's files change against a revision.
+  struct Changed
+  {
+    std::vector<Decl*> functions, classes;       // whose code changed; that a line outside their functions changed in
+    std::vector<std::string> outside, elsewhere; // the lines outside any function; the files the cell does not compile
+  };
+
+  bool changedSince(const char* tool, const std::string& rev, Changed& found, std::string& error)
   {
     if (!this->revisionKnown(rev, error))
-      return std::string();
+      return false;
     std::string diff, untracked;
     // (each option that a git configuration may set otherwise is given: read below are `--- a/PATH`, `+++ b/PATH` and the changed
     // lines alone, where diff.mnemonicPrefix writes `c/` and `w/`, diff.noprefix neither, and diff.interHunkContext joins changes)
     if (this->git({"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0", "--inter-hunk-context=0",
                    "--src-prefix=a/", "--dst-prefix=b/", "--relative", rev, "--", "*.kpp"}, diff) != 0)
     {
-      error = "tests: git could not compare the files with " + rev + ": " + firstLine(diff);
-      return std::string();
+      error = std::string(tool) + ": git could not compare the files with " + rev + ": " + firstLine(diff);
+      return false;
     }
     this->git({"ls-files", "--others", "--exclude-standard", "--", "*.kpp"}, untracked);
     // Each changed file's changed lines, as the file is now (first, last); removed: a place lines were removed at
@@ -4420,9 +4060,10 @@ struct Queries
       if (f->tokens && !f->path.empty() && f->path[0] != '<')
         files.emplace(this->pathOf(f), f);
     GlobalScope& global = this->global();
-    std::vector<Decl*> functions;
+    std::vector<Decl*>& functions = found.functions;
     std::unordered_set<Decl*> listed;
-    std::vector<std::string> outside, elsewhere;
+    std::vector<std::string>& outside = found.outside;
+    std::vector<std::string>& elsewhere = found.elsewhere;
     for (const auto& [path, ranges] : changed)
     {
       auto known = files.find(path);
@@ -4473,6 +4114,9 @@ struct Queries
             flush();
             continue;
           }
+          if (Decl* type = enclosingType(&global, f->decls, first, nullptr); type && type->kind == NodeKind::ClassDecl)
+            if (Decl* c = this->server.canonical(global, type); listed.insert(c).second)
+              found.classes.push_back(c);
           from = from ? from : l;
           to = l;
         }
@@ -4481,6 +4125,19 @@ struct Queries
     }
     for (const std::string& path : gone)
       outside.push_back(path + ": the file is removed");
+    return true;
+  }
+
+  // The tests that run a function whose code the working tree's files change against a revision. A changed line outside
+  // any function (a data member, a global, a class's head) is named, and what it reaches is not guessed at.
+  std::string testsChanged(const std::string& rev, size_t limit, std::string& error)
+  {
+    Changed changed;
+    if (!this->changedSince("tests", rev, changed, error))
+      return std::string();
+    const std::vector<Decl*>& functions = changed.functions;
+    const std::vector<std::string>& outside = changed.outside;
+    const std::vector<std::string>& elsewhere = changed.elsewhere;
     std::string out = std::to_string(functions.size()) + (functions.size() == 1 ? " function's code is" : " functions' code is") + " changed in the files as they are now against " +
                       rev + (functions.empty() ? "" : ":");
     std::vector<std::string> rows;

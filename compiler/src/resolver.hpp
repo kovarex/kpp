@@ -984,6 +984,11 @@ public:
   bool methodDescriptorsOf(const Ty* cls, std::vector<const Ty*>& out);
   // enumerators(E)'s descriptors of enumeration enumType, one per value (design.md 8.3); false when the compiler cannot list them.
   bool enumeratorDescriptorsOf(const Ty* enumType, std::vector<const Ty*>& out);
+  // What the variable of a `for constexpr` in function, an instantiation for args, is bound to in turn; false when the
+  // compiler cannot list them. held: the typed union whose alternatives the switch of a `u[]` goes over, null for a loop
+  // the program writes.
+  bool forConstexprElementsIn(ForConstexprStmt* loop, FunctionDecl* function, const TemplateArgs& args, const Ty* held,
+                              std::vector<const Ty*>& out);
   // The value of the constant expression e (read from file, written in context: a function, the
   // variable whose initializer it is, a class) under args: the checker's compile-time evaluator,
   // with the code generator's arithmetic mode, enumeration storage and layouts (hooks). Null when
@@ -1246,6 +1251,9 @@ private:
   struct Impl;
   const Ty* inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args, bool inClass = true,
                             const TemplateArgs* earlier = nullptr, const Ty* destroyed = nullptr);
+  // use(the names and arguments in scope where t is written, an Impl::TypeContext).
+  template<typename Use>
+  auto withTypeContextOf(Node* t, Decl* context, const TemplateArgs& args, bool inClass, Use&& use);
   // aliasNameOf's table, made again after the index changed or an alias's declared type was forgotten (under
   // Impl::aliasNamesMutex).
   void makeAliasNames();
@@ -1286,6 +1294,18 @@ public:
   void forEachInstanceCopy(const ParsedFile& file, const std::function<void(Node* copy, const Decl* source)>& visit);
   // The same for every file at once, with the file each copy's tokens index (`kpp --lsp`'s rename).
   void forEachInstanceCopy(const std::function<void(Node* copy, const Decl* source, const ParsedFile& file)>& visit);
+  // The instances' own copies of functions and of generic lambdas' bodies, each with what it is an instance of: its template's
+  // arguments and its class's (args), and the class instance it is a member of (thisType, null for none). `kpp query`'s calls
+  // of one instance.
+  struct FunctionInstance
+  {
+    FunctionDecl* body = nullptr;
+    LambdaExpr* lambda = nullptr; // a generic lambda's call operator's (body is null then)
+    const Decl* source = nullptr;
+    const Ty* thisType = nullptr;
+    TemplateArgs args;
+  };
+  void forEachFunctionInstance(const std::function<void(const FunctionInstance& instance)>& visit);
   // The names in a file's lists of functions and classes as audiences (design.md 15, `private(Inserter::update, Belt)`), each
   // with its first token and the declarations it names, every overload's of a function: `kpp --lsp`'s references of them.
   void forEachListedName(const ParsedFile& file, const std::function<void(const QualifiedName& name, uint32_t token, const std::vector<Decl*>& named)>& visit) const;

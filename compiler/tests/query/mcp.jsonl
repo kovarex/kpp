@@ -57,3 +57,6 @@ this line is no JSON
 {"jsonrpc":"2.0","id":49,"method":"tools/call","params":{"name":"layout","arguments":{"names":["Label"]}}}
 {"jsonrpc":"2.0","id":50,"method":"tools/call","params":{"name":"members","arguments":{"name":"Box","maxChars":200}}}
 {"jsonrpc":"2.0","id":51,"method":"tools/call","params":{"name":"members","arguments":{"name":"Box","maxChars":200,"cursor":"3"}}}
+{"jsonrpc":"2.0","id":52,"method":"tools/call","params":{"name":"effects","arguments":{"names":["Laboratory::addProgress","Laboratory::outside"],"assume":["Pass::current != nullptr"],"cut":["std::Vector::push_back"]}}}
+{"jsonrpc":"2.0","id":53,"method":"tools/call","params":{"name":"callees","arguments":{"name":"Machine::stop","types":["Miner"],"typesUnder":["Machine"],"format":"jsonl"}}}
+{"jsonrpc":"2.0","id":54,"method":"tools/call","params":{"name":"reach","arguments":{"names":["Laboratory::update"]}}}

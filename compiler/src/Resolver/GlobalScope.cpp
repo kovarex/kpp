@@ -2941,8 +2941,8 @@ std::optional<std::string> GlobalScope::runBuild(std::string_view configuration,
 }
 
 // typeOfAstIn's and templateArgumentIn's context: the scope, parameters and aliases at node t written in context, under args.
-const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args, bool inClass,
-                                       const TemplateArgs* earlier, const Ty* destroyed)
+template<typename Use>
+auto GlobalScope::withTypeContextOf(Node* t, Decl* context, const TemplateArgs& args, bool inClass, Use&& use)
 {
   Impl::DeclContext dc;
   impl->declContextFor(context, dc);
@@ -2986,10 +2986,27 @@ const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, De
     ctx.elementPacks = &args.elementPacks;
     ctx.elementIndex = args.elementIndex;
   }
-  if (destroyed)
-    return impl->memberQualifier(static_cast<NamedType*>(t), destroyed, ctx, 0);
-  Subst before = earlier ? toSubst(*earlier) : Subst{};
-  return asArgument ? impl->templateArgument(t, param, ctx, 0, earlier ? &before : nullptr) : impl->convertType(static_cast<Type*>(t), ctx, 0);
+  return use(ctx);
+}
+
+const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args, bool inClass,
+                                       const TemplateArgs* earlier, const Ty* destroyed)
+{
+  return withTypeContextOf(t, context, args, inClass, [&](const Impl::TypeContext& ctx) -> const Ty*
+  {
+    if (destroyed)
+      return impl->memberQualifier(static_cast<NamedType*>(t), destroyed, ctx, 0);
+    Subst before = earlier ? toSubst(*earlier) : Subst{};
+    return asArgument ? impl->templateArgument(t, param, ctx, 0, earlier ? &before : nullptr) : impl->convertType(static_cast<Type*>(t), ctx, 0);
+  });
+}
+
+bool GlobalScope::forConstexprElementsIn(ForConstexprStmt* loop, FunctionDecl* function, const TemplateArgs& args, const Ty* held,
+                                         std::vector<const Ty*>& out)
+{
+  if (held)
+    return impl->reflectedElementsOf(held, Impl::ReflectionList::Alternatives, out, 0);
+  return withTypeContextOf(loop->list, function, args, true, [&](const Impl::TypeContext& ctx) { return impl->constForConstexprElements(loop, ctx, out, 0); });
 }
 
 const Ty* GlobalScope::typeOfAstIn(Type* t, Decl* context, const TemplateArgs& args)
@@ -4200,6 +4217,34 @@ void GlobalScope::forEachInstanceCopy(const std::function<void(Node* copy, const
         visit(record->init, source, *record->of->file);
       if (record->lambda && record->of && record->of->file)
         visit(record->lambda, source, *record->of->file);
+    }
+  }
+}
+
+void GlobalScope::forEachFunctionInstance(const std::function<void(const FunctionInstance& instance)>& visit)
+{
+  for (Impl::InstanceShard& shard : impl->instanceShards)
+  {
+    std::lock_guard lock(shard.mutex);
+    for (auto& [key, record] : shard.map)
+    {
+      if (!record->body && !record->lambda)
+        continue;
+      // (the key: the declaration, the type of `this`, then each parameter with its argument: claimInstance)
+      FunctionInstance instance;
+      instance.body = record->body;
+      instance.lambda = record->lambda;
+      instance.source = record->recheck && record->recheck->source ? record->recheck->source : record->of;
+      if (key.size() >= 16)
+        memcpy(&instance.thisType, key.data() + 8, 8);
+      for (size_t at = 16; at + 16 <= key.size(); at += 16)
+      {
+        std::pair<Decl*, const Ty*> pair;
+        memcpy(&pair.first, key.data() + at, 8);
+        memcpy(&pair.second, key.data() + at + 8, 8);
+        instance.args.pairs.push_back(pair);
+      }
+      visit(instance);
     }
   }
 }

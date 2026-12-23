@@ -240,6 +240,109 @@ path strengthOfNew wrapped
 path Depot::note Depot::growAll
 path main
 path Depot main
+# What can run in a pass (Passes.kpp): code an assumption makes unreachable is left out (an if with a declaration and its
+# return, an assert, ||, ?:, a switch on an enumerator, a small function that returns by it), an assumption no code asks
+# is said, and what is refused.
+callees Laboratory::addProgress Laboratory::transmit Laboratory::hand
+callees Laboratory::addProgress --assume "Pass::current != nullptr"
+callees Laboratory::transmit --assume "Pass::current != nullptr" --without-lambdas-passed-to Pass::defer
+callees Laboratory::hand --assume "Pass::current != nullptr" --assume "!Pass::owns()" --without-lambdas-passed-to Pass::defer
+callees Laboratory::outside --assume Pass::current
+callees Laboratory::platformWork --assume "Pass::current && !Pass::current->isPlatform && Machine::active"
+callees Laboratory::act --assume "Laboratory::mode == Mode::Busy"
+callees Laboratory::act --assume "Pass::current != nullptr"
+callees Laboratory::act --assume "Nothing != nullptr"
+callees Laboratory::act --assume "Mode::Busy < Mode::Idle"
+callees Laboratory::act --assume Laboratory
+# Lambdas as functions of their own: where one goes, and a call of a stored one follows it.
+callees Laboratory::hand Factory::watch --lambdas
+callees Factory::run --lambdas --sites
+path Factory::run showAlert
+path Factory::run showAlert --lambdas
+callees Laboratory::hand --without-lambdas-passed-to Laboratory
+# A call written with its class is that class's; the object's class (as), the classes there are (types), under a base.
+callees Laboratory::update Machine::stop
+callees Machine::stop --as Laboratory
+callees Factory::run --types Miner,Laboratory
+callees Factory::run --types Miner --types-under Machine,Tank
+callees Machine::stop --types Tank
+callees Machine::stop --as Tank
+callees Machine::stop --types-under Machine
+# One instance of a template; a destructor written `= default`.
+callees Passes::mustWait
+callees Passes::mustWait --instantiation T=Laboratory
+callees Passes::mustWait --instantiation T=Miner
+callees Passes::mustWait --instantiation T=Tank
+callees SlotRow::~SlotRow
+# Each write with its path, one through a reference a function returns too, a static local marked.
+effects Laboratory::drain --sites
+effects Laboratory::drain Laboratory::addProgress --functions --depth 0
+# Everything some functions can run, from all of them at once, what is not entered (cut), what each writes; an object a
+# line (jsonl), of the walks and of the other tools.
+reach Laboratory::act Factory::watch
+reach Laboratory::update --as Laboratory --assume "Pass::current != nullptr" --without-lambdas-passed-to Pass::defer --cut "Pass::*,<std>/,std::*" --effects
+reach Laboratory::act --cut nothing
+reach Laboratory::drain --effects --format jsonl
+callees Machine::stop --format jsonl
+effects Laboratory::act --depth 0 --format jsonl
+callees Laboratory::act Nothing --format jsonl
+graph --under src/Doubling.kpp --format jsonl
+# What an assumption must not leave out (Kept.kpp): what follows a loop left by a break before a switch, a local whose
+# reference a constructor took, what a pointer points to, an enumerator of two names, a return in a for constexpr, and a
+# function whose returns only seem to agree. Then what runs later: a lambda a constructor wrote runs the overrides (through
+# a base written by an alias too), a constructor that throws its members' destructors, a member's initializer its write.
+callees Keeper::afterLoop Keeper::throughConstructor Keeper::afterAnyBig Keeper::afterNever --assume "!Keeper::ready"
+callees Keeper::pointedTo --assume "Keeper::flag != nullptr"
+callees Keeper::twoNames --assume "Keeper::heading == Heading::West"
+reach Keeper::fires --cut "std::*"
+callers LoudSignal::changed QuietSignal::changed --runs
+callees Tray::Tray
+effects Tray::Tray --depth 0 --sites
+# A write through a reference a function returns by a local of its own, and by an override; a member a constructor takes by
+# reference; a fold's operator for each element.
+effects fillGauge Keeper::bound
+callees mixed weighed
+# A const object's operator->; what a template's instance holds; a folder's name is no prefix of another's; a cut answer of
+# records ends with a record.
+callees readThrough --depth 2
+owners Latch
+graph --under src/Doub --format jsonl
+# What effects cut is listed; the instances an instantiation's error lists are spelled as it takes them.
+effects Laboratory::update --cut "Pass::*,std::*"
+effects countsBoth
+# A class template whose base is its parameter overrides where an instance of it derives.
+callees changeIt
+# A lambda written in a lambda that no function holds.
+callees runsLater --lambdas --depth 3 --cut "std::*"
+callees Passes::mustWait --instantiation T=Nothing
+graph --under src/Doubling.kpp --format jsonl --max-chars 300
+declaration "Amount::operator ()"
+callees Laboratory::update --depth 2 --cut "Ledger::add(i32, i32),Pass::*"
+changed --stamp src/Color.kpp
+# What code runs without naming it: the parts' constructors, destructors and operators where a class writes none, a condition's
+# conversion, a class template's operator= through its base's, a template's parameter's destructor, a default argument, what a
+# table of functions holds, and the code each element of a list or a pack has of its own.
+callees Tests::copied Tests::assigned Tests::compared Cellar::~Cellar Tests::inCondition
+callees Tests::covered Tests::discarded Tests::filtered --depth 2
+callees Tests::measured --lambdas
+callees Tests::eachMember Tests::bothTypes --depth 2
+callers Lid::operator= Lid::~Lid
+callers "Lid::Lid(const Lid&)" Lid::~Lid Jars::half --runs
+callers Jar::size --runs
+callees Tests::helped Helper::help --depth 2
+graph --under src/Unnamed.kpp --format jsonl
+graph --under src/nowhere/ --format jsonl
+owners Tank Miner
+owners Tank --format jsonl
+body Machine::stop --format jsonl
+references Machine::tank --format jsonl
+references Tank --as field --format jsonl
+implementations Machine::onStop --format jsonl
+outline src/Doubling.kpp --format jsonl
+body Machine::stop --format xml
+body Passes.kpp:34 --only function
+body Passes.kpp:49 --only function
+callees "Box::grow(i32)" "Box::grow()"
 # The types on a line (type, Amount.kpp and Depot.kpp): its calls with the overloads they resolved to, an operator's among
 # them; an auto local's; an expression's as it is written there; a line with neither; what is refused (no such
 # expression, a line with no code, a file that is none of the program's, no line).
@@ -300,6 +403,10 @@ body Box::grow --diff before
 # The tests of what changed against a revision (tests --changed): the functions whose code changed, the lines changed
 # outside any function, and the tests that run those functions; what is refused (no such revision, names with it, neither).
 tests --changed before
+changed --since before
+changed --since before --format jsonl
+changed --since nowhere
+changed
 tests --changed before --limit 2
 tests --changed nowhere
 tests Box::grow --changed before
