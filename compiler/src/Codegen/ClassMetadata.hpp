@@ -361,7 +361,23 @@
     // built: a constructor's own initialization: each base and member that needs destruction is
     // destroyed if an exception leaves the constructor after it was built (a later member's
     // initializer or the body throwing), as C++ does.
-    void initializeMembers(const std::string& addr, const Ty* t, Span<FunctionDecl::CtorInit> inits, Node* at, bool built = false);
+    // zeroed: what nothing initializes in it, its bases' and members' own parts too, is zero already.
+    void initializeMembers(const std::string& addr, const Ty* t, Span<FunctionDecl::CtorInit> inits, Node* at, bool built = false, bool zeroed = false);
+
+    // Whether an object of type t that nothing initializes is its zero and nothing else: no constructor written for it, no
+    // default member initializer, no vtable pointer, of it and of its parts.
+    bool zeroMakes(const Ty* t, Node* at, int depth = 0);
+
+    // Whether the class t is default-constructed part by part, by no constructor written for it.
+    bool memberwiseDefault(const Ty* t, Node* at);
+
+    // Whether something that runs before the members of the class with this layout are reached may write one of them: a
+    // base's constructor, an initializer that names `this`.
+    bool writtenBeforeTheirTurn(const StructInfo& info, Span<FunctionDecl::CtorInit> inits, Node* at);
+
+    // Zeroes the members of the object at addr that nothing initializes, those of its bases and members of a class that is
+    // default-constructed part by part as well.
+    void zeroUninitialized(const std::string& addr, const Ty* t, Span<FunctionDecl::CtorInit> inits, Node* at);
 
     // A constructor initializer's object of class type t (a base's, a member's, the whole object's where the constructor
     // delegates): `m(a, b)` gives a constructor its arguments; `m{a, b}` is a list, as `T m{a, b};` has it ([dcl.init.list]
@@ -380,8 +396,9 @@
     // An anonymous struct or union member of a class being constructed, at addr, of type t (c its
     // declaration). A struct: its members as the class's own (initializeMembers). A union: zeroed
     // (members are zero-initialised in kpp), then the member a constructor initializer names, or
-    // else the one with a default member initializer, is initialised: C++ initialises one member.
-    void initializeAnonymous(const std::string& addr, const Ty* t, ClassDecl* c, Span<FunctionDecl::CtorInit> inits, Node* at);
+    // else the one with a default member initializer, is initialised: C++ initialises one member. zeroed: as
+    // initializeMembers's.
+    void initializeAnonymous(const std::string& addr, const Ty* t, ClassDecl* c, Span<FunctionDecl::CtorInit> inits, Node* at, bool zeroed = false);
 
     // The type of member m of union t (every member at the union's start, field 0 standing for none
     // of them): a data member's, or an anonymous struct's with the union's arguments.
@@ -562,6 +579,9 @@
     // the parts being filled are kept instead of the values each takes being counted first, as elidedValues does. (Until
     // 2026-12-22 a part's braces around a pack's elements, and an expansion beside other values, were not generated.)
     void initializeFromExpansion(const std::string& addr, const Ty* t, Span<Expr*> values, Node* at);
+
+    // The zero of a storage unit of bit fields, at addr.
+    void zeroBitfieldUnit(const std::string& addr, const Ty* unit, Node* at);
 
     // A bit field initialised: from value (an aggregate's element, a constructor initializer's
     // argument; `: flag()` is explicit with none, a zero), else from its default member

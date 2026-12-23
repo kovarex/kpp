@@ -1007,6 +1007,9 @@ public:
   // gives it (a draft, ATTR_Draft) so that checking goes on; "?" for any other declaration.
   std::string draftName(const Decl* d);
   bool isExternC(FunctionDecl* f);
+  // The same of a variable: C's linkage of one of its declarations in its namespace is every one's ([dcl.link] 5):
+  // `extern "C" const char* names[];`, then `const char* names[] = {...};`.
+  bool isExternC(VariableDecl* v);
   // The named return variable of f (NRVO, kovarex 2026-11-04): the one automatic local every
   // `return` of f names (`return v;`, nested lambdas' and local classes' returns aside), of f's
   // return class (cv aside), built in the result's place with no copy, no move and no constructor

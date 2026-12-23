@@ -855,7 +855,7 @@ auto codegen::Emitter::defaultConstruct(const std::string& addr, const Ty* t, No
     // `T() = default;` next to other constructors: the memberwise default construction below.
   }
   storeZero(t, addr, at);
-  initializeMembers(addr, t, {}, at);
+  initializeMembers(addr, t, {}, at, false, true);
 }
 
 auto codegen::Emitter::enumConstructs(const Ty* t, Span<Expr*> args) -> bool
@@ -1241,7 +1241,118 @@ auto codegen::Emitter::constructFromInitializer(const std::string& addr, const T
   constructInto(addr, t, Span<Expr*>{&whole, 1}, at);
 }
 
-auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, Span<FunctionDecl::CtorInit> inits, Node* at, bool built) -> void
+auto codegen::Emitter::zeroMakes(const Ty* t, Node* at, int depth) -> bool
+{
+  t = types.unqualified(types.stripRef(t));
+  if (t->kind == TyKind::Array)
+    return zeroMakes(t->inner, at, depth);
+  if (!isClass(t) || !t->decl)
+    return !needsConstruction(t, at);
+  ClassDecl* c = classDef(t->decl, at);
+  if (c->isTypedUnion)
+    return !needsConstruction(t, at);
+  if (depth > maxClassNesting || !memberwiseDefault(t, at))
+    return false;
+  const StructInfo& info = structFor(t, at);
+  if (info.polymorphic)
+    return false;
+  for (Decl* m : info.fieldDecls)
+  {
+    if (m->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(m)->init)
+      return false;
+    if (m->kind == NodeKind::VariableDecl && bitfieldIn(info, m))
+      for (Decl* f : unitMembers(info, c, m))
+        if (f->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(f)->init)
+          return false;
+  }
+  for (const Ty* ft : info.fieldTypes)
+    if (!zeroMakes(ft, at, depth + 1))
+      return false;
+  return true;
+}
+
+auto codegen::Emitter::memberwiseDefault(const Ty* t, Node* at) -> bool
+{
+  ClassDecl* c = classDef(t->decl, at);
+  if (c->isTypedUnion)
+    return false;
+  if (!hasUserConstructors(c))
+    return true;
+  FunctionDecl* ctor = findConstructor(t, {}, at);
+  return !ctor || (ctor->flags & DF_Default);
+}
+
+auto codegen::Emitter::writtenBeforeTheirTurn(const StructInfo& info, Span<FunctionDecl::CtorInit> inits, Node* at) -> bool
+{
+  for (auto& [baseDef, index] : info.bases)
+    if (needsConstruction(info.fieldTypes[index], at))
+      return true;
+  auto namesThis = [](Expr* e)
+  {
+    bool named = false;
+    if (e)
+      forEachNode(e, [&](Node* n) { named = named || n->kind == NodeKind::ThisExpr; });
+    return named;
+  };
+  for (const FunctionDecl::CtorInit& init : inits)
+    for (Expr* e : init.args)
+      if (namesThis(e))
+        return true;
+  for (Decl* d : info.fieldDecls)
+    if (d->kind == NodeKind::VariableDecl && namesThis(static_cast<VariableDecl*>(d)->init))
+      return true;
+  return false;
+}
+
+auto codegen::Emitter::zeroUninitialized(const std::string& addr, const Ty* t, Span<FunctionDecl::CtorInit> inits, Node* at) -> void
+{
+  const StructInfo& info = structFor(t, at);
+  if (info.isUnion) // (the member that its default member initializer makes, in its place)
+  {
+    storeZero(t, addr, at);
+    return;
+  }
+  for (auto& [baseDef, index] : info.bases)
+  {
+    const Ty* bt = info.fieldTypes[index];
+    if (zeroMakes(bt, at))
+      storeZero(bt, gep(info.name, addr, index), at);
+    else if (isClass(bt) && memberwiseDefault(bt, at))
+      zeroUninitialized(gep(info.name, addr, index), bt, {}, at);
+  }
+  for (Decl* d : info.fieldDecls)
+  {
+    const size_t index = fieldIndexOf(info, d);
+    const Ty* ft = info.fieldTypes[index];
+    if (d->kind == NodeKind::ClassDecl) // an anonymous struct or union member
+    {
+      if (structFor(ft, at).isUnion)
+        storeZero(ft, gep(info.name, addr, index), at);
+      else
+        zeroUninitialized(gep(info.name, addr, index), ft, inits, at);
+      continue;
+    }
+    if (d->kind != NodeKind::VariableDecl)
+      continue;
+    if (bitfieldIn(info, d))
+    {
+      zeroBitfieldUnit(gep(info.name, addr, index), ft, at);
+      continue;
+    }
+    auto* v = static_cast<VariableDecl*>(d);
+    bool initialized = v->init != nullptr;
+    for (const FunctionDecl::CtorInit& init : inits)
+      initialized = initialized || (!init.member.empty() && !v->name.empty() && init.member.last().symbol == v->name.last().symbol);
+    if (const Ty* declared = global.typeOfDecl(v); initialized || ft->isReference() || (declared && declared->isReference()))
+      continue;
+    if (zeroMakes(ft, at))
+      storeZero(ft, gep(info.name, addr, index), at);
+    else if (isClass(ft) && memberwiseDefault(ft, at))
+      zeroUninitialized(gep(info.name, addr, index), ft, {}, at);
+  }
+}
+
+auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, Span<FunctionDecl::CtorInit> inits, Node* at, bool built, bool zeroed) -> void
 {
   const StructInfo& info = structFor(t, at);
   struct ImplicitScope
@@ -1334,6 +1445,17 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
       lists->keepInScope();
     destroyPartTemps(mark);
   };
+  // A member that nothing initializes, or a base made part by part, is zero from the start where something that runs before
+  // its turn may write it: a base's constructor (one that takes the object for the derived class's), an initializer that names
+  // `this` (`Early() : ready(this.setUp()) {}`). What that wrote stays, as in C++, where nothing is done at such a member's
+  // turn. (Until 2026-12-23 it was zeroed at its turn, silently: the defaults that the base's constructor of Cycles' nodes
+  // sets through the members' offsets were lost, and Blender rendered a black cube.) Elsewhere it is zeroed at its turn,
+  // beside the stores of the members around it.
+  if (!zeroed && !info.isUnion && writtenBeforeTheirTurn(info, inits, at))
+  {
+    zeroUninitialized(addr, t, inits, at);
+    zeroed = true;
+  }
   for (auto& [baseDef, index] : info.bases)
   {
     size_t partTemps = statementTemps.size();
@@ -1363,10 +1485,10 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
       withSingleElement(init->args[0], at, [&](Expr* one) { initializeFrom(baseAddr, bt, one, at); }); // `F(f)`: the closure's values, as a member's
     else if (init)
       constructFromInitializer(baseAddr, bt, *init, at);
-    else if (hasUserConstructors(static_cast<ClassDecl*>(baseDef)))
+    else if (hasUserConstructors(static_cast<ClassDecl*>(baseDef)) && !(zeroed && memberwiseDefault(bt, at)))
       defaultConstruct(baseAddr, bt, at);
     else
-      initializeMembers(baseAddr, bt, {}, at);
+      initializeMembers(baseAddr, bt, {}, at, false, zeroed);
     endPart(partTemps);
     builtPart(baseAddr, bt);
   }
@@ -1415,8 +1537,8 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
               // `Packed(u32 v) : low(v) {}`: the value's low bits at the union's start, the rest zero (initializeBitfield)
               if (init->args.size() > 1)
                 unsupported(at, "a union member initializer of several values");
-              std::set<size_t> zeroed;
-              initializeBitfield(addr, t, info, static_cast<VariableDecl*>(d), *bits, true, init->args.empty() ? nullptr : init->args[0], zeroed, at);
+              std::set<size_t> zeroedUnits;
+              initializeBitfield(addr, t, info, static_cast<VariableDecl*>(d), *bits, true, init->args.empty() ? nullptr : init->args[0], zeroedUnits, at);
               break;
             }
             if (isClass(ft))
@@ -1441,8 +1563,8 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
           if (const BitfieldInfo* bits = bitfieldIn(info, d))
           {
             // `u32 low : 6 = 45;`: its low bits at the union's start, the rest zero (until 2026-12-01 none was set)
-            std::set<size_t> zeroed;
-            initializeBitfield(addr, t, info, v, *bits, false, nullptr, zeroed, at);
+            std::set<size_t> zeroedUnits;
+            initializeBitfield(addr, t, info, v, *bits, false, nullptr, zeroedUnits, at);
             break;
           }
           const Ty* ft = unionMemberType(t, d, at);
@@ -1461,7 +1583,7 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
       // ... }` with `: longStr{nullptr, 0}`): its members are initialised as the class's own,
       // by the same constructor initializers.
       initializeAnonymous(gep(info.name, addr, fieldIndexOf(info, d)), info.fieldTypes[fieldIndexOf(info, d)], static_cast<ClassDecl*>(d),
-                          inits, at);
+                          inits, at, zeroed);
       continue;
     }
     if (d->kind != NodeKind::VariableDecl)
@@ -1469,10 +1591,16 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
     auto* v = static_cast<VariableDecl*>(d);
     size_t partTemps = statementTemps.size();
     const Ty* ft = info.fieldTypes[fieldIndexOf(info, d)];
-    std::string fieldAddr = gep(info.name, addr, fieldIndexOf(info, d));
     const FunctionDecl::CtorInit* init = v->name.empty() ? nullptr : initFor(v->name.last().symbol);
+    // (made already, zero, above; one with a destructor is a part to destroy all the same)
+    if (zeroed && !init && !v->init && !bitfieldIn(info, d) && !ft->isReference() && !needsDestruction(ft, at) && zeroMakes(ft, at))
+      if (const Ty* declared = global.typeOfDecl(v); !declared || !declared->isReference())
+        continue;
+    std::string fieldAddr = gep(info.name, addr, fieldIndexOf(info, d));
     if (bitfieldIn(info, d))
     {
+      if (zeroed)
+        zeroedUnits.insert(fieldIndexOf(info, d));
       // The unit's first bit field stands for the unit: each bit field in it is initialised.
       for (Decl* m : unitMembers(info, classDef(t->decl, at), d))
       {
@@ -1538,6 +1666,10 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
     }
     else if (v->init)
       withMemberInitializer(addr, t, v, [&](Expr* value) { initializeFrom(fieldAddr, ft, value, v, scalarContext(ft, v->bracedInit)); });
+    else if (zeroed && zeroMakes(ft, at))
+      ; // (zero already, above)
+    else if (zeroed && isClass(ft) && memberwiseDefault(ft, at))
+      initializeMembers(fieldAddr, ft, {}, at, false, true);
     else if (isClass(ft) && (hasUserConstructors(classDef(ft->decl, at)) || classDef(ft->decl, at)->isTypedUnion))
       defaultConstruct(fieldAddr, ft, at); // (a typed union: its first alternative, default-constructed, design.md 8.5)
     else if (isClass(ft))
@@ -1604,14 +1736,15 @@ auto codegen::Emitter::namesMemberOf(ClassDecl* c, Span<FunctionDecl::CtorInit> 
   return false;
 }
 
-auto codegen::Emitter::initializeAnonymous(const std::string& addr, const Ty* t, ClassDecl* c, Span<FunctionDecl::CtorInit> inits, Node* at) -> void
+auto codegen::Emitter::initializeAnonymous(const std::string& addr, const Ty* t, ClassDecl* c, Span<FunctionDecl::CtorInit> inits, Node* at, bool zeroed) -> void
 {
   if (!structFor(t, at).isUnion)
   {
-    initializeMembers(addr, t, inits, at);
+    initializeMembers(addr, t, inits, at, false, zeroed);
     return;
   }
-  storeZero(t, addr, at);
+  if (!zeroed)
+    storeZero(t, addr, at);
   Decl* chosen = nullptr;
   for (Decl* m : c->members)
     if (((m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef))) ||
@@ -3256,12 +3389,17 @@ auto codegen::Emitter::unitMembers(const StructInfo& info, ClassDecl* c, Decl* f
   return out;
 }
 
+auto codegen::Emitter::zeroBitfieldUnit(const std::string& addr, const Ty* unit, Node* at) -> void
+{
+  fn += "  store " + llType(unit, at) + (unit->kind == TyKind::Array ? " zeroinitializer" : " 0") + ", ptr " + addr + alignedAccess(addr, unit, at) + "\n";
+}
+
 auto codegen::Emitter::initializeBitfield(const std::string& addr, const Ty* t, const StructInfo& info, VariableDecl* v, const BitfieldInfo& bits, bool explicitInit, Expr* value, std::set<size_t>& zeroed, Node* at) -> void
 {
   size_t index = fieldIndexOf(info, v);
   std::string fieldAddr = gep(info.name, addr, index);
   if (zeroed.insert(index).second)
-    fn += "  store " + llType(info.fieldTypes[index], at) + (info.fieldTypes[index]->kind == TyKind::Array ? " zeroinitializer" : " 0") + ", ptr " + fieldAddr + alignedAccess(fieldAddr, info.fieldTypes[index], at) + "\n";
+    zeroBitfieldUnit(fieldAddr, info.fieldTypes[index], at);
   const Ty* memberTy = types.unqualified(types.stripRef(declType(v)));
   auto storeInto = [&](Expr* e, Node* where)
   {

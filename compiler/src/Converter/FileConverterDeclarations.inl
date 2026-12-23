@@ -749,6 +749,8 @@
                 break;
               }
             }
+            if (namespaceScope)
+              writeWeak(f);
             if (f->body && carriedTemplateDefaults)
               if (auto cd = carriedTemplateDefaults->find(f); cd != carriedTemplateDefaults->end())
                 for (const CarriedTemplateDefault& carried : cd->second)
@@ -805,6 +807,8 @@
           case NodeKind::VariableDecl:
           {
             auto* v = static_cast<VariableDecl*>(d);
+            if (namespaceScope)
+              writeWeak(v);
             recordVariantDeclaration(d, true);
             walkExpr(v->init, nullptr);
             variantInitializer(v);
@@ -3800,6 +3804,20 @@
         ++first;
       insertFirst(toks[first].offset, toks[f->body->token].offset - toks[first].offset, attribute + " ");
       counts.add(what + " carried from a declaration to the definition");
+    }
+
+    // GCC's weak attribute written before a declaration or definition (InlineBodies::weak), after its `extern "C"`.
+    void writeWeak(Decl* d)
+    {
+      if (!inlineBodies || !inlineBodies->weak.count(d))
+        return;
+      uint32_t first = declFirstToken(d), start = declStart(d);
+      while (first > 0 && toks[first - 1].offset >= start)
+        --first;
+      if (toks[first].is(Kw::extern_) && toks[first + 1].getKind() == TokenKind::String)
+        first += 2;
+      insertFirst(toks[first].offset, toks[first].length, "__attribute__((weak)) ");
+      counts.add("declarations that #pragma weak, or another declaration, makes weak written with the attribute");
     }
 
     // --- bodies: this-> and fallthrough ---

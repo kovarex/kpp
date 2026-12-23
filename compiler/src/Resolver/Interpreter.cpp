@@ -4303,6 +4303,12 @@ auto GlobalScope::Impl::constTruthOf(Expr* e, const std::optional<ConstValue>& v
 
 auto GlobalScope::Impl::constTruth(const ConstValue& v, int depth, const ConstPlace* at) -> std::optional<bool>
 {
+  if (!v.truthKnown())
+  {
+    if (constWhy().empty())
+      constWhy() = ConstValue::unknownTruth;
+    return std::nullopt;
+  }
   if (v.isScalar() || v.isPointer() || v.isAddress() || v.isMemberPointer())
     return v.truthy();
   if (!v.isObject() || !v.type || v.type->isBraceList() || depth > maxNestedLevels)
@@ -9097,6 +9103,8 @@ auto GlobalScope::Impl::constAddressArith(P op, const ConstValue& l, const Const
         a.path.append(down->begin(), down->end());
     }
     bool same = l.kind == r.kind && a == b;
+    if (equality && !same && !l.truthKnown() && !r.truthKnown())
+      return std::nullopt; // (two weak declarations, both null perhaps)
     if (equality)
       return boolean(op == P::EqEq ? same : !same);
     bool siblings = l.isAddress() && r.isAddress() && a.decl == b.decl && a.storage == b.storage && a.owner == b.owner && a.args == b.args && !a.path.empty() &&
@@ -9126,6 +9134,12 @@ auto GlobalScope::Impl::constAddressArith(P op, const ConstValue& l, const Const
     const ConstValue& address = l.isAddress() || l.isMemberPointer() ? l : r;
     if (other.isPointer() && address.isAddress() && address.target->storage)
       return std::nullopt; // an object of the run and a pointer into a copy of a value: maybe the same object
+    if (!address.truthKnown() && !other.isPointer())
+    {
+      if (constWhy().empty())
+        constWhy() = ConstValue::unknownTruth;
+      return std::nullopt;
+    }
     if ((other.kind == ConstValue::Kind::Int && other.i == 0) || other.isPointer())
       return boolean(op == P::NotEq); // never null, never into an array the evaluation made
     return std::nullopt;

@@ -1037,6 +1037,8 @@ auto codegen::Emitter::declareFromHeader(const std::string& text) -> std::string
   std::string head = text.substr(7, nameEnd - 7);
   if (head.starts_with("weak_odr "))
     head.erase(0, 9); // a C header's inline function (a declaration has no linkage)
+  else if (head.starts_with("weak "))
+    head.erase(0, 5); // (one with GCC's weak attribute)
   return "declare " + head + "(" + params + ")";
 }
 

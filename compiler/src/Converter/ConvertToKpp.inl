@@ -908,6 +908,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // (macroNamesOfSeveralTexts).
   std::map<std::string, std::string> objectMacroTexts;
   std::set<std::string> macroNamesOfSeveralTexts, headerMacroNames;
+  std::set<std::string, std::less<>> externMacros; // (those with a text that says `extern`, collectOwnConstants)
   std::map<size_t, std::vector<ObjectMacroLine>> objectMacroLines; // (by input)
   // (and what their texts declare that takes std::in_place_type_t itself, Variants::inPlaceClasses)
   std::set<std::string> macroInPlaceTakers;
@@ -970,6 +971,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         if (auto [it, added] = objectMacroTexts.emplace(std::string(t.substr(n, e - n)), text); !added && it->second != text)
           macroNamesOfSeveralTexts.insert(it->first);
         objectMacroLines[k].push_back({uint32_t(at), std::string(t.substr(n, e - n)), text});
+        if (FileConverter::containsWord(text, "extern"))
+          externMacros.insert(std::string(t.substr(n, e - n)));
         if (headerFile)
           headerMacroNames.insert(std::string(t.substr(n, e - n)));
       }
@@ -1712,92 +1715,6 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (!declaredInHeaders.count(e.qualified) && std::any_of(e.enumerators.begin(), e.enumerators.end(), [&](const std::string& name)
           { const auto& files = declaring[name]; return files.size() > 1; }))
         ownTypes.insert(e.decl);
-  }
-  // C++: a constant a source file declares at a namespace's scope with no `static` and no `extern`, `const int DECIMALS
-  // = 7;`, has internal linkage ([basic.link] 3): another file's of the name in that namespace is another one, and a
-  // third file's use of the name never finds it. In kpp it would be the program's, two of them one name declared twice, and one
-  // found in place of a name of a namespace further out. Written private (FileConverter::ownConstants) where a file that
-  // this one does not include spells its name; another is the program's, which nothing else names. (OpenColorIO's
-  // `namespace DefaultValues { const int FLOAT_DECIMALS = 7; }` of 10 files.) One the program declares `extern`
-  // anywhere has external linkage where that declaration is read.
-  std::set<const Decl*> ownConstants;
-  {
-    auto internalConstant = [](const VariableDecl* v)
-    {
-      if (v->flags & (DF_Static | DF_Extern | DF_ExternC | DF_Inline | DF_Typedef | DF_Specialization))
-        return false;
-      if (v->name.parts.size() != 1 || v->name.last().symbol == UINT32_MAX || v->name.last().hasTemplateArgs || !v->templateParams.empty())
-        return false;
-      const Type* t = v->type;
-      while (t && t->kind == NodeKind::ArrayType)
-        t = static_cast<const ArrayType*>(t)->element;
-      if (t && t->kind == NodeKind::ConstType && static_cast<const ConstType*>(t)->isVolatile)
-        return false;
-      return (v->flags & DF_Constexpr) || (t && t->kind == NodeKind::ConstType && static_cast<const ConstType*>(t)->isConst);
-    };
-    std::map<std::string, std::vector<std::pair<const Decl*, size_t>>, std::less<>> constants; // a name -> its declarations and their files
-    std::set<std::string, std::less<>> declaredExtern;
-    auto collect = [&](auto& self, Span<Decl*> decls, size_t k, bool source) -> void
-    {
-      for (Decl* d : decls)
-        if (d->kind == NodeKind::NamespaceDecl)
-        {
-          auto* n = static_cast<NamespaceDecl*>(d);
-          self(self, n->decls, k, source && (n->name != UINT32_MAX || !n->nested.empty()) && !n->isInline); // (an unnamed one's: private already)
-        }
-        else if (auto* v = static_cast<VariableDecl*>(d); d->kind == NodeKind::VariableDecl && !v->name.empty() && v->name.last().symbol != UINT32_MAX)
-        {
-          if (v->flags & DF_Extern)
-            declaredExtern.insert(std::string(symbols.name(v->name.last().symbol)));
-          else if (source && internalConstant(v))
-            constants[std::string(symbols.name(v->name.last().symbol))].push_back({d, k});
-        }
-    };
-    std::set<size_t> includedSomewhere; // (a source file another one includes shares its names with it)
-    for (const std::vector<size_t>& included : includedInputs)
-      includedSomewhere.insert(included.begin(), included.end());
-    for (size_t k = 0; k < inputs.size(); ++k)
-      if (!inputs[k].c && inputs[k].parsed && !inputs[k].parsed->isImported)
-      {
-        std::string ext = inputs[k].path.extension().string();
-        collect(collect, inputs[k].parsed->decls, k, (ext == ".cpp" || ext == ".cc" || ext == ".cxx") && !includedSomewhere.count(k));
-      }
-    std::map<std::string, std::set<size_t>, std::less<>> spelledBy;
-    if (!constants.empty())
-      for (size_t k = 0; k < inputs.size(); ++k)
-        if (inputs[k].tokens)
-          for (const Token& t : *inputs[k].tokens)
-            if (t.getKind() == TokenKind::Identifier)
-              if (auto o = constants.find(inputs[k].text.substr(t.offset, t.length)); o != constants.end())
-                spelledBy[o->first].insert(k);
-    std::map<size_t, std::set<size_t>> reads; // a source file -> the files it includes, directly or not
-    for (const auto& [name, declared] : constants)
-    {
-      if (declaredExtern.count(name) || spelledBy[name].size() < 2)
-        continue;
-      for (const auto& [d, k] : declared)
-      {
-        auto [included, added] = reads.try_emplace(k);
-        if (added)
-        {
-          std::vector<size_t> next{k};
-          while (!next.empty())
-          {
-            size_t at = next.back();
-            next.pop_back();
-            for (size_t inc : includedInputs[at])
-              if (inc != k && included->second.insert(inc).second)
-                next.push_back(inc);
-          }
-        }
-        for (size_t other : spelledBy[name])
-          if (other != k && !included->second.count(other))
-          {
-            ownConstants.insert(d);
-            break;
-          }
-      }
-    }
   }
   // C: every macro constant of a C library is written out at its uses, in the files that see it,
   // as the preprocessor does. A C macro holds in one translation unit, a kpp constant is a name of
@@ -3969,6 +3886,15 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   for (const ConvertInput& in : inputs)
     if (in.parsed && !in.parsed->isImported)
       collectStartup(in.parsed->decls, global, macrosOfStartup, inlineBodies);
+  std::set<std::string, std::less<>> weakNames;
+  for (const ConvertInput& in : inputs)
+  {
+    const Preprocessed* decided = configuration ? configuration->impl->find(in.path) : nullptr; // (its text without the dropped branches)
+    collectWeakNames(decided ? std::string_view(decided->configured) : in.text, weakNames);
+  }
+  for (const ConvertInput& in : inputs)
+    if (in.parsed && !in.parsed->isImported)
+      collectWeak(in.parsed->decls, true, in.c, global, symbols, weakNames, inlineBodies);
   total.add("member function bodies written in their classes", inlineBodies.definitions.size());
   SuperAliases superAliases;
   for (const ConvertInput& in : inputs)
@@ -3993,6 +3919,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::deque<std::string> cppMacroDeclarationTexts;
   std::deque<LexResult> cppMacroDeclarationTokens;
   std::deque<ParsedFile> cppMacroDeclarationFiles;
+  std::set<std::string, std::less<>> externByMacros; // (the names that such uses declare `extern`, collectOwnConstants)
   for (const ConvertInput& in : inputs)
     if (in.parsed && !in.parsed->isImported)
     {
@@ -4020,6 +3947,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           }
           total.add("C++ declarations of macros' expansions at a namespace's scope read");
           collectScopeNames(file.decls, key, symbols, own, &namespaces, &ownTypes);
+          for (Decl* d : file.decls)
+            if (auto* v = static_cast<VariableDecl*>(d);
+                d->kind == NodeKind::VariableDecl && (d->flags & DF_Extern) && !v->name.empty() && v->name.last().symbol != UINT32_MAX)
+              externByMacros.insert(std::string(symbols.name(v->name.last().symbol)));
           for (Decl* d : file.decls) // (the global namespace's functions, which ScopeNames leave out)
             if (auto* f = static_cast<FunctionDecl*>(d);
                 key.empty() && d->kind == NodeKind::FunctionDecl && f->name.parts.size() == 1 && f->name.last().symbol != UINT32_MAX)
@@ -4045,7 +3976,9 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (in.tokens)
         collectVariants(in.parsed->decls, "", *in.tokens, in.text, symbols, variants);
     }
-  // The functions of the source files that no other file declares, their file's own (FileConverter::ownFunctions).
+  // The source files' constants of their own, and the functions that no other file declares (FileConverter::ownConstants,
+  // ownFunctions).
+  const std::set<const Decl*> ownConstants = collectOwnConstants(inputs, includedInputs, symbols, externMacros, std::move(externByMacros));
   std::set<const Decl*> ownFunctions =
     collectOwnFunctions(inputs, includedInputs, namespaceFunctionDecls, outOfTheirBlocks, namespaceNameFiles, globalFunctionFiles, scopeNames, symbols);
   collectHidingTypes(inputs, includedInputs, namespaceFiles, namespaceNameFiles, globalFunctionFiles, symbols, ownTypes);

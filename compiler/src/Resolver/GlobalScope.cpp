@@ -2579,6 +2579,22 @@ std::string GlobalScope::writtenName(Decl* d)
 
 bool GlobalScope::isExternC(FunctionDecl* f) { return (f->flags & DF_ExternC) != 0; }
 
+bool GlobalScope::isExternC(VariableDecl* v)
+{
+  if ((v->flags & DF_ExternC) || !v->parent || v->parent->kind != NodeKind::NamespaceDecl || !v->parent->ownScope || v->name.empty())
+    return (v->flags & DF_ExternC) != 0;
+  // (a name private to its file is listed in the file's scope of the namespace, not here: another variable)
+  const std::vector<Entry>* entries = v->parent->ownScope->find(v->name.last().symbol);
+  bool listed = false, isC = false;
+  if (entries)
+    for (const Entry& e : *entries)
+    {
+      listed = listed || e.decl == v;
+      isC = isC || (e.decl && e.decl->kind == NodeKind::VariableDecl && (e.decl->flags & DF_ExternC));
+    }
+  return listed && isC;
+}
+
 VariableDecl* GlobalScope::namedReturnVariable(const FunctionDecl* f, std::string* why)
 {
   if (!f || !f->body)

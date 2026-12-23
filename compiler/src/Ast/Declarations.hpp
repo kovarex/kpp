@@ -267,6 +267,10 @@ struct FunctionDecl : Decl
   // GCC's constructor attribute on the definition of a function of the program (`static __attribute__((constructor)) void
   // check()`): run at startup before its file's globals are built.
   bool constructorAttribute = false;
+  // GCC's weak attribute (design.md 5, "GCC's `weak` attribute"): a declaration whose address is null where neither the program
+  // nor the link has a definition; a definition that a C library's of the name replaces. On one declaration of a C function
+  // it is every one's (checkCFunctionTypes).
+  bool weak = false;
   bool runsAtStartup() const { return this->constructorAttribute || (this->attributes & ATTR_Startup) != 0; }
   // `Flow(); ... Flow::Flow() = default;`: a declaration in its class that a definition after it defaults, which the
   // index makes DF_Default too (GlobalScope::settleDefaulted), its body the implicit one's; but it is user-provided, as C++
@@ -296,6 +300,8 @@ struct VariableDecl : Decl
   // A typed union's alternative of type void (`{Stop, void}`, design.md 8.5): no value, its storage an empty class of the
   // union's own (`__Void`), its descriptor's type (`a.type`) void.
   bool voidAlternative = false;
+  // GCC's weak attribute, as FunctionDecl::weak.
+  bool weak = false;
   // A static local: its number in the function at file or class level it is written in, which its storage's name
   // carries (Emitter::staticLocalName), not its place. UINT32_MAX: none.
   uint32_t number = UINT32_MAX;

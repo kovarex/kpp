@@ -4619,6 +4619,10 @@ auto GlobalScope::Impl::checkCFunctionTypes() -> void
       for (FunctionDecl* f : *declarations)
         if (f->asmLabel == UINT32_MAX)
           f->asmLabel = labelled->asmLabel;
+    // (and one that a declaration says is weak is, whichever of its declarations a use finds)
+    if (std::any_of(declarations->begin(), declarations->end(), [](FunctionDecl* f) { return f->weak; }))
+      for (FunctionDecl* f : *declarations)
+        f->weak = true;
   }
   auto signature = [&](FunctionDecl* f) -> const Ty*
   {

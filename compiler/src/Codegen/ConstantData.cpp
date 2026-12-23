@@ -1335,7 +1335,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
   // library scope it is declared in (design.md 16): http's `extern "C" char** environ`. (A
   // private one keeps its file's prefix, should the parser ever allow it: design.md 15 refuses
   // it today, kpp/private_variable_in_extern_c_is_error.)
-  bool cName = (v->flags & DF_ExternC) && !global.owningClass(v) && filePrivatePrefix(v).empty();
+  bool cName = global.isExternC(v) && !global.owningClass(v) && filePrivatePrefix(v).empty();
   // A constant the C import writes for a header's macro (`const auto dn_expand = __dn_expand;`, of a
   // function or a value) is no C symbol: of the macro's name it was a definition of a symbol a library
   // may define as well, where the link took the library's (`#define first firstWide` beside the
@@ -1402,9 +1402,12 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     // (a duplicate in the link) or, where the library's is not linked, a zero read as its value.
     // Declared once, however many declarations name it.
     if (declaredNames.claim(name))
-      append(decls, name, " = external global ", llType(st, at), "\n");
+      append(decls, name, v->weak ? " = extern_weak global " : " = external global ", llType(st, at), "\n");
     return name;
   }
+  // (its readers take its initializer's value where it is a constant, whatever definition of the name the link takes)
+  if ((v->weak || def->weak) && types.stripRef(t)->isConst)
+    unsupported(at, "GCC's weak attribute on the definition of a constant, " + writtenName(v));
   // `static constexpr T ValuesPerOne = T(1) << Bits`: the initializer typed for this instantiation.
   Expr* value = classTy ? global.instanceInitializer(def, classArgs) : def->init;
   ParsedFile* saved = currentFile;
