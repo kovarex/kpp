@@ -1,0 +1,78 @@
+// spec: a class whose base is a class template's instance for which a specialization stands converts to that instance, to the bases that the specialization has and to void* only after them: a pointer, a reference and a member pointer to it, an argument that chooses among overloads, a catch, a comparison, a conditional and the traits, for a partial and a full specialization, over several classes and in a template
+// factorio: none; until 2026-12-24 a pointer to the class did not convert to it: `take(&far)` was `take(const void*)` beside `take(const Impl<i32, bool>*)`, silently, and `takes(far)` the template
+struct Other { i32 other = 1; };
+struct Extra { i32 extra = 2; };
+template<typename A, typename B> struct Impl : Other { i32 value = 5; };
+template<typename A> struct Impl<A, bool> : Extra { i32 value = 7; };
+template<> struct Impl<i32, i64> { i32 value = 8; };
+template<typename C> struct Partial : Impl<C, bool> { i32 own = 3; };
+template<typename C> struct Full : Impl<C, i64> { i32 own = 4; };
+struct FarPartial : Partial<i32> {};
+struct FarFull : Full<i32> {};
+template<typename T> struct Outer
+{
+  struct Inner { i32 value = 9; };
+};
+template<> struct Outer<bool>
+{
+  struct Inner { i32 value = 10; };
+};
+template<typename T> struct Nested : Outer<T>::Inner {};
+
+i32 take(const Impl<i32, bool>* p) { return p->value; }
+constexpr i32 take(const Impl<i32, i64>* p) { return p->value; }
+i32 take(const Outer<bool>::Inner* p) { return p->value; }
+i32 take(const void*) { return 0; }
+i32 base(const Extra* p) { return p->extra; }
+i32 base(const void*) { return 0; }
+i32 takes(const Impl<i32, bool>& p) { return p.value + 100; }
+i32 takes(const Impl<i32, i64>& p) { return p.value + 100; }
+i32 variadic(Impl<i32, bool>) { return 1; }
+i32 variadic(...) { return 0; }
+template<typename T> constexpr i32 member(const T& x)
+{
+  i32 T::* value = &T::value;
+  return x.*value;
+}
+template<typename T> i32 instance()
+{
+  Partial<T> object;
+  const Impl<T, bool>& read = object;
+  Impl<T, bool>* p = &object;
+  p->value = 20;
+  return read.value + static_cast<Partial<T>*>(p)->own + take(&object);
+}
+
+constexpr FarFull FULL;
+
+i32 main()
+{
+  FarPartial partial;
+  FarFull full;
+  Nested<bool> nested;
+  std::println("pointers ", take(&partial), " ", take(&full), " ", take(&nested), " ", base(&partial));
+  std::println("references ", takes(partial), " ", takes(full), " ", variadic(partial), " ", member(partial), " ", member(full));
+  Impl<i32, bool>* up = &partial;
+  Extra* extra = up;
+  up->value = 12;
+  std::println("down ", static_cast<FarPartial*>(up)->own, " ", static_cast<const FarPartial&>(*up).value);
+  std::println("same ", extra == &partial, " ", up == &partial);
+  i32 FarPartial::* value = &Impl<i32, bool>::value;
+  std::println("member ", partial.*value, " ", (&partial)->*value);
+  Impl<i32, bool> other;
+  std::println("conditional ", (partial.own == 3 ? &partial : &other)->value, " ", (partial.own == 4 ? up : &other)->value);
+  try
+  {
+    throw FarPartial();
+  }
+  catch (const Impl<i32, bool>& e)
+  {
+    std::println("caught ", e.value);
+  }
+  std::println("traits ", std::isBaseOf<Impl<i32, bool>, FarPartial>, " ", std::isConvertible<FarPartial*, Impl<i32, bool>*>, " ",
+               std::isConvertible<FarFull, Impl<i32, i64>>, " ", std::isConvertible<FarPartial*, Extra*>, " ",
+               std::isConvertible<FarPartial*, Other*>, " ", std::isBaseOf<Other, FarPartial>);
+  constexpr i32 constant = member(FarPartial()) + take(&FULL);
+  std::println("instance ", instance<i32>(), " ", constant);
+  return 0;
+}

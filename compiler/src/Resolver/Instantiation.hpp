@@ -97,6 +97,8 @@
   // Whether a class template on the way from class scope cls to its base `in`, neither of them itself, has a specialisation:
   // for some arguments that is the base instead, with members that hide in's, or without in for a base.
   bool replaceableBefore(Scope* cls, Scope* in, int depth);
+  // Whether a specialisation can stand in class d's place: it has one, or is nested in a class template that has.
+  static bool replaceableBySpecialisation(const Decl* d);
   // The lookup of symbol in t's base instances (lookupThroughBaseInstances applied to each): the
   // first that has it, ambiguousWith set when another has another member of the name; false when
   // none does.

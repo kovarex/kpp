@@ -76,6 +76,10 @@ struct CheckerError
   // A name declared and never used (a local, a parameter, a capture, a private field): codegen emits the code as written,
   // so it fails at nothing of it (GlobalScope::hasCheckerErrorsCodegenFails).
   bool unused = false;
+  // Of a template's instance, one that code generation says itself where it emits the code, with who asked for the instance (a value
+  // that only a cast converts): it hides no error of code generation's, and is left out where that one was said
+  // (GlobalScope::checkerErrors).
+  bool codegenSays = false;
 };
 
 struct Entry

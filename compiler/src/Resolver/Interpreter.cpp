@@ -117,7 +117,7 @@ auto GlobalScope::Impl::readInitializer(const VariableDecl* def) -> void
   }
 }
 
-auto GlobalScope::Impl::ranInChecker(const FunctionDecl* copy) -> void
+auto GlobalScope::Impl::ranInChecker(const void* copy) -> void
 {
   // For the walk that asked, the innermost on this thread; outside any walk (a class instance's static_assert, checked after
   // the walks), as plain code's.
@@ -381,20 +381,6 @@ auto GlobalScope::Impl::keptEnumerators(const Ty* enumType) -> std::shared_ptr<c
     return nullptr; // (not computed yet: nothing kept here, a later call finds it)
   mine.emplace(enumType, it->second);
   return it->second;
-}
-
-auto GlobalScope::Impl::readsAsInteger(const Ty* from, const Ty* to) -> bool
-{
-  auto scoped = [](const Ty* t) { return t->kind == TyKind::Enum && t->decl && t->decl->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(t->decl)->isClass; };
-  if (from == to || !from->isIntegral() || !to->isIntegral() || !(to->kind == TyKind::Enum || scoped(from)))
-    return false;
-  // (an enumeration without a type of its own: an int)
-  auto integer = [&](const Ty* t) {
-    const Ty* underlying = t->kind == TyKind::Enum ? declaredUnderlying(t) : t;
-    return underlying ? underlying : types.intType(32);
-  };
-  const Ty* f = integer(from), *t = integer(to);
-  return (f->kind == TyKind::Bool) == (t->kind == TyKind::Bool) && f->bits == t->bits;
 }
 
 auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local, bool* notKnown) -> const Ty*
@@ -675,6 +661,8 @@ auto GlobalScope::Impl::constConverted(std::optional<ConstValue> v, const Ty* t)
   // as a call returning void is; it was no constant, and with it every constexpr body that wrote one)
   if (t->kind == TyKind::Void)
     return ConstValue::integer(0, types.voidType());
+  if (t->kind == TyKind::Bool && (v->isAddress() || v->isMemberPointer()))
+    return ConstValue::integer(v->truthy(), t); // (`bool any = &object;`, [conv.bool])
   if (t->isArithmetic() || t->kind == TyKind::Enum)
     return v->isScalar() || (v->isPointer() && t->kind == TyKind::Bool) ? constArith().convert(*v, t) : std::nullopt;
   if (t->kind == TyKind::Pointer || t->kind == TyKind::Nullptr)
@@ -691,12 +679,14 @@ auto GlobalScope::Impl::constMemberPointerTo(const ConstValue& v, const Ty* t) -
   // The null member pointer is the Int 0 of its type, as a null pointer is: nullptr given to one, and its type's
   // value-initialization (`Data{}`, `Data()`, `D{}`: constEmpty). Until 2026-12-01 it was no constant, so neither was
   // a call given one (Unreal's Projection: `if constexpr (TIsMemberPointerToFunction(DecayedInvocable0Type{}))`).
-  // One to a member, converted (a cast): the same member when the type is its own; another type's, which a cast may
-  // reinterpret it as, is no constant.
+  // One to a member, converted (a cast, `const i32 Derived::* p(&Base::count);`): the same member as a type that it converts to
+  // without a cast ([conv.mem] 2, [conv.qual]), or by a const_cast; another type's, which a cast may reinterpret it as, is no
+  // constant.
   if (v.kind == ConstValue::Kind::Int && v.i == 0)
     return ConstValue::integer(0, t);
-  if (v.isMemberPointer() && v.type && types.unqualified(types.stripRef(v.type)) == t)
-    return v;
+  if (v.isMemberPointer() && v.type)
+    if (const Ty* from = types.unqualified(types.stripRef(v.type)); from == t || types.similar(from, t) || conversionRank(from, t, 0) < NotViable)
+      return ConstValue::address(t, *v.target, ConstValue::Kind::MemberPointer);
   return std::nullopt;
 }
 
@@ -781,9 +771,9 @@ auto GlobalScope::Impl::constPointerTo(const ConstValue& v, const Ty* t) -> std:
   }
   if (v.isAddress() && vt && vt->kind == TyKind::Pointer && vt->inner)
   {
-    // `const Point* p = &origin;`, `void* p = &x;`, `Base* b = &derived;` (the base's part)
+    // `const Point* p = &origin;`, `void* p = &x;`, `const i32* const* p = &pointer;`, `Base* b = &derived;` (the base's part)
     const Ty* have = types.unqualified(vt->inner);
-    if (have == want || want->kind == TyKind::Void)
+    if (have == want || want->kind == TyKind::Void || types.similar(have, want))
       return ConstValue::address(t, *v.target);
     // A function's address as a pointer to a function without its noexcept ([conv.fctptr]), and a noexcept function's as
     // a pointer to a noexcept one, which its address is though the type it is given here (declaredTypeOf's) has no
@@ -869,9 +859,7 @@ auto GlobalScope::Impl::constAsDeclared(std::optional<ConstValue> v, const Ty* t
     case TyKind::Pointer: case TyKind::Nullptr:
       return constPointerTo(*v, u);
     default:
-      if (u->isArithmetic() || u->kind == TyKind::Enum)
-        return v->isScalar() ? constArith().convert(*v, u) : std::nullopt;
-      return v;
+      return u->isArithmetic() || u->kind == TyKind::Enum ? constConverted(v, u) : v;
   }
 }
 
@@ -10321,6 +10309,11 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
         (instanceTy->args.size() != body->params.size() && !variadic)) // (its type lists a pack's elements)
       return std::nullopt;
     run = body;
+    // (its errors count, as those of an instance's function do that a constant runs: ranBody)
+    if (const ConstHooks* h = constHooks(); !h || !h->ran)
+      ranInChecker(body);
+    else if (emittedLambdas.insert(body))
+      constCountedChanged();
   }
   // One written in a template's instance, whoever calls it: that instance's arguments, for which an expansion's pattern in its
   // body is typed element by element (constExpand). Until 2026-12-22 none, so `((r = kind(args)), ...)` in `[&] { ... }` called
@@ -13842,7 +13835,7 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
       }
       const bool constCast = e->kind == NodeKind::NamedCastExpr ? static_cast<NamedCastExpr*>(e)->castKind == Kw::const_cast_ : !list; // (which a C-style cast is first)
       const bool itself = !base && have->isScalar() && !at->givesValue() && (constCast ? types.similar(have, want) : types.referenceCompatible(have, t->inner));
-      if (!base && !itself && calls && constTempList() && !(constCast && readsAsInteger(have, want)))
+      if (!base && !itself && calls && constTempList() && !(constCast && castNamesBytes(t, types.lref(have))))
         if (const std::optional<std::optional<ConstValue>> number = constScalarFor(*at, t, depth))
         {
           // `static_cast<const f64&>(count)`: a temporary of the full expression, the value converted

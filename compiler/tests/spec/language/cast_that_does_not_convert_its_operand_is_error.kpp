@@ -1,0 +1,111 @@
+// spec: a const_cast changes the const and the volatile of a pointer alone ([expr.const.cast] 3), a reinterpret_cast makes a pointer or an integer of a pointer, when the integer holds its bytes, a pointer of an integer, and a pointer to a member of another ([expr.reinterpret.cast]), and one in parentheses or by the type's name takes what one of the named casts takes ([expr.cast] 4)
+// factorio: none; until 2026-12-24 each was taken as a cast that converts anything: an address was cut to its lower bytes, a derived object's address not moved, silently
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:50: error: const_cast<Label*> does not convert const Text*: it changes const and volatile alone ([expr.const.cast] 3)
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:51: error: const_cast<Text*> does not convert const Label*: it changes const and volatile alone ([expr.const.cast] 3)
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:52: error: const_cast<uint32*> does not convert const int32*: it changes const and volatile alone ([expr.const.cast] 3)
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:53: error: const_cast<int32> does not convert float: it converts to a reference, a pointer to an object or a pointer to a data member alone ([expr.const.cast] 3)
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:54: error: const_cast<int32*> does not convert nullptr_t: it changes const and volatile alone ([expr.const.cast] 3)
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:55: error: const_cast<Text> does not convert Text: it converts to a reference, a pointer to an object or a pointer to a data member alone ([expr.const.cast] 3)
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:56: error: const_cast<float Text::*> does not convert int32 Text::*: it changes const and volatile alone ([expr.const.cast] 3)
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:65: error: reinterpret_cast<int32> does not convert const Text*: an address has 8 bytes, which 4 do not hold ([expr.reinterpret.cast] 4)
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:66: error: reinterpret_cast<bool> does not convert const Text*: an address has 8 bytes, which 1 do not hold ([expr.reinterpret.cast] 4)
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:67: error: reinterpret_cast<int32> does not convert int64: a number converts by static_cast, and std::bitCast reads its bytes ([expr.reinterpret.cast] 1)
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:68: error: reinterpret_cast<Size> does not convert int64: a number converts by static_cast, and std::bitCast reads its bytes ([expr.reinterpret.cast] 1)
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:69: error: reinterpret_cast<float> does not convert float: a number converts by static_cast, and std::bitCast reads its bytes ([expr.reinterpret.cast] 1)
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:70: error: reinterpret_cast<Text> does not convert Label: it makes a pointer or an integer of a pointer, a pointer of an integer, and a pointer to a member of another ([expr.reinterpret.cast])
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:71: error: reinterpret_cast<int32> does not convert Holder: it makes a pointer or an integer of a pointer, a pointer of an integer, and a pointer to a member of another ([expr.reinterpret.cast])
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:72: error: reinterpret_cast<int64> does not convert int32 Text::*: it makes a pointer or an integer of a pointer, a pointer of an integer, and a pointer to a member of another ([expr.reinterpret.cast])
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:73: error: reinterpret_cast<int32*> does not convert nullptr_t: nullptr converts to a pointer without a cast or by static_cast, and here to an integer alone ([expr.reinterpret.cast] 4)
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:86: error: a cast to int32 does not convert int32*: an address has 8 bytes, which 4 do not hold ([expr.reinterpret.cast] 4)
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:87: error: a cast to uint16 does not convert int32*: an address has 8 bytes, which 2 do not hold ([expr.reinterpret.cast] 4)
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:88: error: a cast to Size does not convert int32*: an enumeration is made of a number or an enumeration alone ([expr.static.cast] 10)
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:89: error: a cast to int64 does not convert int32 Text::*: a pointer to a member converts to a bool alone ([conv.bool] 1)
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:90: error: a cast to int32 Text::* does not convert int64: a pointer to a member is made of nullptr, a literal 0 or a pointer to a member alone ([conv.mem] 1, [expr.static.cast] 12)
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:91: error: a cast to double does not convert nullptr_t: std::nullptr_t converts to a pointer, a pointer to a member or a bool alone ([conv.ptr] 1, [conv.mem] 1, [conv.bool] 1)
+// error: cast_that_does_not_convert_its_operand_is_error.kpp:92: error: a cast to int32 does not convert nullptr_t: an address has 8 bytes, which 4 do not hold ([expr.reinterpret.cast] 4)
+struct First
+{
+  i32 first = 1;
+};
+
+struct Text
+{
+  i32 length = 2;
+};
+
+struct Label : First, Text
+{
+  i32 color = 3;
+};
+
+struct Holder
+{
+  implicit operator i32() const { return 5; }
+};
+
+enum class Size : i32 { Small, Large };
+
+i32 constants(const Text* text, const Label* label, const i32* pointer, const f32 ratio, i32 Text::* member, const Text object)
+{
+  Label* c1 = const_cast<Label*>(text); // error
+  Text* c2 = const_cast<Text*>(label); // error
+  u32* c3 = const_cast<u32*>(pointer); // error
+  i32 c4 = const_cast<i32>(ratio); // error
+  i32* c5 = const_cast<i32*>(nullptr); // error
+  Text c6 = const_cast<Text>(object); // error
+  f32 Text::* c7 = const_cast<f32 Text::*>(member); // error
+  i32* taken1 = const_cast<i32*>(pointer);
+  Text* taken2 = const_cast<Text*>(text);
+  const i32 Text::* taken3 = const_cast<const i32 Text::*>(member);
+  return c1->color + c2->length + i32(*c3) + c4 + *c5 + c6.length + i32(text->*c7) + *taken1 + taken2->length + text->*taken3;
+}
+
+i64 reinterpreted(const Text* text, i64 wide, f32 ratio, const Label label, const Holder holder, i32 Text::* member)
+{
+  i32 r1 = reinterpret_cast<i32>(text); // error
+  bool r2 = reinterpret_cast<bool>(text); // error
+  i32 r3 = reinterpret_cast<i32>(wide); // error
+  Size r4 = reinterpret_cast<Size>(wide); // error
+  f32 r5 = reinterpret_cast<f32>(ratio); // error
+  Text r6 = reinterpret_cast<Text>(label); // error
+  i32 r7 = reinterpret_cast<i32>(holder); // error
+  i64 r8 = reinterpret_cast<i64>(member); // error
+  i32* r9 = reinterpret_cast<i32*>(nullptr); // error
+  i64 taken1 = reinterpret_cast<i64>(text);
+  const i32* taken2 = reinterpret_cast<const i32*>(text);
+  i64 taken3 = reinterpret_cast<i64>(wide);
+  i64 taken4 = reinterpret_cast<i64>(nullptr);
+  f32 Text::* taken5 = reinterpret_cast<f32 Text::*>(member);
+  i32* taken6 = reinterpret_cast<i32*>(wide);
+  return r1 + i64(r2) + r3 + i64(r4) + i64(r5) + r6.length + r7 + r8 + *r9 + taken1 + *taken2 + taken3 + taken4 +
+         i64(text->*taken5) + i64(taken6 == nullptr);
+}
+
+i64 inParentheses(i32* pointer, i64 wide, i32 Text::* member)
+{
+  i32 p1 = i32(pointer); // error
+  u16 p2 = (u16)pointer; // error
+  Size p3 = Size(pointer); // error
+  i64 p4 = i64(member); // error
+  i32 Text::* p5 = (i32 Text::*)wide; // error
+  f64 p6 = (f64)nullptr; // error
+  i32 p7 = (i32)nullptr; // error
+  bool taken1 = bool(pointer);
+  i64 taken2 = i64(pointer);
+  u32* taken3 = (u32*)pointer;
+  const Text* taken4 = (const Text*)wide;
+  bool taken5 = bool(member);
+  Size taken6 = Size(wide);
+  return p1 + p2 + i64(p3) + p4 + i64(p5 == nullptr) + i64(p6) + p7 + i64(taken1) + taken2 + i64(*taken3) +
+         i64(taken4 == nullptr) + i64(taken5) + i64(taken6);
+}
+
+template<typename T>
+constexpr bool cutsAddress = requires (i32* pointer) { T(pointer); };
+
+i32 main()
+{
+  static_assert(!cutsAddress<i32> && cutsAddress<i64> && cutsAddress<bool> && !cutsAddress<Size>);
+  return i32(constants(nullptr, nullptr, nullptr, 1, nullptr, Text()) + reinterpreted(nullptr, 1, 1, Label(), Holder(),
+         nullptr) + inParentheses(nullptr, 1, nullptr));
+}

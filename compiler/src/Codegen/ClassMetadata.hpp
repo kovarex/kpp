@@ -470,13 +470,6 @@
     // storage unit are one field of the layout (StructInfo::fieldDecls), each its own binding here.
     Decl* bindingMember(const Ty* owner, size_t index, Node* at);
 
-    // `return result;` naming a local object or a by-value parameter of the returned class: it is
-    // moved into the result, not copied (C++'s implicit move on return).
-    // Whether a loop variable of type vt is a reference to an owner of a const T (`const T^&`) over elements that are
-    // owners of a T (`T^`, const or not), both with the default deleter: one layout, so the variable refers to the
-    // element itself, as a `const T*` reads a `T*`'s object.
-    bool elementIsOwnerRead(const Ty* elementTy, const Ty* vt);
-
     // A vector the checker could not type (an SSE operation clang's intrin.h has as a macro,
     // _mm_shuffle_ps: the walker leaves its name to codegen, which builds it by name) made into an
     // object of class cls at addr, by cls's constructor from that vector (float32x4's from __m128)
@@ -501,14 +494,6 @@
     bool returnTakesRvalue(const Ty* local, Node* at);
 
     Decl* returnedLocalObject(Expr* e);
-
-    // Whether init, an lvalue of the type t refers to (or of a class derived from it), is given to the
-    // rvalue reference t ([dcl.init.ref] 5.4.4: an error, never the object itself bound).
-    bool rvalueReferenceGivenLvalue(const Ty* t, Expr* init, Node* at);
-
-    // `return value;` in a function returning ret, an rvalue reference: an error where value is an
-    // lvalue of its type, in the function's own body and in a call inlined from it (inlinedBody).
-    void checkRvalueReferenceResult(const Ty* ret, Expr* value);
 
     // Named return elision, guaranteed (design.md 23, kovarex 2026-11-04): the variable every return of
     // the function returns, by the resolver's rule (GlobalScope::namedReturnVariable, given the body,

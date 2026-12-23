@@ -1,0 +1,32 @@
+// spec: a name written with template arguments that several function templates take, and whose arguments give more than one of them all of its own, or none, is an error where nothing gives a function's type, as a name of several functions is ([over.over] 1, 2; [temp.arg.explicit] 4): an `auto` variable, a template's deduced parameter, `decltype`, a comparison; so is a name whose template arguments no template of the name takes, in a cast too, and one that no template gives the pointer's type
+// factorio: none; until 2026-12-24 each was the first function template of the name, silently: `auto p = pick<i32>; p(4)` read a `pick(f64)`, `Fn(pick<i32, i32>)(4)` called it with the bits of an i32
+// error: function_templates_named_with_arguments_without_a_target_are_error.kpp:20: error: `pick` names several functions (int32(double) at line 14 and int32(int32) at line 15), and nothing here gives the type that chooses one of them
+// error: function_templates_named_with_arguments_without_a_target_are_error.kpp:21: error: `pick` names several functions (int32(double) at line 14 and int32(int32) at line 15), and nothing here gives the type that chooses one of them
+// error: function_templates_named_with_arguments_without_a_target_are_error.kpp:22: error: `pick` names several functions (int32(double) at line 14 and int32(int32) at line 15), and nothing here gives the type that chooses one of them
+// error: function_templates_named_with_arguments_without_a_target_are_error.kpp:23: error: `pick` names several functions (int32(double) at line 14 and int32(int32) at line 15), and nothing here gives the type that chooses one of them
+// error: function_templates_named_with_arguments_without_a_target_are_error.kpp:25: error: `pick` names several functions (int32(double) at line 14 and int32(int32) at line 15), and nothing here gives the type that chooses one of them
+// error: function_templates_named_with_arguments_without_a_target_are_error.kpp:26: error: no function template `pick` takes the 2 template arguments given to it ([temp.arg.explicit] 3)
+// error: function_templates_named_with_arguments_without_a_target_are_error.kpp:27: error: a pointer (int32(double)*) does not convert to int32(int32)* without a cast
+// error: function_templates_named_with_arguments_without_a_target_are_error.kpp:27: error: no function template `pick` takes the 2 template arguments given to it ([temp.arg.explicit] 3)
+// error: function_templates_named_with_arguments_without_a_target_are_error.kpp:28: error: `pick` names several functions (int32(double) at line 14 and int32(int32) at line 15), and none of them is a int32(void*) ([over.over])
+// error: function_templates_named_with_arguments_without_a_target_are_error.kpp:29: error: `pick` names several functions (int32(double) at line 14 and int32(int32) at line 15), and none of them is a int32(void*) ([over.over])
+using Fn = i32 (*)(i32);
+template<typename R> i32 pick(f64 x) { return i32(x) + i32(sizeof(R)) + 100; }
+template<typename R> i32 pick(i32 x) { return x + i32(sizeof(R)) + 200; }
+template<typename F> i32 apply(F f) { return f(4); }
+
+i32 main()
+{
+  auto a = pick<i32>;
+  auto b = &pick<i32>;
+  i32 c = apply(pick<i32>);
+  decltype(&pick<i32>) d = nullptr;
+  Fn e = nullptr;
+  bool f = e == pick<i32>;
+  Fn g = Fn(pick<i32, i32>);
+  Fn h = pick<i32, i32>;
+  i32 (*j)(void*) = pick<i32>;
+  i32 (*k)(void*)(&pick<i32>);
+  (void)a, (void)b, (void)c, (void)d, (void)f, (void)g, (void)h, (void)j, (void)k;
+  return 0;
+}

@@ -164,12 +164,12 @@ void withUnwindTables(std::string& text, std::string_view attributes)
   }
 }
 
-size_t reportCheckerErrors(GlobalScope& global, bool laidOut, size_t instancesChecked, std::unordered_set<std::string>* said)
+size_t reportCheckerErrors(GlobalScope& global, bool laidOut, size_t instancesChecked, std::unordered_set<std::string>* said, const std::vector<std::string>& codegenErrors)
 {
   for (const std::string& w : global.checkerWarnings())
     fprintf(stderr, "%s\n", global.withAliasNames(w).c_str()); // (no error: the build goes on)
   size_t errors = 0;
-  for (const std::string& e : global.checkerErrors(instancesChecked))
+  for (const std::string& e : global.checkerErrors(instancesChecked, codegenErrors))
   {
     fprintf(stderr, "%s\n", global.withAliasNames(e).c_str()); // (`EntityID`, not `ID<EntityPrototype>`: design.md 8.3)
     codegenExit = 1;
@@ -1239,7 +1239,7 @@ void runCodegen(Build& build)
   // could not tell from its own) reads after its cause (2026-11-17, kovarex: "codegen does not support a member
   // access on a non-class object" came before "E has no member 'str'").
   std::unordered_set<std::string> said;
-  size_t checkerErrors = reportCheckerErrors(global, true, cg.instanceAssertsChecked, &said);
+  size_t checkerErrors = reportCheckerErrors(global, true, cg.instanceAssertsChecked, &said, cg.errors);
   // (a compile server's rebuild: the class instances it checked, those made since the last build unless an edit could change what
   // the others' checks say, GlobalScope::forgetInstanceChecks)
   if (rebuilt)

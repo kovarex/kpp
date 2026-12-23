@@ -1,0 +1,51 @@
+// spec: a value that only a cast converts, in the instance of a function template, of a class template's member function or of a generic lambda which nothing but a constant runs, is an error there as in C++, which instantiates what a constant calls ([temp.inst] 8)
+// factorio: none; until 2026-12-24 the constant was computed as if the cast were written, silently
+// error: conversion_in_a_function_that_only_a_constant_runs_is_error.kpp:15: error: a pointer (const int32*) does not convert to int32* without a cast (in T = int32)
+// error: conversion_in_a_function_that_only_a_constant_runs_is_error.kpp:23: error: a value of type int32 does not convert to the enumeration Size without a cast (in T = int32)
+// error: conversion_in_a_function_that_only_a_constant_runs_is_error.kpp:31: error: a value of type int32 does not convert to the enumeration Size without a cast (in T = int32)
+// error: conversion_in_a_function_that_only_a_constant_runs_is_error.kpp:35: error: a value of the enum class Size does not convert to bool without a cast (in T = int32)
+// error: conversion_in_a_function_that_only_a_constant_runs_is_error.kpp:43: error: the constexpr variable one is no constant: the compiler cannot evaluate `= T(7)`
+// error: conversion_in_a_function_that_only_a_constant_runs_is_error.kpp:46: error: a value of type int32 does not convert to the enumeration Size without a cast (in __auto_0 = int32)
+enum class Size : u8 { Small, Large };
+
+template<typename T>
+constexpr i32 pointed(T number)
+{
+  const T fixed = number;
+  T* pointer = &fixed; // error
+  *pointer = T(7);
+  return i32(fixed);
+}
+
+template<typename T>
+constexpr i32 sized(T number)
+{
+  Size size = number; // error
+  return i32(size);
+}
+
+template<typename T>
+class Holder
+{
+public:
+  constexpr Holder(T number) : size(Size::Small) { this.size = number; } // error
+
+  constexpr bool isLarge() const
+  {
+    if (this.size) // error
+      return true;
+    return false;
+  }
+
+  Size size;
+};
+
+constexpr i32 one = pointed(3);
+static_assert(sized(1) == 1);
+constexpr bool two = Holder<i32>(1).isLarge();
+constexpr i32 three = [](auto number) { Size size = number; return i32(size); }(1); // error
+
+i32 main()
+{
+  return one + two + three;
+}

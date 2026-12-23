@@ -123,19 +123,23 @@ inline bool isXvalueArray(const Expr* e)
   return isXvalueMember(e) || (e && e->ty && e->ty->kind == TyKind::RRef && !isLvalueExpression(e));
 }
 
-// Whether the call `T(args)`, whose type is the reference t, names a type and no function: an alias, a template's type parameter, or
-// a built-in trait (`RemoveConst<T>(x)`), which names no declaration and has the type that it gives.
-inline bool namesReferenceType(const CallExpr* call, const Ty* t)
+// Whether the call `T(args)`, whose type is t, names a type and no function: a class, an enumeration, an alias, a template's type
+// parameter, or one that names no declaration and has the type that it gives, a number's (`i32(x)`) or a built-in trait's
+// (`RemoveConst<T>(x)`).
+inline bool namesType(const CallExpr* call, const Ty* t)
 {
-  if (!t || !t->isReference() || !call->callee || call->callee->kind != NodeKind::NameExpr)
+  if (!t || !call->callee || call->callee->kind != NodeKind::NameExpr)
     return false;
   Decl* d = static_cast<const NameExpr*>(call->callee)->resolved;
   if (!d)
     return call->callee->ty == t;
   if (d->kind == NodeKind::TemplateParamDecl)
     return static_cast<const TemplateParamDecl*>(d)->isType;
-  return d->kind == NodeKind::UsingAliasDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef));
+  return d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
+         (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef));
 }
+
+inline bool namesReferenceType(const CallExpr* call, const Ty* t) { return t && t->isReference() && namesType(call, t); }
 
 // x of `T(x)`, a call by its syntax, and of `decltype((y))(x)`, where T names a reference type (t, the expression's): a cast,
 // `(T)x` ([expr.type.conv] 2), so that it names x, a part of it or what converts it, and copies nothing. Null for any other
@@ -402,8 +406,9 @@ public:
   // found are returned, `path:line: error: ...` one each, sorted. A static_assert whose condition
   // is false, or no constant the checker can evaluate, is one. instancesChecked: how many of the
   // instances the code generator of this same build checked already (checkInstanceStaticAsserts'
-  // result), 0 for all.
-  std::vector<std::string> checkerErrors(size_t instancesChecked = 0);
+  // result), 0 for all. codegenErrors: what the code generator reported, whose error of an instance is not said twice
+  // (CheckerError::codegenSays).
+  std::vector<std::string> checkerErrors(size_t instancesChecked = 0, const std::vector<std::string>& codegenErrors = {});
   // The checker's warnings, `path:line: warning: ...` one each, sorted: a [[nodiscard]] result
   // discarded, a [[deprecated]] function called (no error: code is generated).
   std::vector<std::string> checkerWarnings();
@@ -1143,10 +1148,10 @@ public:
   // The underlying type of an enumeration type, under an instance's arguments (`enum : T`): the
   // fixed one, or one int cannot hold off Windows; null when it is int, unknown while dependent.
   const Ty* underlyingOf(const Ty* enumeration);
-  // Whether a C-style cast of a from to a reference to a to reads from's own bytes as one: integers, of which one is an
-  // enumeration that no implicit conversion makes or converts (`(const i32&)color` of an enum class, `(const Color&)number`), a
-  // reinterpret_cast ([expr.cast] 4), where they are alike. Of others the reference is bound to a temporary of the value converted.
-  bool readsAsInteger(const Ty* from, const Ty* to);
+  // Whether a cast in parentheses (or by a type's name) to a reference names the object's own bytes, as a reinterpret_cast does
+  // ([expr.cast] 4): where neither a const_cast nor a static_cast makes the reference, nor the one after the other. `(u32&)ratio`,
+  // `(const Color&)number`, which no implicit conversion makes; `(const u32&)ratio` is bound to a temporary of the value converted.
+  bool castNamesBytes(const Ty* reference, const Ty* given);
   // The value of an enumerator of the enumeration enumType, an instance's (`Tm<3>::value`).
   std::optional<ConstValue> evaluateEnumerator(Decl* enumerator, const Ty* enumType, const ConstHooks& hooks);
   std::optional<ConstValue> evaluateInitializer(const Ty* t, Expr* init, ParsedFile* file, Decl* context, const TemplateArgs& args,
@@ -1264,6 +1269,52 @@ public:
   // Whether a reference of type reference is bound to the object that the conversion function chosen for it refers to, result
   // being what it returns; else to a temporary, which holds what it gives, converted to the type referred to.
   static bool refersTo(const Ty* reference, const Ty* result, TypeTable& types);
+  // What keeps a reference from binding an object ([dcl.init.ref] 5): the checker asks it wherever one is bound, and code
+  // generation before it takes the object's place.
+  enum class BindingFault : uint8_t
+  {
+    None,
+    Const,    // the object is const, and what the reference refers to is not
+    Volatile, // the object is volatile, and what the reference refers to is not
+    Value,    // no lvalue, for a reference that binds one alone: an lvalue reference that is not to const
+    Lvalue,   // an lvalue of its type, for an rvalue reference
+    OtherType // an object of another type, which a temporary could be made of, for a reference that binds none
+  };
+  // given: the object's type as an argument presents it (argumentType), a brace list's own; direct: as referenceFrom's. None too
+  // where a type is not known, and where the reference would be bound to a temporary: whether one can be made is asked apart.
+  BindingFault bindingFault(const Ty* reference, const Ty* given, bool direct);
+  // The same of a cast to a reference type (cast: `static_cast<T&>(x)`, `(T&)x`, `Ref(x)`), which also names what no reference is
+  // bound to without one: an lvalue as an object that ends, the object of a derived class around its base's part, and, any cast
+  // but a static_cast, the place of a glvalue of another type ([expr.static.cast] 2 to 4, [expr.reinterpret.cast] 11,
+  // [expr.const.cast] 4, [expr.dynamic.cast] 2, [expr.cast] 4).
+  BindingFault castFault(const Ty* reference, const Ty* given, const Expr* cast);
+  // The error of a fault: what is bound (`r`, `the result of get`), and to what.
+  std::string bindingFaultText(BindingFault fault, std::string_view what, const Ty* reference, const Ty* given);
+  // The same of a cast's (castFault), by what that cast names.
+  std::string castFaultText(BindingFault fault, const Expr* cast, const Ty* reference, const Ty* given);
+  // Whether a loop variable of type variable is a reference to an owner of a const T (`const T^&`) over elements that are owners
+  // of a T (`T^`, const or not), both with the default deleter: one layout, so the variable refers to the element itself, as a
+  // `const T*` reads a `T*`'s object (design.md 20).
+  bool elementIsOwnerRead(const Ty* element, const Ty* variable);
+  // Why a value of type given does not convert to the type to without a cast, as the error that says it: two scalars (an array and a
+  // function are their pointers, a reference what it refers to) of which no standard conversion makes the one of the other ([conv]),
+  // nor a function of an enumeration's own (enumConversion, enumWithConstructors). Empty where it converts, where one is a class, and
+  // where a type is not known. direct: `T x(v)`, `T x{v}`, a member's `x(v)`, `new T(v)`, where a bool is made of nullptr
+  // ([conv.bool]) and of an explicit bool (design.md 33).
+  std::string castNeeded(const Ty* given, const Ty* to, bool direct);
+  // Why the built-in operator op does not take a left and a right operand of these types (right null: the unary one's operand), one of
+  // them an enumeration, as the error that says it. An enum class has no arithmetic and compares with its own type only
+  // ([expr.arith.conv], [expr.rel], [expr.eq]); an explicit type (design.md 33) has it with its own type, and is shifted by an integer,
+  // but an explicit bool has none; !, && and || take what a condition takes (castNeeded). Empty where it takes them, where neither is
+  // an enumeration, for an operator that converts no operand, and where a type is not known. An operator function that takes them is
+  // chosen before.
+  std::string enumOperatorRefused(uint32_t op, const Ty* left, const Ty* right);
+  // The type that the conversion function marked implicit of an explicit type's own gives (`class SurfaceIndex : explicit u32 {
+  // implicit operator u32() const; }`), as which it compares with another type; null where it has none, or several.
+  const Ty* implicitConversionOfExplicitType(const Ty* t);
+  // The conversion function of a kpp enum's or an explicit type's own that gives exactly the type to: one marked implicit, in a
+  // direct initialization and a condition any; else null.
+  FunctionDecl* enumConversion(const Ty* from, const Ty* to, bool direct);
   // What the parameter of the implicit copy or move assignment of class t is bound to for one object of a class that is
   // neither t nor derived from it (`text = wrapper;`): referenceFrom's answer for the operator that takes it, whose parameter's
   // type is reference. Ambiguous where each takes it, by two conversions. given: as objectFrom's.

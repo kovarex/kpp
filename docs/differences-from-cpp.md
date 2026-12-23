@@ -1107,6 +1107,24 @@ union enum class UpgradeID : u8
 - **See:** [design 7][d7], item 8; specs `language/constant_division_by_zero_is_error`,
   `language/constant_index_outside_an_array_is_error`, `language/constant_mistakes_only_where_they_run`.
 
+### A lambda is no bool (built)
+
+- **C++:** a lambda without captures converts to a pointer to its function, and that to a bool, which is always true:
+  `bool done = [] { return false; };` compiles.
+- **kpp:** an error: such a lambda converts to a pointer to its function, and to nothing else.
+- **See:** [The core language][dv0]; spec `language/lambda_given_where_a_bool_is_wanted_is_error`.
+
+### A cast to a reference that reads what is not there is an error (built)
+
+- **C++:** `(const T&)x`, where no static_cast makes it, names x's own bytes as a T ([expr.cast] 4), whatever x is:
+  `(const i32&)kind` of an enumeration of one byte reads four, `(const Color&)number` takes a number's bytes for a Color
+  whose constructor from a number is explicit.
+- **kpp:** an error where the scalar read is larger than x, where a bool is read of what is no bool, and where the class
+  has a constructor for x that is not marked `implicit`. A cast to the type itself (`Color(number)`) makes one of the
+  value, a reinterpret_cast names the bytes.
+- **See:** [What a reference binds][dbinds]; spec
+  `language/cast_in_parentheses_to_a_reference_whose_bytes_cannot_be_meant_is_error`.
+
 ### Likely slips are errors (built)
 
 - **C++:** compilers warn, some by default: a function's name as a condition (-Wpointer-bool-conversion), a
@@ -1172,6 +1190,16 @@ union enum class UpgradeID : u8
 - **See:** [The core language][dv0]; specs
   `language/range_for_free_begin_and_end_found_through_the_range`,
   `kpp/range_for_calls_the_private_begin_and_end_its_code_sees`.
+
+### A range-for's list takes pointers that convert to its first one's type (built)
+
+- **C++:** `for (const Schedule* s : {&constant, &object})` is an error where `constant` is const and `object` is not:
+  the list's type is deduced from elements of one type.
+- **kpp:** the list's type is its first element's, and a pointer that converts to it without a cast is taken. An element
+  of any other type is an error, as in C++: `{1, 2.5}`, `{text, label}`.
+- **Why:** a pointer loses nothing by such a conversion, and the loop's variable names the type meant.
+- **See:** [The core language][dv0]; specs `language/range_for_over_a_list_takes_pointers_that_convert_to_its_first`,
+  `language/range_for_over_a_list_refers_to_const_elements_is_error`.
 
 ## Templates and compile time
 
@@ -1621,6 +1649,7 @@ specs say which compiler's output they hold):
 [dstruct]: design.md#struct-and-class
 [dconst]: design.md#compile-time-evaluation-one-interpreter
 [dv0]: design.md#the-core-language
+[dbinds]: design.md#what-a-reference-binds-and-how-long-a-temporary-lives
 [dtargets]: design.md#targets-and-hosts
 [dlookup]: design.md#two-phase-lookup-of-a-templates-non-dependent-calls
 [dtextmode]: design.md#no-text-mode

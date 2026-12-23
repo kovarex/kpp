@@ -2317,8 +2317,7 @@ auto GlobalScope::Impl::constCastValue(const Ty* t, Expr* operand, const TypeCon
   // never f's value converted, which it was (1 for a float's 1065353216) until 2026-11-30.
   if (t && t->isReference() && v->type && v->isScalar() && form != CastForm::Static &&
       types.unqualified(types.stripRef(t)) != types.unqualified(types.stripRef(v->type)) &&
-      (form == CastForm::Reinterpret || (t->kind == TyKind::LRef && !types.stripRef(t)->isConst) ||
-       readsAsInteger(types.unqualified(types.stripRef(v->type)), types.unqualified(types.stripRef(t)))) &&
+      (form == CastForm::Reinterpret || castNamesBytes(t, types.lref(types.stripRef(v->type)))) &&
       !types.similar(types.unqualified(types.stripRef(t)), types.unqualified(types.stripRef(v->type))))
   {
     if (constWhy().empty())

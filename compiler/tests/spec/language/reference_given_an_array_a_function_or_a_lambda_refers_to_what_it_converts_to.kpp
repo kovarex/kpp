@@ -1,0 +1,59 @@
+// spec: a reference to const and an rvalue reference to a pointer or a bool, given an array, a function or a lambda, refer to a temporary that holds what it converts to ([dcl.init.ref] 5.4, [conv.array], [conv.func], [conv.bool]), which lives as long as the reference: a variable, a parameter, a member, a result of `static_cast`, a range-for's variable
+// factorio: none; until 2026-12-23 the reference named the array's or the function's own bytes: `const bool& any = zeros;` was false, and writing through a `bool&&` or calling through a `const Twice&` crashed, silently
+using Twice = i32 (*)(i32);
+
+i32 twice(i32 number) { return 2 * number; }
+i32 thrice(i32 number) { return 3 * number; }
+i32 numbers[3] = {4, 5, 6};
+const i32 zeros[2] = {0, 0};
+
+struct Named
+{
+  const Twice& function;
+  const i32* const& first;
+};
+
+bool any(const bool& given) { return given; }
+i32 called(const Twice& function, i32 number) { return function(number); }
+
+i32 moved(Twice&& function)
+{
+  const i32 before = function(1);
+  function = thrice;
+  return before * 10 + function(1);
+}
+
+i32 firstOf(const i32* const& pointer) { return *pointer; }
+
+i32 second(const i32*&& pointer)
+{
+  ++pointer;
+  return *pointer;
+}
+
+i32 main()
+{
+  const bool& ofArray = zeros;
+  const bool& ofFunction = twice;
+  bool&& changed = numbers;
+  changed = false;
+  const i32* const& first = numbers;
+  const Twice& function = twice;
+  const Twice& lambda = [](i32 number) { return number + 100; };
+  Twice&& other = [](i32 number) { return number + 200; };
+  std::println(ofArray, " ", ofFunction, " ", changed, " ", *first, " ", first == numbers, " ", function(7), " ", lambda(7), " ",
+               other(7));
+  other = thrice;
+  std::println(other(7), " ", any(zeros), " ", any(twice), " ", called(twice, 8), " ",
+               called([](i32 number) { return number - 1; }, 8));
+  std::println(moved(twice), " ", moved([](i32 number) { return number + 4; }), " ", firstOf(numbers), " ", second(numbers), " ",
+               numbers[0]);
+  Named named{twice, zeros};
+  std::println(named.function(9), " ", *named.first, " ", named.first == zeros);
+  std::println(static_cast<const bool&>(zeros), " ", *static_cast<const i32* const&>(numbers), " ",
+               static_cast<const Twice&>(thrice)(2), " ",
+               ((const Twice&)[](i32 number) { return number * number; })(5), " ", (const bool&)numbers);
+  for (const Twice& each : {twice, thrice})
+    std::println("each ", each(10));
+  return 0;
+}

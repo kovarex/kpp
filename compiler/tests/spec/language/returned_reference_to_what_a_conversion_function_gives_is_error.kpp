@@ -1,0 +1,47 @@
+// spec: a function's reference result binds what a conversion function of the class returned refers to, as a variable of its type does ([stmt.return] 2, [dcl.init.ref] 5): an rvalue one no lvalue that it gives, and none binds a value, which ends with the return
+// factorio: none; until 2026-12-23 accepted: `Text&&` was the object that an `operator const Text&()` refers to, its const dropped, silently
+// error: returned_reference_to_what_a_conversion_function_gives_is_error.kpp:35: error: the result of fromConst (Text&&) is bound to an lvalue (a const Text&, what a conversion function of Holder gives): an rvalue reference binds only a temporary or what move() gives, never the object itself ([dcl.init.ref] 5)
+// error: returned_reference_to_what_a_conversion_function_gives_is_error.kpp:36: error: the result of fromLvalue (Text&&) is bound to an lvalue (a Text&, what a conversion function of Own gives): an rvalue reference binds only a temporary or what move() gives, never the object itself ([dcl.init.ref] 5)
+// error: returned_reference_to_what_a_conversion_function_gives_is_error.kpp:37: error: the result of dropped (Text&) is bound to an object of another type (Holder): a non-const reference binds an object of its own type, never one converted to it ([dcl.init.ref] 5)
+// error: returned_reference_to_what_a_conversion_function_gives_is_error.kpp:38: error: this returns a reference to a temporary (Text), which ends when the function returns: return it by value, or what outlives the call
+struct Text
+{
+  i32 length = 1;
+};
+
+struct Holder
+{
+  implicit operator const Text&() const { return this.text; }
+
+  Text text;
+};
+
+struct Own
+{
+  implicit operator Text&() { return this.text; }
+
+  Text text;
+};
+
+struct Maker
+{
+  implicit operator Text() const { return Text{4}; }
+};
+
+Holder holder;
+Own own;
+Maker maker;
+
+Text&& fromConst() { return holder; } // error
+Text&& fromLvalue() { return own; } // error
+Text& dropped() { return holder; } // error
+const Text& ended() { return maker; } // error
+const Text& taken() { return holder; }
+Text& changed() { return own; }
+const Text& takenOwn() { return own; }
+
+i32 main()
+{
+  ++changed().length;
+  return taken().length + takenOwn().length + fromConst().length + fromLvalue().length + dropped().length + ended().length;
+}

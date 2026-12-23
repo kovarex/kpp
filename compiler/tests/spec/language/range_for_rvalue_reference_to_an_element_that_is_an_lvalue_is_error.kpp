@@ -1,9 +1,9 @@
 // spec: `for (Text&& text : texts)` over elements that are lvalues, an array's or what an operator* returning a reference refers to, is an error, as `Text&& text = *iterator;` is: an rvalue reference binds a temporary or what move() gives ([stmt.ranged] 1, [dcl.init.ref] 5.4.4); `auto&&` refers to the element
 // factorio: none; until 2026-12-22 accepted, and what moved from the variable emptied the element, silently
-// error: range_for_rvalue_reference_to_an_element_that_is_an_lvalue_is_error.kpp:39: error: the Text&& variable given an lvalue of its type: an rvalue reference binds only a temporary or what move() gives, never the object itself (in ofClass(Texts&))
-// error: range_for_rvalue_reference_to_an_element_that_is_an_lvalue_is_error.kpp:47: error: the Text&& variable given an lvalue of its type: an rvalue reference binds only a temporary or what move() gives, never the object itself (in ofArray(Texts&))
-// error: range_for_rvalue_reference_to_an_element_that_is_an_lvalue_is_error.kpp:55: error: the Text&& variable given an lvalue of its type: an rvalue reference binds only a temporary or what move() gives, never the object itself (in ofVector(std::Vector<Text>&))
-// error: range_for_rvalue_reference_to_an_element_that_is_an_lvalue_is_error.kpp:63: error: the Text&& variable given the lvalue that a conversion function of Holder gives (const Text&): an rvalue reference binds only a temporary or what move() gives (in converted(Holder[2]&))
+// error: range_for_rvalue_reference_to_an_element_that_is_an_lvalue_is_error.kpp:39: error: text (Text&&) is bound to an lvalue (Text): an rvalue reference binds only a temporary or what move() gives, never the object itself ([dcl.init.ref] 5)
+// error: range_for_rvalue_reference_to_an_element_that_is_an_lvalue_is_error.kpp:47: error: text (Text&&) is bound to an lvalue (Text): an rvalue reference binds only a temporary or what move() gives, never the object itself ([dcl.init.ref] 5)
+// error: range_for_rvalue_reference_to_an_element_that_is_an_lvalue_is_error.kpp:55: error: text (Text&&) is bound to an lvalue (Text): an rvalue reference binds only a temporary or what move() gives, never the object itself ([dcl.init.ref] 5)
+// error: range_for_rvalue_reference_to_an_element_that_is_an_lvalue_is_error.kpp:63: error: text (Text&&) is bound to an lvalue (a const Text&, what a conversion function of Holder gives): an rvalue reference binds only a temporary or what move() gives, never the object itself ([dcl.init.ref] 5)
 struct Text
 {
   i32 length = 0;

@@ -1,0 +1,79 @@
+// spec: `auto&` deduces the type of what it is given and then binds as any reference does: no value, neither a call's result nor a part of a temporary nor what move() gives ([dcl.type.auto.deduct] 4, [dcl.init.ref] 5); so do structured bindings, a capture `[&text = make()]`, a loop's variable and a function's `auto&` result; `const auto&` and `auto&&` bind one
+// factorio: none; until 2026-12-23 accepted: a temporary was changed in place of the object, silently
+// error: reference_of_a_deduced_type_given_a_value_is_error.kpp:54: error: r1 (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_of_a_deduced_type_given_a_value_is_error.kpp:55: error: r2 (int32&) is bound to a value (int32), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_of_a_deduced_type_given_a_value_is_error.kpp:56: error: r3 (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_of_a_deduced_type_given_a_value_is_error.kpp:57: error: r4 (Page&) is bound to a value (Page), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_of_a_deduced_type_given_a_value_is_error.kpp:58: error: r5 (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_of_a_deduced_type_given_a_value_is_error.kpp:59: error: r6 (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_of_a_deduced_type_given_a_value_is_error.kpp:60: error: r7 (const Page&&) is bound to an lvalue (Page): an rvalue reference binds only a temporary or what move() gives, never the object itself ([dcl.init.ref] 5)
+// error: reference_of_a_deduced_type_given_a_value_is_error.kpp:61: error: the object that the bindings name (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_of_a_deduced_type_given_a_value_is_error.kpp:62: error: the object that the bindings name (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_of_a_deduced_type_given_a_value_is_error.kpp:63: error: text (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_of_a_deduced_type_given_a_value_is_error.kpp:64: error: text (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_of_a_deduced_type_given_a_value_is_error.kpp:65: error: text (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_of_a_deduced_type_given_a_value_is_error.kpp:67: error: the object that the bindings name (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_of_a_deduced_type_given_a_value_is_error.kpp:48: error: the result (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5) (in result(Page&))
+// error: reference_of_a_deduced_type_given_a_value_is_error.kpp:65: error: the loop variable of type Text& over elements of type Text: a non-const lvalue reference binds only an element of its type (in main())
+struct Text
+{
+  i32 length = 1;
+  i32 width = 2;
+};
+
+struct Page
+{
+  Text text;
+};
+
+struct Steps
+{
+  struct Step
+  {
+    Text operator*() const { return Text{this.at, 0}; }
+    void operator++() { ++this.at; }
+    bool operator==(const Step& other) const { return this.at == other.at; }
+
+    i32 at = 0;
+  };
+
+  Step begin() const { return Step{0}; }
+  Step end() const { return Step{3}; }
+};
+
+Text make() { return Text(); }
+Page page() { return Page(); }
+i32 count() { return 3; }
+
+auto& result(Page& page) { return std::move(page).text; } // error
+
+i32 main()
+{
+  Page own;
+  i32 sum = 0;
+  auto& r1 = make(); // error
+  auto& r2 = count(); // error
+  auto& r3 = page().text; // error
+  auto& r4 = std::move(own); // error
+  auto& r5(make()); // error
+  auto& r6{make()}; // error
+  const auto&& r7 = own; // error
+  auto& [length1, width1] = make(); // error
+  auto& [length2, width2] = page().text; // error
+  auto c1 = [&text = make()] { return text.length; }; // error
+  auto c2 = [&text = page().text] { return text.length; }; // error
+  for (auto& text : Steps()) // error
+    sum += text.length;
+  for (auto& [length, width] : Steps()) // error
+    sum += length + width;
+  auto& taken1 = own.text;
+  const auto& taken2 = make();
+  auto&& taken3 = make();
+  auto& [length3, width3] = own.text;
+  for (const auto& text : Steps())
+    sum += text.length;
+  auto c3 = [&text = own.text] { return text.length; };
+  return sum + r1.length + r2 + r3.length + r4.text.length + r5.length + r6.length + r7.text.length + length1 + width1 +
+         length2 + width2 +
+         c1() + c2() + taken1.length + taken2.length + taken3.length + length3 + width3 + c3() + result(own).length;
+}

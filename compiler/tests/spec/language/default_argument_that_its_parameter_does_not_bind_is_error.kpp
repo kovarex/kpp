@@ -1,0 +1,40 @@
+// spec: a default argument initializes its parameter in each call that leaves it out, so that `void change(Text& text = make())` is an error where it is written, as `Text& text = make();` is ([dcl.fct.default] 5, [dcl.init.ref] 5)
+// factorio: none; until 2026-12-23 accepted: the calls changed a temporary, or a const object, silently
+// error: default_argument_that_its_parameter_does_not_bind_is_error.kpp:21: error: text (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: default_argument_that_its_parameter_does_not_bind_is_error.kpp:22: error: number (int32&) is bound to a value (int32), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: default_argument_that_its_parameter_does_not_bind_is_error.kpp:23: error: text (Text&) is bound to a const object (const Text): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5)
+// error: default_argument_that_its_parameter_does_not_bind_is_error.kpp:24: error: text (Text&) is bound to a value (the temporary that a list makes), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: default_argument_that_its_parameter_does_not_bind_is_error.kpp:25: error: number (int32&) is bound to an object of another type (uint32): a non-const reference binds an object of its own type, never one converted to it ([dcl.init.ref] 5)
+// error: default_argument_that_its_parameter_does_not_bind_is_error.kpp:26: error: text (Text&&) is bound to an lvalue (Text): an rvalue reference binds only a temporary or what move() gives, never the object itself ([dcl.init.ref] 5)
+// error: default_argument_that_its_parameter_does_not_bind_is_error.kpp:24: error: a Text& parameter given a braced list: a non-const lvalue reference binds only an object of its type, never a temporary made for it, which the function would change instead (in main())
+struct Text
+{
+  i32 length = 1;
+};
+
+Text own;
+const Text fixed;
+u32 other = 5;
+
+Text make() { return Text{2}; }
+
+void ofValue(Text& text = make()) { ++text.length; } // error
+void ofNumber(i32& number = 5) { ++number; } // error
+void ofConst(Text& text = fixed) { ++text.length; } // error
+void ofList(Text& text = {3}) { ++text.length; } // error
+void ofOther(i32& number = other) { ++number; } // error
+void ofLvalue(Text&& text = own) { ++text.length; } // error
+void taken(Text& text = own) { ++text.length; }
+i32 takenConst(const Text& text = make(), const i32& number = other) { return text.length + number; }
+
+i32 main()
+{
+  ofValue();
+  ofNumber();
+  ofConst();
+  ofList();
+  ofOther();
+  ofLvalue();
+  taken();
+  return takenConst();
+}

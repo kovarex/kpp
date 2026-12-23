@@ -38,7 +38,7 @@
   void checkFinalBases(const Ty* t, ClassDecl* def, const std::string& instance = {});
 
   // Whether a class's bases, as its scope and its bases' scopes link them (once, without
-  // arguments), leave one out: a base its arguments decide, or one outside the program.
+  // arguments), leave one out: a base its arguments decide, a specialization among them, or one outside the program.
   bool hasUnlinkedBase(Scope* cls, int depth = 0);
 
   // Is `base` a (transitive) base class scope of `derived`?
@@ -90,6 +90,9 @@
   // A kpp enum that declares constructors (kovarex, 2026-11-11: `Direction() { this = None; }`): its definition; null for
   // any other type, and for an enum declaring none (GlobalScope::enumWithConstructors).
   EnumDecl* enumWithConstructors(const Ty* t);
+  // The definition of the enumeration t where it is one that can have members, a kpp enum or an explicit type; else null.
+  EnumDecl* enumWithMembers(const Ty* t);
+  FunctionDecl* enumConversion(const Ty* from, const Ty* to, bool direct);
   // The one rule for which constructor a construction runs (design.md 24; GlobalScope::chooseConstructor). Of one object, null
   // where the implicit copy or move constructor takes it better, or a conversion function of its class: from, when given,
   // says which (GlobalScope::objectFrom).
@@ -101,6 +104,26 @@
   GlobalScope::ObjectFrom objectFrom(const Ty* t, const Ty* given, bool copyInit);
   GlobalScope::ObjectFrom conversionResultFrom(const Ty* t, const Ty* result, bool copyInit);
   GlobalScope::ObjectFrom referenceFrom(const Ty* reference, const Ty* given, bool direct);
+  GlobalScope::BindingFault bindingFault(const Ty* reference, const Ty* given, bool direct);
+  bool elementIsOwnerRead(const Ty* element, const Ty* variable);
+  GlobalScope::BindingFault castFault(const Ty* reference, const Ty* given, const Expr* cast);
+  // Whether the reference, of a type that names no parameter, binds a temporary: an rvalue one, and an lvalue one to const alone.
+  bool bindsTemporary(const Ty* reference);
+  bool castNamesBytes(const Ty* reference, const Ty* given);
+  // Whether the bytes that such a cast names can be meant: not those of an object which the cast looks like it converts, one smaller than
+  // the scalar that the reference refers to, a bool's of what is none, and a class's that has a constructor for it not marked implicit.
+  bool castReadsObject(const Ty* reference, const Ty* given);
+  std::string bindingFaultText(GlobalScope::BindingFault fault, std::string_view what, const Ty* reference, const Ty* given);
+  std::string castFaultText(GlobalScope::BindingFault fault, const Expr* cast, const Ty* reference, const Ty* given);
+  std::string castNeeded(const Ty* given, const Ty* to, bool direct);
+  std::string enumOperatorRefused(P op, const Ty* left, const Ty* right);
+  const Ty* implicitConversionOfExplicitType(const Ty* t);
+  // castNeeded's answer for the closure of a lambda given to a scalar type, both without their references and const.
+  std::string closureCastNeeded(const Ty* closure, const Ty* to);
+  // castNeeded's words for a pointer to a member, from, and what it is given to, both without their references and const.
+  std::string memberPointerCastNeeded(const Ty* from, const Ty* to);
+  // What the conversion function that makes an object of class t of one of type given gives, or null where none makes it.
+  const Ty* conversionResult(const Ty* t, const Ty* given);
   GlobalScope::ObjectFrom assignedFrom(const Ty* t, const Ty* given, const Ty*& reference);
   // [over.match.list] 1.1: the InitializerList constructor a list-initialization runs (GlobalScope::chooseListConstructor).
   FunctionDecl* chooseListConstructor(const Ty* classType, const Ty* list, const Ty** inheritedFrom = nullptr, bool* ambiguous = nullptr,

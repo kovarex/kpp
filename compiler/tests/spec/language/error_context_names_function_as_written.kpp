@@ -1,36 +1,34 @@
 // spec: an error in a function's code names the function as the program writes it: its parameters' types as errors print them (`Item^`, design.md 20), a member with its class and `const`, a lambda by the function it is written in and its line; never the code generator's own name (`@"owned(UniquePtr<Item, DefaultDelete<Item>>&)"`, `@"main::__lambda_9f0c4e21_0::operator()(int32)"`)
-// error: error_context_names_function_as_written.kpp:15: error: a pointer (int32*) does not convert to int32 without a cast (in Probe::reading(int32) const)
-// error: error_context_names_function_as_written.kpp:22: error: a pointer (int32*) does not convert to int32 without a cast (in owned(Item^&))
-// error: error_context_names_function_as_written.kpp:32: error: a pointer (int32*) does not convert to int32 without a cast (in a lambda in main(), line 29)
+// error: error_context_names_function_as_written.kpp:14: error: copying Item^, whose copy constructor is deleted (move it instead) (in Probe::reading(int32) const)
+// error: error_context_names_function_as_written.kpp:21: error: copying Item^, whose copy constructor is deleted (move it instead) (in owned(Item^&))
+// error: error_context_names_function_as_written.kpp:30: error: copying Item^, whose copy constructor is deleted (move it instead) (in a lambda in main(), line 28)
 struct Item
 {
   int value = 0;
 };
 struct Probe
 {
-  int base = 1;
+  Item^ item;
   int reading(int scale) const
   {
-    int* place = nullptr;
-    int value = place;
-    return value * scale + this.base;
+    Item^ copy = this.item;
+    return copy->value * scale;
   }
 };
 int owned(Item^& item)
 {
-  int* place = nullptr;
-  int value = place;
-  return value + item->value;
+  int added = 1;
+  Item^ copy = item;
+  return copy->value + added;
 }
 int main()
 {
   Probe probe;
   Item^ item = std::makeUnique<Item>();
-  auto twice = [](int v)
+  auto twice = [](Item^& given)
   {
-    int* place = nullptr;
-    int doubled = place;
-    return doubled + v * 2;
+    Item^ copy = given;
+    return copy->value * 2;
   };
-  return probe.reading(2) + owned(item) + twice(3);
+  return probe.reading(2) + owned(item) + twice(item);
 }

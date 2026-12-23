@@ -1,0 +1,38 @@
+// spec: `return {number};` of a function that returns a reference refers to the object the braces name, as `return number;` does ([dcl.init.list] 3.9), an array's element, a member and what another function refers to among them
+// factorio: none; until 2026-12-23 an error, "codegen does not support the expression kind BraceInitExpr yet"
+struct Text
+{
+  i32& size() { return {this.length}; }
+  const i32& read() const { return {this.length}; }
+
+  i32 length = 1;
+};
+
+i32 numbers[3] = {1, 2, 3};
+
+i32& same(i32& number) { return {number}; }
+Text& same(Text& text) { return {text}; }
+i32& element(i32 at) { return {numbers[at]}; }
+i32& through(i32& number) { return {same(number)}; }
+i32&& moved(i32& number) { return {std::move(number)}; }
+const i32* const& pointer(const i32* const& given) { return {given}; }
+
+i32 main()
+{
+  i32 number = 5;
+  same(number) = 6;
+  through(number) += 10;
+  element(1) = 20;
+  Text text;
+  same(text).length = 3;
+  text.size() += 4;
+  const i32* address = &number;
+  i32&& taken = moved(number);
+  ++taken;
+  auto lambda = [&]() -> i32& { return {text.length}; };
+  lambda() *= 2;
+  std::println(number, " ", numbers[1], " ", text.length, " ", text.read(), " ", &same(number) == &number, " ",
+               *pointer(address), " ",
+               &pointer(address) == &address, " ", &same(text) == &text);
+  return 0;
+}

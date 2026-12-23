@@ -1,0 +1,103 @@
+// spec: a name written with template arguments that several function templates take is the instance of the type that what it initializes has, as a name of several functions is ([over.over] 2): `Fn p(pick<i32>);` with a `pick` of an f64 declared before the one of an i32, by `=`, `()` and `{}`, for a local variable, a static and a global one, a constant, a reference to a pointer and to a function, `new`, a cast, an argument, a result, an element of an array, a member (of an aggregate, by its name too, where the braces around it are left out, of a class with constructors, of a class template), an element of a `std::Vector`, and in parentheses; one template's name whose arguments leave a pack open (`packed<i64>`) too, and `{twice}` and `Handler{.call = twice}` of plain functions
+// factorio: none; until 2026-12-24 `Fn p(pick<i32>);`, `static Fn p(pick<i32>);` and `Fn(pick<i32>)` were the first `pick`, called with the bits of another type for its argument, silently, and so was the function of `Fn call = &Pool::of;` in a class template; `Fn p{twice};` was "names several functions"
+using Fn = i32 (*)(i32);
+template<typename R> i32 pick(f64 x) { return i32(x) + i32(sizeof(R)) + 100; }
+template<typename R> i32 pick(i32 x) { return x + i32(sizeof(R)) + 200; }
+template<typename T, typename... Ts> i32 packed(Ts... x) { return i32(sizeof(T)) + i32(sizeof...(x)) + 300; }
+i32 twice(f64) { return 1; }
+i32 twice(i32 x) { return 2 * x; }
+struct Pool
+{
+  i32 of(f64) const { return 3; }
+  static i32 of(i32 x) { return x + 400; }
+};
+struct Handler
+{
+  i32 event = 0;
+  Fn call = nullptr;
+};
+struct Grid
+{
+  i32 size = 0;
+  Fn calls[2];
+  Handler last;
+};
+struct Watcher
+{
+  Watcher(i32 event) : event(event), first(pick<i32>), second{&pick<i64>}, third{twice}, both{twice, pick<i32>} {}
+
+  i32 all() const { return this.event + this.first(1) + this.second(1) + this.third(1) + this.both[0](1) + this.both[1](1); }
+
+  i32 event = 0;
+  Fn first;
+  Fn second;
+  Fn third;
+  Fn both[2];
+};
+template<typename T> struct Table
+{
+  Fn call = pick<T>;
+  Fn member = &Pool::of;
+  Fn plain{twice};
+  static constexpr Fn constant = pick<T>;
+};
+
+Fn global = pick<i32>;
+Fn globalOfList{(pick<i32>)};
+constexpr Fn constant = &pick<i32>;
+Fn give() { return pick<i32>; }
+Fn giveList() { return {pick<i32>}; }
+template<typename T> Fn giveOf() { return {&pick<T>}; }
+i32 run(Fn f) { return f(4); }
+i32 runDefault(Fn f = pick<i64>) { return f(4); }
+template<typename T> i32 instance()
+{
+  Fn a(pick<T>);
+  static Fn b(pick<T>);
+  return a(1) + b(2);
+}
+
+i32 main()
+{
+  Fn a = pick<i32>;
+  Fn b(pick<i32>);
+  Fn c{pick<i32>};
+  Fn d = {(pick<i32>)};
+  static Fn e(&pick<i32>);
+  static Fn f{pick<i32>};
+  const Fn& g(pick<i32>);
+  i32 (&h)(i32) = pick<i32>;
+  i32 (&i)(i32){twice};
+  std::println("variables ", a(4), " ", b(4), " ", c(4), " ", d(4), " ", e(4), " ", f(4), " ", g(4), " ", h(4), " ", i(4));
+  std::println("globals ", global(4), " ", globalOfList(4), " ", constant(4));
+  Fn* j = new Fn(pick<i64>);
+  Fn* k = new Fn{pick<i64>};
+  std::println("new ", (*j)(4), " ", (*k)(4));
+  delete j;
+  delete k;
+  std::println("casts ", Fn(pick<i64>)(4), " ", Fn{pick<i64>}(4), " ", ((Fn)pick<i64>)(4), " ", ((Fn)(pick<i64>))(4));
+  std::println("by name ", static_cast<Fn>((twice))(4), " ", static_cast<Fn>(&pick<i32>)(4));
+  std::println("calls ", run(pick<i32>), " ", run((pick<i32>)), " ", run(&pick<i64>), " ", runDefault());
+  std::println("results ", give()(4), " ", giveList()(4), " ", giveOf<i64>()(4));
+  Fn l = nullptr;
+  l = (pick<i32>);
+  Fn m = nullptr;
+  m = {twice};
+  Fn n[2] = {pick<i32>, (pick<i64>)};
+  std::println("assigned ", l(4), " ", m(4), " ", n[0](4), " ", n[1](4));
+  Handler o{1, pick<i32>};
+  Handler p{1, {pick<i32>}};
+  Handler q{.event = 1, .call = pick<i64>};
+  Handler r{.call = twice};
+  Table<i64> t;
+  std::println("members ", o.call(4), " ", p.call(4), " ", q.call(4), " ", r.call(4), " ", Watcher(5).all());
+  std::println("of a template ", t.call(4), " ", t.member(4), " ", t.plain(4), " ", Table<i32>::constant(4));
+  Grid v{1, twice, pick<i32>, 2, twice};
+  std::Vector<Fn> w{twice, pick<i32>, (pick<i64>)};
+  std::println("lists ", v.calls[0](4), " ", v.calls[1](4), " ", v.last.call(4), " ", w[0](4), " ", w[1](4), " ", w[2](4));
+  std::println("others ", instance<i32>(), " ", Fn(packed<i64>)(4), " ", run(Fn(&packed<i32>)));
+  Fn s = packed<i64>;
+  Fn u(packed<i64>);
+  std::println(s(4), " ", u(4));
+  return 0;
+}

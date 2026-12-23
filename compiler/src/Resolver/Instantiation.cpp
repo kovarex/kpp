@@ -424,8 +424,7 @@ auto GlobalScope::Impl::instantiationOfBase(const Ty* t, Scope* cls, Scope* in, 
   return nullptr;
 }
 
-// Whether a specialisation can stand in class d's place: it has one, or is nested in a class template that has.
-static bool replaceableBySpecialisation(const Decl* d)
+auto GlobalScope::Impl::replaceableBySpecialisation(const Decl* d) -> bool
 {
   for (; d && d->kind == NodeKind::ClassDecl; d = d->parent)
     if (d->attributes & ATTR_Specialized)

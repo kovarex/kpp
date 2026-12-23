@@ -334,17 +334,29 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
       auto* b = static_cast<BraceInitExpr*>(f->range);
       base = newObjectSlot(rt, f);
       ExtendingScope extending(*this, base);
-      bool destroyed = needsDestruction(rt->inner, f);
-      for (size_t i = 0; i < b->args.size(); ++i)
+      const Ty* object = types.unqualified(rt->inner); // (const to the loop alone)
+      const bool destroyed = needsDestruction(object, f);
+      size_t i = 0;
+      auto element = [&](Expr* e)
       {
         std::string slot = newTemp();
-        append(fn, "  ", slot, " = getelementptr inbounds ", llType(rt, f), ", ptr ", base, ", i64 0, i64 ", decimal(i), "\n");
+        append(fn, "  ", slot, " = getelementptr inbounds ", llType(rt, f), ", ptr ", base, ", i64 0, i64 ", decimal(i++), "\n");
         partOf(slot, base);
-        initializeFrom(slot, rt->inner, b->args[i], f, ConversionContext::Copy);
+        initializeFrom(slot, object, e, f, ConversionContext::Copy);
         extending.keepInScope();
         if (destroyed)
-          scopes.back().push_back({slot, rt->inner});
-      }
+          scopes.back().push_back({slot, object});
+      };
+      for (Expr* e : b->args)
+        if (isPackExpansion(e))
+        {
+          Expr* pattern = static_cast<UnaryExpr*>(e)->operand;
+          forEachPackElement(pattern, f, [&](size_t) { element(pattern); });
+        }
+        else
+          element(e);
+      if (i != rt->count)
+        unsupported(f, "a range-for over a list of " + std::to_string(i) + " elements that the checker took for " + std::to_string(rt->count));
     }
     else
     {

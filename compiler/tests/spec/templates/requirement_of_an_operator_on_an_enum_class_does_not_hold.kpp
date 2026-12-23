@@ -1,0 +1,43 @@
+// spec: a requirement that writes an operator on a value of an enum class holds where the expression is one ([expr.prim.req.simple] 1): it has no arithmetic, compares with its own type alone and is no condition, and an unscoped enumeration takes no number back
+// factorio: none; until 2026-12-24 each of them held for an enum class, silently
+enum class Size : i32 { Small, Large };
+enum Plain { ZERO, ONE };
+
+template<typename T>
+concept Adds = requires (T t) { t + 1; };
+template<typename T>
+concept Subtracts = requires (T t, i32* p) { p - t; };
+template<typename T>
+concept Negates = requires (T t) { -t; };
+template<typename T>
+concept Shifts = requires (T t) { 1 << t; };
+template<typename T>
+concept Compares = requires (T t) { t < t; };
+template<typename T>
+concept ComparesWithNumbers = requires (T t) { t < 1; };
+template<typename T>
+concept Decides = requires (T t) { t ? 1 : 2; };
+template<typename T>
+concept Refuses = requires (T t) { !t; };
+template<typename T>
+concept Joins = requires (T t, bool b) { t && b; };
+template<typename T>
+concept Advances = requires (T t) { ++t; };
+template<typename T>
+concept Grows = requires (T t) { t += 1; };
+
+template<typename T>
+void show(const char* name)
+{
+  std::println(name, ": ", Adds<T>, Subtracts<T>, Negates<T>, Shifts<T>, " ", Compares<T>, ComparesWithNumbers<T>, " ",
+               Decides<T>, Refuses<T>, Joins<T>, " ", Advances<T>,
+               Grows<T>);
+}
+
+i32 main()
+{
+  show<Size>("an enum class");
+  show<Plain>("an unscoped enumeration");
+  show<i32>("a number");
+  return 0;
+}

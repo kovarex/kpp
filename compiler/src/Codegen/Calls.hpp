@@ -203,6 +203,7 @@
           e.initializerOf = initializerOf;
           e.lambdaContext = lambdaContext;
           e.currentFile = file;
+          e.checkerChecked = checked;
         }
 
         Emitter& e;
@@ -211,8 +212,9 @@
         Decl* initializerOf;
         Decl* lambdaContext;
         ParsedFile* file;
+        const FunctionDecl* checked;
         std::vector<std::pair<Decl*, std::optional<Local>>> saved;
-      } restore{*this, def, currentClassTy, initializerOf, lambdaContext, currentFile, {}};
+      } restore{*this, def, currentClassTy, initializerOf, lambdaContext, currentFile, checkerChecked, {}};
       auto bind = [&](Decl* d, Local local) {
         auto it = locals.find(d);
         restore.saved.push_back({d, it == locals.end() ? std::nullopt : std::optional<Local>(it->second)});
@@ -255,6 +257,7 @@
       initializerOf = def;
       lambdaContext = nullptr;
       currentFile = def->file;
+      checkerChecked = def; // (its own errors, which the checker said, are not said again)
       emit();
     }
 
@@ -371,9 +374,6 @@
     Expr* listedObject(Expr* init);
     // Whether a reference to `referenced`, no class, refers to the object that e names, not to a temporary converted from it.
     bool refersToOperand(const Ty* referenced, Expr* e);
-    // What a conversion operator returns, in terms of the class that declares it (opArgs: an operator template's own
-    // arguments with the class's, as conversionOperator gives them).
-    const Ty* conversionReturns(FunctionDecl* op, const Ty* owner, const TemplateArgs* opArgs = nullptr);
 
     // A temporary of class type cls built from a non-class value through a converting constructor: what a reference parameter binds
     // to, alive until the end of the full expression, or, kept, as long as the variable being initialized (temporarySlot).

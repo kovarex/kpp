@@ -1,0 +1,80 @@
+// spec: `Text& text(object);` and `Text& text{object};` bind what `Text& text = object;` does ([dcl.init.ref] 5): a non-const reference no const object, no value and no object of another type, an rvalue reference no lvalue, one to an array none of another length
+// factorio: none; until 2026-12-23 accepted: a const object was changed through it, a temporary in place of the object, and `four[3]` of a reference to four numbers bound to three wrote past them, silently
+// error: reference_in_parentheses_or_braces_is_checked_as_after_an_equals_sign_is_error.kpp:51: error: r1 (Text&) is bound to a const object (const Text): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5)
+// error: reference_in_parentheses_or_braces_is_checked_as_after_an_equals_sign_is_error.kpp:52: error: r2 (Text&) is bound to a const object (const Label): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5)
+// error: reference_in_parentheses_or_braces_is_checked_as_after_an_equals_sign_is_error.kpp:53: error: r3 (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_in_parentheses_or_braces_is_checked_as_after_an_equals_sign_is_error.kpp:54: error: r4 (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_in_parentheses_or_braces_is_checked_as_after_an_equals_sign_is_error.kpp:55: error: r5 (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_in_parentheses_or_braces_is_checked_as_after_an_equals_sign_is_error.kpp:56: error: r6 (Text&) is bound to a const object (const Text): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5)
+// error: reference_in_parentheses_or_braces_is_checked_as_after_an_equals_sign_is_error.kpp:57: error: r7 (Text&) is bound to a value (Text), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_in_parentheses_or_braces_is_checked_as_after_an_equals_sign_is_error.kpp:58: error: r8 (Text&) is bound to a value (the temporary that a list makes), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_in_parentheses_or_braces_is_checked_as_after_an_equals_sign_is_error.kpp:59: error: r9 (Text&&) is bound to an lvalue (Text): an rvalue reference binds only a temporary or what move() gives, never the object itself ([dcl.init.ref] 5)
+// error: reference_in_parentheses_or_braces_is_checked_as_after_an_equals_sign_is_error.kpp:60: error: r10 (Text&&) is bound to an lvalue (Text): an rvalue reference binds only a temporary or what move() gives, never the object itself ([dcl.init.ref] 5)
+// error: reference_in_parentheses_or_braces_is_checked_as_after_an_equals_sign_is_error.kpp:61: error: r11 (Text&&) is bound to a const object (const Text): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5)
+// error: reference_in_parentheses_or_braces_is_checked_as_after_an_equals_sign_is_error.kpp:62: error: n1 (int32&) is bound to a value (int32), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_in_parentheses_or_braces_is_checked_as_after_an_equals_sign_is_error.kpp:63: error: n2 (int32&) is bound to a value (int32), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_in_parentheses_or_braces_is_checked_as_after_an_equals_sign_is_error.kpp:64: error: n3 (int32&) is bound to an object of another type (uint32): a non-const reference binds an object of its own type, never one converted to it ([dcl.init.ref] 5)
+// error: reference_in_parentheses_or_braces_is_checked_as_after_an_equals_sign_is_error.kpp:65: error: n4 (int32&) is bound to an object of another type (Size): a non-const reference binds an object of its own type, never one converted to it ([dcl.init.ref] 5)
+// error: reference_in_parentheses_or_braces_is_checked_as_after_an_equals_sign_is_error.kpp:66: error: n5 (int32&) is bound to a value (int32), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: reference_in_parentheses_or_braces_is_checked_as_after_an_equals_sign_is_error.kpp:67: error: a1 (int32[4]&) is bound to an object of another type (int32[3]): a reference to an array binds an array of its own type and length ([dcl.init.ref] 5)
+// error: reference_in_parentheses_or_braces_is_checked_as_after_an_equals_sign_is_error.kpp:68: error: a2 (int32[4]&) is bound to an object of another type (int32[3]): a reference to an array binds an array of its own type and length ([dcl.init.ref] 5)
+// error: reference_in_parentheses_or_braces_is_checked_as_after_an_equals_sign_is_error.kpp:69: error: a3 (const int32[4]&) is bound to an object of another type (int32[3]): a reference to an array binds an array of its own type and length ([dcl.init.ref] 5)
+struct Text
+{
+  i32 length = 1;
+};
+
+struct Label : Text
+{
+};
+
+enum class Size : i32
+{
+  Small,
+  Large
+};
+
+using Four = i32[4];
+
+Text make() { return Text{2}; }
+i32 count() { return 3; }
+
+i32 main()
+{
+  Text text;
+  const Text fixed;
+  const Label label;
+  i32 number = 4;
+  u32 other = 5;
+  Size size = Size::Small;
+  i32 three[3] = {1, 2, 3};
+  Text& r1(fixed); // error
+  Text& r2(label); // error
+  Text& r3(make()); // error
+  Text& r4(Text{5}); // error
+  Text& r5(std::move(text)); // error
+  Text& r6{fixed}; // error
+  Text& r7{make()}; // error
+  Text& r8{6}; // error
+  Text&& r9(text); // error
+  Text&& r10{text}; // error
+  Text&& r11(std::move(fixed)); // error
+  i32& n1(count()); // error
+  i32& n2(6); // error
+  i32& n3(other); // error
+  i32& n4(size); // error
+  i32& n5{count()}; // error
+  Four& a1 = three; // error
+  Four& a2(three); // error
+  const Four& a3 = three; // error
+  Text& taken1(text);
+  Text& taken2{text};
+  const Text& taken3(make());
+  const Text& taken4{fixed};
+  Text&& taken5(make());
+  const i32& taken6(other);
+  i32 (&taken7)[3] = three;
+  return r1.length + r2.length + r3.length + r4.length + r5.length + r6.length + r7.length + r8.length + r9.length + r10.length +
+         r11.length + n1 + n2 + n3 + n4 + n5 + a1[3] + a2[3] + a3[3] + taken1.length + taken2.length + taken3.length +
+         taken4.length + taken5.length + taken6 + taken7[2] + number;
+}

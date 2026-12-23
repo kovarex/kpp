@@ -1,0 +1,125 @@
+// spec: a constant that a declaration, a label or a condition of the build asks for converts to the type it has there as any value does, by no cast ([expr.const] 8, 10): an enumerator's value to the underlying type, an array's bound, a bit field's width and an alignment to an integer, a case label to the type of the switch, a template argument and a default one to its parameter's type, the condition of a static_assert, an `if constexpr`, a noexcept(...) to bool
+// factorio: none; until 2026-12-23 nullptr was 0 there, a value of an enum class its number, a number in a switch on an enum class the value of that number, and an address given for a number was found only where the template read it, silently
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:43: error: nullptr does not convert to uint8 without a cast
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:44: error: a pointer (int32*) does not convert to uint8 without a cast: a pointer converts to bool and to other pointers only
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:45: error: a value of the enum class Size does not convert to uint8 without a cast
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:46: error: a class (Boxed) does not convert to uint8: it has no implicit conversion operator to a scalar
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:53: error: a pointer to a member (int32 Holder::*) does not convert to int32
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:54: error: a constant of type double, where an integer is asked for ([expr.const] 8)
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:64: error: a value of the enum class Size does not convert to int32 without a cast
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:65: error: a value of the enum class Size does not convert to uint64 without a cast
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:69: error: nullptr does not convert to uint64 without a cast
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:74: error: a value of the enum class Size does not convert to uint64 without a cast
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:77: error: a value of the enum class Size does not convert to bool without a cast
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:82: error: a template argument of type int32* does not convert to int32, the type of N
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:88: error: a value of the enum class Size does not convert to bool without a cast
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:94: error: nullptr does not convert to int32 without a cast
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:96: error: a value of the enum class Size does not convert to int32 without a cast
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:109: error: this case label is a int32, and the switch is on Size: a label is a value of the switched enum ([stmt.switch] 2)
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:120: error: a value of the enum class Size does not convert to bool without a cast
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:122: error: a template argument of type int32 Holder::* does not convert to int32, the type of count's N
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:122: error: a template argument of type int32* does not convert to Size, the type of sized's S
+// error: constant_that_does_not_convert_where_a_declaration_or_a_label_asks_for_one_is_error.kpp:122: error: a template argument of type int32* does not convert to int32, the type of count's N
+enum class Size : i32
+{
+  Small,
+  Large
+};
+
+struct Boxed
+{
+  constexpr operator i32() const { return 3; }
+};
+
+struct Holder
+{
+  i32 count = 1;
+};
+
+i32 global = 1;
+
+enum class First : u8
+{
+  None = nullptr, // error
+  Place = &global, // error
+  Other = Size::Large, // error
+  Object = Boxed(), // error
+  Last = 7,
+  Again = Last
+};
+
+enum Plain
+{
+  Member = &Holder::count, // error
+  Half = 2.5 // error
+};
+
+enum Taken
+{
+  Whole = 2
+};
+
+struct Bits
+{
+  i32 narrow : Size::Large; // error
+  alignas(Size::Large) i32 aligned; // error
+  i32 wide : Whole;
+};
+
+struct alignas(nullptr) Aligned // error
+{
+  i32 count = 0;
+};
+
+i32 list[Size::Large]; // error
+i32 taken[Whole];
+
+static_assert(Size::Large); // error
+
+template<i32 N>
+i32 count() { return 4; }
+
+template<i32 N = &global> // error
+i32 countOf() { return 5; }
+
+template<Size S>
+i32 sized() { return 6; }
+
+void quiet() noexcept(Size::Large) {} // error
+
+i32 ofNumber(i32 number)
+{
+  switch (number)
+  {
+    case nullptr: // error
+      return 1;
+    case Size::Large: // error
+      return 2;
+    case Whole:
+      return 3;
+    default:
+      return 4;
+  }
+}
+
+i32 ofSize(Size size)
+{
+  switch (size)
+  {
+    case 1: // error
+      return 1;
+    case Size::Small:
+      return 2;
+    default:
+      return 3;
+  }
+}
+
+i32 main()
+{
+  if constexpr (Size::Large) // error
+    quiet();
+  return count<&global>() + count<&Holder::count>() + sized<&global>() + count<Whole>() + countOf<1>() + ofNumber(1) +
+         ofSize(Size::Small) + list[0] +
+         taken[0];
+}

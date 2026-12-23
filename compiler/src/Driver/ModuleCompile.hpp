@@ -4,8 +4,9 @@
   // The errors the checker found itself (a static_assert that fails or cannot be evaluated).
   // laidOut: codegen ran and checked the asserts on sizes and alignments (its errors), and the
   // static_asserts of the first instancesChecked class template instances.
-  // (how many errors it printed; their texts in said, when given)
-  size_t reportCheckerErrors(GlobalScope& global, bool laidOut = false, size_t instancesChecked = 0, std::unordered_set<std::string>* said = nullptr);
+  // (how many errors it printed; their texts in said, when given; codegenErrors: codegen's, printed after them, GlobalScope::checkerErrors)
+  size_t reportCheckerErrors(GlobalScope& global, bool laidOut = false, size_t instancesChecked = 0, std::unordered_set<std::string>* said = nullptr,
+                             const std::vector<std::string>& codegenErrors = {});
 
 
   // --return-copy-warnings: each `return x;` of a class object that is copied or moved instead of

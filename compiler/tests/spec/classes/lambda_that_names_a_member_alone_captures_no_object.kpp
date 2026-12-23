@@ -1,0 +1,36 @@
+// spec: `&Holder::count` in a lambda names a member of the class, no object: with `[&]` and `[=]` it captures no `this`, in a function that has none, in a member function and in a constant
+// factorio: none; until 2026-12-23 an error: "a member used outside a method" in a function that is no member, "[=] does not capture the object" in one that is
+struct Holder
+{
+  auto member() const { return [=](const Holder& from) { return from.*(&Holder::count); }; }
+  auto function() const { return [&](const Holder& from) { return (from.*(&Holder::twice))(5); }; }
+  i32 twice(i32 number) const { return 2 * number + this.count; }
+
+  i32 count = 1;
+};
+
+template<typename T>
+i32 readOf(const T& object)
+{
+  auto chosen = [&]() -> const i32 T::* { return &T::count; };
+  return object.*chosen();
+}
+
+constexpr i32 constant()
+{
+  Holder holder{7};
+  auto chosen = [=]() -> i32 Holder::* { return &Holder::count; };
+  return holder.*chosen();
+}
+
+static_assert(constant() == 7);
+
+i32 main()
+{
+  Holder holder{3};
+  auto chosen = [&]() -> i32 Holder::* { return &Holder::count; };
+  auto called = [&] { return (holder.*(&Holder::twice))(4); };
+  std::println(holder.*chosen(), " ", called(), " ", holder.member()(holder), " ", holder.function()(holder), " ",
+               readOf(holder), " ", constant());
+  return 0;
+}

@@ -144,6 +144,8 @@ Clang's model, one file at a time with every name declared before its use, canno
     not satisfy it is an error. A partial specialization's constraints are checked for the arguments it deduces: one
     whose constraints do not hold does not match, and of two with the same patterns, the one whose constraints
     subsume the other's is taken.
+  - A requires clause after a function's parameters constrains a template, or a function of a class template; on any
+    other function it is an error ([dcl.decl] 4), since no call would ask it.
   - A compound requirement checks its result's type-constraint (`{ t.size() } -> Integral` is
     `Integral<decltype((t.size()))>`), and a nested requirement (`requires sizeof(T) <= 2;`) must evaluate to true.
   - A type-constraint names a concept ([temp.param] 2, [expr.prim.req.compound] 1.3): one naming a variable
@@ -3725,12 +3727,13 @@ The word is `explicit`, already a keyword, which says what it is.
   template instance, no function, where a class template wrapping a number costs an instance per type and an operator
   call per use in a debug build.
 - Made from a number, and turned back into one, only by a cast (`ItemStackIndex(3)`, `u16(index)`); a literal too, and
-  another explicit type of the same underlying type too.
+  another explicit type of the same underlying type too. A variable's parentheses read as that cast (`ItemStackIndex
+  index(3);`, `u16 count(index);`); its braces, a member's initializer and a `new` are none.
 - Arithmetic of its own type: `+ - * / % & | ^` between two of it, unary `- + ~`, `++`, `--` and compound assignment,
   computed as the underlying type, wrapped to it and typed the explicit type; a shift by any integer. `== != < <= > >=
   <=>` with its own type. Any other operand is an error naming both types.
 - `explicit bool` has the values False and True, no arithmetic, and is a condition's bool (`if`, `?:`, `!`, `&&`,
-  `||`), as a class's explicit operator bool is; `bool(x)` and `PlaySound(b)` convert.
+  `||`) and a `bool b{x};`'s, as a class's explicit operator bool is; `bool(x)` and `PlaySound(b)` convert.
 - Its text is its value's, as every type's is through appendTo (14): the library's appendTo of an enumeration writes an
   explicit type's underlying value, so a piece, `toString`, `<<` and `println` write `9`, an explicit bool `true` or
   `false`; and it has `String str() const`, that text (the parser writes it, `std::toString(this)`).
@@ -4218,7 +4221,7 @@ special). Any function with a body may run, marked `constexpr` or not.
   `malloc`, `calloc`, `realloc` and `free` (below).
 - Not evaluated: what has no kpp body (other C functions, intrinsics, the C math library, `sqrt` included), inline
   assembly, reading a global that is not a constant, exceptions, reading a value's bytes as another type (`(u32&)f`, a
-  C cast to a reference to a non-const T that no static_cast makes, [expr.cast] 4, or `reinterpret_cast<u32&>(f)`,
+  cast to a reference that neither a static_cast nor a const_cast makes, [expr.cast] 4, or `reinterpret_cast<u32&>(f)`,
   as C++ has it, [expr.const] 5.15). The library's own constexpr code (Limits, Array, StringView, Span) is ordinary
   code under these rules, with no case in the compiler.
 
@@ -4523,6 +4526,10 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   or the object that `const T& x` and `auto&& x` refer to, and lives until the body has run. `T&& x` binds such an
   element, and one of another type converted; over elements that are lvalues of `T` it is an error, as `T&& x = lvalue;`
   is.
+- **A range-for over a list** (`for (auto x : {a, b, others...})`) runs over an array of const elements, one made from
+  each, which the end of the loop destroys. They are all of one type, that of the first which is no list in braces, and
+  a list initializes one (`{Pair{1, 2}, {3, 4}}`); a pointer that converts to that type without a cast does
+  (`{&constant, &object}`), and any other element of another type is an error, `{1, 2.5}` too.
 - **Class template argument deduction, as in C++.** `Box b("hi")` deduces the class's arguments from a constructor,
   from a deduction guide (`Box(const char*) -> Box<String>;`, `template<typename... Ts> Overload(Ts...) ->
   Overload<Ts...>;`), or, for an aggregate, from its bases and data members in order (C++20; a pack of bases, `struct
@@ -4588,14 +4595,35 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   Big made from a u64), stays the choice, and its 0 is the error above, never another overload's call. So is the 0 of
   `Name n = 0;` where C++ calls Name's converting constructor of a pointer, and Name has another taking a number, explicit
   by default. Imported C keeps C's rule (its 0 and NULL are null pointers).
-- **A pointer converts without a cast only as in C++**: to the same type with added qualifiers (at every level as
-  [conv.qual] allows: `T* const*` to `const T* const*`), to `void*` from an object pointer, from a derived class to
-  its base; a function or array to a pointer to it. Any other (`f32*` to `i32*`, `const i32*` to `i32*`, one
-  function pointer type to another) is an error, in an initialisation, assignment, argument or return alike; imported
-  C also converts to and from `void*`. Two pointers compare as their composite pointer type (a `const Derived*`
-  against a `Base*` as a `const Base*`, moved to the base part). Placement new takes any object pointer as its place,
-  a const one too (the library's containers of const elements construct into their storage so, where C++'s
-  construct_at casts); over an object declared const, named visibly, it is an error (section 21).
+- **A value converts without a cast only as in C++** ([conv]). A pointer converts to the same type with added
+  qualifiers (at every level as [conv.qual] allows: `T* const*` to `const T* const*`), to `void*` from an object
+  pointer, from a derived class to its base, and to bool; a function or array to a pointer to it; a pointer to a member
+  to one with added qualifiers or of a derived class, and to bool; nullptr to each of them, to bool only in a direct
+  initialization; a lambda without captures to a pointer to its function, and to nothing else. Any other (`f32*` to
+  `i32*`, `const i32*` to `i32*`, `Base*` to `Derived*`, one function pointer type to another, a number to a pointer or
+  an enumeration, an enum class to a number) is an error, in an initialisation, assignment, argument or return alike.
+  An operator's operands convert as little: without an operator function that takes it, an enum class value has no
+  arithmetic, compares with one of its own type only and is no condition (`!`, `&&`, `||`, `?:`, `if`), in a constant as
+  where the program runs (GlobalScope::enumOperatorRefused, asked by both).
+  The parentheses and the braces of a variable, a member and a `new` are no cast: `i32* p(&constant);` is the error that
+  `i32* p = &constant;` is. Nor is a place that wants a constant ([expr.const] 8, 10): an enumerator's value, an
+  array's bound, a bit field's width, an alignment, a case label (`case 1:` in a switch on an enum class is an error),
+  a template argument and a default one take what converts to their type, and no fraction for an integer. One decision,
+  GlobalScope::castNeeded, which the checker and code generation ask. An instance of a function template, or of a
+  generic lambda, that only a constant runs is checked as one that is emitted. Imported C also converts to and from
+  `void*`.
+  Two pointers compare as their composite pointer type (a `const Derived*` against a `Base*` as a `const Base*`, moved
+  to the base part). Placement new takes any object pointer as its place, a const one too (the library's containers of
+  const elements construct into their storage so, where C++'s construct_at casts); over an object declared const, named
+  visibly, it is an error (section 21).
+- **A cast converts what C++'s does.** A static_cast makes no pointer of a number and no pointer to one class of a
+  pointer to an unrelated one ([expr.static.cast]). A const_cast changes the const and the volatile of a reference, a
+  pointer to an object or a pointer to a data member, at any level, and nothing else ([expr.const.cast] 3). A
+  reinterpret_cast makes a pointer of a pointer or an integer, an integer of a pointer whose bytes it holds, and a
+  pointer to a member of another; a number, an enumeration and a class are converted by static_cast
+  ([expr.reinterpret.cast]). A cast in parentheses or by the type's name takes between numbers and pointers what one of
+  the three takes ([expr.cast] 4): `i64(pointer)` and `bool(pointer)`, and `i32(pointer)` is an error. One decision,
+  Walker::valueCastRefused.
 - **A C-variadic call is never format-checked** (section 14): kpp code prints through `print`/`toString`, the
   converter rewrites printf-family calls into them, and what stays variadic is a call at the C boundary or of a
   converted library's own variadic interface (trio, zlib's gzprintf, stb's writef), passed as written.
@@ -5526,6 +5554,9 @@ calls, overrides and redeclarations compare.
 - A template deduces it (T as the whole type; `R (*)(A...) noexcept(N)` binds N; a plain `R (*)(A...)` parameter
   takes a noexcept function, as a call converts it), a partial specialization matches it exactly, a conditional of the
   two types is the plain one, and `+closure` and a closure's conversion carry its call operator's.
+- The condition, as that of `implicit(...)`, is a constant bool or integer, or an object that converts to one
+  ([expr.const] 10). One that names nothing (for an instance's arguments too), reads a variable, or is a pointer or a
+  function (`noexcept(quiet)` of a `constexpr bool quiet()`) is an error.
 - The noexcept operator reads it through a pointer, a member pointer and a closure.
 - An overrider of a noexcept function is noexcept, with `override` or without, and every declaration of a function
   says the same.
@@ -5765,10 +5796,21 @@ the constants, the type traits and code generation ask (`GlobalScope::objectFrom
 ### What a reference binds, and how long a temporary lives
 
 A reference to T binds an object of T, of a class derived from T, or of a similar type (`const i32* const&` of an
-`i32*`), itself; a list of one such object binds that object. A number, an enumeration or a pointer of another type is
-converted into a temporary, which a `const T&` or a `T&&` binds, in a cast (`static_cast<const f64&>(count)`) and in a
-reference member that a list initializes (`struct Hold { const i64& r; }; Hold h{count};`) as in a variable. A cast to
-a reference type by its name, `Ref(x)` or `Ref{x}`, names what the variable `Ref r(x)` or `Ref r{x}` would.
+`i32*`), itself; a list of one such object binds that object. What else converts to T without a cast, a number, an
+enumeration, a pointer, an array, a function or a lambda, is converted into a temporary, which a `const T&` or a `T&&`
+binds, in a cast (`static_cast<const f64&>(count)`) and in a reference member that a list initializes (`struct Hold {
+const i64& r; }; Hold h{count};`) as in a variable.
+
+A reference drops no const and no volatile, at any level; a `T&` binds no value, and a `T&&` no lvalue of its own type
+([dcl.init.ref] 5). That is an error wherever a reference is initialized: a variable, a member, an argument, a default
+argument, a result, a cast, a range-for's variable, whose elements are const where it runs over a list (`for (i32& n :
+{1, 2})`). One decision, GlobalScope::bindingFault, which the checker and code generation ask.
+
+A cast in parentheses to a reference type, or by the type's name (`Ref(x)`), names what a static_cast or a const_cast
+to it names, or one after the other; where they make none, x's own bytes, as a reinterpret_cast does ([expr.cast] 4):
+`(const u32*&&)p` of an `i32* p` is p itself. Where that cannot be meant it is an error: the scalar read is larger than
+x, a bool is read of what is no bool, or a class has a constructor for x that is not marked implicit. (`Color(x)` makes
+one of the value, a reinterpret_cast names the bytes.) `Ref{x}` names what the variable `Ref r{x}` would.
 
 A temporary ends with the full expression that makes it, but one that a variable's references name lives as long as
 the variable ([class.temporary] 6):

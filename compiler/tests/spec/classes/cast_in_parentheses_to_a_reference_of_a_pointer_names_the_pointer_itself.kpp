@@ -1,0 +1,53 @@
+// spec: a cast in parentheses, or by a type's name, to a reference to const or an rvalue reference converts its operand into a temporary only where a static_cast does, a const dropped besides; else it names the operand itself, its bytes as they are, as a reinterpret_cast ([expr.cast] 4): a pointer to another type, an enumeration's value as a number of its size, a number as an address
+// factorio: none; until 2026-12-23 those too were a copy converted: what was assigned through `u32*&& r = (u32*&&)pointer;` changed the copy, and a reference did not see what the pointer became, silently
+struct First
+{
+  i32 first = 1;
+};
+
+struct Second
+{
+  i32 second = 2;
+};
+
+struct Both : First, Second
+{
+};
+
+enum class Kind : u32
+{
+  None,
+  Some,
+  Many
+};
+
+using Word = const u32&;
+
+i32 main()
+{
+  i32 number = 5;
+  u32 other = 6;
+  i32* pointer = &number;
+  const u32* const& read = (const u32* const&)pointer;
+  std::println((const void*)&read == &pointer, " ", *read);
+  pointer = nullptr;
+  std::println(read == nullptr);
+  u32*&& renamed = (u32*&&)pointer;
+  renamed = &other;
+  std::println(*pointer);
+  Kind kind = Kind::Some;
+  const u32& word = (const u32&)kind;
+  Word named = Word(kind);
+  kind = Kind::Many;
+  std::println(word, " ", named, " ", (const Kind&)other == Kind(6));
+  f32 ratio = 1.0f;
+  std::println((const u32&)ratio, " ", u32((const Kind&)ratio), " ", (u32&)ratio);
+  Both both;
+  const Both* constant = &both;
+  Second* const& part = (Second* const&)constant;
+  const void* const& any = (const void* const&)constant;
+  std::println(part->second, " ", part == &both, " ", any == &both);
+  constant = nullptr;
+  std::println(part != nullptr, " ", any != nullptr);
+  return 0;
+}
