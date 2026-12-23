@@ -311,9 +311,10 @@
   // The template parameters of d and of the templates around it, as locals of a context in d.
   static void pushEnclosingTemplateParams(Decl* d, LocalStack& own);
   // The locals of a class's base clause, whose names are looked up from around the class (its scope's parent): the parameters
-  // of its template and of those around it, and its file (LocalStack::writtenIn), which that scope, the namespace's, does not
-  // tell.
-  static LocalStack baseClauseLocals(const Scope* cls);
+  // of its template and of those around it, what a function around it declares (`using Mine = Shape<T>; struct Kept : Mine`), and
+  // its file (LocalStack::writtenIn), which that scope, the namespace's, does not tell.
+  LocalStack baseClauseLocals(const Scope* cls);
+  static bool holdsTemplateParams(const LocalStack& locals);
 
   // A function's parameters, which its trailing requires clause names (`int g(auto x) requires
   // Small<decltype(x)>`, [dcl.decl] 4): in scope in a constraint, typed by the deduced arguments.

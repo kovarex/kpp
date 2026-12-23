@@ -851,8 +851,9 @@
   const Ty* resolveSpecialization(const Ty* classTy, int depth, bool instance = false);
 
   // The primary template's arguments of a specialisation's instance: `Owner<T, Del<T>>` with T =
-  // int is Owner<int, Del<int>>, `Tuple<>` of a pack's none at all. None when t is no instance of a specialisation of
-  // `primary`.
+  // int is Owner<int, Del<int>>, `Tuple<>` of a pack's none at all. An argument that a value decides, `Traits<T,
+  // EnableIf<isObject<T>>>`, is converted from what the specialization writes, under t's arguments. None when t is no instance of
+  // a specialisation of `primary`.
   std::optional<std::vector<const Ty*>> primaryArgumentsOf(const Ty* t, Decl* primary, int depth);
   // The partial specialization whose own type t is, written with the primary template's name and the specialization's
   // pattern in its own parameters (`TViewImpl<M_, Mode_, Dense>` in an out-of-line member of `template<typename M_, u32

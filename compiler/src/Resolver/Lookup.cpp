@@ -769,6 +769,17 @@ auto GlobalScope::Impl::audienceLevels(const std::vector<Entry>* functions) -> s
   return std::vector<uint8_t>(functions->size(), noLevel);
 }
 
+// The type a plain alias stands for, `using X = T;` or `typedef T X;` (none for an alias template): the two are one
+// alias as a qualifier, whichever way it is written.
+static Type* plainAliasType(Decl* d)
+{
+  if (d && d->kind == NodeKind::UsingAliasDecl && d->templateParams.empty())
+    return static_cast<UsingAliasDecl*>(d)->type;
+  if (d && d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
+    return static_cast<VariableDecl*>(d)->type;
+  return nullptr;
+}
+
 auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack* locals, int depth) -> Scope*
 {
   if (!type || depth > 16)
@@ -790,6 +801,10 @@ auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack
       // typedef itself, whose scope it was being asked for, so none).
       if (isOwnAlias(l.decl, type))
         l = lookupPastAlias(l.decl, name, locals, depth + 1);
+      // An alias that a function's body declares, which its lookup gives without a scope: that of what it stands for, as one of a
+      // class has. (Until 2026-12-23 none, so that nothing was found through `using Base = Mine;` in the function's class.)
+      if (l.found == Found::Local && !l.scope && plainAliasType(l.decl))
+        return scopeOfEntry(Entry{l.decl, nullptr}, depth + 1);
       // `struct S : IntegralConstant<bool, true>`: arguments that pick a specialisation name
       // its scope, not the primary template's.
       if (l.decl && l.decl->kind == NodeKind::ClassDecl && !name.empty() && name.last().hasTemplateArgs && l.overloads)
@@ -886,17 +901,13 @@ auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> void
     cls->baseResolver = std::this_thread::get_id();
     std::vector<Scope*> bases;
     std::vector<uint8_t> dependent;
-    LocalStack params(cls->owner); // (as baseClauseLocals)
-    for (Decl* p : cls->templateParams)
-      params.push(static_cast<TemplateParamDecl*>(p)->name, p);
-    LocalStack allParams = params; // (and an enclosing template's: a nested class's base `B<T>` of the outer T)
-    if (cls->owner)
-      pushEnclosingTemplateParams(cls->owner->parent, allParams);
+    const LocalStack params = baseClauseLocals(cls);
+    const bool inTemplate = holdsTemplateParams(params);
     for (Type* t : cls->baseTypes)
       if (Scope* s = scopeOfType(t, cls->parent, &params, depth + 1))
         if (s != cls)
         {
-          const Ty* bt = allParams.items.empty() ? nullptr : convertType(t, TypeContext{cls->parent, &allParams, nullptr}, depth + 1);
+          const Ty* bt = inTemplate ? convertType(t, TypeContext{cls->parent, &params, nullptr}, depth + 1) : nullptr;
           // A member of a class whose arguments are not known yet (`IsPtr<A>::Type`, convertType's dependentMember): no scope, as
           // a parameter has none (`: T`), so that each instance's lookup finds the name in its own base (lookupInBaseInstances).
           // The scope the lookup found is the primary's (FalseType, the base of IsPtr's primary), which lookupThroughBaseInstances
@@ -1465,17 +1476,6 @@ auto GlobalScope::Impl::withInlineNamespaces(Scope* s, uint32_t symbol, Lookup& 
     found = true;
   }
   return found;
-}
-
-// The type a plain alias stands for, `using X = T;` or `typedef T X;` (none for an alias template): the two are one
-// alias as a qualifier, whichever way it is written.
-static Type* plainAliasType(Decl* d)
-{
-  if (d && d->kind == NodeKind::UsingAliasDecl && d->templateParams.empty())
-    return static_cast<UsingAliasDecl*>(d)->type;
-  if (d && d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
-    return static_cast<VariableDecl*>(d)->type;
-  return nullptr;
 }
 
 auto GlobalScope::Impl::namesScope(const Decl* d) -> bool

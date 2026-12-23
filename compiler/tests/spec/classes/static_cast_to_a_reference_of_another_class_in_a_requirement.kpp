@@ -1,4 +1,4 @@
-// spec: a requirement that casts an object to a reference to another class by static_cast holds where the one class derives from the other or a constructor or conversion function gives it, an explicit one's operator too, and not of two unrelated classes ([expr.static.cast] 2-4)
+// spec: a requirement that casts an object to a reference to another class by static_cast holds where the one class derives from the other or a constructor or conversion function gives it, an explicit conversion function too, but no explicit constructor (a reference's temporary is made implicitly, [dcl.init.ref] 5.4), and not of two unrelated classes ([expr.static.cast] 2-4)
 // found by a test of the bases that a specialization decides: `requires { static_cast<const Own &>(x); }` held for any two classes
 struct Own { i32 a = 1; };
 struct Alone { i32 c = 3; };

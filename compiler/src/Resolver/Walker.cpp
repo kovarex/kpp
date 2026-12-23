@@ -4509,10 +4509,43 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
   Subst whole;
   const Span<Decl*> own = l.found == Found::Member ? Impl::classParamsOf(d->kind == NodeKind::EnumeratorDecl ? d->parent : d) : Span<Decl*>{};
   const Subst* const args = impl.withPacksWhole(ctx(), whole, &own);
+  // A type used as an expression: constructor call `Foo(x)`, `Foo{}` or `Enum(x)`.
+  auto namedType = [&]() -> const Ty*
+  {
+    TypeContext c = ctx();
+    // `Outside<i32>::Common(5)`: a base by its injected class name, through the class derived from it, as the type is.
+    if (e && e->kind == NodeKind::NameExpr && !lastPart.hasTemplateArgs && Impl::foundInjectedClass(l))
+      if (const QualifiedName& name = static_cast<NameExpr*>(e)->name; name.qualified() || name.typeQualifier)
+      {
+        NamedType written{};
+        written.kind = NodeKind::NamedType;
+        written.token = e->token;
+        written.name = name;
+        if (const Ty* t = impl.convertType(&written, c, 0); t && t->isKnown())
+          return t;
+      }
+    // `const_iterator(*this)` in a member of ParticleSurface : InfiniteRectangle<ParticleChunk*>:
+    // the base's nested class with the base's arguments.
+    Subst bs;
+    if (e && e->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(e)->name.qualified())
+      bs = impl.baseSubstForUnqualified(l, c, 0);
+    if (!bs.empty())
+    {
+      if (activeSubst)
+        for (const Subst::Pair& p : activeSubst->pairs)
+          bs.pairs.push_back(p);
+      c.subst = &bs;
+    }
+    return impl.typeOfTypeDecl(d, l, lastPart, c, 0);
+  };
   switch (d->kind)
   {
     case NodeKind::VariableDecl:
     {
+      // (`Arc()` with a base's `typedef Parent::Arc Arc;`, as with a `using Arc = Parent::Arc;`: the type under the arguments the
+      // class gives that base. Until 2026-12-23 without them, so the call that took it was "a call that did not resolve".)
+      if ((d->flags & DF_Typedef) && l.found == Found::Member)
+        return namedType();
       if (auto* v = static_cast<VariableDecl*>(d); !v->structuredBindings.empty())
         if (const Ty* bt = bindingType(v, lastPart.symbol))
           return bt;
@@ -4607,34 +4640,7 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
     case NodeKind::ClassDecl:
     case NodeKind::EnumDecl:
     case NodeKind::UsingAliasDecl:
-    {
-      // A type used as an expression: constructor call `Foo(x)`, `Foo{}` or `Enum(x)`.
-      TypeContext c = ctx();
-      // `Outside<i32>::Common(5)`: a base by its injected class name, through the class derived from it, as the type is.
-      if (e && e->kind == NodeKind::NameExpr && !lastPart.hasTemplateArgs && Impl::foundInjectedClass(l))
-        if (const QualifiedName& name = static_cast<NameExpr*>(e)->name; name.qualified() || name.typeQualifier)
-        {
-          NamedType written{};
-          written.kind = NodeKind::NamedType;
-          written.token = e->token;
-          written.name = name;
-          if (const Ty* t = impl.convertType(&written, c, 0); t && t->isKnown())
-            return t;
-        }
-      // `const_iterator(*this)` in a member of ParticleSurface : InfiniteRectangle<ParticleChunk*>:
-      // the base's nested class with the base's arguments.
-      Subst bs;
-      if (e && e->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(e)->name.qualified())
-        bs = impl.baseSubstForUnqualified(l, c, 0);
-      if (!bs.empty())
-      {
-        if (activeSubst)
-          for (const Subst::Pair& p : activeSubst->pairs)
-            bs.pairs.push_back(p);
-        c.subst = &bs;
-      }
-      return impl.typeOfTypeDecl(d, l, lastPart, c, 0);
-    }
+      return namedType();
     case NodeKind::TemplateParamDecl:
     {
       const Ty* t = impl.declaredTypeOf(d, activeSubst, 0);
@@ -5058,7 +5064,7 @@ auto GlobalScope::Impl::Walker::reachThroughBases(Scope* cls, Scope* target, int
     return 1;
   if (depth > 16 || cls->baseTypes.empty() || !cls->owner)
     return 0;
-  LocalStack params = Impl::baseClauseLocals(cls);
+  LocalStack params = impl.baseClauseLocals(cls);
   int reached = 0;
   for (Type* b : cls->baseTypes)
   {
@@ -6351,7 +6357,7 @@ auto GlobalScope::Impl::Walker::memberOfInstantiatedBases(const Ty* t, Scope* cl
   if (!cls->owner || instantiatedBaseDepth > 16)
     return std::nullopt;
   Subst own = impl.substFor(t);
-  LocalStack params = Impl::baseClauseLocals(cls);
+  LocalStack params = impl.baseClauseLocals(cls);
   ParsedFile* file = cls->owner->file;
   TypeContext ctx{cls->parent, &params, own.pairs.empty() ? nullptr : &own, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
   // Every base is searched: a name two bases declare (members of two different classes) is
