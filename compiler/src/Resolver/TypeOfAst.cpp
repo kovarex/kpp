@@ -5753,6 +5753,9 @@ auto GlobalScope::Impl::closureSlots(const Ty* lambdaTy) -> std::optional<std::v
       // A parameter pack of the function around: a slot per element (typeInInstanceOf).
       const Subst* s = l->closure ? instanceSubstOf(l->closure) : nullptr;
       const Ty* pack = s ? declaredTypeOf(d, s, 0) : nullptr;
+      if (!pack || pack->kind != TyKind::Pack || types.isDependent(pack)) // (or of a generic lambda around it)
+        if (std::optional<Subst> around = lambdaInstanceSubst(lambdaTy))
+          pack = declaredTypeOf(d, &*around, 0);
       const Ty* closure = types.unqualified(lambdaTy);
       if (!pack || pack->kind != TyKind::Pack || types.isDependent(pack) || (element && (closure->count == 0 || closure->count > pack->args.size())))
       {

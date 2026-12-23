@@ -60,6 +60,8 @@ auto codegen::Emitter::captureList(LambdaExpr* l, const GlobalScope::LambdaNames
       bool inWriter = writer && (writer == static_cast<const Decl*>(checkerChecked) || writer == currentFunction);
       pack = inWriter && currentArgs ? declType(pd) : nullptr;
     }
+    if ((!pack || pack->kind != TyKind::Pack) && closureTy)
+      pack = global.typeInInstanceOfClosure(pd, closureTy); // (a generic lambda's own pack, by whichever function lays it out)
     return pack && pack->kind == TyKind::Pack ? pack : nullptr;
   };
   for (const LambdaCapture& cap : l->captures)

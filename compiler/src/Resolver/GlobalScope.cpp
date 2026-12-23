@@ -2679,6 +2679,12 @@ Decl* GlobalScope::unusedCapture(LambdaExpr* l, uint32_t symbol)
   return impl->lambdaCaptured(l, symbol, {});
 }
 
+const Ty* GlobalScope::typeInInstanceOfClosure(Decl* d, const Ty* closure)
+{
+  std::optional<Subst> s = impl->lambdaInstanceSubst(closure);
+  return s ? impl->declaredTypeOf(d, &*s, 0) : nullptr;
+}
+
 std::vector<Decl*> GlobalScope::packsNamedIn(Node* written, const TemplateArgs& args)
 {
   std::vector<Decl*> packs;

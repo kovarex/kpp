@@ -1,0 +1,46 @@
+// spec: in the body of a generic lambda, `[xs] { ... }...`, `[&xs]`, `[=]`, `[&]`, `[xs...]` and `[y = xs + 1]` over the lambda's own parameter pack are a closure for each element, holding that element ([expr.prim.lambda.capture] 17, [temp.variadic] 5)
+// found 2026-12-23: Unreal's Lyra: "a capture of an element of a parameter pack whose elements are not known" and a closure that could not be laid out
+i32 pick(i32 n) { return n * 10 + 1; }
+i32 pick(f64 n) { return i32(n) * 10 + 2; }
+i32 pick(i8 n) { return i32(n) * 10 + 3; }
+template<typename F> i32 run(F f) { return f(); }
+template<typename... Fs> i32 all(Fs... fs) { i32 n = 0; ((n = n * 100 + fs()), ...); return n; }
+constexpr i32 kind(i32) { return 1; }
+constexpr i32 kind(f64) { return 2; }
+constexpr i32 kind(i8) { return 3; }
+template<typename... Fs> constexpr i32 kinds(Fs... fs) { i32 n = 0; ((n = n * 10 + fs()), ...); return n; }
+struct Counted
+{
+  static inline i32 live = 0;
+  i32 n;
+  Counted(i32 v) : n(v) { ++This::live; }
+  Counted(const Counted& o) : n(o.n) { ++This::live; }
+  ~Counted() { --This::live; }
+};
+i32 main()
+{
+  auto copies = [](auto... xs) { return all([xs] { return pick(xs); }...); };
+  auto references = [](auto&... xs) { return all([&xs] { ++xs; return pick(xs); }...); };
+  auto defaults = [](auto... xs) { return all([=] { return pick(xs); }...); };
+  auto defaultReferences = [](auto... xs) { i32 r = all([&] { ++xs; return pick(xs); }...); return r + (0 + ... + i32(xs)); };
+  auto whole = [](auto... xs) { return all([xs...] { return i32(sizeof...(xs)) + (0 + ... + pick(xs)); }, [xs...] { return i32(sizeof...(xs)); }); };
+  auto folded = [](auto... xs) { i32 n = 0; ((n = n * 100 + run([xs] { return pick(xs); })), ...); return n; };
+  auto nested = [](auto... xs) { return all([xs] { return run([xs] { return pick(xs); }); }...); };
+  auto inits = [](auto... xs) { return all([y = xs + 1] { return pick(y); }...); };
+  i8 a = 1; i32 b = 2; f64 c = 3.0;
+  std::println(copies(a, b, c), " ", copies(c, a), " ", copies());
+  std::println(references(a, b, c), " ", i32(a), " ", b, " ", c);
+  std::println(defaults(a, b, c), " ", defaultReferences(a, b, c));
+  std::println(whole(a, b, c), " ", folded(a, b, c), " ", nested(c, b, a));
+  std::println(inits(b, c));
+  auto counted = [](auto... xs) { return all([xs] { return xs.n + Counted::live * 10; }...); };
+  std::println(counted(Counted(1), Counted(2)));
+  std::println(counted(Counted(4)));
+  std::println(Counted::live);
+  constexpr auto typed = [](auto... xs) { return kinds([] { return kind(decltype(xs)(1)); }...); };
+  constexpr auto held = [](auto... xs) { return kinds([xs] { return kind(xs); }...); };
+  constexpr i32 ofTypes = typed(i8(1), 1, 2.0);
+  constexpr i32 ofValues = held(1, i8(1), i8(2));
+  std::println(ofTypes, " ", ofValues, " ", typed(b, a, c), " ", held(c, b, a));
+  return 0;
+}
