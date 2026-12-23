@@ -2692,7 +2692,15 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
     }
     return calledOnObject(f) ? std::nullopt : constFunctionAddress(static_cast<FunctionDecl*>(f), n->name, ctx, 1, recordedFunctionType(n));
   }
-  return constantNamedAlone(l.decl ? l.decl : n->resolved, ctx, 0);
+  Decl* named = l.decl ? l.decl : n->resolved;
+  if (std::optional<ConstValue> v = constantNamedAlone(named, ctx, 0))
+    return v;
+  // (`next(4)` and `twice(next, 4)` of `auto next = [](i32 x) { return x + 1; };`, no constexpr: until 2026-12-23 no constant)
+  const bool object = named && ((named->kind == NodeKind::VariableDecl && !(named->flags & DF_Typedef)) ||
+                                (named->kind == NodeKind::ParamDecl && !static_cast<ParamDecl*>(named)->isPack));
+  if (!object)
+    return std::nullopt;
+  return constStateless(n->ty && n->ty->isKnown() && !types.isDependent(n->ty) ? n->ty : declaredTypeOf(named, ctx.subst, 1), 1);
 }
 
 auto GlobalScope::Impl::constIsExpansion(const Expr* e) -> bool
@@ -3071,6 +3079,15 @@ auto GlobalScope::Impl::constPatternFor(Expr* pattern, const TypeContext& ctx, c
   if (constWhy().empty())
     constWhy() = "the pattern of an expansion has no known type for one of its elements";
   return nullptr;
+}
+
+// Whether e is the object `this` in kpp code, C++'s `*this`.
+static bool isObjectOfThis(const Expr* e)
+{
+  if (e->kind != NodeKind::UnaryExpr)
+    return false;
+  auto* u = static_cast<const UnaryExpr*>(e);
+  return !u->isKeyword && !u->postfix && P(u->op) == P::Star && u->operand && u->operand->kind == NodeKind::ThisExpr;
 }
 
 auto GlobalScope::Impl::constOrderTells(Span<Expr*> args) -> bool
@@ -3464,6 +3481,8 @@ auto GlobalScope::Impl::constArguments(Span<Expr*> args, const TypeContext& ctx,
             part && !part->target.storage && part->target.decl && part->target.decl->kind == NodeKind::VariableDecl && part->type &&
             part->type->isKnown() && !part->type->isReference() && !types.isDependent(part->type))
           v = ConstValue::unset(part->type);
+      if (!v && named && isObjectOfThis(named) && a->ty && a->ty->isKnown() && !types.isDependent(a->ty))
+        v = ConstValue::unset(a->ty); // (`use(this)`, where a constant calls the function on an object it does not know)
     }
     if (!v)
       return false;
@@ -3899,7 +3918,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     // (UniquePtr's deleter, which made a UniquePtr no constant): the object's operator().
     std::optional<ConstPlace> place;
     std::optional<ConstValue> fn = constCallee(c->callee, ctx, depth, place);
-    if (fn && fn->isObject())
+    if (fn && (fn->isObject() || fn->isUnset()))
       return constCallObjectValue(*fn, place, c, ctx, depth, returnPlace);
     return fn ? constCallThrough(*fn, c, ctx, depth, returnPlace) : std::nullopt;
   }
@@ -3911,7 +3930,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   if (constCallsValue(c, ctx))
   {
     std::optional<ConstValue> fn = constValue(callee, ctx, depth + 1);
-    if (fn && fn->isObject())
+    if (fn ? fn->isObject() : callee->ty && isObjectType(types.unqualified(types.stripRef(callee->ty))))
       return constCallObject(callee, c, ctx, depth, returnPlace); // `compare(a, b)`: an object's operator()
     return fn ? constCallThrough(*fn, c, ctx, depth, returnPlace) : std::nullopt;
   }
@@ -5098,6 +5117,63 @@ auto GlobalScope::Impl::constWholeObject(Expr* e, const TypeContext& ctx) -> boo
                                                  : nullptr;
   const Ty* t = d && (d->kind == NodeKind::ParamDecl || d->kind == NodeKind::VariableDecl) ? typeOfNamed(d, substOf(d, ctx), 0) : nullptr;
   return t && t->kind == TyKind::Class && t->isKnown() && !types.isDependent(t) && !mentionsUnknown(t);
+}
+
+auto GlobalScope::Impl::constStateless(const Ty* t, int depth) -> std::optional<ConstValue>
+{
+  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t) || depth > maxNestedLevels)
+    return std::nullopt;
+  if (LambdaExpr* l = lambdaOf(t))
+  {
+    const std::optional<std::vector<ClosureSlot>> slots = closureSlots(t);
+    std::vector<ConstCapture> captures;
+    return slots && slots->empty() && constClosureCaptures(l, t, captures) && captures.empty() ? std::optional<ConstValue>(ConstValue::object(t, {})) : std::nullopt;
+  }
+  const ConstClassLayout* layout = t->kind == TyKind::Class && !t->isBraceList() ? constLayoutOf(t, depth) : nullptr;
+  if (!layout || !layout->decl || !layout->fields.empty() || layout->declaresVirtual || layout->decl->isTypedUnion || layout->decl->keyword == Kw::union_)
+    return std::nullopt;
+  std::vector<ConstValue> bases;
+  for (const Ty* b : layout->bases)
+  {
+    std::optional<ConstValue> part = constStateless(b, depth + 1);
+    if (!part)
+      return std::nullopt;
+    bases.push_back(*part);
+  }
+  return ConstValue::object(t, std::move(bases));
+}
+
+auto GlobalScope::Impl::constUnread(Expr* e, const TypeContext& ctx, const std::optional<ConstPlace>& place) -> std::optional<ConstValue>
+{
+  Expr* source = nullptr;
+  if (!e || constCategory(e, source) != 1)
+    return std::nullopt;
+  if (place)
+  {
+    const ConstPlace at = constResolve(*place);
+    if (at.binding().ended || constFreedPlace(at, "a use of"))
+      return std::nullopt;
+  }
+  else
+    // (a variable's name, or a data member of one or of `this`)
+    for (Expr* x = e; x->kind != NodeKind::ThisExpr;)
+      if (x->kind == NodeKind::ParenExpr)
+        x = static_cast<ParenExpr*>(x)->inner;
+      else if (x->kind == NodeKind::MemberExpr && (static_cast<MemberExpr*>(x)->op == P::Dot || static_cast<MemberExpr*>(x)->base->kind == NodeKind::ThisExpr))
+        x = static_cast<MemberExpr*>(x)->base;
+      else if (isObjectOfThis(x)) // (`this(n)`)
+        x = static_cast<UnaryExpr*>(x)->operand;
+      else if (Decl* d = x->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(x)->resolved : nullptr;
+               d && (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::ParamDecl) && !constLocal(x, ctx))
+        break;
+      else
+        return std::nullopt;
+  const Ty* t = place && place->type ? place->type : e->ty;
+  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  if (!t || !isObjectType(t) || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
+    return std::nullopt;
+  return ConstValue::unset(t);
 }
 
 auto GlobalScope::Impl::constCallsVirtual(FunctionDecl* f, const Subst* subst) -> bool
@@ -11538,8 +11614,10 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
     return std::nullopt;
   std::vector<ConstCapture> captures;
   bool variadic = !l->params.empty() && l->params[l->params.size() - 1]->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(l->params[l->params.size() - 1])->isPack;
-  if (!l->body || (c->args.size() > l->params.size() && !variadic) || !closure.isObject() || !closure.parts ||
-      !constClosureCaptures(l, closure.type, captures) || captures.size() != closure.parts->size())
+  // (one that the run holds no value of, constUnread: `auto next = [n](i32 x) { return x > 0 ? x : n; };`, no constexpr)
+  const bool unread = closure.isUnset();
+  if (!l->body || (c->args.size() > l->params.size() && !variadic) || !constClosureCaptures(l, closure.type, captures) ||
+      (!unread && (!closure.isObject() || !closure.parts || captures.size() != closure.parts->size())))
     return std::nullopt;
   // A generic lambda (`[](auto a, auto b) { return a + b; }`): the instance of its call operator
   // for the template arguments the walk deduced for this call, as code generation calls it
@@ -11633,7 +11711,24 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   };
   // A captured parameter pack's declaration, by which the body's expansions are typed for each element (constPatternFor).
   std::vector<Decl*> packs;
-  if (std::any_of(closure.parts->begin(), closure.parts->end(), [](const ConstValue& v) { return v.type && v.type->kind == TyKind::Pack; }))
+  // Of one not read, a captured name is the variable around, a constant's value or none; a copy of an object is another object than
+  // that variable, of which nothing is known.
+  if (unread)
+  {
+    const std::optional<std::vector<ClosureSlot>> slots = closureSlots(closure.type);
+    if (!slots)
+      return std::nullopt;
+    for (size_t i = 0; i < captures.size(); ++i)
+      if (!captures[i].isThis && !captures[i].byRef)
+      {
+        const Ty* held = slots->size() == captures.size() ? (*slots)[i].type : nullptr;
+        if (!held)
+          return std::nullopt; // (a parameter pack)
+        if (isObjectType(types.unqualified(held)))
+          env.push_back(constBinding(captures[i].symbol, ConstValue::unset(types.unqualified(held)), held));
+      }
+  }
+  else if (std::any_of(closure.parts->begin(), closure.parts->end(), [](const ConstValue& v) { return v.type && v.type->kind == TyKind::Pack; }))
   {
     std::unordered_set<Decl*> inner(l->params.begin(), l->params.end());
     std::vector<Decl*> used;
@@ -11643,7 +11738,7 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
       packs.push_back(c.isThis ? nullptr : c.decl ? c.decl : lambdaCaptured(l, c.symbol, used));
   }
   size_t slot = 0; // (a pack's elements each have one)
-  for (size_t i = 0; i < captures.size(); ++i)
+  for (size_t i = 0; !unread && i < captures.size(); ++i)
   {
     const ConstValue& part = (*closure.parts)[i];
     const size_t first = slot;
@@ -11726,6 +11821,7 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   // from anywhere (stableSort's comparator), the enclosing instance's arguments are not in
   // scope (D, 2026-11-06: `[](N<T>* x, N<T>* y) {...}` given an N<int>* was no constant, and so
   // List<T>::sort at compile time).
+  const size_t captured = env.size();
   const Ty* closureTy = closure.type ? types.unqualified(types.stripRef(closure.type)) : nullptr;
   bool typedClosure = run == l && closureTy && closureTy->kind == TyKind::Lambda && closureTy->args.size() == l->params.size();
   for (size_t i = 0; i < run->params.size(); ++i)
@@ -11765,7 +11861,7 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   std::optional<ConstValue> result;
   struct BodyOf { const FunctionDecl* outer = constBodyOf; ~BodyOf() { constBodyOf = outer; } } bodyOf; constBodyOf = nullptr; // (`caller` defaults of the calls in it: constCallerLocation)
   ConstFlow flow = constStatement(run->body, fctx, env, result, 1);
-  if (!constEndLocals(env, captures.size(), depth, flow != ConstFlow::Failed)) // the by-value parameters
+  if (!constEndLocals(env, captured, depth, flow != ConstFlow::Failed)) // the by-value parameters
     return std::nullopt;
   if (returnPlace)
     return constReturnedPlace(flow, *returnPlace, result, returns, 0);
@@ -12824,6 +12920,8 @@ auto GlobalScope::Impl::constStaticTargetPlace(const ConstTarget& target, const 
       return std::nullopt;
     // Its value as a constant expression reads it: unset where none may (`i32 counter;`), a read of it no constant.
     std::optional<ConstValue> value = constReadTarget(ConstValue::address(types.pointer(whole), variable), depth + 1);
+    if (!value)
+      value = constStateless(whole, depth + 1);
     ConstBinding b{static_cast<VariableDecl*>(d)->name.last().symbol, value ? *value : ConstValue::unset(whole)};
     b.type = whole;
     b.writable = !isConstObject(whole) && !(d->flags & DF_Constexpr); // (what a reference to it is typed as; no write reaches it)
@@ -14488,7 +14586,10 @@ auto GlobalScope::Impl::constCallee(Expr* callee, const TypeContext& ctx, int de
   setCallPlaceRan(false);
   place = constPlaceOf(callee, ctx, depth + 1, true, &ran);
   if (place)
-    return constRead(*place);
+  {
+    std::optional<ConstValue> held = constRead(*place);
+    return held ? held : constUnread(callee, ctx, place);
+  }
   if (ran)
     return ran;
   const bool reference = callee->ty && (callee->ty->isReference() || bare->kind == NodeKind::ConditionalExpr);
@@ -14502,7 +14603,8 @@ auto GlobalScope::Impl::constCallee(Expr* callee, const TypeContext& ctx, int de
         return held;
       place.reset();
     }
-  return constValue(callee, ctx, depth + 1);
+  std::optional<ConstValue> v = constValue(callee, ctx, depth + 1);
+  return v ? v : constUnread(callee, ctx, std::nullopt);
 }
 
 auto GlobalScope::Impl::constCallsValue(CallExpr* c, const TypeContext& ctx) -> bool
@@ -14537,19 +14639,22 @@ auto GlobalScope::Impl::constCallObjectValue(const ConstValue& object, std::opti
   std::optional<ConstValue> self = object;
   Expr* source = nullptr;
   const uint8_t category = c->callee ? constCategory(c->callee, source) : 0;
-  if (self->isObject() && self->type)
+  const bool unread = self->isUnset(); // (constUnread: its functions run, and read nothing of it)
+  if ((self->isObject() || unread) && self->type)
     if (LambdaExpr* l = lambdaOf(types.unqualified(types.stripRef(self->type))))
     {
+      if (unread)
+        place.reset();
       if (!place && category == 0 && self->parts && !self->parts->empty())
         place = constMaterialize(*self, self->type); // (`make()(5)`: the closure is a temporary, what it holds has an address)
       return constCallClosure(l, *self, c, ctx, depth, place ? &*place : nullptr, returnPlace); // `twice(5)`: a closure's body, its captures bound
     }
-  if (!self->isObject() || !self->type || self->type->isBraceList() || types.unqualified(types.stripRef(self->type))->kind != TyKind::Class)
+  if ((!self->isObject() && !unread) || !self->type || self->type->isBraceList() || types.unqualified(types.stripRef(self->type))->kind != TyKind::Class)
     return std::nullopt;
-  if (!place)
+  if (!place && !unread)
     place = constReferredPlace(*self, depth);
-  const bool copied = !place && category != 0;
-  if (!place)
+  const bool copied = !place && !unread && category != 0;
+  if (!place && !unread)
     place = constMaterialize(*self, self->type);
   // The call operator of a closure that the class derives from (`struct Overload : Ts... { using Ts::operator()...; }`): the
   // lambda's body, its captures the base's. Until 2026-12-29 no object of such a class was a constant, nor was a call of one.
@@ -14605,6 +14710,9 @@ auto GlobalScope::Impl::constCallObjectValue(const ConstValue& object, std::opti
     if (!constBindTemplate(call, {}, c, values, ctx, depth, subst, own, &categories, &elementTypes))
       return std::nullopt;
   }
+  if (unread)
+    return constWholeObject(c->callee, ctx) || constRunsOnUnknown(call, &subst) ? constCallOn(call, subst, values, nullptr, depth + 1, nullptr, &places, &categories, returnPlace)
+                                                                       : std::nullopt;
   return constCallOn(call, subst, values, &self, depth + 1, place ? &*place : nullptr, &places, &categories, returnPlace);
 }
 

@@ -1,0 +1,65 @@
+// spec: a constant may call a lambda or an object that is no constant itself, and copy one that holds nothing, as long as it reads nothing of it ([expr.const] 5.9, 5.13): a local, a parameter, a global, a data member, by value or by reference; a const integer that a lambda captures and only reads is the variable itself
+// found 2026-12-23: Unreal's Lyra, `auto Find = [](const char* s) {…}; constexpr const char* Name = Find(In.Chars);` in a constexpr function; "the compiler cannot evaluate Find(In.Chars)"
+struct Tool
+{
+  i32 state = 7;
+  constexpr i32 give(i32 n) const { return n + 1; }
+  constexpr i32 operator()(i32 n) const { return n + 2; }
+  static constexpr i32 fixed(i32 n) { return n + 4; }
+  constexpr i32 twice(i32 n) const { return this(n) + this.give(n); }
+  constexpr i32 given(i32 n) const { return This::use(this, n); }
+  static constexpr i32 use(const Tool& t, i32 n) { return t(n) * 2; }
+};
+struct Empty
+{
+  constexpr i32 give(i32 n) const { return n + 10; }
+  constexpr i32 operator()(i32 n) const { return n + 20; }
+};
+struct Holds { Tool tool; Empty empty; };
+constexpr i32 byReference(const Tool& t, i32 n) { return t(n) * 10 + t.give(n); }
+constexpr i32 byValue(Empty e, i32 n) { return e(n) + e.give(n); }
+template<typename F> constexpr i32 callAny(const F& f, i32 n) { return f(n); }
+template<typename F> constexpr i32 callForward(F&& f, i32 n) { return f(n); }
+template<typename F> constexpr i32 callCopy(F f, i32 n) { return f(n); }
+template<typename F> i32 parameter(F f, Tool t, const Empty& e) { constexpr i32 v = f(1) * 1000 + t(1) * 100 + e(1); return v; }
+Tool global;
+auto globalNext = [](i32 x) { return x + 5; };
+Empty nothing;
+
+void lambdas()
+{
+  auto next = [](i32 x) { return x + 1; };
+  auto twice = [](auto f, i32 x) { return f(f(x)); };
+  const i32 five = 5;
+  auto plusFive = [five](i32 x) { return x + five; };
+  auto byRef = [&five](i32 x) { return x * five; };
+  constexpr i32 a = next(4), b = callAny(next, 5), c = callForward(next, 6), d = callCopy(next, 7), e = twice(next, 8);
+  constexpr i32 f = plusFive(1), g = byRef(2);
+  static_assert(next(1) == 2 && sizeof(i8[next(2)]) == 3);
+  i8 cells[next(3)] = {};
+  std::println(a, " ", b, " ", c, " ", d, " ", e, " ", f, " ", g);
+  std::println(i32(sizeof(cells)));
+}
+void objects()
+{
+  Tool tool;
+  Empty empty;
+  Holds holds;
+  constexpr i32 a = tool.give(4), b = tool(4), c = tool.fixed(4), d = byReference(tool, 4), e = callAny(tool, 4);
+  constexpr i32 f = tool.twice(1), g = tool.given(1), h = empty(1), i = byValue(empty, 1), j = holds.tool(1) * 100 + holds.empty.give(1);
+  std::println(a, " ", b, " ", c, " ", d, " ", e, " ", f, " ", g, " ", h, " ", i, " ", j);
+}
+void globals()
+{
+  constexpr i32 a = global(4) * 100 + global.give(4) * 10 + callAny(global, 1), b = globalNext(1), c = nothing(1) + byValue(nothing, 1);
+  std::println(a, " ", b, " ", c);
+}
+
+i32 main()
+{
+  lambdas();
+  objects();
+  globals();
+  std::println(parameter([](i32 x) { return x + 6; }, Tool(), Empty()));
+  return 0;
+}
