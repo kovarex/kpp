@@ -1,0 +1,28 @@
+// cppinput: a macro in capitals whose text is the name of one of the compiler's own functions is written out at its uses: such a
+// function has no address, which a constant would hold (Eigen's `#define EIGEN_ALLOCA alloca`, until 2026-12-23
+// `const auto EIGEN_ALLOCA = __builtin_alloca;`, whose name the link missed). One of a program's function is a constant.
+
+// macro written out at its uses: STACK_ALLOC
+// macro written out at its uses: EXPECT
+// macro written out at its uses: COUNT_ONES
+private const auto DOUBLE_OF = twice;
+
+private i32 twice(i32 x) { return x * 2; }
+
+private i32 sum(i32 count)
+{
+  i32* values = (i32*)__builtin_alloca(sizeof(i32) * count);
+  for (i32 i = 0; i < count; ++i)
+    values[i] = i * i;
+  i32 total = 0;
+  for (i32 i = 0; i < count; ++i)
+    if (__builtin_expect(values[i] > 2, 1))
+      total += values[i];
+  return total;
+}
+
+i32 main()
+{
+  std::print(sum(6), " ", i32(__builtin_popcount(255u)), " ", i32(DOUBLE_OF(21)), "\n");
+  return 0;
+}
