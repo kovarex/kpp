@@ -776,12 +776,27 @@
   // specialisation of a function template. It is no candidate of overload resolution (C++
   // chooses among the templates), only the body a call of its template runs with its arguments.
   static bool isFunctionSpecialization(const FunctionDecl* f);
+  // Whether two member functions are called on the same objects: `int Box::out() &` and `int Box::out() &&` are two functions,
+  // as with const and volatile.
+  static bool sameObjects(const FunctionDecl* a, const FunctionDecl* b)
+  {
+    return a->refQualifier == b->refQualifier && (a->flags & (DF_Const | DF_Volatile)) == (b->flags & (DF_Const | DF_Volatile));
+  }
+  // Either of them.
+  static bool isExplicitSpecialization(const FunctionDecl* f) { return isMemberSpecialization(f) || isFunctionSpecialization(f); }
 
   // The explicit specialisation of function template f written for these arguments of f's
   // parameters (`parse<ForceID>`, or deduced from its parameter types as in `template<> const
   // char* kind(bool)`) whose signature is f's with them; null when there is none. args: with those of its class's
-  // instance, for a member template.
+  // instance, for a member template. The one with a body before one that is only declared (or deleted): f's own body is none
+  // of theirs either way.
   FunctionDecl* functionSpecializationFor(FunctionDecl* f, const Subst& args);
+  // The explicit specialization that a call of f with these arguments runs in f's place, null where there is none: f's own, a
+  // function template's, or for the class template's instance that classSubst (else subst) tells, f its member.
+  FunctionDecl* specializationRun(FunctionDecl* f, const Subst& subst, const Subst* classSubst);
+  // Whether that call is one of a deleted function ([dcl.fct.def.delete]): f, unless a specialization for the arguments is
+  // none, or that specialization alone.
+  bool deletedFor(FunctionDecl* f, const Subst& args);
   // Whether an explicit template argument is of its parameter's kind: a type for a type parameter, a constant for a
   // constant one. One not known yet, or dependent on the enclosing template in a way that does not tell, fits.
   static bool argumentKindFits(const Ty* t, const TemplateParamDecl* p);

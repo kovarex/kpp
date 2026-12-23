@@ -6741,17 +6741,50 @@ auto GlobalScope::Impl::functionSpecializationFor(FunctionDecl* f, const Subst& 
   auto consider = [&](Decl* d)
   {
     if (d && d != f && d->kind == NodeKind::FunctionDecl && isFunctionSpecialization(static_cast<FunctionDecl*>(d)) &&
-        static_cast<FunctionDecl*>(d)->body && functionSymbol(static_cast<FunctionDecl*>(d)->name) == symbol && withinAudienceOf(f, d))
+        functionSymbol(static_cast<FunctionDecl*>(d)->name) == symbol && withinAudienceOf(f, d))
       candidates.push_back(static_cast<FunctionDecl*>(d));
   };
   forEachDeclarationOf(f, symbol, consider); // (in a file with private names, beyond them too)
   if (f->parent && f->parent->kind == NodeKind::ClassDecl && f->parent->ownScope)
     for (FunctionDecl* m : f->parent->ownScope->outOfLineMembers) // `template<> void Box::put<int>(int)`
       consider(m);
+  // (one only declared, or deleted, after those with a body. Until 2026-12-23 it was passed over, and the template's own body
+  // ran for its arguments, silently)
+  std::stable_partition(candidates.begin(), candidates.end(), [](const FunctionDecl* spec) { return spec->body != nullptr; });
   for (FunctionDecl* spec : candidates)
     if (specializationMatches(f, spec, &args) && !specializesAnother(f, spec))
       return spec;
   return nullptr;
+}
+
+auto GlobalScope::Impl::specializationRun(FunctionDecl* f, const Subst& subst, const Subst* classSubst) -> FunctionDecl*
+{
+  if (!f->templateParams.empty())
+  {
+    // (a member template's with its class's: until 2026-12-22 a call of one had the template's type, so that `auto x =
+    // box.pair(1);` of `template<> template<> auto Box<i32>::pair(i32)` read another type than it returned, silently)
+    Subst all = subst;
+    if (classSubst)
+      for (const Subst::Pair& pair : classSubst->pairs)
+        if (!all.find(pair.param))
+          all.pairs.push_back(pair);
+    return functionSpecializationFor(f, all);
+  }
+  const Subst* forClass = classSubst ? classSubst : &subst;
+  Decl* cls = forClass->empty() ? nullptr : owningClassOf(f);
+  if (!cls || cls->kind != NodeKind::ClassDecl || effectiveParams(cls).empty())
+    return nullptr;
+  TemplateArgs classArgs;
+  for (const Subst::Pair& pair : forClass->pairs)
+    classArgs.pairs.push_back({pair.param, pair.type});
+  Decl* d = outer->definitionOf(f, classArgs);
+  return d && d != f && d->kind == NodeKind::FunctionDecl && isMemberSpecialization(static_cast<FunctionDecl*>(d)) ? static_cast<FunctionDecl*>(d) : nullptr;
+}
+
+auto GlobalScope::Impl::deletedFor(FunctionDecl* f, const Subst& args) -> bool
+{
+  const FunctionDecl* spec = f->templateParams.empty() ? nullptr : functionSpecializationFor(f, args);
+  return ((spec ? spec : f)->flags & DF_Delete) != 0;
 }
 
 auto GlobalScope::Impl::argumentKindFits(const Ty* t, const TemplateParamDecl* p) -> bool
@@ -6773,7 +6806,7 @@ auto GlobalScope::Impl::argumentKindFits(const Ty* t, const TemplateParamDecl* p
 
 auto GlobalScope::Impl::specializationMatches(FunctionDecl* f, FunctionDecl* spec, const Subst* args, Subst* found) -> bool
 {
-  if ((f->flags & (DF_Const | DF_Volatile)) != (spec->flags & (DF_Const | DF_Volatile)) || f->refQualifier != spec->refQualifier)
+  if (!sameObjects(f, spec))
     return false; // (`template<> int Box::get<int>() const` and a `get` that is not const: another function's)
   TokenScope tokenScope(spec->file ? spec->file->tokens : nullptr, spec->file ? spec->file->text : std::string_view());
   Subst written;

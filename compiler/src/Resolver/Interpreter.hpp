@@ -534,12 +534,16 @@
 
   // The declaration whose body a call of f runs: f, or its definition, a member's outside the class (`Rectangle::Rectangle(int
   // x, ...)` after the class) and a free function's after a declaration of it; null when none has a body the evaluator sees
-  // (a C function, a declaration defined in no kpp source).
+  // (a C function, a declaration defined in no kpp source). Of a function that explicit specializations alone define, one of
+  // them: that there is one. Which one a call runs its arguments tell (constInstanceBody).
   FunctionDecl* constDefinition(FunctionDecl* f);
   // The names of the template parameters that f's definition def writes after its declaration, which may be others than the
   // declaration's (`template<typename W> constexpr W Box<W>::get() const { return W(sizeof(W)); }` of a Box<V>): added to
   // the context def's body runs in, bound to the arguments of the declaration's (locals and arguments hold them).
   void constNameDefinitionParameters(FunctionDecl* f, FunctionDecl* def, TypeContext& fctx, std::optional<LocalStack>& locals, Subst& arguments);
+  // The names that the body of an explicit specialization sees, run for a call of its template: those around it, none of the
+  // template's own (its parameters, whose names may be a type's of the program there).
+  void constNamesOfSpecialization(FunctionDecl* spec, TypeContext& fctx, std::optional<LocalStack>& locals);
 
   // A function chosen for an object (or for none): run with these arguments, `this` the object.
   std::optional<ConstValue> constCallOn(FunctionDecl* f, const Subst& subst, const std::vector<ConstValue>& args, std::optional<ConstValue>* self, int depth, const ConstPlace* selfPlace = nullptr, const std::vector<std::optional<ConstPlace>>* places = nullptr, const std::vector<uint8_t>* categories = nullptr, std::optional<ConstPlace>* returnPlace = nullptr);

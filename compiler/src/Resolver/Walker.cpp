@@ -3360,39 +3360,21 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
   // make(i32)`), which a call of them calls (codegen's definitionOf): the return its body deduces, as a plain function's
   // (its one instance). Until 2026-12-01 such a call had the primary's (none without a body: `auto x = make<A>(7);` a
   // local of unknown type, which no check reported; codegen's "a local of unknown type").
-  if (needReturn && !f->templateParams.empty())
-  {
-    // (a member template's with its class's: until 2026-12-22 a call of one had the template's type, so that `auto x =
-    // box.pair(1);` of `template<> template<> auto Box<i32>::pair(i32)` read another type than it returned, silently)
-    Subst all = subst;
-    if (classSubst)
-      for (const Subst::Pair& pair : classSubst->pairs)
-        if (!all.find(pair.param))
-          all.pairs.push_back(pair);
-    if (FunctionDecl* spec = impl.functionSpecializationFor(f, all); spec && spec != f && spec->body && spec->templateParams.empty())
-    {
-      const Subst classPart = classSubst ? *classSubst : Subst{};
-      return instantiateFunction(spec, Subst{}, true, classSubst ? &classPart : nullptr, objectType, record);
-    }
-  }
   // So for a member of a class template's instance with an explicit specialization for it (`template<> auto
   // Box<f64>::get()`), whose body is typed as the instance's member (the class's check claims the same instance):
   // until 2026-12-01 a call had the class template's member's type, and `auto x = d.get();` took 2 of the 2.5 the
   // specialization returns, silently.
-  if (needReturn && f->templateParams.empty())
-    if (const Subst* forClass = classSubst ? classSubst : &subst; !forClass->empty())
-      if (Decl* cls = impl.owningClassOf(f); cls && cls->kind == NodeKind::ClassDecl && !Impl::effectiveParams(cls).empty())
-      {
-        TemplateArgs classArgs;
-        for (const Subst::Pair& pair : forClass->pairs)
-          classArgs.pairs.push_back({pair.param, pair.type});
-        if (Decl* d = impl.outer->definitionOf(f, classArgs); d && d != f && d->kind == NodeKind::FunctionDecl &&
-                                                               Impl::isMemberSpecialization(static_cast<FunctionDecl*>(d)) && static_cast<FunctionDecl*>(d)->body)
-        {
-          Subst classPart = *forClass;
-          return instantiateFunction(static_cast<FunctionDecl*>(d), Subst{}, true, &classPart, objectType, record);
-        }
-      }
+  if (needReturn)
+    if (FunctionDecl* spec = impl.specializationRun(f, subst, classSubst))
+    {
+      // (one only declared, or deleted: no body to type, and never the template's own, which ran at compile time until
+      // 2026-12-23, silently)
+      if (!spec->body)
+        return nullptr;
+      const bool ofClass = classSubst || f->templateParams.empty();
+      const Subst classPart = classSubst ? *classSubst : ofClass ? subst : Subst{};
+      return instantiateFunction(spec, Subst{}, true, ofClass ? &classPart : nullptr, objectType, record);
+    }
   // A function template declared first and defined later, a member defined after its class (`template<bool B> auto*
   // Net::maybeGet(int) const {...}`) or a free one: the definition's body, the one codegen emits (definitionOf). Until
   // 2026-11-27 only a member whose `auto` return was needed found it, so no other such instance was checked, and the
@@ -8311,7 +8293,7 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
       takesCallSets(f, s); // (an overload set's argument deduces what it decides: `apply(over, 4)`)
       impl.deduceCall(f, fnTy, argTypes(), s);
       impl.fillDefaultTemplateArgs(f, s);
-      if ((probing || substituting) && (f->flags & DF_Delete) && !impl.functionSpecializationFor(f, s))
+      if ((probing || substituting) && impl.deletedFor(f, s))
         return unknown(Why::Overload);
       if (copiesRefused(fnTy, &s))
         return unknown(Why::Overload); // (`deduced(n)` of a `T` by value, T a NoCopy)
@@ -8343,7 +8325,7 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
     takesCallSets(f, subst); // (an overload set's argument deduces what it decides: `apply(over, 4)`)
     impl.deduceCall(f, fnTy, argTypes(), subst);
     impl.fillDefaultTemplateArgs(f, subst);
-    if ((probing || substituting) && (f->flags & DF_Delete) && !impl.functionSpecializationFor(f, subst))
+    if ((probing || substituting) && impl.deletedFor(f, subst))
       return unknown(Why::Overload);
     if (copiesRefused(fnTy, &subst))
       return unknown(Why::Overload); // (`deduced(n)` of a `T` by value, T a NoCopy)

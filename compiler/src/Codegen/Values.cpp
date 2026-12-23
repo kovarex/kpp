@@ -1834,6 +1834,10 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
     return *place;
   if (isClass(v.ty) || isLambda(v.ty))
     return v.text; // an object in memory already (a closure too: `auto&& add = [&](int x) {...};`)
+  // An array's value is its first element's address, which is its own (`const f32 (&rows)[4] = first ? a.row : constant.row;`,
+  // two arrays that differ in const: conditionalPlace).
+  if (e->ty && types.unqualified(types.stripRef(withCurrentArgs(e->ty)))->kind == TyKind::Array && v.ty && v.ty->kind == TyKind::Pointer)
+    return v.text;
   std::string slot = newObjectSlot(v.ty, e);
   append(fn, "  store ", llType(v.ty, e), " ", v.text, ", ptr ", slot, "\n");
   return slot;

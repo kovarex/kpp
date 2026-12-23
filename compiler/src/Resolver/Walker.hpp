@@ -2631,7 +2631,9 @@
   // there a call with a type-dependent argument names what the instance's types choose (C++
   // [temp.dep.candidate]). For a plain function the one walk of it with no arguments, which an
   // `auto` function's return deduced before its file's walk shares. def itself when an argument is
-  // not known, or this thread is walking the copy (a call in its own body).
+  // not known, or this thread is walking the copy (a call in its own body): there the explicit
+  // specialization for the arguments where one is that copy's, as it is written. Null where the
+  // specialization for them has no body (only declared, or deleted): never the template's own.
   FunctionDecl* constInstanceBody(FunctionDecl* def, const Subst* subst)
   {
     if (!constDefinition(def) || !def->file || !def->file->tokens)
@@ -2675,7 +2677,10 @@
     InstanceRecord* record = nullptr;
     w.instantiateFunction(def, own, true, classSubst.empty() ? nullptr : &classSubst, nullptr, &record);
     if (!record || record->state.load(std::memory_order_acquire) != 2 || !record->body)
-      return def;
+    {
+      FunctionDecl* specialization = specializationRun(def, own, classSubst.empty() ? nullptr : &classSubst);
+      return !specialization ? def : specialization->body ? specialization : nullptr;
+    }
     if (nesting.keepable())
       keepInstanceBody(def, subst, record->body, nesting.needed());
     return record->body;

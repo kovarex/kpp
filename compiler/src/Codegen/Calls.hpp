@@ -88,7 +88,7 @@
     // ScrollBar<Policy>::ScrollBar(...)` names the class's parameters first, then the member's own).
     TemplateArgs definitionArguments(FunctionDecl* f, FunctionDecl* def, const TemplateArgs& args);
 
-    std::string useFunctionOnce(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy);
+    std::string useFunctionOnce(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy, Node* at);
 
     static size_t enumeratorCount(Decl* e);
 
