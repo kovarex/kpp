@@ -147,6 +147,9 @@ auto GlobalScope::Impl::typeWrites(Node* n, Span<Decl*> params, Scope* scope, co
       Decl* d = throughUsing(lookupQualified(upTo, scope, own, 0).decl, 0);
       if (d && d->kind == NodeKind::TemplateParamDecl)
         found |= WRITES_Forming; // (`Op<T>` of a template template parameter: an alias template may be its argument)
+      else if (d && !d->templateParams.empty() && !static_cast<TemplateParamDecl*>(d->templateParams[d->templateParams.size() - 1])->isPack &&
+               std::any_of(part.templateArgs.begin(), part.templateArgs.end(), [](const Node* a) { return a && a->kind == NodeKind::PackType; }))
+        found |= WRITES_Forming; // (`Row<Ts...>` of a Row that takes no pack: too many or too few of them, expansionsFit)
       else if (d && d->kind == NodeKind::UsingAliasDecl && !d->templateParams.empty())
       {
         uint8_t of = writes(d, nullptr, depth + 1);
@@ -228,6 +231,82 @@ auto GlobalScope::Impl::aliasTemplateAt(const QualifiedName& name, uint32_t toke
   }
   d = throughUsing(d, depth);
   return d && d->kind == NodeKind::UsingAliasDecl && !d->templateParams.empty() ? static_cast<UsingAliasDecl*>(d) : nullptr;
+}
+
+auto GlobalScope::Impl::argumentsTemplate(NamedType* t, const Lookup& found, const LocalStack* locals, Span<Decl*>& params, size_t& first) -> Decl*
+{
+  // An alias's own name in its type, and an elaborated name, are what is around the alias, as convertType has them:
+  // `using Option = Option<DataType>;` names the base's member template Option (the game's LuaEventFiltersInstance).
+  Lookup l = found;
+  if (!l.decl)
+    return nullptr;
+  bool alias = l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef));
+  if (alias && ((t->elaborated && t->name.parts.size() == 1) || isOwnAlias(l.decl, t)))
+    l = lookupPastAlias(l.decl, t->name, locals, 0);
+  if (!l.decl)
+    return nullptr;
+  Decl* def = l.decl->kind == NodeKind::ClassDecl && l.scope && l.scope->owner && l.scope->kind == ScopeKind::Class ? l.scope->owner : l.decl;
+  if (def->kind == NodeKind::ClassDecl && l.overloads)
+    if (Decl* primary = primaryOf(*l.overloads))
+      def = primary; // the primary's parameters, not a partial specialisation's (`FallbackValueHolder<T, true>`)
+  if (def->kind == NodeKind::VariableDecl && !(def->flags & DF_Typedef))
+  {
+    // A variable template's, its primary's (`constVar<300>`; also of a name the lookup found a partial specialisation of).
+    // Not a concept's, which a type-constraint names with one argument fewer (`ConvertibleTo<int> auto x`).
+    VariableDecl* primary = primaryVariableTemplate(l);
+    if (!primary || conceptOf(primary))
+      return nullptr;
+    params = primary->templateParams;
+    first = 0;
+    return primary;
+  }
+  if (def->kind != NodeKind::ClassDecl && def->kind != NodeKind::UsingAliasDecl)
+    return nullptr;
+  params = def->kind == NodeKind::ClassDecl ? effectiveParams(def) : def->templateParams;
+  first = def->kind == NodeKind::ClassDecl ? enclosingParamCount(def) : 0;
+  return def;
+}
+
+auto GlobalScope::Impl::requiredArguments(Decl* def, Span<Decl*> params, size_t enclosing) -> size_t
+{
+  size_t required = 0;
+  for (size_t i = enclosing; i < params.size(); ++i)
+  {
+    auto* p = static_cast<TemplateParamDecl*>(params[i]);
+    if (!p->isPack && !p->defaultArg && !(def->kind == NodeKind::ClassDecl && templateDefaultHolder(def, i - enclosing)))
+      required = i - enclosing + 1;
+  }
+  return required;
+}
+
+auto GlobalScope::Impl::writtenArguments(const NamePart& part, const TypeContext& ctx, int depth) -> std::optional<size_t>
+{
+  size_t count = 0;
+  for (Node* a : part.templateArgs)
+    if (!a || a->kind != NodeKind::PackType)
+      ++count;
+    else if (const Ty* all = ctx.subst ? templateArgument(a, nullptr, ctx, depth + 1) : nullptr;
+             all && all->kind == TyKind::Pack && std::none_of(all->args.begin(), all->args.end(), standsForAny))
+      count += all->args.size();
+    else
+      return std::nullopt;
+  return count;
+}
+
+auto GlobalScope::Impl::expansionsFit(NamedType* named, size_t part, const TypeContext& ctx, int depth) -> bool
+{
+  const NamePart& last = named->name.parts[part];
+  if (std::none_of(last.templateArgs.begin(), last.templateArgs.end(), [](const Node* a) { return a && a->kind == NodeKind::PackType; }))
+    return true;
+  QualifiedName upTo = named->name;
+  upTo.parts.count = uint32_t(part + 1);
+  Span<Decl*> params;
+  size_t enclosing = 0;
+  Decl* def = argumentsTemplate(named, lookupQualified(upTo, ctx.scope, ctx.locals, depth, ctx.subst, ctx.elementPacks, ctx.elementIndex), ctx.locals, params, enclosing);
+  if (!def || params.size() <= enclosing || static_cast<TemplateParamDecl*>(params[params.size() - 1])->isPack)
+    return true;
+  const std::optional<size_t> given = writtenArguments(last, ctx, depth);
+  return !given || (*given >= requiredArguments(def, params, enclosing) && *given <= params.size() - enclosing);
 }
 
 auto GlobalScope::Impl::aliasForms(NamedType* named, size_t part, UsingAliasDecl* u, const TypeContext& ctx, int depth, FormingNote* note) -> Formed
@@ -315,6 +394,9 @@ auto GlobalScope::Impl::writtenForms(Node* n, Decl* code, const Subst* naming, c
         }
       if (naming && !mentionsBound(named, *naming))
         return all;
+      for (size_t p = 0; p < named->name.parts.size() && all != Formed::No; ++p)
+        if (!expansionsFit(named, p, ctx, depth))
+          return Formed::No;
       for (size_t p = 0; p < named->name.parts.size() && all != Formed::No; ++p)
         if (UsingAliasDecl* u = aliasTemplateAt(named->name, named->token, p, ctx, depth))
         {

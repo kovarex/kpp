@@ -795,6 +795,8 @@ auto GlobalScope::Impl::chooseConversion(const Ty* from, const Ty* to, Conversio
         if (!target)
           continue;
         deduce(types.unqualified(types.stripRef(result)), target, fargs);
+        if (fargs.failed)
+          continue;
         // The parameters deduction leaves unbound take their defaults, and one naming no type for this target makes the
         // template no candidate for it, as for a call (fillDefaultTemplateArgs): OpenTTD's LibraryLoader::Function, `template
         // <typename T, typename = EnableIf<isFunction<T>>> operator T*() const`. Until 2026-12-02 such a template was no
@@ -4142,6 +4144,8 @@ auto GlobalScope::Impl::deductionsAgree(FunctionDecl* f, const Ty* ft, const std
         return false;
     }
     deduce(ft->args[i], at, one);
+    if (one.failed && dependsOn(one.empty() ? ft->args[i] : substitute(ft->args[i], one), f->templateParams))
+      return false;
     for (size_t k = from; k < one.pairs.size(); ++k)
       if (const Ty* all = deduced.find(one.pairs[k].param); all && one.pairs[k].type && all != one.pairs[k].type)
         return false;

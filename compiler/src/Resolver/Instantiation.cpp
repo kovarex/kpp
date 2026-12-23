@@ -2392,6 +2392,8 @@ auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const
     if (!argumentFormsFit(g->templateParams, g, ft, argTypes, d, d.pairs.size()))
       continue;
     deduceCall(g, ft, argTypes, d);
+    if (d.failed)
+      continue;
     // What deduction leaves takes its default (`template<typename T, typename U = f64> G(T) -> G<T, U>;`): until
     // 2026-11-29 such a guide was no candidate, and `G g(1)` took the constructor's G<i32, i32>.
     if (!fillDefaultTemplateArgs(g, d))
@@ -2578,6 +2580,8 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
       if (!argumentFormsFit(cls->templateParams, ctor, ft, given, d, d.pairs.size()) || !argumentFormsFit(ctor->templateParams, ctor, ft, given, d, d.pairs.size()))
         continue;
       deduceCall(ctor, ft, given, d);
+      if (d.failed)
+        continue;
       // A constructor template whose own parameters the arguments leave undeduced (and without
       // a default) failed deduction: no candidate. `template<class PrototypeType> Set(StringView,
       // ValueT PrototypeType::*, ValueT)` given a Cast would read ValueT off the last argument.
@@ -2844,20 +2848,33 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       EarlierArguments earlier; // (the enclosing instance's first)
       for (size_t k = 0; k < enclosing; ++k)
         earlier.add(params[k], args[k]);
+      // An expansion among them whose elements are not known stands for as many as its pack will have: `Fixed<T, extra...>` of
+      // `template<typename T, i32 count, i32 alignment = -1> struct Fixed` leaves no parameter yet. Until 2026-12-23 the defaults
+      // were added behind it, so `template<typename T, i32... extra> struct IsFixed<Fixed<T, extra...>>` was never taken for a
+      // Fixed<i8, 2, 4>, and had one extra, not two, for a Fixed<i8, 2>, silently.
+      bool open = false;
+      bool expanded = false;
       for (size_t i = 0; i < lastPart.templateArgs.size(); ++i)
       {
         Decl* param = enclosing + i < params.size() ? params[enclosing + i] : nullptr;
         if (!param && params.size() > enclosing && static_cast<TemplateParamDecl*>(params[params.size() - 1])->isPack)
           param = params[params.size() - 1]; // the pack takes the rest
         const Ty* a = templateArgument(lastPart.templateArgs[i], param, argsCtx, depth, earlier.get());
+        const bool expansion = lastPart.templateArgs[i] && lastPart.templateArgs[i]->kind == NodeKind::PackType;
+        expanded = expanded || expansion;
         if (a && a->kind == TyKind::Pack)
-          for (const Ty* e : a->args)
-            args.push_back(e); // `FunctionImpl<R, Args...>` inside the template: the elements
+        {
+          open = open || std::any_of(a->args.begin(), a->args.end(), standsForAny);
+          args.insert(args.end(), a->args.begin(), a->args.end()); // `FunctionImpl<R, Args...>` inside the template: the elements
+        }
         else
+        {
+          open = open || expansion;
           args.push_back(a);
+        }
         earlier.add(param, a);
       }
-      if (args.size() > enclosing || (lastPart.hasTemplateArgs && params.size() > enclosing))
+      if (!open && (args.size() > enclosing || (lastPart.hasTemplateArgs && params.size() > enclosing)))
       {
         // Parameters not written take their defaults, which may use the earlier arguments
         // (`Less<>`: all of them).
@@ -2882,6 +2899,10 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
           args.push_back(defaultArgument(p, holder, dctx, depth + 1)); // (another declaration's: a step of depth, as a hop through a name is)
         }
       }
+      // (an expansion's elements, too many or too few: `Row<Ts...>` of a Row of two parameters. Arguments written one by one are
+      // the walk's error, checkTemplateArgumentCount.)
+      if (expanded && !open && !noPrimary && !countFits(params, args.size()))
+        return types.unknown();
       // `Signal<>` of `template<typename... Args>`: written, its pack empty (no arguments at all).
       bool emptyPack = lastPart.hasTemplateArgs && params.size() == enclosing + 1 && static_cast<TemplateParamDecl*>(params[enclosing])->isPack;
       if (args.size() == enclosing && params.size() > enclosing && !emptyPack)
@@ -3972,6 +3993,43 @@ auto GlobalScope::Impl::forEachElement(Type* pattern, const TypeContext& ctx, co
     each(ectx);
   }
   return true;
+}
+
+auto GlobalScope::Impl::standsForAny(const Ty* t) -> bool
+{
+  for (int i = 0; t && i < 8; ++i)
+  {
+    if (t->kind == TyKind::Param && t->decl && t->decl->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(t->decl)->isPack)
+      return true;
+    if (!t->isReference() && t->kind != TyKind::Pointer)
+      return false;
+    t = t->inner;
+  }
+  return false;
+}
+
+auto GlobalScope::Impl::countFits(Span<Decl*> params, size_t count) -> bool
+{
+  const bool pack = !params.empty() && static_cast<TemplateParamDecl*>(params[params.size() - 1])->isPack;
+  return pack ? count + 1 >= params.size() : count == params.size();
+}
+
+auto GlobalScope::Impl::completeArguments(Decl* def, size_t enclosing, std::vector<const Ty*>& args, int depth) -> bool
+{
+  const Span<Decl*> params = effectiveParams(def);
+  if (std::any_of(args.begin() + std::min(enclosing, args.size()), args.end(), standsForAny))
+    return true;
+  if (args.size() < params.size() && args.size() >= enclosing)
+  {
+    Subst outer;
+    for (size_t i = 0; i < enclosing; ++i)
+      outer.pairs.push_back({params[i], args[i]});
+    std::vector<const Ty*> own(args.begin() + enclosing, args.end());
+    appendDefaultPatterns(def, own, depth + 1, &outer);
+    args.resize(enclosing);
+    args.insert(args.end(), own.begin(), own.end());
+  }
+  return countFits(params, args.size());
 }
 
 auto GlobalScope::Impl::expandedPattern(ParamDecl* pd, const TypeContext& ctx, int depth) -> const Ty*
@@ -5477,7 +5535,13 @@ auto GlobalScope::Impl::deduceClassArgs(Span<const Ty*> patterns, Span<const Ty*
         std::vector<const Ty*> rest;
         for (size_t k = i; k < args.size(); ++k)
           rest.push_back(args[k]);
-        out.pairs.push_back({p->decl, types.pack(Span<const Ty*>{rest.data(), uint32_t(rest.size())})});
+        const Ty* pack = types.pack(Span<const Ty*>{rest.data(), uint32_t(rest.size())});
+        if (!argumentKindFits(pack, static_cast<TemplateParamDecl*>(p->decl)))
+        {
+          out.failed = true; // (`Row<T, Rest...>` of a pack of types given a `Row<i8, Heap, 7>`, whose last argument is a constant)
+          return;
+        }
+        out.pairs.push_back({p->decl, pack});
       }
       return;
     }
@@ -7201,9 +7265,11 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
       }
       std::vector<const Ty*> args;
       bool valueBound = false; // (a value where a parameter was, or a pack of them: normalized below)
+      bool open = false;       // (one that stands for any number of arguments: typeOfTypeDecl)
       for (size_t i = 0; i < t->args.size(); ++i)
       {
         const Ty* sub = substitute(t->args[i], s, depth);
+        open = open || (t->kind == TyKind::Class && i >= first && !packPerArgument && standsForAny(t->args[i]));
         if (sub && sub != t->args[i] && sub->kind == TyKind::Value && !sub->decl)
           valueBound = true;
         else if (sub && sub != t->args[i] && sub->kind == TyKind::Pack)
@@ -7213,6 +7279,9 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
           continue;
         args.push_back(sub);
       }
+      if (open && t->decl && t->decl->kind == NodeKind::ClassDecl && !(t->decl->flags & DF_Specialization) && !t->isBraceList() &&
+          !completeArguments(t->decl, first, args, depth))
+        return types.unknown();
       // A value bound to a parameter among a class's arguments takes the type of the class's own parameter, as a written
       // argument does (normalizeValueArgs; [temp.arg.nontype] 2, a converted constant expression of that type):
       // `std::Array<f32, size>` of `template<u32 size>` with size 4 is the std::Array<f32, 4> written elsewhere, its N a
