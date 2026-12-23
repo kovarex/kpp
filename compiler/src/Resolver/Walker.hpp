@@ -689,11 +689,6 @@
     std::string valueNarrowingMessage(const std::string& narrows, const TemplateParamDecl* p, const std::string& owner);
     // The same of one whose type does not convert to p's (Impl::argumentForms' mismatch).
     std::string valueMismatchMessage(const std::string& mismatch, const TemplateParamDecl* p, const std::string& owner);
-    // The template whose parameters the arguments of t's last part meet, as these checks have it (an alias's own name in
-    // its type is what is around the alias; a class template's parameters are its primary's, an enclosing class template's
-    // first, first of them, which the name does not write; a variable template's its primary's): null where t names no
-    // class, alias or variable template.
-    Decl* argumentsTemplate(NamedType* t, const Lookup& found, Span<Decl*>& params, size_t& first);
 
     // `Box<5>` of `template<typename T>`, `Pick<i32>` of `template<bool B>`: a written argument of the other kind than its
     // parameter, a value for a type parameter ([temp.arg.type] 1), a type for a constant one ([temp.arg.nontype] 2), an

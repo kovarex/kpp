@@ -170,6 +170,19 @@
   Formed constantForms(Node* value, Decl* code, NamedType* of, size_t part, size_t index, const TypeContext& ctx, int depth, FormingNote* note);
   // The same of alias template u's type, which the parts of named up to `part` name.
   Formed aliasForms(NamedType* named, size_t part, UsingAliasDecl* u, const TypeContext& ctx, int depth, FormingNote* note);
+  // The template whose parameters the arguments of t's last part meet, found being what t names (an alias's own name in its
+  // type is what is around the alias; a class template's parameters are its primary's, an enclosing class template's first,
+  // first of them, which the name does not write; a variable template's its primary's): null where t names no class, alias or
+  // variable template.
+  Decl* argumentsTemplate(NamedType* t, const Lookup& found, const LocalStack* locals, Span<Decl*>& params, size_t& first);
+  // How many arguments the class, alias or variable template def, whose parameters are params with those of the template around it
+  // first, takes at least: the last of its own without a default, on any declaration of it.
+  size_t requiredArguments(Decl* def, Span<Decl*> params, size_t enclosing);
+  // How many template arguments part writes with the elements of its expansions; nullopt where ctx does not have them all.
+  std::optional<size_t> writtenArguments(const NamePart& part, const TypeContext& ctx, int depth);
+  // Whether the elements of the expansions among the arguments of named's part are as many as the template takes that it names
+  // (`Row<Ts...>` of a Row of two parameters): the type does not form otherwise.
+  bool expansionsFit(NamedType* named, size_t part, const TypeContext& ctx, int depth);
   // The alias template that the parts of name up to `part`, which has template arguments, name under ctx, also as the argument
   // of a template template parameter; null for none.
   UsingAliasDecl* aliasTemplateAt(const QualifiedName& name, uint32_t token, size_t part, const TypeContext& ctx, int depth);

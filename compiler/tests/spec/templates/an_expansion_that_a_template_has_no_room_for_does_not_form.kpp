@@ -1,0 +1,74 @@
+// spec: a class template given an expansion of more arguments than it has parameters, or of fewer than those without a default, does not form ([temp.arg] 4, [temp.deduct] 8): in a function's signature, a partial specialization's arguments and a requirement that is an answer, no error
+// found 2026-12-23: `Void<Row<Ts...>>` of a partial specialization matched for any number of types, silently
+struct Heap { };
+
+template<typename T, typename Allocator = Heap>
+struct Row { };
+
+template<typename T, i32 count, i32 alignment = -1>
+struct Fixed { };
+
+template<typename T, typename U>
+struct Pair
+{
+  template<typename V, typename W = U>
+  struct Inner { };
+};
+
+template<typename... Ts>
+struct List { };
+
+template<i32... values>
+struct Numbers { };
+
+template<typename...>
+using Void = void;
+
+template<typename>
+struct Yes { i32 value = 1; };
+struct No { i32 value = 2; };
+
+template<typename... Ts>
+Yes<Row<Ts...>> row(const List<Ts...>&) { return Yes<Row<Ts...>>(); }
+template<typename T>
+No row(const T&) { return No(); }
+
+template<typename T, i32... values>
+Yes<Fixed<T, values...>> fixed(T, const Numbers<values...>&) { return Yes<Fixed<T, values...>>(); }
+template<typename T, typename U>
+No fixed(T, const U&) { return No(); }
+
+template<typename T, typename = void>
+struct HasRow { static constexpr i32 value = 2; };
+template<typename... Ts>
+struct HasRow<List<Ts...>, Void<Row<Ts...>>> { static constexpr i32 value = 1; };
+
+template<typename T, typename = void>
+constexpr i32 hasFixed = 2;
+template<i32... values>
+constexpr i32 hasFixed<Numbers<values...>, Void<List<Fixed<i8, values...>>*>> = 1;
+
+template<typename T, typename = void>
+struct HasInner { static constexpr i32 value = 2; };
+template<typename... Ts>
+struct HasInner<List<Ts...>, Void<typename Pair<i8, i16>::template Inner<Ts...>>> { static constexpr i32 value = 1; };
+
+template<typename T, typename U, typename = void>
+struct HasPair { static constexpr i32 value = 2; };
+template<typename... Ts, typename... Us>
+struct HasPair<List<Ts...>, List<Us...>, Void<Pair<Ts..., Us...>>> { static constexpr i32 value = 1; };
+
+template<typename... Ts>
+concept Rows = requires { typename Row<Ts...>; };
+
+i32 main()
+{
+  std::println(row(List<>()).value, row(List<i8>()).value, row(List<i8, Heap>()).value, row(List<i8, Heap, i8>()).value);
+  std::println(fixed(i8(1), Numbers<>()).value, fixed(i8(1), Numbers<3>()).value, fixed(i8(1), Numbers<3, 4>()).value, fixed(i8(1), Numbers<3, 4, 5>()).value);
+  std::println(HasRow<List<>>::value, HasRow<List<i8>>::value, HasRow<List<i8, Heap>>::value, HasRow<List<i8, Heap, i8>>::value);
+  std::println(hasFixed<Numbers<>>, hasFixed<Numbers<3>>, hasFixed<Numbers<3, 4>>, hasFixed<Numbers<3, 4, 5>>);
+  std::println(HasInner<List<>>::value, HasInner<List<i8>>::value, HasInner<List<i8, i16>>::value, HasInner<List<i8, i16, i32>>::value);
+  std::println(HasPair<List<>, List<i8>>::value, HasPair<List<i8>, List<i8>>::value, HasPair<List<>, List<i8, i16>>::value, HasPair<List<i8>, List<i8, i16>>::value);
+  std::println(i32(Rows<>), i32(Rows<i8>), i32(Rows<i8, Heap>), i32(Rows<i8, Heap, i8>));
+  return 0;
+}

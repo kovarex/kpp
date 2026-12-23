@@ -4083,7 +4083,7 @@ auto GlobalScope::Impl::Walker::checkTemplateArgumentCount(NamedType* t, const L
     return;
   Span<Decl*> params;
   size_t enclosing = 0; // (an enclosing class template's, first)
-  Decl* def = argumentsTemplate(t, found, params, enclosing);
+  Decl* def = impl.argumentsTemplate(t, found, &locals, params, enclosing);
   if (!def)
     return;
   if (params.empty())
@@ -4098,33 +4098,29 @@ auto GlobalScope::Impl::Walker::checkTemplateArgumentCount(NamedType* t, const L
     return;
   }
   bool pack = static_cast<TemplateParamDecl*>(params[params.size() - 1])->isPack;
-  size_t given = 0;
-  for (Node* arg : last.templateArgs)
-  {
-    if (arg && arg->kind == NodeKind::PackType)
-      return; // `X<Args...>`: as many as the pack has, told once it is known
-    ++given;
-  }
+  // `X<Args...>`: as many as the pack has, which an instance knows. (Until 2026-12-23 no instance counted them: a `Row<Args...>` of
+  // three arguments for Row's two was a class of its own, silently.)
+  const bool expanded = std::any_of(last.templateArgs.begin(), last.templateArgs.end(), [](const Node* a) { return a && a->kind == NodeKind::PackType; });
+  const std::optional<size_t> count = impl.writtenArguments(last, ctx(), 0);
+  if (!count)
+    return;
+  const size_t given = *count;
   // Too few as too many ([temp.arg] 4): one of its own parameters after those given with no default argument, on this
   // declaration or on another of the template (`template<class T, class U = int> struct Def;`, templateDefaultHolder),
   // and no pack. Until 2026-11-10 only too many was an error, and `Pair<int>` of `template<class T, class U> struct Pair`
   // codegen's "the layout of Pair<int32>: the member b has an unknown type".
-  size_t required = 0;
-  for (size_t i = enclosing; i < params.size(); ++i)
-  {
-    auto* p = static_cast<TemplateParamDecl*>(params[i]);
-    bool defaulted = p->isPack || p->defaultArg || (def->kind == NodeKind::ClassDecl && impl.templateDefaultHolder(def, i - enclosing));
-    if (!defaulted)
-      required = i - enclosing + 1;
-  }
+  const size_t required = impl.requiredArguments(def, params, enclosing);
   size_t most = params.size() - enclosing;
   if (given >= required && (pack || given <= most))
     return;
   std::string takes = pack ? "at least " + std::to_string(required) : required == most ? std::to_string(most)
                                                                                        : std::to_string(required) + " to " + std::to_string(most);
   bool one = takes == "1" || takes == "at least 1";
-  impl.reportCheckerError(file, t->token, impl.debugName(last.symbol) + " takes " + takes + " template argument" + (one ? "" : "s") + ", " +
-                                              std::to_string(given) + " given");
+  std::string message = impl.debugName(last.symbol) + " takes " + takes + " template argument" + (one ? "" : "s") + ", " + std::to_string(given) + " given";
+  if (expanded)
+    reportCheck(t->token, message);
+  else
+    impl.reportCheckerError(file, t->token, message);
 }
 
 auto GlobalScope::Impl::Walker::checkValueArgumentsFit(NamedType* t, const Lookup& found) -> void
@@ -4134,7 +4130,7 @@ auto GlobalScope::Impl::Walker::checkValueArgumentsFit(NamedType* t, const Looku
     return;
   Span<Decl*> params;
   size_t first = 0; // (an enclosing class template's: not written here)
-  Decl* def = argumentsTemplate(t, found, params, first);
+  Decl* def = impl.argumentsTemplate(t, found, &locals, params, first);
   if (!def)
     return;
   if (std::none_of(params.begin() + std::min(first, params.size()), params.end(),
@@ -4225,38 +4221,6 @@ auto GlobalScope::Impl::Walker::valueMismatchMessage(const std::string& mismatch
   return "a template argument of type " + mismatch + ", the type of " + (owner.empty() ? param : owner + "'s " + param);
 }
 
-auto GlobalScope::Impl::Walker::argumentsTemplate(NamedType* t, const Lookup& found, Span<Decl*>& params, size_t& first) -> Decl*
-{
-  // An alias's own name in its type, and an elaborated name, are what is around the alias, as convertType has them:
-  // `using Option = Option<DataType>;` names the base's member template Option (the game's LuaEventFiltersInstance).
-  Lookup l = found;
-  bool alias = l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef));
-  if (alias && ((t->elaborated && t->name.parts.size() == 1) || Impl::isOwnAlias(l.decl, t)))
-    l = impl.lookupPastAlias(l.decl, t->name, &locals, 0);
-  if (!l.decl)
-    return nullptr;
-  Decl* def = l.decl->kind == NodeKind::ClassDecl && l.scope && l.scope->owner && l.scope->kind == ScopeKind::Class ? l.scope->owner : l.decl;
-  if (def->kind == NodeKind::ClassDecl && l.overloads)
-    if (Decl* primary = impl.primaryOf(*l.overloads))
-      def = primary; // the primary's parameters, not a partial specialisation's (`FallbackValueHolder<T, true>`)
-  if (def->kind == NodeKind::VariableDecl && !(def->flags & DF_Typedef))
-  {
-    // A variable template's, its primary's (`constVar<300>`; also of a name the lookup found a partial specialisation of).
-    // Not a concept's, which a type-constraint names with one argument fewer (`ConvertibleTo<int> auto x`).
-    VariableDecl* primary = impl.primaryVariableTemplate(l);
-    if (!primary || Impl::conceptOf(primary))
-      return nullptr;
-    params = primary->templateParams;
-    first = 0;
-    return primary;
-  }
-  if (def->kind != NodeKind::ClassDecl && def->kind != NodeKind::UsingAliasDecl)
-    return nullptr;
-  params = def->kind == NodeKind::ClassDecl ? impl.effectiveParams(def) : def->templateParams;
-  first = def->kind == NodeKind::ClassDecl ? impl.enclosingParamCount(def) : 0;
-  return def;
-}
-
 // What a value of a template argument is, in its message: `'flag', a variable`.
 static const char* valueWhat(const Decl* d)
 {
@@ -4278,7 +4242,7 @@ auto GlobalScope::Impl::Walker::checkArgumentKinds(NamedType* t, const Lookup& f
     return false;
   Span<Decl*> params;
   size_t at = 0; // (an enclosing class template's parameters first: not written here)
-  if (!argumentsTemplate(t, found, params, at))
+  if (!impl.argumentsTemplate(t, found, &locals, params, at))
     return false;
   bool reported = false;
   for (Node* written : last.templateArgs)
