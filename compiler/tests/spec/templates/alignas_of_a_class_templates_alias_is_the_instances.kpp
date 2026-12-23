@@ -1,0 +1,62 @@
+// spec: alignas of an alias of a class template, of the class around it or of a base that the arguments pick, is the alignment of the instance's type
+// found by Blender: tsl::robin_map's `alignas(value_type) unsigned char m_value[sizeof(value_type)];`, Eigen's and abseil's inline storage (157 errors): until 2026-12-23 "alignas of a type not known here"
+struct alignas(32) Wide { i32 x = 0; };
+struct Small { u8 a = 1; };
+
+// a class template's alias, of its own parameter and through another alias
+template<typename Value> struct Bucket
+{
+  using value_type = Value;
+  using again = value_type;
+
+  void* place() { return static_cast<void*>(this.m_value); }
+  static usize alignment() { return alignof(This); }
+
+  u8 m_first = 0;
+  alignas(value_type) u8 m_value[sizeof(value_type)];
+  u8 m_between = 0;
+  alignas(again) u8 m_second[sizeof(again)];
+};
+
+// one of the class around the one with the member
+template<typename Value, i32 count> struct Fixed
+{
+  using Element = Value;
+  struct Inline
+  {
+    u8 first = 0;
+    alignas(Element) u8 buffer[sizeof(Element) * count];
+  };
+  Inline storage;
+};
+
+// one of a base that the arguments pick
+template<typename T> struct Policy { using slot_type = T; };
+template<> struct Policy<u8> { using slot_type = Wide; };
+template<typename T> struct Handle : Policy<T>
+{
+  using slot = typename Policy<T>::slot_type;
+
+  u8 first = 0;
+  alignas(typename Policy<T>::slot_type) u8 inBase[sizeof(typename Policy<T>::slot_type)];
+  u8 between = 0;
+  alignas(slot) u8 own[sizeof(slot)];
+};
+
+template<typename T> usize inFunction()
+{
+  using Local = T;
+  alignas(Local) u8 room[sizeof(Local)] = {};
+  struct Kept { u8 first = 0; alignas(Local) u8 room[sizeof(Local)] = {}; };
+  return (usize(&room[0]) % alignof(T)) * 100 + alignof(Kept);
+}
+
+i32 main()
+{
+  std::println(alignof(Bucket<Wide>), " ", sizeof(Bucket<Wide>), " ", alignof(Bucket<Small>), " ", sizeof(Bucket<Small>), " ", alignof(Bucket<f64>), " ", sizeof(Bucket<f64>));
+  Bucket<Wide> bucket;
+  std::println(usize(bucket.place()) % 32, " ", Bucket<i64>::alignment());
+  std::println(alignof(Fixed<Wide, 2>), " ", sizeof(Fixed<Wide, 2>), " ", alignof(Fixed<i16, 3>), " ", sizeof(Fixed<i16, 3>));
+  std::println(alignof(Handle<u8>), " ", sizeof(Handle<u8>), " ", alignof(Handle<i32>), " ", sizeof(Handle<i32>));
+  std::println(inFunction<Wide>(), " ", inFunction<i16>());
+}

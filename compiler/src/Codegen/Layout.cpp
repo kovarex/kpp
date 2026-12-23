@@ -136,42 +136,46 @@ auto codegen::Emitter::alignmentValue(Expr* alignment, Decl* owner, const Templa
   Expr* named = alignment;
   while (named && named->kind == NodeKind::ParenExpr)
     named = static_cast<ParenExpr*>(named)->inner;
-  if (Decl* d = named && named->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(named)->name.last().hasTemplateArgs
-                  ? static_cast<NameExpr*>(named)->resolved
-                  : nullptr)
+  auto* n = named && named->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(named) : nullptr;
+  Decl* d = n ? n->resolved : nullptr;
+  const bool withArguments = n && n->name.last().hasTemplateArgs;
+  const bool ofType = d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
+                            (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)));
+  if (d && !withArguments && d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType) // (`alignas(N)` of a value parameter: its value, below)
   {
     const Ty* type = nullptr;
-    if (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType) // (`alignas(N)` of a value parameter: its value, below)
-    {
-      for (auto& [p, t] : args.pairs)
+    for (auto& [p, t] : args.pairs)
+      if (p == d)
+        type = t;
+    if (!type && currentArgs)
+      for (auto& [p, t] : currentArgs->pairs)
         if (p == d)
           type = t;
-      if (!type && currentArgs)
-        for (auto& [p, t] : currentArgs->pairs)
-          if (p == d)
-            type = t;
-    }
-    else if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
-             (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)))
-      type = global.typeOfDecl(d);
-    if (type && type->kind != TyKind::Pack && (d->kind != NodeKind::TemplateParamDecl || type->isKnown()))
+    if (type && type->kind != TyKind::Pack && type->isKnown())
     {
-      if (!type->isKnown() || types.isDependent(type))
+      if (types.isDependent(type))
         unsupported(at, "the alignment of " + what + ", alignas of a type not known here");
       return alignOf(type, at);
     }
   }
-  // A name with template arguments, `alignas(ValueType<A>)` (abseil's InlinedVector), `alignas(std::Vector<T>)`: a type's
-  // too, but for a variable template's, `alignas(kAlign<T>)`, whose value is asked for below.
-  if (auto* n = named && named->kind == NodeKind::NameExpr && static_cast<NameExpr*>(named)->name.last().hasTemplateArgs ? static_cast<NameExpr*>(named) : nullptr;
-      n && !(n->resolved && n->resolved->kind == NodeKind::VariableDecl && !(n->resolved->flags & DF_Typedef)))
+  // Another type's name means its instance's: a class template's alias (tsl::robin_map's `alignas(value_type) unsigned char
+  // m_value[sizeof(value_type)];`, until 2026-12-23 the template's own, "a type not known here"), one of the class around it
+  // or of a base, one with template arguments, `alignas(ValueType<A>)` (abseil's InlinedVector). A function's own type is the
+  // one of the declaration that the walk found: its name finds another here, or none. A variable template's name,
+  // `alignas(kAlign<T>)`, is a constant's, below, as any other, and what the walk could not resolve may be either.
+  else if (n && (ofType || !d || (withArguments && d->kind != NodeKind::VariableDecl)))
   {
     NamedType written{};
     written.kind = NodeKind::NamedType;
     written.token = n->token;
     written.name = n->name;
-    if (const Ty* type = global.typeOfAstIn(&written, owner ? owner : typingContext(), args); type && type->isKnown() && !types.isDependent(type))
+    auto known = [&](const Ty* t) { return t && t->isKnown() && !types.isDependent(t) && t->kind != TyKind::Pack; };
+    const Ty* type = ofType && !withArguments && declaredInFunction(d) ? global.typeOfDeclIn(d, args)
+                                                                       : global.typeOfAstIn(&written, owner ? owner : typingContext(), args);
+    if (known(type))
       return alignOf(type, at);
+    if (ofType && !withArguments)
+      unsupported(at, "the alignment of " + what + ", alignas of a type not known here");
   }
   ArgsScope scope(*this, &args);
   ConstContextScope context(*this, owner);
