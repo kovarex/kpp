@@ -7019,6 +7019,10 @@ auto GlobalScope::Impl::deduceParams(Span<Decl*> params, Span<const Ty*> pattern
         std::vector<Decl*> packs;
         packParamsIn(pattern, packs);
         std::vector<std::vector<const Ty*>> elems(packs.size());
+        // The pack in `Two<Us>`, whose type is `Two<Us...>`'s: an element, where no expansion inside the pattern takes it whole.
+        // Until 2026-12-23 a pack of that one, `sizeof(Us)` an error and `std::isSame<List<Us>, …>` a comparison of packs.
+        bool expandsInside = false;
+        forEachNode(pd->type, [&](Node* n) { expandsInside = expandsInside || n->kind == NodeKind::PackType; });
         for (size_t j = a; j < argTypes.size() && !packs.empty(); ++j)
         {
           const Ty* at = argTypes[j];
@@ -7032,10 +7036,17 @@ auto GlobalScope::Impl::deduceParams(Span<Decl*> params, Span<const Ty*> pattern
           for (size_t k = 0; k < packs.size(); ++k)
           {
             const Ty* e = one.find(packs[k]);
+            if (e && e->kind == TyKind::Pack && !expandsInside)
+              e = e->args.size() == 1 ? e->args[0] : nullptr;
             if (!e)
               return;
             elems[k].push_back(e);
           }
+          // (`Pair<T, Ts>... pairs`, `N<Is>... constants` of a `typename T, T... Is`: T the same from every element)
+          // (where two disagree, deductionsAgree refuses the call)
+          for (const Subst::Pair& q : one.pairs)
+            if (std::find(packs.begin(), packs.end(), q.param) == packs.end() && !out.find(q.param))
+              out.pairs.push_back(q);
         }
         for (size_t k = 0; k < packs.size(); ++k)
           if (const Ty* given = out.find(packs[k]); !given || (given->kind == TyKind::Pack && given->args.size() < elems[k].size()))

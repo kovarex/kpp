@@ -4238,7 +4238,23 @@ auto GlobalScope::Impl::deductionsAgree(FunctionDecl* f, const Ty* ft, const std
   for (size_t i = 0; i < f->params.size() && i < ft->args.size() && i < argTypes.size(); ++i)
   {
     if (static_cast<ParamDecl*>(f->params[i])->isPack)
+    {
+      // `Pair<T, Ts>... pairs`, `N<Is>... constants` of a `typename T, T... Is`: T the same from every argument the pack takes.
+      std::vector<Decl*> packs;
+      packParamsIn(ft->args[i], packs);
+      for (size_t j = i; j < argTypes.size() && i + 1 == f->params.size() && !packs.empty() && !packParamOf(ft->args[i]); ++j)
+      {
+        const Ty* at = argTypes[j];
+        if (!at || !at->isKnown() || types.isDependent(at) || mentionsUnknown(at) || at->isBraceList())
+          continue;
+        Subst one;
+        deduce(ft->args[i], at, one);
+        for (const Subst::Pair& q : one.pairs)
+          if (const Ty* all = deduced.find(q.param); all && q.type && all != q.type && std::find(packs.begin(), packs.end(), q.param) == packs.end())
+            return false;
+      }
       break;
+    }
     const Ty* at = argTypes[i];
     if (!at || !at->isKnown() || types.isDependent(at) || mentionsUnknown(at) || at->isBraceList())
       continue;

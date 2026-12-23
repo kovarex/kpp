@@ -1,0 +1,35 @@
+// spec: a parameter pack whose type is built around a pack of types or constants, `Two<T, Us>... pairs`, deduces an element of the pack from each argument, and the template's other parameters that its type names, the same from every argument ([temp.deduct.call] 1)
+// found 2026-12-23 beside a table of deduced constants: T was not deduced, so another function was called, silently, and an element of Us was a pack of that one, which `sizeof(Us)`, `Us(3)` and a cast to `Us*` refused in code generation
+template<typename U> struct Box { };
+template<typename T, typename U> struct Two { };
+template<auto V> struct One { };
+
+template<typename T, typename... Us> i32 pairs(Two<T, Us>...) { return i32(sizeof(T)) * 100 + (0 + ... + i32(sizeof(Us))); }
+i32 pairs(...) { return -1; }
+template<typename T, typename... Us> i32 named(const Two<T, Us>&... all) { return i32(sizeof(T)) * 100 + i32(sizeof...(all)) * 10 + (0 + ... + i32(sizeof(Us))); }
+i32 named(...) { return -1; }
+template<typename T, typename... Us> i32 beside(T, Two<T, Us>*...) { return i32(sizeof(T)) * 100 + (0 + ... + i32(sizeof(Us))); }
+i32 beside(...) { return -1; }
+template<i32... Is> i32 constants(One<Is>...) { return (100 + ... + Is); }
+i32 constants(...) { return -1; }
+template<typename T, T... Is> i32 ofOneType(One<Is>...) { return i32(sizeof(T)) * 100 + (0 + ... + i32(Is)); }
+i32 ofOneType(...) { return -1; }
+
+i32 pick(i8*) { return 1; }
+i32 pick(i32*) { return 2; }
+i32 pick(void*) { return 9; }
+template<typename... Us> i32 casts(Box<Us>...) { i32 n = 0; ((n = n * 10 + pick(static_cast<Us*>(nullptr))), ...); return n; }
+template<typename... Us> i32 sizes(Box<Us>*...) { return (0 + ... + i32(sizeof(Us))); }
+template<typename... Us> i32 values(const Box<Us>&... all) { return (i32(sizeof...(all)) + ... + i32(Us(3))); }
+template<typename... Us> i32 same(Box<Us>...) { return (0 + ... + i32(std::isSame<Us, i8>)); }
+
+i32 main()
+{
+  std::println(pairs(Two<i8, i8>(), Two<i8, i32>()), " ", pairs(Two<i8, i8>(), Two<i16, i32>()), " ", pairs(Two<i8, i8>(), Box<i8>()));
+  std::println(named(Two<i32, i8>(), Two<i32, i32>()), " ", named(Two<i32, i8>(), Two<i8, i8>()));
+  std::println(beside(i8(1), static_cast<Two<i8, i32>*>(nullptr)), " ", beside(1, static_cast<Two<i8, i32>*>(nullptr)), " ", beside(1));
+  std::println(constants(One<1>(), One<2>()), " ", constants(One<1>(), One<usize(2)>()), " ", constants());
+  std::println(ofOneType(One<1>(), One<2>()), " ", ofOneType(One<1>(), One<usize(2)>()));
+  std::println(casts(Box<i8>(), Box<i32>(), Box<i64>()), " ", sizes(static_cast<Box<i8>*>(nullptr), static_cast<Box<i32>*>(nullptr)), " ", values(Box<i8>(), Box<i32>()), " ", same(Box<i8>(), Box<i32>(), Box<i8>()));
+  return 0;
+}
