@@ -38,7 +38,7 @@ i32 main()
   std::println(pointer(&one), pointer(&none), pointer(&below));
   std::println(exactly(one), exactly(none), exactly(below), exactly(Below<i8>()));
   std::println(std::isConvertible<One*, Row<>*>, std::isConvertible<None*, Row<>*>, std::isConvertible<Below<>*, Row<i8>*>, std::isConvertible<One, Row<>>);
-  std::println(std::isConvertible<i32 Row<>::*, i32 One::*>, std::isConvertible<i32 Row<>::*, i32 None::*>);
+  std::println(std::isConvertible<i32 Row<>::*, i32 One::*>, std::isConvertible<i32 Row<>::*, i32 None::*>, std::isConvertible<i32 (Row<>::*)() const, i32 (Row<i8>::*)() const>);
   std::println(Down<One, Row<>>, Down<None, Row<>>, Compared<One, Row<>>, Compared<None, Row<>>);
   std::println(any(Outer<>::Own()), any(Outer<i8>::Own()));
   std::println(row(one), " ", row(none), " ", row(below), " ", row(Outer<>::Inner()), " ", row(Outer<i8, i16>::Inner()));
