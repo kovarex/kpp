@@ -269,7 +269,7 @@ public:
   decltype(auto) operator*() const
   {
     if constexpr (isMemberPointer<F>)
-      return invoke(*this.f, *this.position);
+      return std::invoke(*this.f, *this.position);
     return (*this.f)(*this.position);
   }
 
@@ -659,7 +659,7 @@ private:
   // On to the first element from here that f accepts, or the end.
   void skipRejected()
   {
-    while (this.position != this.last && !invoke(*this.f, *this.position))
+    while (this.position != this.last && !std::invoke(*this.f, *this.position))
       ++this.position;
   }
 };

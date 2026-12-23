@@ -298,7 +298,7 @@ decltype(auto) apply(F&& f, T&& t)
 template<typename F, typename T, i32... I>
 decltype(auto) applyIndexed(F&& f, T&& t, IndexSequence<I...>)
 {
-  return invoke(forward<F>(f), get<I>(forward<T>(t))...);
+  return std::invoke(forward<F>(f), get<I>(forward<T>(t))...);
 }
 
 // The Tuple of the element types of the tuple-like E, in order.

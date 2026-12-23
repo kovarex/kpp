@@ -17,16 +17,16 @@ constexpr i64 sum(const char32_t* text)
   return result;
 }
 
-static const char32_t from[] = U"\x00FF\x013A\x013C";
-static const char16_t mixed[] = u"\x00FF\x013A\101\1012";
-static const char narrow[] = "\e[0m\E\x41\1012\?";
-static const char32_t largest[] = U"\xFFFFFFFF\x110000\U0001F600é";
-static const char16_t pairs[] = u"\U0001F600\xD83D\xDE00é";
-static const char16_t joined[] = u"" "\x013A" "b";
-static const char16_t joinedLater[] = "a" u"\x013A";
-static const char32_t delimited[] = U"\x{13A}\o{101}\u{1F600}";
-static const char delimitedNarrow[] = "\x{41}\o{101}b\u{e9}";
-static const char32_t raw[] = UR"(\x41é)";
+private const char32_t from[] = U"\x00FF\x013A\x013C";
+private const char16_t mixed[] = u"\x00FF\x013A\101\1012";
+private const char narrow[] = "\e[0m\E\x41\1012\?";
+private const char32_t largest[] = U"\xFFFFFFFF\x110000\U0001F600é";
+private const char16_t pairs[] = u"\U0001F600\xD83D\xDE00é";
+private const char16_t joined[] = u"" "\x013A" "b";
+private const char16_t joinedLater[] = "a" u"\x013A";
+private const char32_t delimited[] = U"\x{13A}\o{101}\u{1F600}";
+private const char delimitedNarrow[] = "\x{41}\o{101}b\u{e9}";
+private const char32_t raw[] = UR"(\x41é)";
 
 static_assert(sum(U"\x0100\x0200") == 0x300 && U"\x013A\x013C"[1] == 0x13C && sizeof(U"\x013A\x013C") == 12);
 static_assert(u8"\xC3"[0] == 0xC3 && "\xC3"[0] == -61);

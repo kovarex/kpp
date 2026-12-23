@@ -1,0 +1,16 @@
+// spec: [over.match.viable] 3 — the constraints of a lambda that a template's instance makes are asked with the instance's arguments: where they are not satisfied, a call of the lambda is an error in that instance alone
+// found by reading what remains of Blender's conversion: the clause after a lambda's parameters was read and dropped, so the call ran, silently
+// error: a_lambdas_constraints_name_the_arguments_of_the_template_around_it_is_an_error.kpp:9: error: no f takes (int32): its constraints are not satisfied (line 8) (in T = int64)
+template<typename T> concept Small = sizeof(T) <= 4;
+
+template<typename T> void ofTheTemplateAround()
+{
+  auto f = [](i32 x) requires Small<T> { (void)x; };
+  f(1);
+}
+
+i32 main()
+{
+  ofTheTemplateAround<i32>();
+  ofTheTemplateAround<i64>();
+}

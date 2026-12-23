@@ -75,7 +75,7 @@ struct ThreadArguments
 {
   ThreadArguments() {}
   template<typename F, typename... Taken>
-  void invokeWith(F& function, Taken&&... taken) { invoke(move(function), forward<Taken>(taken)...); }
+  void invokeWith(F& function, Taken&&... taken) { std::invoke(move(function), forward<Taken>(taken)...); }
 };
 
 template<typename T, typename... Rest>
@@ -495,7 +495,7 @@ void callOnce(OnceFlag& flag, F&& f, Args&&... args)
   LockGuard<Mutex> guard(flag.mutex);
   if (flag.done.load() != 0)
     return;
-  invoke(forward<F>(f), forward<Args>(args)...);
+  std::invoke(forward<F>(f), forward<Args>(args)...);
   flag.done.store(1);
 }
 

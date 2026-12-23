@@ -1,16 +1,10 @@
 // spec: a `mutable` lambda's call operator is not const ([expr.prim.lambda.closure] 5), so it is not called through a const closure, a const global or a const reference to one: each call is an error, as clang says ("no matching function for call to object of type 'const (lambda ...)'"), and a lambda that is not mutable is called through any of them
-// pending: kpp calls it and changes the const closure's copies (this program ran and returned 188, 1 * 100 + 6 * 10 + 7 + 21, where clang compiles none of the three calls); found checking the converter's std::bind, whose lambdas are mutable as bind's call wrapper may change its copies (bind's const call operator has no counterpart there), 2026-12-04; OpenTTD thread
+// found by checking the converter's std::bind, whose lambdas are mutable as bind's call wrapper may change its copies: kpp called it and changed the const closure's copies, so that this program, with a call through a function's const parameter beside them, ran and returned 188 where clang compiles none of the three calls (an_instance_calls_a_mutable_lambda_through_const_is_an_error has the third)
 // factorio: none
-// error: mutable_lambda_called_through_const_is_error.kpp:12: error: a call of a mutable lambda through a const closure: its call operator is not const
-// error: mutable_lambda_called_through_const_is_error.kpp:24: error: a call of a mutable lambda through a const closure: its call operator is not const
-// error: mutable_lambda_called_through_const_is_error.kpp:25: error: a call of a mutable lambda through a const closure: its call operator is not const
+// error: mutable_lambda_called_through_const_is_error.kpp:17: error: the call operator of a mutable lambda is not const, and the object it is called on is const
+// error: mutable_lambda_called_through_const_is_error.kpp:18: error: the call operator of a mutable lambda is not const, and the object it is called on is const
 const auto counter = [n = 0]() mutable { return ++n; };
 const auto reader = [n = 4]() { return n; };
-
-i32 callThrough(const auto& f)
-{
-  return f();
-}
 
 i32 main()
 {
@@ -19,9 +13,8 @@ i32 main()
   auto changing = [x]() mutable { return ++x; };
   const auto same = [x]() { return x; };
   changing();
-  i32 fine = reader() + same() + callThrough(same) + changing();
+  i32 fine = reader() + same() + changing();
   i32 global = counter();
   i32 viaLocal = local();
-  i32 viaReference = callThrough(local);
-  return global * 100 + viaLocal * 10 + viaReference + fine;
+  return global * 100 + viaLocal * 10 + fine;
 }

@@ -373,13 +373,13 @@ public:
   NotFn(F f) : f(move(f)) {}
 
   template<typename... Args>
-  decltype(auto) operator()(Args&&... args) & { return !invoke(this.f, forward<Args>(args)...); }
+  decltype(auto) operator()(Args&&... args) & { return !std::invoke(this.f, forward<Args>(args)...); }
   template<typename... Args>
-  decltype(auto) operator()(Args&&... args) const& { return !invoke(this.f, forward<Args>(args)...); }
+  decltype(auto) operator()(Args&&... args) const& { return !std::invoke(this.f, forward<Args>(args)...); }
   template<typename... Args>
-  decltype(auto) operator()(Args&&... args) && { return !invoke(move(this.f), forward<Args>(args)...); }
+  decltype(auto) operator()(Args&&... args) && { return !std::invoke(move(this.f), forward<Args>(args)...); }
   template<typename... Args>
-  decltype(auto) operator()(Args&&... args) const&& { return !invoke(move(this.f), forward<Args>(args)...); }
+  decltype(auto) operator()(Args&&... args) const&& { return !std::invoke(move(this.f), forward<Args>(args)...); }
 };
 
 // The negation of f (std::not_fn): a NotFn holding a copy of f, moved from an rvalue.
