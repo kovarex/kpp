@@ -4165,6 +4165,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // (a constant's made again with the layouts the code is emitted with: here, or where an edit changed class layouts once the
   // changed ones are dropped below, as the constant globals that ran an edited function are, remakeRanEdited)
   std::vector<const Decl*> changedConstants;
+  std::unordered_set<const Decl*> changedMembers; // (a class template's static ones: each instance's is made anew, memberGoes below)
   for (const Decl* g : changedGlobals)
   {
     // (a parameter, whose default argument read a change: edited, below)
@@ -4172,6 +4173,18 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       continue;
     if (madeAnew(g))
       continue;
+    if (g->kind == NodeKind::VariableDecl)
+    {
+      const auto* v = static_cast<const VariableDecl*>(g);
+      const VariableDecl* member = e.global.memberDefinedBy(v);
+      auto* declared = const_cast<VariableDecl*>(member ? member : v);
+      if (Decl* owner = e.global.owningClass(declared); owner && (declared->flags & DF_Static) && !Emitter::isStaticLocal(declared) &&
+                                                        (!owner->templateParams.empty() || e.global.isTemplateContext(owner)))
+      {
+        changedMembers.insert({v, declared});
+        continue;
+      }
+    }
     auto it = sh.globalInitsOf.find(g);
     if (it == sh.globalInitsOf.end())
     {
@@ -4430,6 +4443,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   };
   auto typedAgain = [&](VariableDecl* v, const Ty* classTy)
   { return !rechecked.empty() && (rechecked.count(v) || rechecked.count(e.variableDefinition(v)) || rechecked.count(e.variableDefinition(v, classTy))); };
+  // (And one whose initializer read or ran what was edited where the front end evaluates it for the template. Until 2026-12-30 codegen
+  // in full: `static inline i32 total = sumOf(4);` when sumOf got an error, `static constexpr i32 LIMIT = BASE * 2;` when BASE changed.)
+  if (!changedMembers.empty())
+    for (const auto& [name, member] : sh.instanceGlobalMembers)
+      if (changedMembers.count(member.first) || changedMembers.count(e.variableDefinition(member.first)) ||
+          changedMembers.count(e.variableDefinition(member.first, member.second)))
+        memberGoes(name, member.first, member.second);
   std::vector<std::string> ranEdited;
   for (const auto& [name, c] : sh.constantGlobals)
     if (!globalsGoing.count(name))
@@ -5295,6 +5315,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     else if (auto g = sh.globalInits.find(d.name); g != sh.globalInits.end() && d.owner == d.name)
     {
       owners.insert(d.name);
+      // (A static member of a class template's instance is made anew, as one of constant data is above: it may be constant data now.
+      // Until 2026-12-30 it stayed built at the program's start once the error of a function that its initializer calls was
+      // corrected, where a build from scratch computes it: `static inline i32 total = sumOf(4);`, spec
+      // kpp/server_static_member_of_an_instance_is_constant_again_once_an_error_is_corrected.)
+      if (g->second.classTy && !g->second.perThread && !usesDropped(d) && !writesLambdas(d.name))
+      {
+        memberGoes(g->second.name, g->second.v, g->second.classTy);
+        return;
+      }
       globalsAgain.push_back(g->second);
       if (sameInitializer(g->second) && !newClosures.count(d.name))
         sameClosures.insert(d.name);

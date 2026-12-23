@@ -1,0 +1,160 @@
+// spec: a static member of a class template's instance, `static inline i32 first = sumOf(4);`, whose initializer calls a function
+// with an error is constant data again once the error is corrected, as in a build from scratch. Until 2026-12-30 it stayed built at
+// the program's start: the same value, by a function more in the program, until the next build in full
+// steps: incremental in debug builds
+//--- step: the program
+// expect: 18 6 6 2
+i32 main()
+{
+  auto counter = [](i64 n) { return n + 1; };
+  std::println("", Totals<i64>::first, " ", Totals<i64>::second, " ", Totals<decltype(counter)>::second, " ", counter(1));
+  return 0;
+}
+//--- file: sum.kpp
+i32 sumOf(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 1; i <= n; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: totals.kpp
+template<typename T>
+struct Totals
+{
+  static inline i32 first = sumOf(4) + i32(sizeof(T));
+  static i32 second;
+};
+
+template<typename T>
+i32 Totals<T>::second = sumOf(3);
+//--- step: a name that nothing declares, in the function that the members' initializers call
+// error: 'j' is not declared
+i32 main()
+{
+  auto counter = [](i64 n) { return n + 1; };
+  std::println("", Totals<i64>::first, " ", Totals<i64>::second, " ", Totals<decltype(counter)>::second, " ", counter(1));
+  return 0;
+}
+//--- file: sum.kpp
+i32 sumOf(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 1; i <= n; ++i)
+    sum += j;
+  return sum;
+}
+//--- file: totals.kpp
+template<typename T>
+struct Totals
+{
+  static inline i32 first = sumOf(4) + i32(sizeof(T));
+  static i32 second;
+};
+
+template<typename T>
+i32 Totals<T>::second = sumOf(3);
+//--- step: corrected
+// expect: 18 6 6 2
+i32 main()
+{
+  auto counter = [](i64 n) { return n + 1; };
+  std::println("", Totals<i64>::first, " ", Totals<i64>::second, " ", Totals<decltype(counter)>::second, " ", counter(1));
+  return 0;
+}
+//--- file: sum.kpp
+i32 sumOf(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 1; i <= n; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: totals.kpp
+template<typename T>
+struct Totals
+{
+  static inline i32 first = sumOf(4) + i32(sizeof(T));
+  static i32 second;
+};
+
+template<typename T>
+i32 Totals<T>::second = sumOf(3);
+//--- step: the function gives another value
+// expect: 28 12 12 2
+i32 main()
+{
+  auto counter = [](i64 n) { return n + 1; };
+  std::println("", Totals<i64>::first, " ", Totals<i64>::second, " ", Totals<decltype(counter)>::second, " ", counter(1));
+  return 0;
+}
+//--- file: sum.kpp
+i32 sumOf(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 1; i <= n; ++i)
+    sum += i * 2;
+  return sum;
+}
+//--- file: totals.kpp
+template<typename T>
+struct Totals
+{
+  static inline i32 first = sumOf(4) + i32(sizeof(T));
+  static i32 second;
+};
+
+template<typename T>
+i32 Totals<T>::second = sumOf(3);
+//--- step: the error once more
+// error: 'k' is not declared
+i32 main()
+{
+  auto counter = [](i64 n) { return n + 1; };
+  std::println("", Totals<i64>::first, " ", Totals<i64>::second, " ", Totals<decltype(counter)>::second, " ", counter(1));
+  return 0;
+}
+//--- file: sum.kpp
+i32 sumOf(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 1; i <= n; ++i)
+    sum += i * k;
+  return sum;
+}
+//--- file: totals.kpp
+template<typename T>
+struct Totals
+{
+  static inline i32 first = sumOf(4) + i32(sizeof(T));
+  static i32 second;
+};
+
+template<typename T>
+i32 Totals<T>::second = sumOf(3);
+//--- step: corrected, and another value
+// expect: 38 18 18 2
+i32 main()
+{
+  auto counter = [](i64 n) { return n + 1; };
+  std::println("", Totals<i64>::first, " ", Totals<i64>::second, " ", Totals<decltype(counter)>::second, " ", counter(1));
+  return 0;
+}
+//--- file: sum.kpp
+i32 sumOf(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 1; i <= n; ++i)
+    sum += i * 3;
+  return sum;
+}
+//--- file: totals.kpp
+template<typename T>
+struct Totals
+{
+  static inline i32 first = sumOf(4) + i32(sizeof(T));
+  static i32 second;
+};
+
+template<typename T>
+i32 Totals<T>::second = sumOf(3);

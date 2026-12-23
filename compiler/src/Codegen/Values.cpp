@@ -1941,6 +1941,10 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
     std::vector<const void*> saved;
   } inlinedRestore{inlinedNow, std::move(inlinedNow)};
   inlinedNow.clear();
+  // (What the evaluation of a static member of a class template's instance ran and read until it failed, too: once one of those is
+  // edited, the member may be constant data, and is made anew, rebuildModules' memberGoes.)
+  if (currentClassTy && globalRan)
+    inlinedNow = *globalRan;
   if (init && currentArgs)
     instanceInitializer(def, *currentArgs); // (what is wrong in it counts while this constructor stays)
   // The positions its code holds are its own (Shared::Definition::positions: an edit that moves one emits it again).
