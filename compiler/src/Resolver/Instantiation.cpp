@@ -1393,7 +1393,7 @@ auto GlobalScope::Impl::applyAliasTemplate(const Ty* bound, const std::vector<co
     if (!spliceIfPack(a, args))
       args.push_back(a);
   Span<Decl*> params = alias->templateParams;
-  LocalStack own(alias);
+  LocalStack own = namesAround(alias);
   for (Decl* p : params)
     own.push(static_cast<TemplateParamDecl*>(p)->name, p);
   for (size_t i = 0; i < params.size(); ++i)
@@ -5517,7 +5517,7 @@ auto GlobalScope::Impl::astNeedsArguments(Node* n, Scope* scope, const LocalStac
       if (l.decl && l.decl->kind == NodeKind::UsingAliasDecl && !l.decl->templateParams.empty())
       {
         auto* alias = static_cast<UsingAliasDecl*>(l.decl);
-        LocalStack own(alias);
+        LocalStack own = namesAround(alias);
         for (Decl* p : alias->templateParams)
           own.push(static_cast<TemplateParamDecl*>(p)->name, p);
         return astNeedsArguments(alias->type, lexicalScopeOf(alias), &own, depth + 1);

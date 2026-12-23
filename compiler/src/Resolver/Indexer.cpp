@@ -922,6 +922,17 @@ auto GlobalScope::Impl::pushEnclosingLocals(const Decl* d, LocalStack& out) -> v
     frame(d); // (d a class of the body itself, whose members a walk of it reaches)
 }
 
+auto GlobalScope::Impl::namesAround(Decl* d) -> LocalStack
+{
+  LocalStack out(d);
+  if (declaredInFunction(d))
+  {
+    pushEnclosingTemplateParams(d->parent, out);
+    pushEnclosingLocals(d, out);
+  }
+  return out;
+}
+
 auto GlobalScope::Impl::indexLocalTypes(Stmt* s, Scope* scope, FunctionDecl* f, std::unordered_map<uint32_t, std::vector<ClassDecl*>>* forward) -> void
 {
   if (!s)

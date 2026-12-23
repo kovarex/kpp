@@ -836,7 +836,7 @@ auto GlobalScope::Impl::scopeOfEntry(const Entry& e, int depth) -> Scope*
   }
   if (alias)
   {
-    const LocalStack ofAlias(d); // (`super` of a class defined outside the class around it, in another file: lexicalScopeOf)
+    const LocalStack ofAlias = namesAround(d); // (`super` of a class defined outside the class around it, in another file: lexicalScopeOf)
     Type* type = d->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(d)->type : static_cast<VariableDecl*>(d)->type;
     return scopeOfType(type, lexicalScopeOf(d), &ofAlias, depth + 1);
   }
@@ -2174,7 +2174,9 @@ auto GlobalScope::Impl::lookupPastAlias(Decl* alias, const QualifiedName& name, 
     }
     s = ns;
   }
-  const LocalStack ofAlias(alias);
+  LocalStack ofAlias = namesAround(alias);
+  if (!ofAlias.classFrames.empty() && ofAlias.classFrames.back().classScope == s)
+    ofAlias.classFrames.pop_back(); // (the search begins outside the alias's class)
   return lookupUnqualified(symbol, s->parent, &ofAlias, depth + 1);
 }
 
@@ -3859,8 +3861,10 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
   {
     if (!local && outsideTemplates(alias))
       return declaredTypeOf(alias, nullptr, depth + 1);
-    const LocalStack ofAlias(alias);
-    return convertType(plainAliasType(alias), TypeContext{local ? context : lexicalScopeOf(alias), local ? locals : &ofAlias, under}, depth + 1);
+    if (local)
+      return convertType(plainAliasType(alias), TypeContext{context, locals, under}, depth + 1);
+    const LocalStack ofAlias = namesAround(alias);
+    return convertType(plainAliasType(alias), TypeContext{lexicalScopeOf(alias), &ofAlias, under}, depth + 1);
   };
   for (size_t i = 0; i < name.parts.size(); ++i)
   {
@@ -3913,21 +3917,28 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       step = lookupUnqualified(part.symbol, context, locals, depth, !last);
     // `std::Decay<C>::value_type`: a type trait that the library does not declare, the checker's own, is the type it gives: the
     // rest of the name inside that. (Until 2026-12-22 "'std::Decay' is not declared", where `using D = std::Decay<C>;` and then
-    // `D::value_type` was right, and so was a constant named so.)
-    if (step.found == Found::No && !last && part.hasTemplateArgs && isTypeTraitName(part.symbol))
+    // `D::value_type` was right, and so was a constant named so.) And one that it declares, `std::Conditional<C, A, B>::stride`,
+    // but for the trait's own member, Type: until 2026-12-23 nothing was found there, so that a constant named so was none.
+    if (!last && part.hasTemplateArgs && isTypeTraitName(part.symbol) &&
+        (step.found == Found::No || (step.decl && step.decl->file && step.decl->file->isLibrary &&
+                                     !(name.parts[i + 1].symbol != UINT32_MAX && symbols.name(name.parts[i + 1].symbol) == "Type"))))
     {
       NamedType written{};
       written.kind = NodeKind::NamedType;
       written.name = name;
       written.name.parts.count = uint32_t(i + 1);
-      const Ty* made = typeTraitPart(written.name, context, locals, depth + 1) ? convertType(&written, own, depth + 1) : nullptr;
-      made = made && made->isKnown() && !types.isDependent(made) && !mentionsUnknown(made) ? types.unqualified(made) : nullptr;
-      Scope* inside = !made ? nullptr : made->kind == TyKind::Class ? classScopeOf(made) : made->kind == TyKind::Enum && made->decl ? made->decl->ownScope : nullptr;
-      if (!inside)
-        return {};
-      current = inside;
-      currentTy = made->kind == TyKind::Class ? made : nullptr;
-      continue;
+      const bool trait = typeTraitPart(written.name, context, locals, depth + 1);
+      if (trait || step.found == Found::No)
+      {
+        const Ty* made = trait ? convertType(&written, own, depth + 1) : nullptr;
+        made = made && made->isKnown() && !types.isDependent(made) && !mentionsUnknown(made) ? types.unqualified(made) : nullptr;
+        Scope* inside = !made ? nullptr : made->kind == TyKind::Class ? classScopeOf(made) : made->kind == TyKind::Enum && made->decl ? made->decl->ownScope : nullptr;
+        if (!inside)
+          return {};
+        current = inside;
+        currentTy = made->kind == TyKind::Class ? made : nullptr;
+        continue;
+      }
     }
     if (step.found == Found::No)
       return {};
@@ -4236,7 +4247,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       }
       // `using Kind = Token::Special;` (a local alias, say), then `Kind::None`: the rest of the
       // name inside the type the alias stands for.
-      const LocalStack ofAlias(alias);
+      const LocalStack ofAlias = namesAround(alias);
       if (Scope* inside = step.found == Found::Local ? scopeOfType(aliased, context, locals, depth + 1)
                                                      : scopeOfType(aliased, lexicalScopeOf(alias), &ofAlias, depth + 1))
       {

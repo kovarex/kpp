@@ -87,6 +87,11 @@
   // of a function template's local class), and a name of the function's local enumeration, class or constant was the program's
   // of that name where there was one, silently.
   void pushEnclosingLocals(const Decl* d, LocalStack& out);
+  // What the text of d, an alias or a member of a class or an enumeration, is looked up with beside the scope it stands in
+  // (lexicalScopeOf): d's file and, in a class that a function's body declares, the template parameters around d and the
+  // function's locals (pushEnclosingLocals). Until 2026-12-23 an alias had its file alone: `Own::stride` in an enumerator of a
+  // function template's `struct Inner { typedef Dest Own; ... };` was no constant, Dest being the function's parameter.
+  LocalStack namesAround(Decl* d);
   // What block-scope declaration d names for the statements after it, as the walk has it (Walker::declareLocal): an alias
   // or typedef, a local class or enumeration, a `using enum`'s enumerators, the declaration a using-declaration names (but
   // a function's), a using-directive. Nothing for any other declaration: a variable is a local of the walk or the
