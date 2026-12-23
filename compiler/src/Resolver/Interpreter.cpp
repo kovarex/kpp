@@ -2365,6 +2365,19 @@ auto GlobalScope::Impl::constNamesIn(Node* n, std::vector<uint32_t>& out, int de
       if (auto* x = static_cast<NameExpr*>(n); x->name.alone())
         out.push_back(x->name.parts[0].symbol);
       return;
+    case NodeKind::NoexceptExpr: case NodeKind::NewExpr: case NodeKind::DeleteExpr: case NodeKind::ThrowExpr: case NodeKind::TypeidExpr:
+    case NodeKind::RequiresExpr:
+      forEachPatternName(n, [&](Node* name) {
+        if (name->kind == NodeKind::NameExpr && static_cast<NameExpr*>(name)->name.alone())
+          out.push_back(static_cast<NameExpr*>(name)->name.parts[0].symbol);
+      });
+      return;
+    // (`Point{ts, 1}...`, whose one argument is the list: until 2026-12-23 no pack of the run was found there, so an array of
+    // such elements was no constant)
+    case NodeKind::BraceInitExpr:
+      for (Expr* a : static_cast<BraceInitExpr*>(n)->args)
+        constNamesIn(a, out, depth + 1);
+      return;
     case NodeKind::ParenExpr: constNamesIn(static_cast<ParenExpr*>(n)->inner, out, depth + 1); return;
     case NodeKind::UnaryExpr:
       if (!constIsExpansion(static_cast<Expr*>(n))) // (an expansion in the pattern expands its own packs, as in packNamedIn)

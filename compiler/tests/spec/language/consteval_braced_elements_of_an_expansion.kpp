@@ -1,0 +1,33 @@
+// spec: in a constant an expansion's pattern may be a class made in braces of an element of a parameter pack, `Point{ts, 1}...`: as an array's elements, a call's arguments, the values of an InitializerList, in a fold, nested in another one's braces, with designators, and as a plain list, `{ts, 1}...`
+// found 2026-12-23: "the compiler cannot evaluate `ts, 1}...`", where `Point(ts, 1)...` of a constructor and `make(ts)...` were constants.
+struct Point
+{
+  i32 x;
+  i32 y;
+};
+struct Line
+{
+  Point from;
+  Point to;
+};
+template<i32 N> constexpr i32 sum(const Point (&points)[N]) { i32 s = N; for (const Point& p : points) s = s * 100 + p.x * 10 + p.y; return s; }
+template<typename... Ps> constexpr i32 sumAll(Ps... ps) { i32 s = i32(sizeof...(ps)); ((s = s * 100 + ps.x * 10 + ps.y), ...); return s; }
+constexpr i32 sumList(std::InitializerList<Point> points) { i32 s = 0; for (const Point& p : points) s = s * 100 + p.x * 10 + p.y; return s; }
+
+template<typename... Ts> constexpr i32 array(Ts... ts) { const Point points[] = {Point{ts, 1}...}; return sum(points); }
+template<typename... Ts> constexpr i32 arrayOfLists(Ts... ts) { const Point points[] = {{1, 2}, {ts, i32(sizeof(ts))}...}; return sum(points); }
+template<typename... Ts> constexpr i32 call(Ts... ts) { return sumAll(Point{1, ts}...); }
+template<typename... Ts> constexpr i32 list(Ts... ts) { return sumList({Point{ts, ts + 1}..., Point{9, 9}}); }
+template<typename... Ts> constexpr i32 fold(Ts... ts) { return (0 + ... + Point{ts, 3}.x); }
+template<typename... Ts> constexpr i32 designated(Ts... ts) { return sumAll(Point{.x = ts, .y = 4}...); }
+template<typename... Ts> constexpr i32 nested(Ts... ts) { const Line lines[] = {Line{Point{ts, 1}, Point{2, ts}}...}; i32 s = 0; for (const Line& l : lines) s = s * 100 + l.from.x * 10 + l.to.y; return s; }
+template<typename... Ts> constexpr i32 all(Ts... ts) { return array(ts...) + arrayOfLists(ts...) + call(ts...) + list(ts...) + fold(ts...) + designated(ts...) + nested(ts...); }
+
+constexpr i32 constants[] = {array(4, 5), arrayOfLists(4, 5), call(4, 5), call(), list(4, 5), list(), fold(4, 5), fold(), designated(4, 5), nested(4, 5), all(1), all(6, 7)};
+i32 main()
+{
+  const i32 atRunTime[] = {array(4, 5), arrayOfLists(4, 5), call(4, 5), call(), list(4, 5), list(), fold(4, 5), fold(), designated(4, 5), nested(4, 5), all(1), all(6, 7)};
+  for (i32 i = 0; i < 12; ++i)
+    std::println(constants[i], " ", atRunTime[i]);
+  return 0;
+}

@@ -1,0 +1,45 @@
+// spec: in a constant a constructor's `cells{values...}` gives an array member the elements that the expansion has, and the zero for the rest: for one of numbers, of classes with a constructor, of aggregates, for a pack without elements, of one, and beside other values
+// found 2026-12-23 in Unreal's TStaticArray: "the compiler cannot evaluate", for a class's elements and for an expansion alone in the braces.
+struct Point
+{
+  i32 x;
+  i32 y = 8;
+};
+struct Num
+{
+  i32 n = 7;
+  constexpr Num() { }
+  constexpr implicit Num(i32 n) : n(n * 2) { }
+};
+template<typename T, i32 N> struct Cells
+{
+  T cells[N];
+  template<typename... Ts> constexpr Cells(Ts... ts) : cells{T(ts)...} { }
+  constexpr const T& at(i32 i) const { return this.cells[i]; }
+};
+template<i32 N> struct Points
+{
+  Point points[N];
+  template<typename... Ts> constexpr Points(Ts... ts) : points{Point{ts, ts + 1}...} { }
+};
+template<i32 N> struct Mixed
+{
+  i32 cells[N];
+  template<typename... Ts> constexpr Mixed(i32 first, Ts... ts) : cells{first, i32(ts)..., 6} { }
+};
+template<typename T> constexpr i32 digits(const T& cells) { return i32(cells.at(0)) * 1000 + i32(cells.at(1)) * 100 + i32(cells.at(2)) * 10 + i32(cells.at(3)); }
+template<typename T> constexpr i32 numbers(const T& cells) { return cells.at(0).n * 1000 + cells.at(1).n * 100 + cells.at(2).n * 10 + cells.at(3).n; }
+template<typename T> constexpr i32 points(const T& p) { return p.points[0].x * 1000 + p.points[0].y * 100 + p.points[1].x * 10 + p.points[1].y; }
+constexpr i32 mixed(const Mixed<4>& m) { return m.cells[0] * 1000 + m.cells[1] * 100 + m.cells[2] * 10 + m.cells[3]; }
+
+constexpr Cells<i32, 4> kept = Cells<i32, 4>(1, i8(2), 3.5);
+constexpr i32 constants[] = {digits(kept), digits(Cells<i32, 4>()), digits(Cells<i64, 4>(5)), numbers(Cells<Num, 4>(1, 2)), numbers(Cells<Num, 4>()), points(Points<2>(4)),
+                             points(Points<2>(4, 5)), points(Points<2>()), mixed(Mixed<4>(1)), mixed(Mixed<4>(1, i8(2), 3.0))};
+i32 main()
+{
+  const i32 atRunTime[] = {digits(kept), digits(Cells<i32, 4>()), digits(Cells<i64, 4>(5)), numbers(Cells<Num, 4>(1, 2)), numbers(Cells<Num, 4>()), points(Points<2>(4)),
+                           points(Points<2>(4, 5)), points(Points<2>()), mixed(Mixed<4>(1)), mixed(Mixed<4>(1, i8(2), 3.0))};
+  for (i32 i = 0; i < 10; ++i)
+    std::println(constants[i], " ", atRunTime[i]);
+  return 0;
+}
