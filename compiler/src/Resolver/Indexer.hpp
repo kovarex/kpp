@@ -66,6 +66,10 @@
   // anywhere else.
   void collectInitializerLambdaAliases(FunctionDecl* f, uint32_t at, LocalStack& out, uint32_t element = 0);
 
+  // What the body of the lambda l sees of its own head: its template parameters, and its init-captures and parameters too
+  // where variables are asked for.
+  static void pushLambdaNames(LambdaExpr* l, LocalStack& out, bool variables);
+
   // `using enum UndoActionDescription::Type;` in a block: the enumeration's enumerators, as locals
   // of the block (C++20's using-enum-declaration).
   void pushLocalUsingEnum(UsingNameDecl* u, Scope* scope, LocalStack& locals);

@@ -1147,9 +1147,6 @@
   // base or a base's ([class.inhctor.init] 1): make gives that base's part, from's; the other bases, and the members of t and
   // of the classes between, come from their defaults.
   std::optional<ConstValue> constInherited(const Ty* t, const Ty* from, int depth, const std::function<std::optional<ConstValue>(const Ty*)>& make);
-  // The member symbol of an object of the class type object, a base's as the instance's bases have it: a partial
-  // specialization that the class's arguments pick is not among the scopes' bases (lookupThroughBaseInstances).
-  Lookup constMemberNamed(const Ty* object, uint32_t symbol, int depth);
   std::optional<std::optional<ConstValue>> constByInitializerList(const Ty* u, const std::vector<ConstValue>& elements, int depth,
                                                                   const ConstPlace* target = nullptr, const Span<Expr*>* written = nullptr);
 

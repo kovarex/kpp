@@ -437,11 +437,10 @@ auto GlobalScope::Impl::arrowObject(const Ty* t, int depth) -> const Ty*
     return nullptr;
   if (t->kind == TyKind::Pointer)
     return t->inner;
-  Scope* cls = t->kind == TyKind::Class && !types.isDependent(t) ? classScopeOf(t) : nullptr;
-  Lookup arrow;
-  if (!cls || !lookupInScope(cls, opSymbols[uint32_t(P::Arrow)], arrow, 0) || !arrow.decl || arrow.decl->kind != NodeKind::FunctionDecl)
+  const Lookup arrow = t->kind == TyKind::Class && !types.isDependent(t) ? instanceMember(t, opSymbols[uint32_t(P::Arrow)], 0) : Lookup{};
+  if (!arrow.decl || arrow.decl->kind != NodeKind::FunctionDecl)
     return nullptr;
-  Subst subst = substFor(t);
+  Subst subst = memberSubst(t, arrow.foundIn, 0);
   const Ty* ft = declaredTypeOf(arrow.decl, subst.empty() ? nullptr : &subst, 0);
   if (!ft || ft->kind != TyKind::Function || !ft->inner || !ft->inner->isKnown() || containsAuto(ft->inner))
     return nullptr;
@@ -2234,11 +2233,9 @@ auto GlobalScope::Impl::constMemberOffset(Expr* e, const TypeContext& ctx, int d
     Decl* field = m->resolved;
     if (!field || field->kind != NodeKind::VariableDecl)
     {
-      Lookup l;
-      Scope* s = classScopeOf(current);
-      if (!s || !lookupInScope(s, m->member.parts[0].symbol, l, depth + 1) || !l.decl || l.decl->kind != NodeKind::VariableDecl)
+      field = instanceMember(current, m->member.parts[0].symbol, depth).decl;
+      if (!field || field->kind != NodeKind::VariableDecl)
         return std::nullopt;
-      field = l.decl;
     }
     if ((field->flags & (DF_Static | DF_Typedef)) || static_cast<VariableDecl*>(field)->bitfield)
       return std::nullopt; // (a bit-field has no offset: the walk's error)

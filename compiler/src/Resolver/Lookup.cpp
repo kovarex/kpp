@@ -1182,9 +1182,7 @@ auto GlobalScope::Impl::ensureUsingEnums(Scope* cls, int depth) -> void
     std::vector<Scope*> scopes;
     for (UsingNameDecl* u : cls->usingEnums)
     {
-      const LocalStack ofDeclaration = namesAround(u);
-      Lookup l = lookupQualified(u->name, lexicalScopeOf(u), &ofDeclaration, depth + 1);
-      if (l.scope)
+      if (Lookup l = namedByUsing(u, depth + 1); l.scope)
         scopes.push_back(l.scope);
     }
     cls->usingEnumScopes = std::move(scopes);
@@ -2080,8 +2078,7 @@ auto GlobalScope::Impl::usingTarget(const UsingNameDecl* u, int depth) -> Lookup
   if (std::find(underWay.begin(), underWay.end(), u) != underWay.end())
     return ++lookupCuts, Lookup{};
   underWay.push_back(u);
-  const LocalStack ofDeclaration = namesAround(const_cast<UsingNameDecl*>(u));
-  Lookup target = lookupQualified(u->name, lexicalScopeOf(const_cast<UsingNameDecl*>(u)), &ofDeclaration, depth);
+  Lookup target = namedByUsing(u, depth);
   if (target.found == Found::Global)
     target = withNamespaceUsings(target, depth + 1);
   // The functions private to the file it is written in, or to its package or library, beside the wider ones of the name, as a
@@ -2092,6 +2089,13 @@ auto GlobalScope::Impl::usingTarget(const UsingNameDecl* u, int depth) -> Lookup
     target = privateBesideGlobals(target, functionSymbol(u->name), depth + 1);
   underWay.pop_back();
   return target;
+}
+
+auto GlobalScope::Impl::namedByUsing(const UsingNameDecl* u, int depth, Scope* scope) -> Lookup
+{
+  auto* d = const_cast<UsingNameDecl*>(u);
+  const LocalStack ofDeclaration = namesAround(d);
+  return lookupQualified(u->name, scope ? scope : lexicalScopeOf(d), &ofDeclaration, depth, instanceSubstOf(u));
 }
 
 auto GlobalScope::Impl::throughUsing(Decl* d, int depth) -> Decl*
@@ -3880,7 +3884,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       return out;
   }
   // The type a plain alias found as a qualifier stands for: what it writes, in its own scope (a local one in the naming
-  // code's, with its locals), under the naming code's arguments. One outside every template and not local names no template
+  // code's, with its locals: whereDeclared), under the naming code's arguments. One outside every template and not local names no template
   // parameter, so that is its declared type under any arguments, which declaredTypeOf keeps: converted again at each
   // mention, a chain of aliases whose template arguments name the previous alias's constants (Unreal's TraceLog fields,
   // `typedef TField<Field1_Meta::Index + 1, Field1_Meta::Offset + Field1_Meta::Size, T> Field2_Meta;`) converted every
@@ -3890,8 +3894,25 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
     if (!local && outsideTemplates(alias))
       return declaredTypeOf(alias, nullptr, depth + 1);
     if (local)
-      return convertType(plainAliasType(alias), TypeContext{context, locals, under}, depth + 1);
+    {
+      TypeContext atAlias{context, locals, under};
+      std::optional<LocalStack> room;
+      whereDeclared(alias, atAlias, room);
+      return convertType(plainAliasType(alias), atAlias, depth + 1);
+    }
     const LocalStack ofAlias = namesAround(alias);
+    // (one of a class that a function's instance declares: that instance's arguments, `using Base = Mine;` with the function's
+    // `using Mine = T;`)
+    Subst ofInstance;
+    if (const Subst* own = instanceSubstOf(alias))
+    {
+      ofInstance = *own;
+      if (under)
+        for (const Subst::Pair& p : under->pairs)
+          if (!ofInstance.find(p.param))
+            ofInstance.pairs.push_back(p);
+      under = &ofInstance;
+    }
     return convertType(plainAliasType(alias), TypeContext{lexicalScopeOf(alias), &ofAlias, under}, depth + 1);
   };
   for (size_t i = 0; i < name.parts.size(); ++i)
@@ -4276,7 +4297,11 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       // `using Kind = Token::Special;` (a local alias, say), then `Kind::None`: the rest of the
       // name inside the type the alias stands for.
       const LocalStack ofAlias = namesAround(alias);
-      if (Scope* inside = step.found == Found::Local ? scopeOfType(aliased, context, locals, depth + 1)
+      TypeContext atAlias{context, locals, nullptr};
+      std::optional<LocalStack> room;
+      if (step.found == Found::Local)
+        whereDeclared(alias, atAlias, room);
+      if (Scope* inside = step.found == Found::Local ? scopeOfType(aliased, atAlias.scope, atAlias.locals, depth + 1)
                                                      : scopeOfType(aliased, lexicalScopeOf(alias), &ofAlias, depth + 1))
       {
         current = inside;

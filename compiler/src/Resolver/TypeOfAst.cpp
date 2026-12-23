@@ -4702,9 +4702,8 @@ auto GlobalScope::Impl::traitObjectValue(const Ty* cls, int depth) -> std::optio
   cls = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
   if (!cls || cls->kind != TyKind::Class || !cls->decl || types.isDependent(cls) || depth > 64)
     return std::nullopt;
-  Scope* s = classScopeOf(cls);
-  Lookup l;
-  if (!s || !lookupInScope(s, symValue, l, depth + 1) || !l.decl || l.decl->kind != NodeKind::VariableDecl || !(l.decl->flags & DF_Static))
+  const Lookup l = instanceMember(cls, symValue, depth);
+  if (!l.decl || l.decl->kind != NodeKind::VariableDecl || !(l.decl->flags & DF_Static))
     return std::nullopt;
   auto* v = static_cast<VariableDecl*>(l.decl);
   Subst sub = memberSubst(cls, l.foundIn, depth + 1);
@@ -4785,9 +4784,7 @@ auto GlobalScope::Impl::tupleSizeOf(const Ty* t, std::optional<int64_t>& size, i
     return false;
   const Ty* args[1] = {t};
   const Ty* instance = resolveSpecialization(types.classType(primary, Span<const Ty*>{args, 1}), depth + 1);
-  Scope* s = classScopeOf(instance);
-  Lookup value;
-  if (!s || !lookupInScope(s, symValue, value, depth + 1) || !value.decl)
+  if (!instanceMember(instance, symValue, depth).decl)
     return false;
   if (std::optional<ConstValue> v = traitObjectValue(instance, depth + 1); v && v->kind == ConstValue::Kind::Int)
     size = v->i;
@@ -4796,9 +4793,8 @@ auto GlobalScope::Impl::tupleSizeOf(const Ty* t, std::optional<int64_t>& size, i
 
 auto GlobalScope::Impl::hasMemberGet(const Ty* t, int depth) -> bool
 {
-  Scope* s = classScopeOf(t);
-  Lookup l;
-  if (!s || !lookupInScope(s, symGet, l, depth + 1) || !l.decl || l.decl->kind != NodeKind::FunctionDecl)
+  const Lookup l = instanceMember(t, symGet, depth);
+  if (!l.decl || l.decl->kind != NodeKind::FunctionDecl)
     return false;
   auto constantFirst = [](Decl* d)
   {
