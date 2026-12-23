@@ -573,7 +573,11 @@ auto GlobalScope::Impl::selfUnder(const TypeContext& ctx) -> const Ty*
   Decl* cls = ctx.scope ? enclosingClassDecl(ctx.scope) : nullptr;
   if (!cls || cls->kind != NodeKind::ClassDecl)
     return nullptr;
-  return ctx.subst ? substitute(selfType(cls), *ctx.subst) : selfType(cls);
+  // (its packs whole in a pattern typed for one element. Until 2026-12-23 the element's: `constexpr Row(Always<Is>... sizes)`
+  // made a Row of each one element, whose static assertions failed or could not be evaluated)
+  Subst whole;
+  const Subst* arguments = withPacksWhole(ctx, whole);
+  return arguments ? substitute(selfType(cls), *arguments) : selfType(cls);
 }
 
 auto GlobalScope::Impl::expressionAccessible(Expr* e, Decl* code, const TypeContext& ctx, FormingNote* note, const Ty** type) -> bool
@@ -1528,12 +1532,12 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     bool member = v->parent && v->parent->kind == NodeKind::ClassDecl;
     Span<Decl*> classParams = member ? effectiveParams(v->parent) : Span<Decl*>{};
     const Subst* memberArgs = classSubst;
-    Subst whole;
+    Subst around;
     if (!memberArgs && ctx.subst)
       for (Decl* p : classParams)
         if (ctx.subst->find(p))
         {
-          memberArgs = withPacksWhole(ctx, whole, &classParams);
+          memberArgs = substOf(v, ctx, around);
           break;
         }
     // `static const int LIMIT;` in the class, `const int Gui::LIMIT = 21;` outside; of an instance
@@ -1627,9 +1631,8 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     // the template's parameters: `enum { value = N * 2 };`); the enum alone where none is bound. Named alone in an expansion's
     // pattern it is the class's with its packs whole: until 2026-12-22 `Nums<(size<Ts> * Count)...>` with `enum { Count =
     // Types<Ts...>::size };` counted the one element, silently.
-    Subst whole;
-    const Span<Decl*> own = effectiveParams(e);
-    const Subst* instance = classSubst ? classSubst : withPacksWhole(ctx, whole, &own);
+    Subst around;
+    const Subst* instance = classSubst ? classSubst : substOf(e, ctx, around);
     const Ty* enumType = enumTypeIn(e, instance);
     if (types.isDependent(enumType))
     {

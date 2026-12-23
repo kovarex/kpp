@@ -1634,7 +1634,7 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
                                   : s->operand && s->operand->kind == NodeKind::NameExpr ? &static_cast<NameExpr*>(s->operand)->name : nullptr;
         if (!name || name->parts.size() != 1 || !ctx.subst)
           return std::nullopt;
-        Lookup l = lookupQualified(*name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+        Lookup l = lookupQualified(*name, ctx, depth + 1);
         Decl* d = l.decl;
         if (!d) // `sizeof...(args)` where the context has no locals (the code generator's): what the walk found
           d = s->type && s->type->kind == NodeKind::NamedType ? static_cast<NamedType*>(s->type)->resolved
@@ -2219,7 +2219,7 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
   };
   // (a constant that a namespace has by `using lib::Limit;`: lib's. Until 2026-12-22 the using-declaration, which has no value:
   // "a static assertion whose condition the compiler cannot evaluate yet", OpenImageIO's TypeFloat in Cycles' namespace ccl)
-  Lookup l = throughNamespaceUsing(lookupQualified(n->name, ctx.scope, ctx.locals, 1, ctx.subst, ctx.elementPacks, ctx.elementIndex), 1);
+  Lookup l = throughNamespaceUsing(lookupQualified(n->name, ctx, 1), 1);
   // A constant a function's body declares (a local constant, an enumerator of a local enumeration, a static member of a local
   // class), which the walk bound the name to where it is written, is what the name reads, whatever this context's lookup
   // finds instead: the context of a body run here has none of the locals of the functions around it (a member function of a
@@ -3194,7 +3194,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   }
   if (!d || d->kind == NodeKind::TemplateParamDecl)
   {
-    d = throughNamespaceUsing(lookupQualified(callee->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex), depth).decl;
+    d = throughNamespaceUsing(lookupQualified(callee->name, ctx, depth + 1), depth).decl;
     // A function where no walk has been yet (a template argument asked for before it): the one a walk now chooses.
     if (d && d->kind == NodeKind::FunctionDecl)
     {
@@ -3335,7 +3335,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     explicitFor(f, given);
     if (!fillsTemplate(f, given))
     {
-      Lookup l = throughNamespaceUsing(lookupQualified(callee->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex), depth);
+      Lookup l = throughNamespaceUsing(lookupQualified(callee->name, ctx, depth + 1), depth);
       FunctionDecl* fits = nullptr;
       int fitting = 0;
       std::vector<const Ty*> candidateArgs;
@@ -4631,7 +4631,7 @@ auto GlobalScope::Impl::constBinaryChain(BinaryExpr* e, const TypeContext& ctx, 
       (P(chain.back()->op) == P::Minus || P(chain.back()->op) == P::Plus))
   {
     auto* name = static_cast<NameExpr*>(static_cast<ParenExpr*>(first)->inner);
-    Decl* d = name->resolved ? name->resolved : lookupQualified(name->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex).decl;
+    Decl* d = name->resolved ? name->resolved : lookupQualified(name->name, ctx, depth + 1).decl;
     if (d && (d->kind == NodeKind::UsingAliasDecl || d->kind == NodeKind::EnumDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
     {
       NamedType named{};
@@ -8537,7 +8537,7 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
       }
       Decl* d = n->resolved;
       if (!d || d->kind == NodeKind::TemplateParamDecl)
-        d = throughNamespaceUsing(lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex), depth).decl;
+        d = throughNamespaceUsing(lookupQualified(n->name, ctx, depth + 1), depth).decl;
       if (!constStaticStorage(d))
       {
         if (!constAutomatic(d))
@@ -8571,7 +8571,7 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
         // type and value (constVariableInstance). Until 2026-12-01 it was the template: `&v<1> == &v<2>` held, a read
         // through `&v<2>` evaluated the template's initializer with nothing bound, and a member function called on
         // `diagonal<4>` ran on an unset object (constStaticPlace, "a condition the compiler cannot evaluate yet").
-        Lookup l = throughNamespaceUsing(lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex), depth);
+        Lookup l = throughNamespaceUsing(lookupQualified(n->name, ctx, depth + 1), depth);
         VariableDecl* primary = primaryVariableTemplate(l);
         if (!primary)
           return std::nullopt;
@@ -8936,7 +8936,7 @@ auto GlobalScope::Impl::constOverloadOfType(NameExpr* n, const Ty* want, const T
   if (!n || n->name.empty() || n->name.last().hasTemplateArgs || !want || want->kind != TyKind::Function || types.isDependent(want) ||
       constLocal(n, ctx))
     return std::nullopt;
-  Lookup l = throughNamespaceUsing(lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex), depth);
+  Lookup l = throughNamespaceUsing(lookupQualified(n->name, ctx, depth + 1), depth);
   if (!l.overloads || l.overloads->size() < 2)
     return std::nullopt;
   // The plain functions of want's type are one function, however many declarations it has (`extern "C" int
@@ -8981,7 +8981,7 @@ auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, in
     Lookup l;
     if (!d || d->kind == NodeKind::TemplateParamDecl)
     {
-      l = throughNamespaceUsing(lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex), depth);
+      l = throughNamespaceUsing(lookupQualified(n->name, ctx, depth + 1), depth);
       d = l.decl;
       if (d && d->kind == NodeKind::FunctionDecl && l.overloads)
       {

@@ -576,7 +576,10 @@
     TypeContext ctx() const;
     // A name written in the walked code, looked up as this walk types it: under activeSubst, and in a pack
     // expansion's pattern typed for one element (elementPacks) naming that element.
-    Lookup lookupHere(const QualifiedName& name) { return impl.lookupQualified(name, scope, &locals, 0, activeSubst, elementPacks, elementIndex); }
+    Lookup lookupHere(const QualifiedName& name)
+    {
+      return impl.lookupQualified(name, scope, &locals, 0, activeSubst, elementPacks, elementIndex, expansionWhole);
+    }
 
     // --- template instantiation: check bodies once per (template, arguments) ---
 
@@ -1064,8 +1067,12 @@
       Walker& walker;
       bool pushed;
     };
-    // The type of the variable or parameter d where the walk names it.
-    const Ty* declaredHere(Decl* d) { return impl.declaredTypeOf(d, locals.substOf(d, activeSubst), 0); }
+    // The type of the declaration d where the walk names it.
+    const Ty* declaredHere(Decl* d)
+    {
+      Subst around;
+      return impl.declaredTypeOf(d, expansionWhole ? Impl::substOf(d, ctx(), around) : locals.substOf(d, activeSubst), 0);
+    }
     // t, the type of the variable or parameter d as the walk has it: of a function's parameter pack that the pattern of one
     // element's expansion names, that element's.
     const Ty* elementHere(const Decl* d, const Ty* t) const

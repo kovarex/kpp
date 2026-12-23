@@ -393,7 +393,7 @@ auto GlobalScope::Impl::typeNamedAtDestructor(NamedType* name, const TypeContext
 {
   const NamePart& first = name->name.parts[0];
   if (name->name.parts.size() == 1 && !typeTraitPart(name->name, ctx.scope, ctx.locals, depth) &&
-      lookupTypeName(name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex).found == Found::No)
+      lookupTypeName(name, ctx, depth + 1).found == Found::No)
     return first.hasTemplateArgs ? nullptr : builtinByName(first.symbol);
   const Ty* t = convertType(name, ctx, depth + 1);
   const Ty* of = t;
@@ -984,13 +984,15 @@ auto GlobalScope::Impl::usingDeclaredMember(const QualifiedName& name, const Loo
     if (l.found != Found::Member)
       return {};
     // The innermost class around the code that is l.foundIn's class or derives from it, under the context's arguments.
+    Subst whole;
+    const Subst* arguments = withPacksWhole(ctx, whole);
     for (Scope* cls = ctx.scope; cls && !self; cls = cls->parent)
     {
       if (cls->kind != ScopeKind::Class || !cls->owner)
         continue;
       const Ty* around = selfType(cls->owner);
-      if (around && ctx.subst && !ctx.subst->pairs.empty())
-        around = substitute(around, *ctx.subst);
+      if (around && arguments && !arguments->pairs.empty())
+        around = substitute(around, *arguments);
       if (!around || around->kind != TyKind::Class || types.isDependent(around))
         return {};
       self = instantiationOfBase(around, cls, l.foundIn, depth);
@@ -1176,7 +1178,7 @@ auto GlobalScope::Impl::qualifierSubst(const QualifiedName& name, const TypeCont
       return q->kind == TyKind::Enum ? substFor(q) : memberSubst(q, foundIn, depth);
     }
   }
-  Lookup l = lookupQualified(prefix, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+  Lookup l = lookupQualified(prefix, ctx, depth + 1);
   if (!l.decl)
     return s;
   if (l.decl->kind == NodeKind::TemplateParamDecl && ctx.subst && prefix.last().hasTemplateArgs)
@@ -1462,9 +1464,9 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
       return b ? types.valueType(types.boolType(), *b ? 1 : 0) : types.unknown();
     }
     // `Array<char, bufferSize>`: a bare name is a type to the parser; it may be a constant.
-    Lookup l = lookupQualified(an, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+    Lookup l = lookupQualified(an, ctx, depth + 1);
     if (ownMemberOfItsType(l, static_cast<NamedType*>(arg))) // (`Box<Value> Value;`: the Value around the class, lookupTypeName)
-      l = lookupQualified(an, lexicalScopeOf(l.decl->parent), ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+      l = lookupQualified(an, lexicalScopeOf(l.decl->parent), ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex, ctx.wholePacks);
     // `Flag<sign>` with a local constant, where the context has no locals (the code generator's): what the walk found, as
     // constName has a name the context cannot see; also over a global of the name the local hides, which the lookup
     // finds there (until 2026-12-01 taken, silently: `constexpr usize count = 7; std::Array<i8, count> bytes;` beside a
@@ -1577,7 +1579,7 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
   {
     // `BinaryOperation<Mul, &Functions::mul>`: the address of a function.
     Lookup l = throughNamespaceUsing(
-      lookupQualified(static_cast<NameExpr*>(static_cast<UnaryExpr*>(arg)->operand)->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex), depth);
+      lookupQualified(static_cast<NameExpr*>(static_cast<UnaryExpr*>(arg)->operand)->name, ctx, depth + 1), depth);
     // (`&T::info` of a class whose `using Base::info;` names its base's: until 2026-12-22 no argument, so that a member
     // detection by it missed the member, silently)
     std::vector<Entry> throughUsings;
@@ -2830,7 +2832,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
   // is TVariant<bool, FString> for each element. Until 2026-12-02 it was TVariant<bool>, ..., one element's: the constant chose
   // another class's function, silently (spec templates/member_alias_in_an_expansion_has_the_packs_whole). (A namespace's alias
   // template has ctx's arguments as they are.)
-  auto packsWhole = [&ctx, d](Subst& storage) {
+  auto classPacksWhole = [&ctx, d](Subst& storage) {
     const Span<Decl*> own = classParamsOf(d);
     return withPacksWhole(ctx, storage, &own);
   };
@@ -3067,8 +3069,10 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         normalizeValueArgs(params, args, depth);
         return types.enumType(def, Span<const Ty*>{args.data(), uint32_t(args.size())});
       }
-      Subst whole;
-      return enumTypeIn(def, packsWhole(whole));
+      // (`Kind` of a class template in the pattern of an expansion over its pack: the instance's. Until 2026-12-23 an enumeration
+      // of each element's class, whose enumerators had the values of a pack of one, or no constant)
+      Subst around;
+      return enumTypeIn(def, substOf(def, ctx, around));
     }
     case NodeKind::TemplateParamDecl:
       if (ctx.subst)
@@ -3109,7 +3113,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         // Pair<U, V>;` was Pair<U, T> with T unbound, codegen's "a class not instantiated yet": spec
         // templates/member_alias_template_default_names_the_class_parameter.)
         Subst whole;
-        if (const Subst* around = packsWhole(whole))
+        if (const Subst* around = classPacksWhole(whole))
           for (const Subst::Pair& p : around->pairs)
             s.pairs.push_back(p);
         LocalStack own(u); // the alias's parameters, found by name while its defaults and type are converted
@@ -3169,7 +3173,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       if (outsideTemplates(d))
         return declaredTypeOf(d, nullptr, depth + 1);
       Subst whole;
-      return declaredTypeOf(d, packsWhole(whole), depth + 1); // under the instantiation's arguments, if any
+      return declaredTypeOf(d, classPacksWhole(whole), depth + 1); // under the instantiation's arguments, if any
     }
     case NodeKind::VariableDecl:
       if (d->flags & DF_Typedef)
@@ -3180,7 +3184,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         if (ElementSubsts element; ctx.locals && !ctx.locals->items.empty() && d->parent && d->parent->kind == NodeKind::FunctionDecl)
           return convertType(static_cast<VariableDecl*>(d)->type, contextOfLocal(d, ctx, element), depth + 1);
         Subst whole;
-        const Ty* t = declaredTypeOf(d, outsideTemplates(d) ? nullptr : packsWhole(whole), depth + 1); // (as an alias's, above)
+        const Ty* t = declaredTypeOf(d, outsideTemplates(d) ? nullptr : classPacksWhole(whole), depth + 1); // (as an alias's, above)
         // An imported C header's typedef of a name kpp builds in (int64_t, uint64_t, size_t,
         // ptrdiff_t, intptr_t, uintptr_t, intmax_t, uintmax_t) is kpp's own type where the two agree in width and
         // signedness (thread B, 2026-11-05: design.md, "Targets and hosts"): glibc's `typedef long
@@ -3312,7 +3316,7 @@ auto GlobalScope::Impl::sizeofOperandDecl(NamedType* n, const TypeContext& ctx, 
   if (Decl* r = n->resolved; r && !qualifiedUnder && !(r->kind == NodeKind::UsingNameDecl && r->parent && r->parent->kind == NodeKind::ClassDecl))
   {
     if (under && (r->kind == NodeKind::EnumeratorDecl || (r->kind == NodeKind::VariableDecl && r->parent && r->parent->kind == NodeKind::ClassDecl)))
-      if (Decl* member = declaredByUsing(lookupTypeName(n, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex)))
+      if (Decl* member = declaredByUsing(lookupTypeName(n, ctx, depth + 1)))
         return member;
     return declared(throughUsing(r, 0));
   }
@@ -3325,7 +3329,7 @@ auto GlobalScope::Impl::sizeofOperandDecl(NamedType* n, const TypeContext& ctx, 
     pushFunctionParams(ctx.function, withParams.emplace(localsOf(ctx)));
     locals = &*withParams;
   }
-  Lookup l = lookupTypeName(n, ctx.scope, locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+  Lookup l = lookupTypeName(n, ctx.scope, locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex, ctx.wholePacks);
   if (l.ambiguousWith || !l.decl || l.decl->kind != NodeKind::UsingNameDecl || !l.foundIn || l.foundIn->kind != ScopeKind::Class)
     return l.ambiguousWith ? nullptr : declared(throughUsing(l.decl, 0));
   if (Decl* member = declaredByUsing(l))
@@ -3416,7 +3420,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           return trait;
       // Under an instantiation the qualifier's arguments are known: `Pick<1, A, B>::Type` with
       // A = int finds the member in the specialisation those arguments pick.
-      Lookup l = lookupTypeName(n, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+      Lookup l = lookupTypeName(n, ctx, depth + 1);
       // The class or enumeration a function's body declares, which the walk found where the name is written (n->resolved).
       auto localTypeDecl = [&](Decl* r)
       {
@@ -3477,7 +3481,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         // name of two parts only, so a namespace's template gave its primary's member, silently.
         QualifiedName prefix = n->name;
         prefix.parts.count -= 1;
-        Lookup pl = lookupQualified(prefix, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+        Lookup pl = lookupQualified(prefix, ctx, depth + 1);
         // (a namespace's template, through the namespace; a class's member template keeps the qualifier's arguments, which
         // typeOfTypeDecl of the last part alone has not: `Outer<long long>::Inner<char>::a`)
         if (pl.decl && pl.decl->kind == NodeKind::ClassDecl &&
@@ -3802,7 +3806,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       if (!n && a->size && a->size->kind == NodeKind::NameExpr)
       {
         // `const T (&array)[N]` with N a constant parameter not yet bound: the bound is N.
-        Lookup l = lookupQualified(static_cast<NameExpr*>(a->size)->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+        Lookup l = lookupQualified(static_cast<NameExpr*>(a->size)->name, ctx, depth + 1);
         if (l.decl && l.decl->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(l.decl)->isType &&
             !(ctx.subst && ctx.subst->find(l.decl)))
           return types.dependentArray(element, l.decl);
@@ -3847,7 +3851,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         isNoexcept = v && *v != 0;
         if (!v && f->noexceptCondition->kind == NodeKind::NameExpr)
         {
-          Lookup l = lookupQualified(static_cast<NameExpr*>(f->noexceptCondition)->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+          Lookup l = lookupQualified(static_cast<NameExpr*>(f->noexceptCondition)->name, ctx, depth + 1);
           if (l.decl && l.decl->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(l.decl)->isType)
             noexceptParam = l.decl;
         }
@@ -5244,6 +5248,17 @@ auto GlobalScope::Impl::boundToElement(const Decl* d, const Subst* subst, Elemen
       }
     }
   return !bound.empty();
+}
+
+auto GlobalScope::Impl::substOf(const Decl* d, const TypeContext& ctx, Subst& storage) -> const Subst*
+{
+  if (!d || d->kind == NodeKind::TemplateParamDecl || d->kind == NodeKind::ParamDecl)
+    return substOf(d, ctx);
+  // (one in a class or an enumeration that a function declares: by that)
+  const Decl* outer = d;
+  while (outer->parent && (outer->parent->kind == NodeKind::ClassDecl || outer->parent->kind == NodeKind::EnumDecl))
+    outer = outer->parent;
+  return outer == d || (outer->parent && outer->parent->kind == NodeKind::FunctionDecl) ? substOf(outer, ctx) : withPacksWhole(ctx, storage);
 }
 
 auto GlobalScope::Impl::contextOfLocal(const Decl* d, const TypeContext& ctx, ElementSubsts& room) -> TypeContext

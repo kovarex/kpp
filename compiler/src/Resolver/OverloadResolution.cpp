@@ -3567,8 +3567,10 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   // `noexcept(noexcept(this.v = x))` in a member, `using Container = decltype(this.tasks);` in a class: its object, the
   // instance's under an instance's arguments. (Until 2026-12-22 only there: such an alias of a class that is no template had
   // no type outside its class, `Component::Container::Iterator Component::first() const {...}` "matches no declaration".)
-  else if (Decl* cls = ctx.scope ? enclosingClassDecl(ctx.scope) : nullptr; cls && cls->kind == NodeKind::ClassDecl)
-    probe.thisType = types.pointer(ctx.subst ? substitute(selfType(cls), *ctx.subst) : selfType(cls));
+  else if (const Ty* self = selfUnder(ctx))
+    probe.thisType = types.pointer(self);
+  if (ctx.wholePacks && ctx.wholePacks != ctx.subst)
+    probe.expansionWhole = ctx.wholePacks;
   if (ctx.elementPacks && !ctx.elementPacks->empty())
   {
     // One element of a pack expansion's pattern: the packs' mentions name it, ctx.subst binding them whole. The pattern
