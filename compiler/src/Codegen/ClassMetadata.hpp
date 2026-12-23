@@ -549,6 +549,11 @@
     // takes is an error, as in C++ (they were dropped).
     void initializeArrayElements(const std::string& addr, const Ty* t, Span<Expr*> values, Node* at);
 
+    // The array member of type t at addr from its constructor initializer: `cells{m...}`, and `cells(4, 5)` (C++20: each value
+    // one element, the checker refused another), the rest value-initialized, and all of them for `cells{}`, `cells()` and an
+    // expansion over an empty pack; `text{"abc"}`, an array of characters whole.
+    void initializeArrayMember(const std::string& addr, const Ty* t, const FunctionDecl::CtorInit& init, Node* at);
+
     // The aggregate or array of type t at addr (already zeroed) from values with pack expansions among them (`{7,
     // rest...}`, `{make(Is)...}` for a `std::Array<u32, sizeof...(Is)>`): the values the expansions give, in order, each
     // for the next part, a part's braces elided around those that do not initialize it whole ([dcl.init.aggr] 16: a
