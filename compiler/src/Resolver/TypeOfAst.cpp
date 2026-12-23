@@ -1502,7 +1502,7 @@ auto GlobalScope::Impl::derivesFrom(const Ty* derived, const Ty* base, int depth
   // The class itself; either's arguments unknown or dependent, the template. Another instance of the template is one of its
   // bases or none: `struct Rank<N> : Rank<N - 1>`, `class Icon<TBase> : public TBase` of an Icon. Until 2026-12-21 never one,
   // so that pick(Rank<2>()) called pick(Rank<0>) beside pick(Rank<1>), silently.
-  if (derived->decl == base->decl && (derived->args.empty() || base->args.empty() || types.isDependent(derived) || types.isDependent(base) ||
+  if (derived->decl == base->decl && (!TypeTable::ofInstance(derived) || !TypeTable::ofInstance(base) || types.isDependent(derived) || types.isDependent(base) ||
                                       types.unqualified(derived) == types.unqualified(base)))
     return true;
   Decl* def = derived->decl;
@@ -1754,7 +1754,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
         if (Decl* primary = primaryOf(*l.overloads))
           of = primary;
     }
-    else if (t->args.empty())
+    else if (!TypeTable::ofInstance(t))
       return false; // (a class that is no instance)
     auto canonical = [&](Decl* d) -> Decl*
     {
@@ -2522,7 +2522,7 @@ auto GlobalScope::Impl::selfParameter(Decl* p, ClassDecl* def, const Ty* of) -> 
     of = of ? types.unqualified(types.stripRef(of)) : nullptr;
     const Ty* self = of ? of : selfType(def);
     const Ty* written = declaredTypeOf(p, nullptr, 0);
-    if (written && of && !of->args.empty() && types.isDependent(written))
+    if (written && of && TypeTable::ofInstance(of) && types.isDependent(written))
     {
       Subst args = substFor(of);
       written = declaredTypeOf(p, &args, 0);

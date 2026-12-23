@@ -1004,6 +1004,17 @@ bool TypeTable::isDependentBeside(const Ty* t, Span<Decl*> bound) const
   return dependent(t, &own);
 }
 
+// Until 2026-11-08 `V<>::v()` was "V::v of the class template V without its argument Ts", until 2026-12-22 `V<>::In::v()`, of a
+// class nested in it, called a function that nothing defined, and until 2026-12-23 a class deriving from Row<i8> derived from
+// Row<> too, silently.
+bool TypeTable::ofInstance(const Ty* t)
+{
+  if (!t || !t->args.empty())
+    return t != nullptr;
+  const Span<Decl*> params = instanceParamsOf(t->decl);
+  return !params.empty() && std::all_of(params.begin(), params.end(), [](Decl* p) { return static_cast<TemplateParamDecl*>(p)->isPack; });
+}
+
 std::string TypeTable::namespaceName(const Decl* ns, const SymbolTable& symbols)
 {
   auto* n = static_cast<const NamespaceDecl*>(ns);

@@ -3305,7 +3305,7 @@ auto GlobalScope::Impl::Walker::ctx() const -> TypeContext
 
 auto GlobalScope::Impl::Walker::argsConcrete(TypeTable& types, const Ty* t) -> bool
 {
-  if (!t || t->kind != TyKind::Class || t->args.empty())
+  if (!t || t->kind != TyKind::Class || !TypeTable::ofInstance(t))
     return false;
   // (nor one with a part that is not known: `Vector<Sum<Color>>` in a template's own walk, whose `using Color =
   // std::Conditional<sizeof(T) == 4, Whole, Real>;` is no type there. Until 2026-12-24 that was an instance to check, whose
@@ -3545,7 +3545,7 @@ auto GlobalScope::Impl::Walker::demandConstructor(const Ty* c, FunctionDecl* cho
 {
   if (!chosen || !c || c->kind != TyKind::Class || !c->decl || probing)
     return;
-  bool instance = !c->args.empty() && c->decl->isTemplate;
+  bool instance = TypeTable::ofInstance(c) && c->decl->isTemplate;
   Subst classSubst = instance ? impl.substFor(c) : Subst{};
   if (chosen->templateParams.empty())
   {
@@ -3597,7 +3597,7 @@ auto GlobalScope::Impl::Walker::demandDefaultConstruction(const Ty* t) -> void
   ClassDecl* def = impl.classDefinition(t);
   if (!def || def->keyword == Kw::union_ || def->isTypedUnion)
     return;
-  bool instance = !t->args.empty() && t->decl->isTemplate;
+  bool instance = TypeTable::ofInstance(t) && t->decl->isTemplate;
   if (FunctionDecl* chosen = impl.chooseConstructor(t, {}, nullptr, nullptr); chosen && !(chosen->flags & DF_Default))
   {
     // (a plain class's default constructor is checked with its class, and so are the members it leaves: one of its
@@ -6076,7 +6076,7 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
     q = q ? types.unqualified(types.stripRef(q)) : types.unknown();
     // `IsSmall::value` with `struct IsSmall : Constant<bool, true> {}`: a member of a template
     // base takes that base instantiation's arguments.
-    if (q->kind == TyKind::Class && (!q->args.empty() || (q->decl && q->decl->ownScope != l.foundIn)))
+    if (q->kind == TyKind::Class && (TypeTable::ofInstance(q) || (q->decl && q->decl->ownScope != l.foundIn)))
       if (Subst s = impl.memberSubst(q, l.foundIn, 0); !s.pairs.empty())
       {
         // `&Direct<i32>::check<No>` of a member function template: under its explicit arguments too, as a class's that is no
@@ -7543,7 +7543,7 @@ auto GlobalScope::Impl::Walker::instanceQualifierOf(const UsingNameDecl* u) -> c
   const LocalStack ofDeclaration = impl.namesAround(const_cast<UsingNameDecl*>(u));
   const Ty* q = impl.convertType(&written, TypeContext{scope, &ofDeclaration, nullptr, toks, text}, 0);
   q = q ? types.unqualified(types.stripRef(q)) : nullptr;
-  if (!q || !q->isKnown() || types.isDependent(q) || q->kind != TyKind::Class || q->args.empty())
+  if (!q || !q->isKnown() || types.isDependent(q) || q->kind != TyKind::Class || !TypeTable::ofInstance(q))
     return nullptr;
   return q;
 }
@@ -11970,7 +11970,7 @@ auto GlobalScope::Impl::Walker::checkCopyAmbiguity(const Ty* from, const Ty* to,
       types.isDependent(f) || Impl::mentionsUnknown(t) || Impl::mentionsUnknown(f) || f->isBraceList() || f->kind == TyKind::Pack ||
       (f->kind == TyKind::Class && (impl.isBaseClass(t, f) || impl.hasConversionOperator(f))))
     return;
-  if (t->args.empty() || !t->decl->isTemplate)
+  if (!TypeTable::ofInstance(t) || !t->decl->isTemplate)
     if (ClassDecl* def = impl.classDefinition(t); !def || !declaresConstructorTemplate(def))
       return;
   if (impl.conversionRank(from, t, 0) >= NotViable)

@@ -686,7 +686,7 @@ auto GlobalScope::Impl::openToOwnCode(Access access, Decl* owner, const Ty* of, 
   if (access != Access::Protected)
     return false;
   const bool instance = of && !types.isDependent(of);
-  of = of && !types.isDependent(of) ? of : types.classType(owner, {});
+  of = instance ? of : selfType(owner);
   Scope* objectScope = object && !types.isDependent(object) ? classScopeOf(object) : nullptr;
   for (Scope* s : context)
   {
@@ -701,7 +701,7 @@ auto GlobalScope::Impl::openToOwnCode(Access access, Decl* owner, const Ty* of, 
         return true;
       continue;
     }
-    const Ty* cls = s->owner && s->owner->kind == NodeKind::ClassDecl && s->owner->templateParams.empty() ? types.classType(s->owner, {}) : nullptr;
+    const Ty* cls = s->owner && s->owner->kind == NodeKind::ClassDecl && s->owner->templateParams.empty() ? selfType(s->owner) : nullptr;
     if (!isBaseScope(owner->ownScope, s) && !(cls && isBaseClass(of, cls)))
       continue;
     if (!objectScope || objectScope == s || isBaseScope(s, objectScope) || (cls && isBaseClass(cls, object)))

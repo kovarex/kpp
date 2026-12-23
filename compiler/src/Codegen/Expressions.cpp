@@ -713,7 +713,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           // instance that declares it (ComplexExpressionWithOperation<QuickMultioctaveNoise, 2,
           // 10>): that instance's member, with its arguments.
           if (classTy)
-            if (const Ty* declaring = instantiationIn(classTy, global.owningClass(f), e); declaring && !declaring->args.empty())
+            if (const Ty* declaring = instantiationIn(classTy, global.owningClass(f), e); declaring && TypeTable::ofInstance(declaring))
               classTy = declaring;
           if (!classTy)
             unsupported(e, "taking the address of a member of an unknown instantiation");

@@ -955,7 +955,7 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
         // `T::computeHash(args...)` with T a class deriving from the template that declares it
         // (ComplexExpressionWithOperation<BasisNoise> from ComplexExpression<BasisNoise, 2, 6>):
         // the member of that base instance, with its arguments.
-        auto instance = [&](const Ty* t) { return t && isClass(t) && ofInstance(t); };
+        auto instance = [&](const Ty* t) { return t && isClass(t) && TypeTable::ofInstance(t); };
         const Ty* declaring = q && isClass(q) ? instantiationIn(q, global.owningClass(f), c) : nullptr;
         // (`Overloads<i32, f64>::size(2.5)` of `using Base<Ts>::size...;`: Base<f64>'s, the instance the walk chose
         // (CallExpr::calleeClass), where the qualifier's first instance of Base gave Base<i32>'s, silently)

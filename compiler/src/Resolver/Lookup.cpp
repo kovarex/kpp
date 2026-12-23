@@ -4555,7 +4555,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
             at = memberAliasTy = types.unqualified(member);
       if (!at)
         at = aliasedType(alias, local, local && locals ? locals->substOf(alias, subst) : around);
-      if (at && at->kind == TyKind::Class && at->decl && !at->args.empty() && !(at->decl->attributes & ATTR_Draft) && !types.isDependent(at) &&
+      if (at && at->kind == TyKind::Class && at->decl && TypeTable::ofInstance(at) && !(at->decl->attributes & ATTR_Draft) && !types.isDependent(at) &&
           classScopeOf(at) == step.scope)
         stepTy = at;
     }

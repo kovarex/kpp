@@ -45,7 +45,7 @@ i32 main()
   std::println(p({}), " ", q({}));
   std::println(special(List<Box<i8>, Box<i16>>()), " ", special(List<Box<i32>>()), " ", special(List<Box<i64>>()));
   std::println(S<List<Box<i8>, Box<i16>>>::value, " ", S<List<Box<i8>>>::value, " ", S<List<Box<Box<i8>>>>::value, " ", S<List<Box<Box<i64>>>>::value, " ", S<List<>>::value);
-  std::println(through(Derived()), " ", below(Below<i8, i16, i32>()));
+  std::println(through(Derived()), " ", below(Below<i8, i16, i32>()), " ", below(Below<>()));
   std::println(defaulted(List<Box<i8>, Box<i16>>()));
   std::println(qualified(List<const Box<i8>*, const Box<i16>*>()), " ", qualified(List<Box<i8>*>()), " ", qualified(List<const Box<i8>*, Box<i16>*>()));
   std::println(shape(&given));
