@@ -19033,15 +19033,18 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
   size_t n = pt->args.size();
   if (n == 0)
   {
-    // No element: C++ instantiates no pattern, so nothing is typed or counted; its names are
-    // still resolved, on a scratch walk, for the code generator, which finds the pack
-    // through them.
+    // No element: C++ instantiates no pattern, so nothing is typed, counted or an error; its names are still resolved, on a
+    // scratch walk, for the code generator, which finds the pack through them. (Until 2026-12-23 an error that no other
+    // walk of an instance leaves aside was said of it: `(tuple.get<typename Argument<Ts>::Type>(), ...)`, whose argument is
+    // none, was ambiguous between a get of a type and one of an index.)
     ResolveStats scratch;
     Walker probe(impl, scratch, locals, tokens, text);
     probe.file = file;
     probe.scope = scope;
     probe.activeSubst = activeSubst;
     probe.thisType = thisType;
+    probe.probing = true;
+    probe.bindsNames = ownsNodes() || bindsNames;
     probe.walkExpr(u->operand);
     return types.pack({});
   }
@@ -21673,11 +21676,15 @@ static void bindFunctionNames(RequiresExpr* r, const LocalStack& locals)
 // constant, and `std::Tuple<View<Ts>...>` names a View<A> and a View<B>. Until 2026-12-22 it was walked with its packs whole:
 // the constant of a pack of types, "the argument for Large, which picks among Temp's specializations, is a constant the
 // compiler could not evaluate" (Blender's evaluate_chunked_varray_impl), and a class View<A, B> the program does not name.
-// The packs whole come last, without a word: convertType makes each element's type from what that walk leaves in the nodes
-// (`Tup<decltype(*ps)...>`: the operand's type, else the last element's), and an empty pack's pattern has its names from it.
+// Each element has a copy of the pattern, for what a walk leaves in the nodes, the function that `P::made()` calls, is one
+// element's. The nodes themselves, which the code generator and the evaluator read for all of them, are walked once more for
+// an element that is not known, each pack its own parameter, without a word: that binds the names that depend on no element,
+// also the function that `This::several()` chooses by the number of the class's types, whose packs are whole.
+// (Until 2026-12-23 that walk had the packs whole: `Tuple<decltype(View<Ts>().first())...>` named View<A, B>, whose static
+// assertions failed.)
 auto GlobalScope::Impl::Walker::walkExpansionPattern(Node* pattern) -> void
 {
-  const bool owned = ownsNodes();
+  const bool owned = ownsNodes() || bindsNames;
   // (inside another expansion's pattern, walked for one of its elements: this one's packs whole, as typeOfExpansion has it)
   const Subst* whole = expansionWhole ? expansionWhole : activeSubst;
   std::vector<Decl*> packs;
@@ -21695,20 +21702,37 @@ auto GlobalScope::Impl::Walker::walkExpansionPattern(Node* pattern) -> void
   activeSubst = whole;
   Restore packsRestore(elementPacks);
   elementPacks = nullptr;
-  forEachElement(packs, count, caller, [&] { walkNode(pattern); });
-  Quiet quiet(*this);
-  walkNode(pattern);
-  if (count == 0 && owned) // (which the quiet walk leaves to this)
-    forEachNode(pattern, [&](Node* n)
+  bool everyElements = true; // (`const Ts&`: the pack's name is all there is)
+  forEachNode(pattern, [&](Node* n)
+  {
+    everyElements = everyElements && (n->kind == NodeKind::NamedType ? Impl::isBarePack(static_cast<Type*>(n)) : uint8_t(n->kind) <= uint8_t(NodeKind::PackType));
+  });
+  forEachElement(packs, count, caller, [&]
+  {
+    if (everyElements)
     {
-      if (n->kind != NodeKind::RequiresExpr)
-        return;
-      auto* r = static_cast<RequiresExpr*>(n);
-      LocalStack inner = locals;
-      for (Decl* p : r->params)
-        inner.push(static_cast<ParamDecl*>(p)->name, p);
-      bindFunctionNames(r, inner);
-    });
+      walkNode(pattern);
+      return;
+    }
+    InstanceCopier copier(impl.instanceArena());
+    copier.keepClosures = true;
+    Node* const copy = uint8_t(pattern->kind) <= uint8_t(NodeKind::PackType) ? static_cast<Node*>(copier.typeAlone(static_cast<Type*>(pattern)))
+                                                                             : copier.expression(static_cast<Expr*>(pattern));
+    impl.indexLambdaBodies(copy, scope, activeSubst); // (the classes that its lambdas declare)
+    walkNode(copy);
+  });
+  if (everyElements && count)
+    return;
+  Subst any;
+  for (const Subst::Pair& p : whole->pairs)
+    any.pairs.push_back({p.param, std::find(packs.begin(), packs.end(), p.param) == packs.end() ? p.type : types.param(p.param)});
+  activeSubst = &any;
+  Restore instance(expansionWhole);
+  expansionWhole = whole;
+  Quiet quiet(*this);
+  Restore names(bindsNames);
+  bindsNames = owned;
+  walkNode(pattern);
 }
 
 auto GlobalScope::Impl::Walker::walkTypeOf(Type* made, Type* of) -> void
@@ -25854,7 +25878,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           if (!first && (n->kind == NodeKind::EnumDecl || (n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->isClosure)))
             first = static_cast<Decl*>(n);
         });
-        if (first && std::find(classesOfElements.begin(), classesOfElements.end(), first) == classesOfElements.end())
+        // (once for all elements, each of which may have a copy of the pattern: walkExpansionPattern)
+        if (first && std::none_of(classesOfElements.begin(), classesOfElements.end(), [&](Decl* d) { return d->token == first->token && d->file == first->file; }))
           classesOfElements.push_back(first);
       }
       std::optional<ElementClosure> elementWalked; // (in an instance's walk, which binds the packs to the element: forEachElement)
@@ -26495,7 +26520,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       replayingRequirements = false;
       // The node says it where it is this code's alone: not a template's own, not one that the elements of a pack share (the
       // walk of an instance, which types the pattern for each) or that names the pack whole.
-      bool decided = met && !inGenericTemplate() && !expandedPacks;
+      bool decided = met && !inGenericTemplate() && !expandedPacks && !bindsNames;
       if (decided && activeSubst)
       {
         std::vector<Decl*> packs;
@@ -26503,7 +26528,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         decided = packs.empty();
       }
       r->value = !decided ? int8_t(-1) : int8_t(*met);
-      if (ownsNodes())
+      if (ownsNodes() || bindsNames)
         bindFunctionNames(r, probe.locals);
       return record(e, types.boolType());
     }

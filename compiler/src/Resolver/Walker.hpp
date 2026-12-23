@@ -196,6 +196,10 @@
     // conversion of a class to a type that is no class (`bool(instance)`) is typed only when
     // the class has an operator for it, since a requirement holds exactly when it is valid.
     bool probing = false;
+    // Beside probing: the walk is of the own nodes of an expansion's pattern, which the code generator and the evaluator read for
+    // every element, for an element that is not known. What a requires-expression names is bound in them, as in any nodes that a
+    // walk owns (bindFunctionNames), and what it says is no element's.
+    bool bindsNames = false;
     // Beside probing or substituting: whoever asks is to be told what the expression uses too, for its access (namingClasses,
     // Impl::namesOnlyAccessible). The walk then makes the checks of constructions, conversions and arguments that the same
     // expression has in a function's body, which note what it uses without naming it; their errors are counted with the others.

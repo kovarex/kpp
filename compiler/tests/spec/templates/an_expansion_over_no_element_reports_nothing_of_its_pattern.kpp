@@ -1,0 +1,73 @@
+// spec: a fold over an empty pack instantiates its pattern for no element ([temp.variadic] 7, 9), so nothing that the pattern could only be asked with an element is an error: here which of two overloads a type's or a constant's name of the pack chooses
+// found 2026-12-23: Unreal's Lyra (the queries of the typed element framework); `(kept.get<typename Argument<Ts>::Type>(), ...)` over no element was "ambiguous" between a get of a type and one of an index
+template<typename T>
+struct Argument
+{
+  using Type = T;
+  static constexpr u32 value = sizeof(T);
+};
+
+struct Kept
+{
+  template<u32 index> i32 get() { return 100 + i32(index); }
+  template<typename T> i32 get() { return i32(sizeof(T)); }
+};
+
+template<typename... Ts>
+i32 types(Kept& kept)
+{
+  return (0 + ... + kept.get<typename Argument<Ts>::Type>());
+}
+
+template<typename... Ts>
+i32 numbers(Kept& kept)
+{
+  return (0 + ... + kept.get<Argument<Ts>::value>());
+}
+
+template<typename... Ts>
+i32 lambdas(Kept& kept)
+{
+  i32 sum = 0;
+  ([&]
+  {
+    using One = Argument<Ts>;
+    sum += kept.get<typename One::Type>();
+  }(), ...);
+  return sum;
+}
+
+template<typename... Ts>
+struct Info
+{
+  static i32 inside(Kept& kept)
+  {
+    i32 sum = 0;
+    ([&]
+    {
+      using One = Argument<Ts>;
+      sum += kept.get<typename One::Type>();
+    }(), ...);
+    return sum;
+  }
+  static i32 outside(Kept& kept);
+};
+
+template<typename... Ts>
+i32 Info<Ts...>::outside(Kept& kept)
+{
+  i32 sum = 0;
+  ((sum += kept.get<typename Argument<Ts>::Type>() * 10), ...);
+  return sum;
+}
+
+i32 main()
+{
+  Kept kept;
+  std::println(types<i8, i32>(kept), " ", types<>(kept));
+  std::println(numbers<i8, i32>(kept), " ", numbers<>(kept));
+  std::println(lambdas<i8, i32>(kept), " ", lambdas<>(kept));
+  std::println(Info<i8, i32>::inside(kept), " ", Info<>::inside(kept));
+  std::println(Info<i8, i32>::outside(kept), " ", Info<>::outside(kept));
+  return 0;
+}

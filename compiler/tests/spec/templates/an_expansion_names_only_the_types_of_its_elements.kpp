@@ -1,0 +1,73 @@
+// spec: the pattern of an expansion is instantiated for each element of its packs and for nothing else ([temp.variadic] 7): `View<Ts>` in it names a View<i32> and a View<i8>, no View<i32, i8>, whose static assertions would fail
+// found 2026-12-23: Unreal's Lyra; `Tuple<decltype(View<Ts>().first())...>` also made the class View<i32, i8>, whose static_assert was then an error
+template<typename Element, typename Size = i32>
+struct View
+{
+  static_assert(std::isSame<Size, i32>, "a view's size is an i32");
+  const Element* data = nullptr;
+  Size count = 0;
+  Element first() const { return *this.data; }
+  static constexpr i32 bytes = sizeof(Element);
+};
+
+template<typename... Ts>
+struct Tuple
+{
+  static constexpr i32 bytes = (0 + ... + i32(sizeof(Ts)));
+};
+
+template<i32... values>
+struct Sum
+{
+  static constexpr i32 value = (0 + ... + values);
+};
+
+template<typename... Ts>
+i32 results(Ts...)
+{
+  return Tuple<decltype(View<Ts>().first())...>::bytes;
+}
+
+template<typename... Ts>
+i32 sizes(Ts...)
+{
+  return Sum<i32(sizeof(View<Ts>().first()))...>::value;
+}
+
+template<typename... Ts>
+i32 constants(Ts...)
+{
+  return Sum<View<Ts>::bytes...>::value;
+}
+
+template<typename... Ts>
+i32 pointers(const View<Ts>*... views)
+{
+  return (0 + ... + i32(sizeof(views->first())));
+}
+
+template<typename... Ts>
+i32 functions(Ts...)
+{
+  return Tuple<decltype(static_cast<View<Ts> (*)()>(nullptr)().first())...>::bytes;
+}
+
+template<typename... Ts>
+i32 required(Ts...)
+{
+  return Sum<(requires(View<Ts> view) { view.first(); } ? 1 : 0)...>::value;
+}
+
+template<typename... Ts>
+i32 lambda(Ts... values)
+{
+  return [](const View<Ts>&... views) { return (0 + ... + i32(views.first())); }(View<Ts>{&values, 1}...);
+}
+
+i32 main()
+{
+  std::println(results(1, i8(2)), " ", sizes(1, i8(2)), " ", constants(1, i8(2)));
+  std::println(pointers<i32, i8>(nullptr, nullptr), " ", functions(1, i8(2)));
+  std::println(required(1, i8(2)), " ", lambda(1, i8(2)));
+  return 0;
+}

@@ -1,0 +1,78 @@
+// spec: [temp.variadic] 7: each element of an expansion instantiates the pattern anew: an operator, a conversion, an overload, a member or a method that the pattern names is the one of that element's type, in the arguments of a function, a class and a variable template, a function's address, a return type and an expansion inside another
+// found 2026-12-23 by the test suite: `total<P::made()...>()` ran the last element's made() for every element, while the walk that hid it was being taken out; before that `digits<(P::object + 1)...>()` had no arguments, silently, for the operators of two classes
+struct One
+{
+  i32 n = 1;
+  constexpr i32 operator+(i32 o) const { return this.n * 10 + o; }
+  constexpr i32 operator-() const { return 2; }
+  constexpr i32 operator[](i32 i) const { return i + 3; }
+  constexpr i32 operator()(i32 i) const { return i + 4; }
+  constexpr implicit operator i32() const { return 5; }
+  constexpr i32 get() const { return 6; }
+};
+struct Two
+{
+  i8 pad = 0;
+  i32 n = 2;
+  constexpr i32 operator+(i32 o) const { return this.n * 20 + o; }
+  constexpr i32 operator-() const { return 4; }
+  constexpr i32 operator[](i32 i) const { return i + 5; }
+  constexpr i32 operator()(i32 i) const { return i + 6; }
+  constexpr implicit operator i32() const { return 7; }
+  constexpr i32 get() const { return 8; }
+};
+struct A
+{
+  static constexpr One object{};
+  static constexpr i32 table[2] = {1, 2};
+  static constexpr i32 made() { return 11; }
+  static constexpr i32 give(i32) { return 12; }
+  static constexpr i32 give(i8) { return 13; }
+  static i32 quiet() noexcept { return 0; }
+  template<typename U> struct In { static constexpr i32 value = i32(sizeof(U)) + 1; };
+};
+struct B
+{
+  static constexpr Two object{};
+  static constexpr i64 table[2] = {3, 4};
+  static constexpr i32 made() { return 21; }
+  static constexpr i32 give(i32) { return 22; }
+  static i32 quiet() { return 0; }
+  template<typename U> struct In { static constexpr i32 value = i32(sizeof(U)) + 2; };
+  using Row = i8;
+};
+constexpr i32 pick(const One&) { return 1; }
+constexpr i32 pick(const Two&) { return 2; }
+template<i32... Ns> constexpr i32 digits() { i32 n = 0; ((n = n * 100 + Ns), ...); return n; }
+template<i32... Ns> struct Digits { static constexpr i32 value = digits<Ns...>(); };
+template<i32... Ns> constexpr i32 digitsOf = digits<Ns...>();
+template<typename... P> i32 made() { return digits<P::made()...>(); }
+template<typename... P> i32 given() { return digits<P::give(i8(1))...>(); }
+template<typename... P> i32 plus() { return digits<(P::object + 1)...>(); }
+template<typename... P> i32 minus() { return digits<(-P::object)...>(); }
+template<typename... P> i32 index() { return digits<(P::object[1])...>(); }
+template<typename... P> i32 call() { return digits<(P::object(1))...>(); }
+template<typename... P> i32 convert() { return digits<i32(P::object)...>(); }
+template<typename... P> i32 method() { return digits<P::object.get()...>(); }
+template<typename... P> i32 field() { return digits<(P::object.n)...>(); }
+template<typename... P> i32 width() { return digits<i32(sizeof(P::table[1]))...>(); }
+template<typename... P> i32 typed() { return digits<i32(sizeof(decltype(P::object)))...>(); }
+template<typename... P> i32 picked() { return digits<pick(P::object)...>(); }
+template<typename... P> i32 required() { return digits<(requires { typename P::Row; } ? 1 : 2)...>(); }
+template<typename... P> i32 excepted() { return digits<(noexcept(P::quiet()) ? 1 : 2)...>(); }
+template<typename... P> i32 member() { return digits<P::template In<i64>::value...>(); }
+template<typename... P> i32 lambda() { return digits<[] { return P::object.get(); }()...>(); }
+template<typename... P> i32 ofClass() { return Digits<(-P::object)...>::value; }
+template<typename... P> i32 ofVariable() { return i32(digitsOf<(-P::object)...>); }
+template<typename... P> i32 addressed() { i32 (*p)() = &digits<(-P::object)...>; return p(); }
+template<typename... P> Digits<(-P::object)...> returned() { return {}; }
+template<typename... P> i32 inside() { return digits<digits<(-P::object), P::made()>()...>(); }
+i32 main()
+{
+  std::println(made<A, B>(), " ", given<A, B>(), " ", plus<A, B>(), " ", minus<A, B>(), " ", index<A, B>(), " ", call<A, B>());
+  std::println(convert<A, B>(), " ", method<A, B>(), " ", field<A, B>(), " ", width<A, B>(), " ", typed<A, B>(), " ", picked<A, B>());
+  std::println(required<A, B>(), " ", excepted<A, B>(), " ", member<A, B>(), " ", lambda<A, B>());
+  std::println(ofClass<A, B>(), " ", ofVariable<A, B>(), " ", addressed<A, B>(), " ", returned<A, B>().value, " ", inside<A, B>());
+  std::println(made<B, A>(), " ", minus<B, A>(), " ", ofClass<B, A>(), " ", picked<B, A>(), " ", minus<B>(), " ", minus<>());
+  return 0;
+}
