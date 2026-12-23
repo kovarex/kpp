@@ -1,0 +1,93 @@
+// spec: a global of casted addresses, and a reference bound through a cast, have their values before any startup code runs, C++ [basic.start.static] 2 and 3
+// found by Blender's conversion (oneTBB's tables of the functions it looks for in a library were read before they were filled; its RNA has 17,500 such references)
+using Handler = void (*)();
+using Take = i32 (*)(const char*);
+struct Slot
+{
+  const char* name;
+  void** place;
+  Handler handler;
+};
+struct Property
+{
+  i32 kind;
+};
+struct PointerProperty
+{
+  i32 kind;
+  const char* type;
+};
+struct Item
+{
+  i16 a;
+  i16 b;
+};
+
+i32 first(const char* text) { return text[0]; }
+i32 second(const char* text) noexcept { return text[1]; }
+void nothing() {}
+template<typename T>
+i32 sizeFor(const char*) { return i32(sizeof(T)); }
+
+template<typename T>
+struct Table
+{
+  static Slot slots[];
+};
+
+struct Early
+{
+  Early();
+  i32 passes = 0;
+};
+Early early;
+
+i32 number = 5;
+PointerProperty owner = {7, "Object"};
+PointerProperty users[] = {{8, "Mesh"}, {9, "Curve"}};
+Item items[] = {{1, 2}, {3, 4}};
+void* found;
+Slot slots[] = {
+  {"first", (void**)&number, (Handler)&first},
+  {"second", (void**)(void*)&items[1].b, (Handler)second},
+  {"size", &found, reinterpret_cast<Handler>(&sizeFor<i64>)},
+  {"none", (void**)1, (Handler)(void*)0},
+};
+char* const bytes = (char*)items;
+u8* const later = reinterpret_cast<u8*>(&items[1]);
+const u8* const text = (const u8*)"text";
+Take const back = (Take)(Handler)&first;
+Handler const plain = (Handler)&nothing;
+void* const all = (void*)(char*)&number;
+Property& ownerProperty = reinterpret_cast<Property&>(owner);
+Property& userProperty = (Property&)users[1];
+const Property& constProperty = reinterpret_cast<const Property&>(users[0]);
+template<typename T>
+Slot Table<T>::slots[] = {{"instance", (void**)&number, (Handler)&sizeFor<T>}};
+
+// A static local passed over: its value is there from the program's start.
+bool passed(bool jumped)
+{
+  if (jumped)
+    goto after;
+  static Slot local = {"local", (void**)&items[0], (Handler)&first};
+after:
+  return local.handler == Handler(&first) && local.place == (void**)items;
+}
+
+Early::Early()
+{
+  std::println(slots[0].name, ' ', slots[0].place == (void**)&number, ' ', ((Take)slots[0].handler)("ab"));
+  std::println(slots[1].name, ' ', *(i16*)slots[1].place, ' ', ((Take)slots[1].handler)("ab"));
+  std::println(slots[2].name, ' ', slots[2].place == &found, ' ', ((Take)slots[2].handler)("ab"));
+  std::println(slots[3].name, ' ', slots[3].place == (void**)1, ' ', slots[3].handler == nullptr);
+  std::println(bytes == (char*)&items[0], ' ', later == (u8*)&items[1], ' ', text[1], ' ', back("ab"), ' ', plain == &nothing, ' ', all == &number);
+  std::println(ownerProperty.kind, ' ', userProperty.kind, ' ', constProperty.kind);
+  std::println(((Take)Table<i16>::slots[0].handler)("ab"), ' ', passed(true));
+}
+
+i32 main()
+{
+  std::println(&ownerProperty == (Property*)&owner, ' ', passed(false));
+  return early.passes;
+}

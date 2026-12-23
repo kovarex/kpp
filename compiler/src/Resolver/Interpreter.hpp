@@ -24,6 +24,10 @@
   // product, silently, and `i32 cells[N * N > 0 ? 2 : 3];` of the class template's instance took it for its bound.
   static thread_local bool constRequired;
 
+  // Whether what is evaluated is the data of a global that needs no constant expression (ConstHooks::data), and no value that is
+  // kept for whoever asks (CachedEvaluation).
+  static bool constStaticData();
+
   // The evaluator runs a function's body (def: the definition it is written in): what the current
   // unit computes depends on that body now (USE_RanBody), as does the code generator's text when it
   // asked (its hooks' ran: an incremental build emits that text again after an edit of the body).
@@ -130,6 +134,10 @@
   // (decayed: its first element), of t's element type, ignoring const (a cast between unrelated
   // types would read an element as what it is not).
   std::optional<ConstValue> constPointerTo(const ConstValue& v, const Ty* t);
+
+  // A pointer, an array's first element or a nonzero integer cast to a pointer of type t that it does not convert to: a value in
+  // a global's data alone (ConstValue's Cast), nothing elsewhere.
+  std::optional<ConstValue> constCastPointer(const ConstValue& v, const Ty* t);
   std::optional<ConstValue> constMemberPointerTo(const ConstValue& v, const Ty* t);
 
   // A value given the type it was declared with (a variable's, a parameter's, a function's
@@ -288,8 +296,8 @@
     if (const Decl* local = v && constAutomaticNamed() ? constHeldAutomatic(*v) : nullptr)
     {
       if (constWhy().empty())
-        constWhy() = "a pointer to " + std::string(symbols.name(static_cast<const VariableDecl*>(local)->name.last().symbol)) +
-                     " in the result, a local variable, whose address is no constant";
+        constWhy() = "a pointer to " + std::string(symbols.name(static_cast<const VariableDecl*>(local)->name.last().symbol)) + " in the result, a " +
+                     (local->flags & DF_ThreadLocal ? "thread_local" : "local") + " variable, whose address is no constant";
       return std::nullopt;
     }
     if (v)
@@ -1175,10 +1183,11 @@
   static bool constStaticStorage(Decl* d);
   // Whether d is a local variable of a function, none of static storage: a constant expression in the function names it and
   // takes its address, `static_assert(std::size(names) == 3);`, but reads nothing of it ([expr.const] 5.9), and its address is
-  // no constant's value (constHeldAutomatic: the one that v holds).
+  // no constant's value (constHeldAutomatic: the one that v holds). Nor is that of a thread_local variable, of which each
+  // thread has its own.
   static bool constAutomatic(const Decl* d);
   static const Decl* constHeldAutomatic(const ConstValue& v, int depth = 0);
-  static bool& constAutomaticNamed(); // (by the outermost evaluation: constDesignated)
+  static bool& constAutomaticNamed(); // (either of them, by the outermost evaluation: constDesignated)
 
   // The class template instance a member is named through: the qualifier's (`Table<int>::rows`), else
   // the context's instance of the member's class; null for no member, a class that is no template,

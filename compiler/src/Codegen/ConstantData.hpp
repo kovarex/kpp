@@ -73,6 +73,9 @@
     // What a reference of static storage initialized by value holds when that is an object of static
     // storage the interpreter can name: its address, as an LLVM constant.
     std::optional<std::string> referenceConstant(const Ty* t, Expr* value, VariableDecl* def, const TemplateArgs& args, Node* at);
+    // The x of a cast to a reference that reads x's bytes as another type (`reinterpret_cast<T&>(x)`, `(T&)x` where that is
+    // what it is: referenceCast), nothing for any other expression.
+    Expr* reinterpretedObject(Expr* e);
     // Whether the reference of type t that def is, initialized with value, keeps a temporary of the type it refers to (as
     // staticReferenceTarget makes one: no object that value names, no base class's part, nothing an operator gives).
     bool keepsTemporary(const Ty* t, Expr* value, VariableDecl* def, Node* at);

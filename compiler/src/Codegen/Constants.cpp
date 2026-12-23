@@ -79,6 +79,13 @@ auto codegen::Emitter::foldArith() -> ConstArith
   return ConstArith{types, ConstMode::Fold, nullptr, [this](const Ty* e) { return e->decl ? enumUnderlying(e) : nullptr; }};
 }
 
+auto codegen::Emitter::dataHooks(Node* at, bool& layoutFailed) -> ConstHooks
+{
+  ConstHooks hooks = foldHooks(at, layoutFailed);
+  hooks.data = !requiredConstant;
+  return hooks;
+}
+
 auto codegen::Emitter::foldHooks(Node* at, bool& layoutFailed) -> ConstHooks
 {
   ConstHooks hooks;

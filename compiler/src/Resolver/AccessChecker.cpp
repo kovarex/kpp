@@ -2337,10 +2337,15 @@ auto GlobalScope::Impl::constCastValue(Type* type, Expr* operand, const TypeCont
       return constPart(*v, *base);
     }
   }
+  std::optional<ConstValue> made;
   if (form == CastForm::Reinterpret)
-    return constConverted(v, t);
-  std::optional<ConstPlace> at = constTemporary(operand, v);
-  return constCastTo(v, t, depth, at ? &*at : nullptr); // (`(u8)token`: its conversion function)
+    made = constConverted(v, t);
+  else
+  {
+    std::optional<ConstPlace> at = constTemporary(operand, v);
+    made = constCastTo(v, t, depth, at ? &*at : nullptr); // (`(u8)token`: its conversion function)
+  }
+  return made ? made : constCastPointer(*v, t);
 }
 
 auto GlobalScope::Impl::stackRoomLeft() -> bool

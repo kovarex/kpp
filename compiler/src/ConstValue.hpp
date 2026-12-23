@@ -20,11 +20,15 @@
 // - Address: of a declaration, or of a part of a variable's value, or a lambda's function (ConstTarget).
 // - MemberPointer: of a data member (lowered to its offset) or a member function (ConstTarget).
 // - Unset: no initializer gave a value; for static storage that is zero.
+// - Cast: a pointer cast to a pointer type that is not its object's (`(Handler)&slot`, `reinterpret_cast<u8*>(&x)`, `(Item*)1`):
+//   parts is what was cast alone, an Address, a Pointer or a nonzero Int. No constant expression has one: it is made in the
+//   data of a global that needs none (ConstHooks::data) and only stored and copied there; whatever would compute with it, or
+//   read through it, asks for one of the kinds above, so that the global is built at startup.
 // A brace list's value before it meets its type (an Object whose type is TypeTable::braceList's,
 // or of no type for `{}`) is never a global's value: GlobalScope::evaluateInitializer converts it.
 struct ConstValue
 {
-  enum class Kind : uint8_t { Int, Float, Object, Pointer, Address, MemberPointer, Unset };
+  enum class Kind : uint8_t { Int, Float, Object, Pointer, Address, MemberPointer, Unset, Cast };
 
   static ConstValue integer(int64_t v, const Ty* type = nullptr)
   {
@@ -73,6 +77,14 @@ struct ConstValue
     c.target = std::make_shared<const ConstTarget>(std::move(target));
     return c;
   }
+  static ConstValue cast(const Ty* type, ConstValue of)
+  {
+    ConstValue c;
+    c.kind = Kind::Cast;
+    c.type = type;
+    c.parts = std::make_shared<const std::vector<ConstValue>>(1, std::move(of));
+    return c;
+  }
   bool isFloat() const { return kind == Kind::Float; }
   bool isScalar() const { return kind == Kind::Int || kind == Kind::Float; }
   bool isObject() const { return kind == Kind::Object; }
@@ -80,9 +92,10 @@ struct ConstValue
   bool isAddress() const { return kind == Kind::Address; }
   bool isMemberPointer() const { return kind == Kind::MemberPointer; }
   bool isUnset() const { return kind == Kind::Unset; }
+  bool isCast() const { return kind == Kind::Cast; }
   // A condition's value: a scalar's, or a pointer's (into an array, or a declaration's address:
   // never null).
-  bool truthy() const { return isFloat() ? f != 0.0 : isPointer() || isAddress() || isMemberPointer() || i != 0; }
+  bool truthy() const { return isFloat() ? f != 0.0 : isPointer() || isAddress() || isMemberPointer() || isCast() || i != 0; }
   // Whether truthy() is known here: the address of a weak declaration (GCC's attribute) is null where the link finds no
   // definition of it.
   bool truthKnown() const;
@@ -101,13 +114,13 @@ struct ConstValue
   // Int: an integer, char, bool or enumeration type, the value normalised to its width and
   // signedness; null for a value of no known type, read as a 64-bit signed integer (a null
   // pointer is the Int 0 of a pointer type). Float: float or double. Object: a class or array
-  // type. Pointer, Address: a pointer type. MemberPointer: a member pointer type. Unset: a field's
+  // type. Pointer, Address, Cast: a pointer type. MemberPointer: a member pointer type. Unset: a field's
   // or element's type that no initializer set (reading it is no constant).
   const Ty* type = nullptr;
   int64_t i = 0; // Int; Pointer: the element it points at (the parts' size is one past the end)
   double f = 0.0;
   // Object: a class object's parts (its bases, then its non-static data members, in declaration
-  // order) or an array's elements. Pointer: the array it points into. A copy shares them and a
+  // order) or an array's elements. Pointer: the array it points into. Cast: what was cast. A copy shares them and a
   // write makes new ones, so that no value changes under another's feet.
   std::shared_ptr<const std::vector<ConstValue>> parts;
   // Address, MemberPointer: what it names. Object: where the evaluation found it, one a reference refers to or a base's part, whose

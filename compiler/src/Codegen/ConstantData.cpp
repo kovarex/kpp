@@ -378,6 +378,11 @@ auto codegen::Emitter::constantText(const ConstValue& v, const Ty* t, Node* at, 
       }
       if (v.kind == ConstValue::Kind::Address && v.target)
         return addressConstant(*v.target, at);
+      if (v.kind == ConstValue::Kind::Cast) // (`(Handler)&slot`: slot's address, as slot's type has it; `(Item*)1`)
+      {
+        const ConstValue& from = v.parts->front();
+        return from.kind == ConstValue::Kind::Int ? "inttoptr (i64 " + std::to_string(from.i) + " to ptr)" : constantText(from, from.type, at, depth + 1);
+      }
       return std::nullopt;
     case TyKind::MemberPointer:
     {
@@ -595,6 +600,8 @@ auto codegen::Emitter::addressConstant(const ConstTarget& target, Node* at) -> s
   if (target.decl->kind != NodeKind::VariableDecl || (target.decl->parent && target.decl->parent->kind == NodeKind::FunctionDecl))
     return std::nullopt; // a static local is laid out where its function is emitted
   auto* var = static_cast<VariableDecl*>(target.decl);
+  if (isThreadLocalVariable(var)) // (each thread has its own: one that a kept value holds)
+    return std::nullopt;
   std::string name;
   const Ty* type;
   if (!var->templateParams.empty())
@@ -698,7 +705,7 @@ auto codegen::Emitter::constantData(const Ty* t, Expr* value, VariableDecl* def,
   {
     ConstContextScope context(*this, def);
     GlobalScope::clearConstantReason();
-    v = global.evaluateInitializer(t, value, def->file, def, args, foldHooks(at, layoutFailed));
+    v = global.evaluateInitializer(t, value, def->file, def, args, dataHooks(at, layoutFailed));
     notConstantWhy = v ? std::string() : GlobalScope::constantReason();
   }
   if (layoutFailedOut)
@@ -720,10 +727,19 @@ auto codegen::Emitter::referenceConstant(const Ty* t, Expr* value, VariableDecl*
 {
   Expr* init = referenceInitializer(def, value, t);
   const Ty* target = types.unqualified(types.stripRef(t));
+  // `PropertyRNA& name = reinterpret_cast<PropertyRNA&>(rnaName);`: rnaName where it is, whatever its type (Blender has 17,500 of
+  // them). Until 2026-12-23 bound at startup: a global made before it read through a null reference.
+  bool reinterprets = false;
+  while (Expr* object = reinterpretedObject(init))
+  {
+    init = object;
+    reinterprets = true;
+  }
   const Ty* given = init->ty && init->ty->isKnown() && !types.isDependent(init->ty) ? withCurrentArgs(types.unqualified(types.stripRef(init->ty))) : nullptr;
   std::vector<std::pair<std::string, uint32_t>> path;
   if (!given || !isLvalueExpression(init) || bindsBitField(init) ||
-      (given != target && !(isClass(given) && isClass(target) && (canonicalClass(given, at) == canonicalClass(target, at) || basePath(given, target, path, at)))))
+      (!reinterprets && given != target &&
+       !(isClass(given) && isClass(target) && (canonicalClass(given, at) == canonicalClass(target, at) || basePath(given, target, path, at)))))
     return std::nullopt; // (a temporary, a conversion: bound at run time)
   UnaryExpr address{};
   address.kind = NodeKind::UnaryExpr;
@@ -733,12 +749,24 @@ auto codegen::Emitter::referenceConstant(const Ty* t, Expr* value, VariableDecl*
   address.isKeyword = false;
   address.postfix = false;
   bool layoutFailed = false;
-  const Ty* pointer = types.pointer(types.stripRef(t));
+  const Ty* pointer = types.pointer(reinterprets ? given : types.stripRef(t));
   ConstContextScope context(*this, def);
   std::optional<ConstValue> v = global.evaluateInitializer(pointer, &address, def->file, def, args, foldHooks(at, layoutFailed));
-  if (!v || v->kind != ConstValue::Kind::Address || !v->target || !v->target->decl || (v->target->decl->flags & DF_ThreadLocal))
-    return std::nullopt; // (a thread_local has no address before a thread runs)
+  if (!v || v->kind != ConstValue::Kind::Address || !v->target || !v->target->decl)
+    return std::nullopt;
   return addressConstant(*v->target, at);
+}
+
+auto codegen::Emitter::reinterpretedObject(Expr* e) -> Expr*
+{
+  while (e && e->kind == NodeKind::ParenExpr && !static_cast<ParenExpr*>(e)->holds)
+    e = static_cast<ParenExpr*>(e)->inner;
+  if (!e || !e->ty || !e->ty->isReference())
+    return nullptr;
+  if (e->kind == NodeKind::NamedCastExpr)
+    return static_cast<NamedCastExpr*>(e)->castKind == Kw::reinterpret_cast_ ? static_cast<NamedCastExpr*>(e)->operand : nullptr;
+  Expr* operand = e->kind == NodeKind::CastExpr ? static_cast<CastExpr*>(e)->operand : nullptr;
+  return operand && referenceCast(e->ty, operand, e) == ReferenceCast::Reinterprets ? operand : nullptr;
 }
 
 auto codegen::Emitter::keepsTemporary(const Ty* t, Expr* value, VariableDecl* def, Node* at) -> bool
@@ -937,7 +965,7 @@ auto codegen::Emitter::preEvaluateGlobal(VariableDecl* v, Node* at, const Ty* cl
     bool layoutFailed = false;
     ConstContextScope context(*this, def);
     GlobalScope::clearConstantReason();
-    pre.data = global.evaluateInitializer(st, nullptr, def->file, def, classArgs, foldHooks(at, layoutFailed));
+    pre.data = global.evaluateInitializer(st, nullptr, def->file, def, classArgs, dataHooks(at, layoutFailed));
     pre.why = pre.data ? std::string() : GlobalScope::constantReason();
     pre.evaluated = true;
     if (pre.data && pureData(st, at))
@@ -968,7 +996,7 @@ auto codegen::Emitter::preEvaluateGlobal(VariableDecl* v, Node* at, const Ty* cl
     bool layoutFailed = false;
     ConstContextScope context(*this, def);
     GlobalScope::clearConstantReason();
-    pre.data = global.evaluateInitializer(st, value, def->file, def, classArgs, foldHooks(at, layoutFailed));
+    pre.data = global.evaluateInitializer(st, value, def->file, def, classArgs, dataHooks(at, layoutFailed));
     if (!pre.data && layoutFailed && object)
       throw Unsupported{}; // the failed layout reported itself, as the fold throws it
     pre.why = pre.data ? std::string() : GlobalScope::constantReason();

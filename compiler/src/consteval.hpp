@@ -112,6 +112,10 @@ struct ConstHooks
   // read can change (a class's member list, a member's type, a constructor's noexcept) with no walk of the code holding it
   // having read any of that: a compile server's build looks it up again (GlobalScope::keptTraitValue).
   std::function<void(std::string_view name, const std::vector<const Ty*>& args, bool value)> trait;
+  // What is evaluated is the data of a global or of a static local that needs no constant expression (none constexpr): there a
+  // pointer cast to another type is a value (ConstValue's Cast), in place before any startup code runs, as g++ and clang++
+  // have it.
+  bool data = false;
 };
 
 // The operator of a unary or binary expression (its op and isKeyword), `and`, `not` and `bitor`
