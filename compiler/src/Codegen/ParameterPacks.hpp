@@ -159,6 +159,9 @@
 
     // What the instantiation binds a template parameter pack to (typePackIn found it bound).
     const Ty* boundPack(Decl* pack);
+    // The argument of a template parameter in the instantiation being emitted: of a pack the element that is emitted now
+    // (forEachPackElement), null where there is none.
+    const Ty* argumentInEffect(Decl* param);
 
     // The arguments in effect around an expansion for element i of the packs that it expands.
     static TemplateArgs argsOfElement(const TemplateArgs& around, const std::vector<Decl*>& packs, size_t i, const Node* pattern)

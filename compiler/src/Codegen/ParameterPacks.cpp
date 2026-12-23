@@ -308,6 +308,16 @@ auto codegen::Emitter::boundPack(Decl* pack) -> const Ty*
   return nullptr;
 }
 
+auto codegen::Emitter::argumentInEffect(Decl* param) -> const Ty*
+{
+  const Ty* t = currentArgs ? boundPack(param) : nullptr;
+  if (!t || t->kind != TyKind::Pack)
+    return t;
+  const std::vector<Decl*>& packs = currentArgs->elementPacks;
+  const bool expanded = std::find(packs.begin(), packs.end(), param) != packs.end();
+  return expanded && currentArgs->elementIndex < t->args.size() ? t->args[currentArgs->elementIndex] : nullptr;
+}
+
 auto codegen::Emitter::typePackIn(Node* n, int depth) -> Decl*
 {
   std::vector<Decl*> all;

@@ -1,0 +1,86 @@
+// spec: an element of a pack of constant template arguments that are functions, member functions, data members, variables' addresses or class objects is that function, member or object wherever an expansion or a fold names it, called, passed on, listed or read ([temp.variadic], [temp.arg.nontype])
+// found 2026-12-23: beside Unreal's Lyra; code generation refused each, "a template parameter whose value is not known here"
+i32 one() { return 1; }
+i32 two() { return 2; }
+i32 twice(i32 x) { return x * 2; }
+i32 next1(i32 x) { return x + 1; }
+struct Tool
+{
+  i32 a = 3;
+  i32 b = 4;
+  i32 sum() const { return this.a + this.b; }
+  i32 difference() const { return this.a - this.b; }
+  static i32 seven() { return 7; }
+};
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+  constexpr i32 sum() const { return this.x + this.y; }
+};
+i32 first = 10;
+i32 second = 20;
+using Give = i32 (*)();
+
+template<Give... fs> i32 all() { return (0 + ... + fs()); }
+template<Give... fs> i32 pointed() { return (0 + ... + (*fs)()); }
+template<Give... fs> i32 listed()
+{
+  const Give table[] = {nullptr, fs...};
+  i32 n = 0;
+  for (const Give f : table)
+    if (f)
+      n = n * 10 + f();
+  return n;
+}
+template<auto... fs> i32 inOrder()
+{
+  i32 n = 0;
+  ((n = n * 10 + fs()), ...);
+  return n;
+}
+template<auto... fs> i32 chained(i32 x)
+{
+  ((x = fs(x)), ...);
+  return x;
+}
+template<i32 (Tool::*... ms)() const> i32 methods(const Tool& t) { return (0 + ... + (t.*ms)()); }
+template<i32 Tool::*... ms> i32 members(const Tool& t)
+{
+  i32 n = 0;
+  ((n = n * 10 + t.*ms), ...);
+  return n;
+}
+template<i32*... ps> i32 pointers()
+{
+  ((*ps += 1), ...);
+  return (0 + ... + *ps);
+}
+template<Point... ps> i32 objects()
+{
+  i32 n = 0;
+  ((n = n * 100 + ps.sum() * 10 + ps.x), ...);
+  return n;
+}
+template<Give f> i32 single() { return f(); }
+template<Give... fs> i32 passed() { return (0 + ... + single<fs>()); }
+template<Give... fs> struct Calls
+{
+  static constexpr i32 count = i32(sizeof...(fs));
+  static i32 sum() { return (0 + ... + fs()); }
+  i32 lambdas() const { return (0 + ... + [] { return fs() * 10; }()); }
+};
+template<i32 (*... fs)()> i32 spelled() { return (0 + ... + fs()); }
+
+i32 main()
+{
+  std::println(all<&one, &two>(), " ", all<>(), " ", all<&two>(), " ", pointed<&one, &two>(), " ", listed<&one, &two, &Tool::seven>(), " ", listed<>());
+  std::println(inOrder<&one, &two>(), " ", inOrder<&two, &one, &Tool::seven>(), " ", inOrder<>(), " ", chained<&twice, &next1>(5), " ", chained<&next1, &twice>(5));
+  const Tool t;
+  std::println(methods<&Tool::sum, &Tool::difference>(t), " ", methods<&Tool::sum>(t), " ", members<&Tool::a, &Tool::b>(t), " ", members<&Tool::b, &Tool::a, &Tool::b>(t));
+  std::println(pointers<&first, &second>(), " ", first, " ", second, " ", pointers<&first>(), " ", pointers<>());
+  std::println(objects<Point{1, 2}, Point{3, 4}>(), " ", objects<Point{5, 1}>(), " ", objects<>());
+  std::println(passed<&one, &two>(), " ", Calls<&one, &two>::sum(), " ", +Calls<&one, &two>::count, " ", Calls<&one, &two>().lambdas(), " ", Calls<>::sum());
+  std::println(spelled<&one, &two>(), " ", spelled<>());
+  return 0;
+}

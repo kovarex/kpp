@@ -578,87 +578,75 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           return {object, templateParameterClass(d)};
         if (const Ty* object = templateParameterReferred(d))
           return load(globalAddress(static_cast<VariableDecl*>(object->decl), e, object->functionInstance()), object->inner, e);
-        if (currentArgs)
-          for (auto& [p, bound] : currentArgs->pairs)
+        // (Until 2026-12-23 an element of a pack of them was "a template parameter whose value is not known here".)
+        const Ty* bound = argumentInEffect(d);
+        if (bound && bound->kind == TyKind::Value && bound->decl && bound->decl->kind == NodeKind::FunctionDecl && bound->inner &&
+            types.unqualified(types.stripRef(bound->inner))->kind == TyKind::MemberPointer)
+        {
+          // `template<int (A::*M)()>` given &A::f: what `&A::f` is here, a thunk for a virtual one.
           {
-            if (p == d && bound && bound->kind == TyKind::Value && bound->decl && bound->decl->kind == NodeKind::FunctionDecl && bound->inner &&
-                types.unqualified(types.stripRef(bound->inner))->kind == TyKind::MemberPointer)
-            {
-              // `template<int (A::*M)()>` given &A::f: what `&A::f` is here, a thunk for a virtual one.
-              {
-                auto lock = sharedLock();
-                sh.functionArguments.insert(bound->decl);
-              }
-              NameExpr name{};
-              name.kind = NodeKind::NameExpr;
-              name.token = e->token;
-              name.resolved = bound->decl;
-              UnaryExpr address{};
-              address.kind = NodeKind::UnaryExpr;
-              address.token = e->token;
-              address.op = uint32_t(P::Amp);
-              address.operand = &name;
-              address.ty = types.unqualified(types.stripRef(bound->inner));
-              return unary(&address);
-            }
-            if (p == d && bound && bound->kind == TyKind::Value && bound->decl && bound->decl->kind == NodeKind::FunctionDecl)
-            {
-              auto* f = static_cast<FunctionDecl*>(bound->decl);
-              refuseCAddress(f, e);
-              {
-                auto lock = sharedLock();
-                sh.functionArguments.insert(f);
-              }
-              // A static member function of a class template: the instance's the argument holds (TypeTable::functionValue),
-              // the class that declares it.
-              TemplateArgs fargs;
-              const Ty* classTy = nullptr;
-              if (const Ty* instance = bound->functionInstance())
-              {
-                classTy = instantiationIn(instance, global.owningClass(f), e);
-                if (!classTy)
-                  unsupported(e, "a static member function given as a template argument whose class's instance is not known");
-                fargs = global.classArgsOf(classTy);
-              }
-              return {useFunction(f, fargs, classTy, e), bound->inner};
-            }
-            // `template<int* P>` given &g: the variable's address (until 2026-11-08 "a template parameter whose value is
-            // not known here", in the class's members and in a function template, deduced or not).
-            if (p == d && bound && bound->kind == TyKind::Value && bound->decl && bound->decl->kind == NodeKind::VariableDecl && bound->inner &&
-                types.unqualified(bound->inner)->kind == TyKind::Pointer)
-              return {globalAddress(static_cast<VariableDecl*>(bound->decl), e, bound->functionInstance()), types.unqualified(bound->inner)};
-            if (p == d && bound && bound->kind == TyKind::Value && bound->decl && bound->decl->kind == NodeKind::VariableDecl && bound->inner &&
-                types.unqualified(types.stripRef(bound->inner))->kind == TyKind::MemberPointer)
-            {
-              // `template<int Pos::*Field>` given &Pos::x: the field's offset, as `&Pos::x` gives it.
-              const Ty* mp = types.unqualified(types.stripRef(bound->inner));
-              const Ty* cls = mp->args.empty() ? nullptr : withCurrentArgs(mp->args[0]);
-              std::string addr;
-              if (!cls || !isClass(cls) || !fieldAddress(cls, bound->decl, "null", addr, e))
-                unsupported(e, "a pointer to a member given as a template argument that is no field of its class");
-              std::string r = newTemp();
-              append(fn, "  ", r, " = ptrtoint ptr ", addr, " to ", memberOffsetType(), "\n");
-              return {r, mp};
-            }
+            auto lock = sharedLock();
+            sh.functionArguments.insert(bound->decl);
           }
+          NameExpr name{};
+          name.kind = NodeKind::NameExpr;
+          name.token = e->token;
+          name.resolved = bound->decl;
+          UnaryExpr address{};
+          address.kind = NodeKind::UnaryExpr;
+          address.token = e->token;
+          address.op = uint32_t(P::Amp);
+          address.operand = &name;
+          address.ty = types.unqualified(types.stripRef(bound->inner));
+          return unary(&address);
+        }
+        if (bound && bound->kind == TyKind::Value && bound->decl && bound->decl->kind == NodeKind::FunctionDecl)
+        {
+          auto* f = static_cast<FunctionDecl*>(bound->decl);
+          refuseCAddress(f, e);
+          {
+            auto lock = sharedLock();
+            sh.functionArguments.insert(f);
+          }
+          // A static member function of a class template: the instance's the argument holds (TypeTable::functionValue),
+          // the class that declares it.
+          TemplateArgs fargs;
+          const Ty* classTy = nullptr;
+          if (const Ty* instance = bound->functionInstance())
+          {
+            classTy = instantiationIn(instance, global.owningClass(f), e);
+            if (!classTy)
+              unsupported(e, "a static member function given as a template argument whose class's instance is not known");
+            fargs = global.classArgsOf(classTy);
+          }
+          return {useFunction(f, fargs, classTy, e), bound->inner};
+        }
+        // `template<int* P>` given &g: the variable's address (until 2026-11-08 "a template parameter whose value is
+        // not known here", in the class's members and in a function template, deduced or not).
+        if (bound && bound->kind == TyKind::Value && bound->decl && bound->decl->kind == NodeKind::VariableDecl && bound->inner &&
+            types.unqualified(bound->inner)->kind == TyKind::Pointer)
+          return {globalAddress(static_cast<VariableDecl*>(bound->decl), e, bound->functionInstance()), types.unqualified(bound->inner)};
+        if (bound && bound->kind == TyKind::Value && bound->decl && bound->decl->kind == NodeKind::VariableDecl && bound->inner &&
+            types.unqualified(types.stripRef(bound->inner))->kind == TyKind::MemberPointer)
+        {
+          // `template<int Pos::*Field>` given &Pos::x: the field's offset, as `&Pos::x` gives it.
+          const Ty* mp = types.unqualified(types.stripRef(bound->inner));
+          const Ty* cls = mp->args.empty() ? nullptr : withCurrentArgs(mp->args[0]);
+          std::string addr;
+          if (!cls || !isClass(cls) || !fieldAddress(cls, bound->decl, "null", addr, e))
+            unsupported(e, "a pointer to a member given as a template argument that is no field of its class");
+          std::string r = newTemp();
+          append(fn, "  ", r, " = ptrtoint ptr ", addr, " to ", memberOffsetType(), "\n");
+          return {r, mp};
+        }
         // `template<double D>` given 1.25 (C++20): the exact constant its bits are (TypeTable::floatBits); of a pack of
         // them (`(Ds + ... + 0.0)`), the element bound now (forEachPackElement).
-        if (currentArgs)
-          for (auto& [p, bound] : currentArgs->pairs)
-          {
-            const Ty* one = p == d ? bound : nullptr;
-            if (one && one->kind == TyKind::Pack)
-            {
-              const std::vector<Decl*>& element = currentArgs->elementPacks;
-              bool expanding = std::find(element.begin(), element.end(), d) != element.end();
-              one = expanding && currentArgs->elementIndex < one->args.size() ? one->args[currentArgs->elementIndex] : nullptr;
-            }
-            if (one && one->kind == TyKind::Value && !one->decl && !one->isObjectValue() && one->inner && types.unqualified(one->inner)->kind == TyKind::Float)
-            {
-              const Ty* ft = types.unqualified(one->inner);
-              return {floatConstant(TypeTable::floatOfBits(one->value, ft->bits), ft->bits), ft};
-            }
-          }
+        if (bound && bound->kind == TyKind::Value && !bound->decl && !bound->isObjectValue() && bound->inner &&
+            types.unqualified(bound->inner)->kind == TyKind::Float)
+        {
+          const Ty* ft = types.unqualified(bound->inner);
+          return {floatConstant(TypeTable::floatOfBits(bound->value, ft->bits), ft->bits), ft};
+        }
         std::optional<int64_t> v = evalConst(e);
         const Ty* t = e->ty ? types.stripRef(e->ty) : nullptr;
         if (t && t->kind == TyKind::Value && t->inner)
@@ -1949,11 +1937,7 @@ auto codegen::Emitter::deleterFor(const Ty* key, const std::string& irName, std:
 
 auto codegen::Emitter::templateParameterObject(Decl* d, Node* at) -> std::string
 {
-  const Ty* bound = nullptr;
-  if (currentArgs)
-    for (auto& [p, b] : currentArgs->pairs)
-      if (p == d)
-        bound = b;
+  const Ty* bound = argumentInEffect(d);
   if (!bound || !bound->isObjectValue())
     return "";
   const Ty* cls = types.unqualified(bound->inner);
@@ -1969,25 +1953,16 @@ auto codegen::Emitter::templateParameterObject(Decl* d, Node* at) -> std::string
 
 auto codegen::Emitter::templateParameterReferred(Decl* d) -> const Ty*
 {
-  if (currentArgs)
-    for (auto& [p, b] : currentArgs->pairs)
-    {
-      const Ty* one = p == d ? b : nullptr;
-      if (one && one->kind == TyKind::Pack && std::find(currentArgs->elementPacks.begin(), currentArgs->elementPacks.end(), d) != currentArgs->elementPacks.end())
-        one = currentArgs->elementIndex < one->args.size() ? one->args[currentArgs->elementIndex] : nullptr;
-      if (one && one->kind == TyKind::Value && one->decl && one->decl->kind == NodeKind::VariableDecl && one->inner && one->inner->isReference())
-        return one;
-    }
-  return nullptr;
+  const Ty* bound = argumentInEffect(d);
+  return bound && bound->kind == TyKind::Value && bound->decl && bound->decl->kind == NodeKind::VariableDecl && bound->inner && bound->inner->isReference()
+           ? bound
+           : nullptr;
 }
 
 auto codegen::Emitter::templateParameterClass(Decl* d) -> const Ty*
 {
-  if (currentArgs)
-    for (auto& [p, b] : currentArgs->pairs)
-      if (p == d && b && b->isObjectValue())
-        return types.unqualified(b->inner);
-  return nullptr;
+  const Ty* bound = argumentInEffect(d);
+  return bound && bound->isObjectValue() ? types.unqualified(bound->inner) : nullptr;
 }
 
 auto codegen::Emitter::programAllocationFunctions() -> bool
