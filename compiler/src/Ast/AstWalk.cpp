@@ -242,6 +242,7 @@ namespace
           expr(f->condition);
           expr(f->explicitCondition);
           expr(f->noexceptCondition);
+          expr(f->overrideCondition);
           exprs(f->objectArgs);
           break;
         }

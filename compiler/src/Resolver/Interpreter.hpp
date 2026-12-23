@@ -589,9 +589,11 @@
   // Whether the object e names is of e's class itself, whose virtual functions its type alone tells, and no base's part of another
   // class's object: a variable, a data member or an array's element that is no reference, or a prvalue.
   bool constWholeObject(Expr* e, const TypeContext& ctx);
+  // Whether a call of f, a member of its class under subst, is a virtual call: f is virtual there (virtualIn).
+  bool constCallsVirtual(FunctionDecl* f, const Subst* subst);
   // Whether f runs on an object whose own class is not known, a base's part (ConstValue::basePart) or none at all: what f's class
   // alone decides (`numbers.size()` of a run-time Array), so no virtual function, the reason kept (constWhy).
-  bool constRunsOnUnknown(FunctionDecl* f);
+  bool constRunsOnUnknown(FunctionDecl* f, const Subst* subst);
   // Where the object e names stands, held by the run or a variable of static storage's: e evaluated again, where that has no side
   // effect.
   std::optional<ConstPlace> constObjectPlace(Expr* e, const TypeContext& ctx, int depth);

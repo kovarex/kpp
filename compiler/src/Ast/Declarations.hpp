@@ -239,6 +239,9 @@ struct FunctionDecl : Decl
   Expr* condition = nullptr; // conditional(expr): calls compile to nothing while expr is false.
   Expr* explicitCondition = nullptr; // explicit(expr): explicit only while expr (a template parameter, usually) is true.
   Expr* noexceptCondition = nullptr; // noexcept(expr): noexcept only while expr is true (`noexcept(false)`, `noexcept(isNothrowMoveConstructible<T>)`).
+  // override(expr), with DF_Override: overrides where expr is true, and nothing where it is false (`override(std::isBaseOf<Base, T>)`,
+  // design.md 23b): each instance of its class template says which (saysVirtual, Impl::virtualIn).
+  Expr* overrideCondition = nullptr;
   // `Pair<int, Mode> five(a, m);` at namespace scope: the names as expressions. The resolver makes
   // the declaration an object constructed from them when they are variables (design.md rule 2).
   Span<Expr*> objectArgs;
@@ -280,6 +283,12 @@ struct FunctionDecl : Decl
   bool ofMemberTemplate = false;
   RefQualifier refQualifier = RefQualifier::None;
 };
+// Whether a member function says itself that it is virtual, in every instance of its class: `virtual` or `override`. One that says
+// `override(condition)` alone is virtual only where it overrides, which its class's bases tell (Impl::virtualIn).
+inline bool saysVirtual(const Decl* d)
+{
+  return (d->flags & DF_Virtual) || ((d->flags & DF_Override) && !static_cast<const FunctionDecl*>(d)->overrideCondition);
+}
 // Defaulted where it is declared (`Flow() = default;` in its class): not user-provided, so trivial where the implicit one
 // would be, its exception specification the implicit one's. One that a definition after it defaults is user-provided
 // (FunctionDecl::defaultedOutOfLine), though its body is the implicit one's too.

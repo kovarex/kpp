@@ -1,0 +1,73 @@
+// spec: `override(condition)` that says otherwise than the function does is an error in each such instance: true where it overrides no virtual function, false where it overrides one (as an override that does not say so is), or no constant, or a value of a type that is neither a bool nor an integer, a function that is not called
+// found 2026-12-23, written with `override(condition)`
+// error: override_with_a_condition_that_tells_otherwise_is_error.kpp:23: error: `override(!std::isBaseOf<Collector, T>)` is false in Inverted<Collector>, where collect overrides a virtual function
+// error: override_with_a_condition_that_tells_otherwise_is_error.kpp:23: error: `override(!std::isBaseOf<Collector, T>)` is true in Inverted<Plain>, where collect overrides no virtual function
+// error: override_with_a_condition_that_tells_otherwise_is_error.kpp:29: error: `override(std::isBaseOf<Collector, T>)` is false in List<List<Plain>>, where collect overrides a virtual function
+// error: override_with_a_condition_that_tells_otherwise_is_error.kpp:36: error: `override(limit > 2)` is no constant in Limited<Collector> that the compiler can evaluate
+// error: override_with_a_condition_that_tells_otherwise_is_error.kpp:41: error: `override(sizeof(i32) == 8)` is false, and collect overrides a virtual function
+// error: override_with_a_condition_that_tells_otherwise_is_error.kpp:46: error: `override(sizeof(i32) == 4)` is true, and collect overrides no virtual function
+// error: override_with_a_condition_that_tells_otherwise_is_error.kpp:52: error: the condition of override(...) is a value of type bool()*, neither a bool nor an integer ([expr.const] 10)
+// error: override_with_a_condition_that_tells_otherwise_is_error.kpp:58: error: the condition of override(...) is a value of type bool()*, neither a bool nor an integer ([expr.const] 10) (in T = Collector)
+class Collector
+{
+public:
+  virtual i32 collect() const { return 1; }
+};
+class Plain
+{
+};
+template<typename T>
+class Inverted : public T
+{
+public:
+  i32 collect() const override(!std::isBaseOf<Collector, T>) { return 2; }
+};
+template<typename T>
+class List : public T
+{
+public:
+  virtual i32 collect() const override(std::isBaseOf<Collector, T>) { return 3; }
+};
+i32 limit = 3;
+template<typename T>
+class Limited : public T
+{
+public:
+  i32 collect() const override(limit > 2) { return 4; }
+};
+class Forgets : public Collector
+{
+public:
+  i32 collect() const override(sizeof(i32) == 8) { return 5; }
+};
+class Claims : public Plain
+{
+public:
+  i32 collect() const override(sizeof(i32) == 4) { return 6; }
+};
+constexpr bool quiet() { return true; }
+class Names : public Collector
+{
+public:
+  i32 collect() const override(quiet) { return 7; }
+};
+template<typename T>
+class NamesInstance : public T
+{
+public:
+  i32 collect() const override(quiet) { return 8; }
+};
+i32 main()
+{
+  Inverted<Collector> collector;
+  Inverted<Plain> plain;
+  List<Collector> list;
+  List<Plain> plainList;
+  List<List<Plain>> twoLists; // overrides List<Plain>'s, which is virtual though it overrides nothing
+  Limited<Collector> limited;
+  Forgets forgets;
+  Claims claims;
+  Names names;
+  NamesInstance<Collector> namesInstance;
+  return collector.collect() + plain.collect() + list.collect() + plainList.collect() + twoLists.collect() + limited.collect() + forgets.collect() + claims.collect() + names.collect() + namesInstance.collect();
+}

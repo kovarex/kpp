@@ -504,7 +504,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   bool ownVptr = false;
   if (primary < 0)
     for (Decl* m : members)
-      if (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override)) && !(m->flags & (DF_Static | DF_Constructor)) &&
+      if (m->kind == NodeKind::FunctionDecl && saysVirtual(m) && !(m->flags & (DF_Static | DF_Constructor)) &&
           m->templateParams.empty())
         ownVptr = true;
   out.polymorphic = primary >= 0 || ownVptr;

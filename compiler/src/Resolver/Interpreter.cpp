@@ -3940,7 +3940,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   // its class, no virtual call ([class.virtual] 16).
   bool qualified = callee->name.qualified();
   if (!self)
-    return qualified || constRunsOnUnknown(f) ? constRun(f, values, fctx, depth, nullptr, &places, &categories, nullptr, returnPlace) : std::nullopt;
+    return qualified || constRunsOnUnknown(f, fctx.subst) ? constRun(f, values, fctx, depth, nullptr, &places, &categories, nullptr, returnPlace) : std::nullopt;
   std::optional<ConstValue> object = constRead(*self);
   if ((qualified || instance) && object && object->isObject() && object->type && f->parent)
   {
@@ -4215,7 +4215,7 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
   if (held && !held->isObject())
     held.reset();
   if (!held) // what the object's type decides (Array::size of a run-time array)
-    return qualified || (m->op == P::Dot && constWholeObject(m->base, ctx)) || constRunsOnUnknown(f)
+    return qualified || (m->op == P::Dot && constWholeObject(m->base, ctx)) || constRunsOnUnknown(f, fctx.subst)
              ? constRun(f, values, fctx, depth, nullptr, &places, &categories) : std::nullopt;
   if ((qualified || instance) && held->type && f->parent)
   {
@@ -4682,9 +4682,18 @@ auto GlobalScope::Impl::constWholeObject(Expr* e, const TypeContext& ctx) -> boo
   return t && t->kind == TyKind::Class && t->isKnown() && !types.isDependent(t) && !mentionsUnknown(t);
 }
 
-auto GlobalScope::Impl::constRunsOnUnknown(FunctionDecl* f) -> bool
+auto GlobalScope::Impl::constCallsVirtual(FunctionDecl* f, const Subst* subst) -> bool
 {
-  if (!(f->flags & (DF_Virtual | DF_Override)))
+  if (!(f->flags & (DF_Virtual | DF_Override)) || saysVirtual(f))
+    return (f->flags & (DF_Virtual | DF_Override)) != 0;
+  Decl* cls = owningClassOf(f);
+  const Ty* self = cls ? selfType(cls) : nullptr;
+  return !self || virtualIn(f, subst ? substitute(self, *subst) : self);
+}
+
+auto GlobalScope::Impl::constRunsOnUnknown(FunctionDecl* f, const Subst* subst) -> bool
+{
+  if (!constCallsVirtual(f, subst))
     return true;
   if (constWhy().empty())
     constWhy() = "a virtual call on an object whose own class the evaluator does not know there";
@@ -5899,7 +5908,7 @@ auto GlobalScope::Impl::constPointeePlace(const ConstValue& p, int depth) -> std
 auto GlobalScope::Impl::constOverride(FunctionDecl* f, const Subst* subst, const ConstPlace& at, int depth, bool& unknown) -> std::optional<ConstOverride>
 {
   unknown = false;
-  if (!(f->flags & (DF_Virtual | DF_Override)) || (f->flags & DF_Destructor) || f->name.empty())
+  if (!constCallsVirtual(f, subst) || (f->flags & DF_Destructor) || f->name.empty())
     return std::nullopt;
   const ConstPlace part = constResolve(at);
   bool followed = false;
@@ -5909,7 +5918,7 @@ auto GlobalScope::Impl::constOverride(FunctionDecl* f, const Subst* subst, const
     return std::nullopt;
   if (object->basePart && (place.path.empty() || !followed))
   {
-    unknown = !constRunsOnUnknown(f);
+    unknown = !constRunsOnUnknown(f, subst);
     return std::nullopt;
   }
   // The steps from the whole object to its part of f's class, each into a base, and the classes they lead through.
@@ -6149,7 +6158,7 @@ auto GlobalScope::Impl::constLayoutOf(const Ty* t, int /*depth*/) -> const Const
     {
       if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor))
         layout->constructors.push_back(static_cast<FunctionDecl*>(m));
-      if (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override | DF_Pure)))
+      if (m->kind == NodeKind::FunctionDecl && (saysVirtual(m) || (m->flags & DF_Pure)))
         layout->declaresVirtual = true;
       if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.empty() && static_cast<ClassDecl*>(m)->isDefinition)
       {
@@ -11816,7 +11825,7 @@ auto GlobalScope::Impl::constCAllocation(std::string_view name, const std::vecto
     if (!l || !l->decl || d > 32)
       return true;
     for (Decl* m : membersRead(l->decl))
-      if (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override)))
+      if (m->kind == NodeKind::FunctionDecl && saysVirtual(m))
         return true;
     for (const Ty* b : l->bases)
       if (polymorphic(constLayoutOf(b, depth + 1), d + 1))
@@ -14772,7 +14781,7 @@ auto GlobalScope::Impl::constRun(FunctionDecl* f, const std::vector<ConstValue>&
   // time: language/consteval_virtual_call_through_base_pointer), its overrider run on its part of
   // the class that declares it. Not one named with its class (`A::f()` in B's override of f ran B's
   // again, until calls nested 512 deep: language/consteval_qualified_call_is_no_virtual_call).
-  if (!qualified && self && *self && !selfPlace && (*self)->basePart && !constRunsOnUnknown(f))
+  if (!qualified && self && *self && !selfPlace && (*self)->basePart && !constRunsOnUnknown(f, fctx.subst))
     return std::nullopt;
   bool unknown = false;
   if (!qualified && self && *self && selfPlace)

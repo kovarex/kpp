@@ -2146,6 +2146,8 @@ auto GlobalScope::Impl::Walker::walkDeclaredCondition(Expr* condition, const cha
       return;
     }
   }
+  if (std::string_view(word) == "override")
+    return; // (its value beside what the function overrides, for each instance: Impl::checkOverrideCondition)
   const std::string saved = Impl::constWhy();
   Impl::constWhy().clear();
   const bool known = impl.constCondition(condition, ctx(), 0).has_value();
@@ -3249,7 +3251,7 @@ auto GlobalScope::Impl::Walker::checkedWithClass(Impl& impl, Decl* m, const Ty* 
     return false;
   if (Impl::isMemberSpecialization(static_cast<FunctionDecl*>(m)))
     return impl.memberSpecializationIsFor(static_cast<FunctionDecl*>(m), classTy); // `template<> R Button<RecipeID>::f()`: for its instantiation only
-  if (allMembers || (m->flags & (DF_Virtual | DF_Override | DF_Final | DF_Destructor)))
+  if (allMembers || saysVirtual(m) || (m->flags & (DF_Final | DF_Destructor)) || impl.virtualIn(static_cast<FunctionDecl*>(m), classTy))
     return true;
   // A copy or move constructor (`Holder(const Holder& other)`, `Holder(Holder&& other)`): code generation runs it wherever an
   // instance is copied or moved, which no call names (a variable's initializer, an argument, a return, the implicit copy of a
@@ -14131,6 +14133,8 @@ auto GlobalScope::Impl::Walker::checkOverride(FunctionDecl* f) -> void
   if (!self || !self->isKnown() || types.isDependent(self))
     return;
   std::optional<bool> overrides = impl.overridesVirtual(self, impl.overrideKey(f, self), 0);
+  if (overrides && f->overrideCondition)
+    return impl.checkOverrideCondition(f, self, *overrides);
   if (!overrides || *overrides != unmarked)
     return;
   const NamePart& n = f->name.last();
@@ -21675,13 +21679,14 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         checkTypeNamesNoVariable(f->trailingReturn, f->trailingReturn->token, "a function's result is a type");
       walkExpr(f->requiresClause);
       walkExpr(f->condition);
-      if (f->noexceptCondition || f->explicitCondition)
+      if (f->noexceptCondition || f->explicitCondition || f->overrideCondition)
       {
         Restore owner(initializedBy);
         if (activeSubst && !bodyOf && !initializedBy)
           initializedBy = f; // (an instance's errors in them are its own: reportInInstance)
         walkDeclaredCondition(f->noexceptCondition, "noexcept");
         walkDeclaredCondition(f->explicitCondition, "implicit");
+        walkDeclaredCondition(f->overrideCondition, "override");
       }
       checkDefinedOnce(f);
       checkSpecializesTemplate(f);

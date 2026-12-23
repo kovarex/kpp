@@ -4,7 +4,7 @@
 // error: override_is_required.kpp:39: error: g overrides a virtual function: write `int g() const override`, not `int g() const`
 // no-warning: override_is_required.kpp:41:
 // no-warning: override_is_required.kpp:42:
-// error: override_is_required.kpp:51: error: g says override and overrides no virtual function in Mixin<Bare>: remove `override`
+// error: override_is_required.kpp:51: error: g says override and overrides no virtual function in Mixin<Bare> (one that overrides in some instances alone says `override(condition)`): remove `override`
 // no-warning: override_is_required.kpp:25:
 // no-warning: override_is_required.kpp:26:
 // no-warning: override_is_required.kpp:23:
