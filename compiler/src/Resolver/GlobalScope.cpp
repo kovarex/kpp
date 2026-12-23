@@ -2922,8 +2922,9 @@ bool GlobalScope::constantRequired(const VariableDecl* v, const VariableDecl* de
   if (((v->flags | def->flags) & DF_Constexpr) != 0)
     return true;
   // `static const int size = A * B;` in its class: an integral (or enumeration) member's initializer there is a
-  // constant expression ([class.static.data] 4); one outside the class, or a const variable's, may be built at startup.
-  bool inClass = def->init && def->parent && def->parent->kind == NodeKind::ClassDecl && (def->flags & DF_Static);
+  // constant expression ([class.static.data] 4); one outside the class, or a const variable's, may be built at startup, and so
+  // may an `inline` member's, `inline static const i32 index = registerField(...);` (until 2026-12-23 an error: 101 of Lyra's).
+  bool inClass = def->init && def->parent && def->parent->kind == NodeKind::ClassDecl && (def->flags & DF_Static) && !((v->flags | def->flags) & DF_Inline);
   return inClass && t && t->isConst && (t->kind == TyKind::Int || t->kind == TyKind::Char || t->kind == TyKind::Bool || t->kind == TyKind::Enum);
 }
 

@@ -1080,7 +1080,7 @@ public:
   static std::string constantReason();
   static void clearConstantReason();
   // Whether the initializer of v (defined by def, of type t) is one that C++ requires to be a constant: a constexpr variable's,
-  // a static const integral member's in its class.
+  // a static const integral member's in its class, one not `inline`.
   static bool constantRequired(const VariableDecl* v, const VariableDecl* def, const Ty* t);
   // What an object no call operator of which takes these arguments is called through
   // (Impl::surrogateFunction): a conversion's pointer or reference to a function, or null.
