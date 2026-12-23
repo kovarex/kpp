@@ -1435,6 +1435,8 @@
       {
         while (at < text.size() && (isspace((unsigned char)text[at]) || text[at] == ';' || text[at] == '\\'))
           ++at;
+        if (at >= text.size())
+          return false;
         if (text.compare(at, 2, "//") == 0 || (text[at] == '#' && (at == 0 || text.find_last_not_of(" \t", at - 1) == std::string::npos ||
                                                                    text[text.find_last_not_of(" \t", at - 1)] == '\n')))
           at = uint32_t(std::min(text.find('\n', at), text.size())); // (a comment, or a line `#undef CALL_DESTRUCTOR`)
@@ -1446,8 +1448,6 @@
         else
           break;
       }
-      if (at >= text.size())
-        return false;
       uint32_t wordEnd = at;
       while (wordEnd < text.size() && isIdentChar(text[wordEnd]))
         ++wordEnd;
