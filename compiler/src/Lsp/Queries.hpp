@@ -590,7 +590,49 @@ struct Queries
 
   // What names a declaration whatever lines are written above it, and what a query takes as its name: the qualified name, a
   // function's with its parameters' types, a file's private one's with the file's tag.
+  // Where several functions share a name and parameters (each private to its file, overloads that differ by a constraint,
+  // a specialization beside its template), the id is the function's place, which names it too.
   std::string idOf(Decl* d)
+  {
+    std::string id = this->nameAndParameters(d);
+    if (d->kind != NodeKind::FunctionDecl || !this->program.global || !hasTokens(d))
+      return id;
+    std::call_once(this->idsCounted, [&]
+    {
+      std::unordered_set<Decl*> seen;
+      std::function<void(Span<Decl*>)> walk = [&](Span<Decl*> decls)
+      {
+        for (Decl* x : decls)
+        {
+          if (x->kind == NodeKind::FunctionDecl && (static_cast<FunctionDecl*>(x)->body || (x->flags & DF_Default)) && hasTokens(x))
+          {
+            Decl* c = this->server.canonical(this->global(), x);
+            Decl* defined = this->global().definitionOf(c);
+            if (seen.insert(defined ? defined : c).second)
+              ++this->idCounts[this->nameAndParameters(c)];
+          }
+          walk(childrenOf(x));
+        }
+      };
+      for (const ParsedFile* file : this->program.files)
+        if (file->tokens && !file->path.empty() && file->path[0] != '<' && !file->isImported)
+          walk(file->decls);
+    });
+    auto count = this->idCounts.find(id);
+    if (count == this->idCounts.end() || count->second < 2)
+      return id;
+    // (a test with a fixture is its body, a member of the fixture's class, and the function the parser writes to run it,
+    // both at the test's place)
+    if (id.starts_with("test ") || id.starts_with("generate "))
+      return d->parent && d->parent->kind == NodeKind::ClassDecl ? id : id + " (its runner)";
+    Decl* defined = this->global().definitionOf(d);
+    return this->place(defined && hasTokens(defined) ? defined : d);
+  }
+
+  std::once_flag idsCounted;
+  std::unordered_map<std::string, int> idCounts;
+
+  std::string nameAndParameters(Decl* d)
   {
     std::string id = this->qualified(d);
     if (std::string tagged = this->server.qualifiedNameShown(this->program, d); tagged.find("__kpp_") == std::string::npos)

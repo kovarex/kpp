@@ -56,7 +56,8 @@ A name is written as code writes it, and the tail of a qualified name is enough 
 private declaration is named as code writes it, without the file's tag the IR gives it (`Doubling.kpp@7435d6d3::`),
 since an answer's place names the file; a name with that tag is taken too, of that file's declarations alone. A function's
 id, its qualified name with its parameters' types (`Box::grow(i32)`, `Box::volume() const`), picks that overload and
-stays as it is when lines move; parentheses that are no overload's parameters are a call's and pick none. `--line N`, or
+stays as it is when lines move; parentheses that are no overload's parameters are a call's and pick none. Where several
+functions share one (each private to its file, overloads that differ by a constraint), the id is the function's place. `--line N`, or
 `NAME:LINE` for one name of several, picks one of several declarations so named (overloads): the one whose name is
 on that line, as `find` and `declaration` give it (`Box::grow:14`), else the one whose text holds it, so a use's
 line from `references` names the function it is in. A place, `FILE.kpp:LINE`, is a name too, in every tool that
