@@ -1,0 +1,39 @@
+// spec: a constant calls a function with a parameter pack through a pointer to its instance ([expr.const]), its elements the arguments, as at run time: a constexpr pointer, one given as a template argument, one in an array, one that a function returns
+// found 2026-12-23: the call was "no constant the compiler could evaluate"
+template<typename T, typename... Ts>
+constexpr i32 more(T first, Ts... rest) { return i32(first) * 10 + i32(sizeof...(Ts)) + (0 + ... + i32(rest)); }
+template<typename... Ts>
+constexpr i32 sum(Ts... values) { return (0 + ... + i32(values)); }
+
+struct Q
+{
+  i32 base = 100;
+  template<typename... Ts>
+  constexpr i32 plus(Ts... values) const { return this.base + (0 + ... + i32(values)); }
+};
+
+constexpr i32 (*held)(i8, i16) = &sum<i8, i16>;
+constexpr i32 (*none)() = &sum<>;
+constexpr i32 (*byType)(i8, i16, i32) = &more;
+constexpr i32 (*both[2])(i32, i32) = {&sum<i32, i32>, &more<i32, i32>};
+constexpr i32 (Q::*member)(i8, i32) const = &Q::plus<i8, i32>;
+constexpr Q q;
+
+template<i32 (*F)(i8, i16, i32)>
+constexpr i32 three() { return F(1, 2, 3); }
+template<auto F>
+constexpr i32 two() { return F(4, 5); }
+
+i32 main()
+{
+  constexpr i32 a = held(1, 2);
+  constexpr i32 b = none();
+  constexpr i32 c = byType(1, 2, 3);
+  constexpr i32 d = both[0](4, 5) * 100 + both[1](4, 5);
+  constexpr i32 e = (q.*member)(3, 4);
+  constexpr i32 f = three<&more<i8, i16, i32>>();
+  constexpr i32 g = two<&sum<i32, i32>>();
+  std::println(a, " ", b, " ", c, " ", d, " ", e, " ", f, " ", g);
+  std::println(held(1, 2), " ", none(), " ", byType(1, 2, 3), " ", both[0](4, 5) * 100 + both[1](4, 5), " ", (q.*member)(3, 4), " ", three<&more<i8, i16, i32>>(), " ", two<&sum<i32, i32>>());
+  return 0;
+}

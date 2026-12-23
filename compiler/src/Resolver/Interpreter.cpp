@@ -11085,7 +11085,8 @@ auto GlobalScope::Impl::constCallThrough(const ConstValue& fn, CallExpr* c, cons
   if (!fn.isAddress() || !fn.target->decl || fn.target->decl->kind != NodeKind::FunctionDecl)
     return std::nullopt;
   auto* f = static_cast<FunctionDecl*>(fn.target->decl);
-  if (!constDefinition(f) || !constRunnableBody(constDefinition(f)->body) || c->args.size() > f->params.size())
+  const bool pack = f->params.size() && static_cast<ParamDecl*>(f->params[f->params.size() - 1])->isPack;
+  if (!constDefinition(f) || !constRunnableBody(constDefinition(f)->body) || (c->args.size() > f->params.size() && !pack))
     return std::nullopt;
   Subst bound = fn.target->owner ? substFor(fn.target->owner) : Subst{};
   for (const auto& [param, arg] : fn.target->args)
