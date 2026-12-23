@@ -1167,6 +1167,15 @@ auto GlobalScope::Impl::constTakesAddressOf(const ParamDecl* p) -> bool
         taken = taken || names(u->operand);
       else if (auto* c = static_cast<CallExpr*>(n); n->kind == NodeKind::CallExpr && c->args.size() == 1 && c->callee && c->callee->kind == NodeKind::NameExpr)
         taken = taken || (names(c->args[0]) && symbols.name(static_cast<NameExpr*>(c->callee)->name.last().symbol) == "addressOf");
+      else if (n->kind == NodeKind::LambdaExpr)
+      {
+        // (a lambda that captures it by reference: its closure holds the address, constClosure)
+        auto* l = static_cast<LambdaExpr*>(n);
+        for (const LambdaCapture& c : l->captures)
+          taken = taken || (c.byRef && !c.isThis && (c.init ? names(c.init) : c.symbol == p->name));
+        if (l->defaultCapture == 2)
+          forEachNode(l->body, [&](Node* inner) { taken = taken || (inner->kind == NodeKind::NameExpr && names(static_cast<Expr*>(inner))); });
+      }
     };
     forEachNode(f->body, look);
     for (const FunctionDecl::CtorInit& init : f->ctorInits)

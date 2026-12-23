@@ -1,0 +1,32 @@
+// spec: in a constant a `const T&` or `T&&` parameter given a value (a literal, a converted number, a class's temporary) refers to an object that a lambda captures by reference as any other's: named in its captures, by `[&]`, by `[&w = v]`, in a lambda inside it, and each of a pack of them
+// found 2026-12-23 beside Unreal's TStaticArray, whose generator lambda captures its constructor's `const T&` arguments so: "a lambda's capture the evaluator cannot make".
+template<typename F> constexpr i32 run(F f) { return i32(f()); }
+struct Num
+{
+  i32 n;
+  constexpr Num(i32 n) : n(n) { }
+  constexpr ~Num() { }
+};
+constexpr i32 named(const i32& v) { return run([&v] { return v * 2; }); }
+constexpr i32 byDefault(const i32& v) { return run([&] { return v * 2; }); }
+constexpr i32 object(const Num& v) { return run([&v] { return v.n * 2; }); }
+constexpr i32 changed(i32&& v) { const i32 twice = run([&] { v += 1; return v * 2; }); return twice * 10 + v; }
+constexpr i32 initialized(const i32& v) { return run([&w = v] { return w * 2; }); }
+constexpr const i32& same(const i32& v) { return v; }
+constexpr i32 through(const i32& v) { return run([&] { return same(v) * 2; }); }
+constexpr i32 nested(const i32& v) { return run([&] { return run([&] { return v * 2; }); }); }
+template<typename... Ts> constexpr i32 pack(const Ts&... ts) { return run([&] { return (0 + ... + i32(ts)); }); }
+template<typename... Ts> constexpr i32 packNamed(const Ts&... ts) { return run([&ts...] { return (0 + ... + i32(ts)); }); }
+template<typename T> constexpr i32 forwarded(T&& t) { return run([&t] { return i32(t) * 3; }); }
+
+constexpr i8 small = 5;
+constexpr i32 constants[] = {named(3), named(small), byDefault(small), object(Num(4)), changed(5), initialized(6), through(7), nested(small), pack(1, small, 2.5),
+                             packNamed(1, i8(2), 3.0), forwarded(i8(4)), forwarded(small)};
+i32 main()
+{
+  const i32 atRunTime[] = {named(3), named(small), byDefault(small), object(Num(4)), changed(5), initialized(6), through(7), nested(small), pack(1, small, 2.5),
+                           packNamed(1, i8(2), 3.0), forwarded(i8(4)), forwarded(small)};
+  for (i32 i = 0; i < 12; ++i)
+    std::println(constants[i], " ", atRunTime[i]);
+  return 0;
+}
