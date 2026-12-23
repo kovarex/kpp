@@ -173,7 +173,7 @@ auto codegen::Emitter::sameEnumeration(const Ty* a, const Ty* b) -> bool
 {
   a = types.unqualified(a);
   b = types.unqualified(b);
-  auto unknownInstance = [&](const Ty* t) { return t->args.empty() || types.isDependent(t); };
+  auto unknownInstance = [&](const Ty* t) { return !TypeTable::ofInstance(t) || types.isDependent(t); };
   return a->kind == TyKind::Enum && b->kind == TyKind::Enum && (a == b || (a->decl == b->decl && (unknownInstance(a) || unknownInstance(b))));
 }
 
@@ -2252,7 +2252,7 @@ auto codegen::Emitter::qualifierClass(Node* e, Node* at) -> const Ty*
     return nullptr;
   const Ty* q = qualifierOf(static_cast<NameExpr*>(e));
   q = q ? types.unqualified(types.stripRef(q)) : nullptr;
-  return q && isClass(q) && !q->args.empty() ? canonicalClass(q, at) : nullptr;
+  return q && isClass(q) && TypeTable::ofInstance(q) ? canonicalClass(q, at) : nullptr;
 }
 
 auto codegen::Emitter::staticMemberClass(VariableDecl* v, Node* e, Node* at, const Ty* classTy) -> const Ty*
@@ -2262,7 +2262,7 @@ auto codegen::Emitter::staticMemberClass(VariableDecl* v, Node* e, Node* at, con
     // `S<short>::Dir::values`: the array of that instance's enumerators, as its type says.
     const Ty* array = types.unqualified(types.stripRef(static_cast<Expr*>(e)->ty));
     const Ty* element = array->kind == TyKind::Array ? withCurrentArgs(types.unqualified(array->inner)) : nullptr;
-    return element && element->kind == TyKind::Enum && !element->args.empty() ? element : nullptr;
+    return element && element->kind == TyKind::Enum && TypeTable::ofInstance(element) ? element : nullptr;
   }
   Decl* owner = global.owningClass(v);
   // A class template's member, or one of a class nested in a template (`Outer<N>::Inner::count`): an object per instance, as

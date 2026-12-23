@@ -1,0 +1,48 @@
+// spec: `Row<>` of `template<typename... Ts> struct Row` is a class of its own beside `Row<i8>`: a class that derives from one is not derived from the other, for a conversion of its objects, references, pointers and members' pointers, a cast, a comparison and the choice among overloads ([temp.type] 1, [conv.ptr] 3, [conv.mem] 2, [over.ics.rank] 4)
+// found 2026-12-23: beside a large converted program; a class derived from any instance of Row converted to Row<>, `f(const Row<>&)` was called for it, silently
+template<typename... Ts> struct Row { i32 n = i32(sizeof...(Ts)); i32 size() const { return i32(sizeof...(Ts)); } friend i32 add(const Row& a, const Row& b) { return a.n + b.n + 1; } };
+template<i32... Is> struct Nums { };
+template<template<typename> class... Cs> struct Classes { };
+template<typename T> struct Of { T value{}; };
+struct One : Row<i8> { };
+struct None : Row<> { };
+struct Num : Nums<1> { };
+struct Class : Classes<Of> { };
+struct Both : Row<>, Row<i8> { i32 all() const { return Row<>::n * 10 + Row<i8>::n; } };
+template<typename... Ts> struct Below : Row<Ts...> { i32 up() const { return static_cast<const Row<Ts...>&>(this).n; } };
+template<typename... Ts> struct Outer { struct Inner : Row<Ts...> { }; struct Own : Of<Row<Ts...>> { }; };
+struct Else { template<typename T> implicit Else(const T&) { } };
+i32 empty(const Row<>&) { return 1; }
+i32 empty(Else) { return 2; }
+i32 empty(const Nums<>&) { return 3; }
+i32 empty(const Classes<>&) { return 4; }
+i32 pointer(const Row<>*) { return 1; }
+i32 pointer(const void*) { return 2; }
+i32 exactly(const Row<>&) { return 1; }
+i32 exactly(const Row<i8>&) { return 2; }
+template<typename T> i32 any(const Of<T>&) { return 1; }
+template<typename T> i32 any(T) { return 2; }
+template<typename... Ts> i32 row(const Row<Ts...>&) { return 10 + i32(sizeof...(Ts)); }
+template<typename T> concept Empty = std::isConvertible<const T*, const Row<>*>;
+template<typename T> i32 asked(const T&) { return 0; }
+template<Empty T> i32 asked(const T&) { return 1; }
+template<typename T, typename R> concept Down = requires(R& r) { static_cast<T&>(r); };
+template<typename T, typename R> concept Compared = requires(T* t, R* r) { t == r; };
+i32 main()
+{
+  std::println(empty(One()), empty(None()), empty(Below<>()), empty(Below<i8>()), empty(Outer<>::Inner()), empty(Outer<i8>::Inner()), empty(Num()), empty(Class()));
+  One one;
+  None none;
+  Below<> below;
+  Both both;
+  std::println(pointer(&one), pointer(&none), pointer(&below));
+  std::println(exactly(one), exactly(none), exactly(below), exactly(Below<i8>()));
+  std::println(std::isConvertible<One*, Row<>*>, std::isConvertible<None*, Row<>*>, std::isConvertible<Below<>*, Row<i8>*>, std::isConvertible<One, Row<>>);
+  std::println(std::isConvertible<i32 Row<>::*, i32 One::*>, std::isConvertible<i32 Row<>::*, i32 None::*>);
+  std::println(Down<One, Row<>>, Down<None, Row<>>, Compared<One, Row<>>, Compared<None, Row<>>);
+  std::println(any(Outer<>::Own()), any(Outer<i8>::Own()));
+  std::println(row(one), " ", row(none), " ", row(below), " ", row(Outer<>::Inner()), " ", row(Outer<i8, i16>::Inner()));
+  std::println(asked(one), asked(Row<>()), asked(below), asked(Below<i8>()), asked(both));
+  std::println(both.all(), " ", below.up(), " ", Below<i8>().up(), " ", add(Row<>(), Row<>()));
+  return 0;
+}

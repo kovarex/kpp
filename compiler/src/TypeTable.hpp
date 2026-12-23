@@ -238,6 +238,11 @@ public:
   static bool declaredInTemplateBody(const Decl* d);
   // Whether t is dependent on another template parameter than those of bound.
   bool isDependentBeside(const Ty* t, Span<Decl*> bound) const;
+  // Whether t, a class or an enumeration, is a class template's instance or nested in one. It has arguments, or none where the
+  // template's parameters are all packs that are empty there (`Row<>`, `Row<>::In`, `Row<>::Dir`): that t->args is empty does
+  // not say that t is no instance, nor that its arguments are not known. (The template itself, given to a template template
+  // parameter, is the same type; it is an argument there, never the type of anything.)
+  static bool ofInstance(const Ty* t);
   // qualified: classes and enums with the namespaces and classes they are declared in, and a
   // local class with its number in its file (DebugInfoRenderer::LineInfo and
   // DebugVisualizationRenderer::LineInfo are two classes): what the code generator's IR names
