@@ -1,0 +1,2 @@
+# (a table in a file that the conversion is not given)
+main.cpp:8: error: #include "noise.inc": the file is none of the conversion's input, and its code is missing here (in-place-includes.txt writes it here)

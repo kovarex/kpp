@@ -419,6 +419,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // `#include "lua.h"` in lapi.c): the converted file, never an import, whatever its name.
   std::vector<std::set<std::string>> siblingIncludes(inputs.size());
   std::vector<std::set<uint32_t>> inputIncludes(inputs.size()); // (the offsets of the #include lines that name an input)
+  std::vector<std::set<uint32_t>> unreadIncludes(inputs.size()); // (and those of a file that is there but no input, nor a header)
   // C: the includes of an interface header that its import spells otherwise, by how they are written (cImportSpellings)
   std::vector<std::map<std::string, std::string>> importSpellings(inputs.size());
   // Only the library's source files: its headers are included by the game's files too, which the
@@ -547,7 +548,18 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           break;
         }
       if (!converted)
+      {
         externalIncludes[k].insert(name.filename().string());
+        // (a file of no header's or source's extension, `#include "bluenoise.inc"`: a table or declarations that C++ reads there)
+        static const std::set<std::string> known = {"", ".h", ".hh", ".hpp", ".hxx", ".inl", ".c", ".cc", ".cpp", ".cxx"};
+        if (spelled[0] == '"' && !known.count(name.extension().string()) &&
+            std::any_of(candidates.begin(), candidates.end(), [](const std::filesystem::path& c)
+            {
+              std::error_code ec;
+              return std::filesystem::is_regular_file(c, ec);
+            }))
+          unreadIncludes[k].insert(uint32_t(lineStart));
+      }
     }
   }
   // The files that see GoogleTest's macros (GoogleTests.inl): its header's includers, themselves or through others (Blender's
@@ -5627,6 +5639,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       }
       fc.siblingIncludes = &siblingIncludes[ip->second];
       fc.inputIncludes = &inputIncludes[ip->second];
+      fc.unreadIncludes = &unreadIncludes[ip->second];
       fc.cImportSpellings = &importSpellings[ip->second];
       if (in.c && configuration && configuration->impl->systemHeaders())
         fc.cSystemIncludes = &cSystemIncludes;
