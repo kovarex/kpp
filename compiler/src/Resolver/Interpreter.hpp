@@ -1277,8 +1277,9 @@
   // A closure called: the lambda's body run where it is written, its captures bound by name (a copy
   // read only, one by reference referring to its object), its parameters to the arguments.
   // at: where the closure is (a local), whose captures by copy the body changes there.
+  // through: the function type of the pointer that c calls it by (constCallThrough), which chose a generic lambda's instance.
   std::optional<ConstValue> constCallClosure(LambdaExpr* l, const ConstValue& closure, CallExpr* c, const TypeContext& ctx, int depth, const ConstPlace* at = nullptr,
-                                             std::optional<ConstPlace>* returnPlace = nullptr);
+                                             std::optional<ConstPlace>* returnPlace = nullptr, const Ty* through = nullptr);
   // For lambda l, which no walk has typed: the lambda of closure type type in a typed copy of its function that keeps its
   // closures (InstanceCopier::keepClosures, whose copy is then the closure's parent: rehomeKeptClosure), the one that
   // made a closure of that type. Null for none.

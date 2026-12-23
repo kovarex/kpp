@@ -1,0 +1,14 @@
+// spec: [expr.prim.lambda.closure] 9 — a generic lambda converts to no pointer to function whose parameters do not give its template arguments, whose instance has another result, or for which its constraints are not satisfied; `auto&&` is no forwarding reference there, so that `i32&` is no parameter of its instance
+// found by reading how a generic lambda becomes a pointer to function: a pointer to a function of any signature took it, the call through it ran with the arguments of another one
+template<typename T> concept Small = sizeof(T) <= 4;
+
+i32 main()
+{
+  i32 (*forwarding)(i32&) = [](auto&& a) { return i32(a); };
+  i64 (*result)(i32) = [](auto a) { return a; };
+  i32 (*refused)(i64) = [](Small auto) { return 1; };
+  i32 (*count)(i32) = [](auto a, auto b) { return i32(a + b); };
+  bool (*alike)(i32, i64) = []<typename T>(T a, T b) { return a == b; };
+  (void)forwarding, (void)result, (void)refused, (void)count, (void)alike;
+  return 0;
+}

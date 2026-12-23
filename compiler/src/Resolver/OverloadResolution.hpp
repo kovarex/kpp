@@ -69,6 +69,14 @@
   // top-level const aside, as a function type drops it), the type of the pointer its conversion gives
   // ([expr.prim.lambda.closure] 8), noexcept and the calling convention aside. True where a type is not known yet.
   bool sameFunctionSignature(const Ty* closure, const Ty* fn);
+  // The type of the generic lambda closure's call operator whose pointer the conversion to a pointer to fn gives
+  // ([expr.prim.lambda.closure] 9), and own, its template arguments: deduced from fn's parameter types as they are, a
+  // reference kept ([temp.deduct.conv]), its constraints satisfied, its parameters and result those of fn. Null where there is
+  // none, nullopt where a type is not known yet.
+  std::optional<const Ty*> closureForPointer(const Ty* closure, const Ty* fn, Subst& own);
+  // The template arguments of the generic lambda closure in its parameters' order, given those deduced: a parameter that has
+  // none its default argument, a pack no elements. Nullopt where one is missing or not known.
+  std::optional<Subst> closureTemplateArgs(const Ty* closure, const Subst& deduced);
   // The pointer to its function that a closure converts to, noexcept as its call operator is under s: only of a lambda that
   // is not generic and has no lambda-capture ([expr.prim.lambda.closure] 8); null otherwise.
   const Ty* closureFunctionPointer(const Ty* closure, const Subst* s);
@@ -323,6 +331,9 @@
   // what a function around it declares (a member function's of a class of the function, a lambda's call operator's, as the walk
   // of the lambda had them: LambdaEnv) and, parameters, d's own (pushFunctionParams: a requires clause's).
   LocalStack constraintLocals(Decl* d, bool parameters);
+  // The names in sight where d is declared, its template's own parameters not among them: a lambda's call operator's are those
+  // around the lambda (LambdaEnv), another declaration's namesAround's.
+  LocalStack namesOutside(Decl* d);
 
   // The value of a requires clause under the deduced arguments: `!`, `&&`, `||` and parentheses
   // over its parts, each a requires-expression (its requirements probed for the arguments), a

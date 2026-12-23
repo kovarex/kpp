@@ -1150,6 +1150,9 @@ public:
   // or null; fullArgs gets the enclosing instantiation's arguments plus the lambda's own, for
   // declarations in the body. Thread-safe.
   const Ty* lambdaInstance(const Ty* lambdaTy, const TemplateArgs& own, TemplateArgs* fullArgs, LambdaExpr** body);
+  // The template arguments of the generic lambda's call operator that a pointer to a function of type fn points to, once the
+  // lambda is converted to one ([expr.prim.lambda.closure] 9); false where it does not convert.
+  bool closureForPointer(const Ty* lambdaTy, const Ty* fn, TemplateArgs& own);
   // A copy of such an instance's body (body: lambdaInstance's) no one else has, typed for args (its
   // fullArgs): for an emitter that retypes it in place, once per element of a pack expansion or
   // `for constexpr` in it (retypeLambdaFor), while other threads read the instance's own copy. Not

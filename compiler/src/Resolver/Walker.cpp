@@ -14592,14 +14592,10 @@ auto GlobalScope::Impl::Walker::genericLambdaCall(const Ty* t, CallExpr* c, cons
       pattern = impl.substitute(pattern, deduced);
   }
   impl.deduceParams(l->params, Span<const Ty*>{patterns.data(), uint32_t(patterns.size())}, argTypes, deduced);
-  Subst own; // in parameter order: the instantiation's key
-  for (Decl* p : l->templateParams)
-  {
-    const Ty* a = deduced.find(p);
-    if (!a || !a->isKnown() || types.isDependent(a))
-      return unknown(Why::Deduction);
-    own.pairs.push_back({p, a});
-  }
+  std::optional<Subst> arguments = impl.closureTemplateArgs(t, deduced);
+  if (!arguments)
+    return unknown(Why::Deduction);
+  const Subst& own = *arguments; // in parameter order: the instantiation's key
   if (!closureConstraintsHold(t, own, argTypes, c))
     return unknown(Why::Overload);
   // (`[](auto x) {}(n)` of a NoCopy n: x a NoCopy, copied by its deleted constructor)

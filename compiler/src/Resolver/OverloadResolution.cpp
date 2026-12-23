@@ -1424,6 +1424,100 @@ auto GlobalScope::Impl::sameFunctionSignature(const Ty* closure, const Ty* fn) -
   return true;
 }
 
+auto GlobalScope::Impl::closureTemplateArgs(const Ty* closure, const Subst& deduced) -> std::optional<Subst>
+{
+  LambdaExpr* l = lambdaOf(closure);
+  if (!l)
+    return std::nullopt;
+  Subst all = deduced;
+  bool missing = false;
+  for (Decl* p : l->templateParams)
+    if (!all.find(p))
+    {
+      if (static_cast<TemplateParamDecl*>(p)->isPack)
+        all.pairs.push_back({p, types.pack({})}); // ([temp.arg.explicit] 4)
+      else
+        missing = true;
+    }
+  if (missing)
+  {
+    // The default arguments may name what is in sight around the lambda, its template's parameters too.
+    ClosureCall* call = closureCall(types.unqualified(closure));
+    if (LambdaEnv env; call && lambdaEnvOf(call->closure, env))
+      for (const Subst::Pair& p : env.subst.pairs)
+        if (!all.find(p.param))
+          all.pairs.push_back(p);
+    if (!call || !fillDefaultTemplateArgs(&call->decl, all))
+      return std::nullopt;
+  }
+  Subst own;
+  for (Decl* p : l->templateParams)
+  {
+    const Ty* a = all.find(p);
+    if (!a || !a->isKnown() || types.isDependent(a))
+      return std::nullopt;
+    own.pairs.push_back({p, a});
+  }
+  return own;
+}
+
+auto GlobalScope::Impl::closureForPointer(const Ty* closure, const Ty* fn, Subst& own) -> std::optional<const Ty*>
+{
+  closure = types.unqualified(closure);
+  if (!lambdaOf(closure) || !fn || fn->kind != TyKind::Function)
+    return nullptr;
+  if (!fn->inner || !fn->inner->isKnown() || types.isDependent(fn->inner))
+    return std::nullopt;
+  for (const Ty* t : fn->args)
+    if (!t || !t->isKnown() || types.isDependent(t))
+      return std::nullopt;
+  Subst deduced;
+  size_t given = 0;
+  for (size_t i = 0; i < closure->args.size(); ++i)
+  {
+    const Ty* pattern = types.unqualified(closure->args[i]);
+    std::vector<Decl*> packs;
+    if (i + 1 == closure->args.size())
+      packParamsIn(pattern, packs);
+    std::vector<std::vector<const Ty*>> elements(packs.size());
+    if (packs.empty() && given == fn->args.size())
+      return nullptr;
+    for (; given < fn->args.size(); ++given)
+    {
+      // (`auto&&` is no forwarding reference here: only the address of a function template and a call make one of it, so that a
+      // pointer to a function of an `i32&` takes no `[](auto&& a) {...}`, as clang and g++ have it)
+      if (pattern->kind == TyKind::RRef && fn->args[given]->kind == TyKind::LRef)
+        return nullptr;
+      Subst one;
+      deduceArgument(pattern, fn->args[given], packs.empty() ? deduced : one, 1);
+      if (deduced.failed || one.failed)
+        return nullptr;
+      if (packs.empty())
+      {
+        ++given;
+        break;
+      }
+      for (size_t k = 0; k < packs.size(); ++k)
+        if (const Ty* e = one.find(packs[k]))
+          elements[k].push_back(e);
+        else
+          return nullptr;
+    }
+    for (size_t k = 0; k < packs.size(); ++k)
+      deduced.pairs.push_back({packs[k], types.pack(Span<const Ty*>{elements[k].data(), uint32_t(elements[k].size())})});
+  }
+  std::optional<Subst> args = given == fn->args.size() ? closureTemplateArgs(closure, deduced) : std::nullopt;
+  if (!args)
+    return nullptr;
+  own = std::move(*args);
+  if (ClosureCall* call = constrainedClosure(closure); call && !constraintsHold(&call->decl, own))
+    return nullptr;
+  const Ty* callTy = checkLambdaInstance(closure, own, nullptr, nullptr);
+  if (!callTy || callTy->kind != TyKind::Function)
+    return std::nullopt; // (its body is being typed, or has an error of its own)
+  return sameFunctionSignature(callTy, fn) ? callTy : nullptr;
+}
+
 auto GlobalScope::Impl::closureFunctionPointer(const Ty* closure, const Subst* s) -> const Ty*
 {
   if (!closure || closure->kind != TyKind::Lambda || isGenericLambda(closure) || !hasFunctionPointerConversion(closure) || !closure->inner)
@@ -1796,15 +1890,19 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
       {
         // A closure converts to the pointer to its own function only, and only where its lambda has no lambda-capture
         // ([expr.prim.lambda.closure] 8): the pointer's parameter and result types are its call operator's (a generic
-        // one's instance is chosen by them), and it may drop noexcept. Until 2026-11-30 any closure converted to any
-        // pointer to function, so `take(i32 (*)(i32))` was chosen over `take(...)` for a lambda with captures, a `[=]`
-        // capturing nothing or another signature, and isConvertible was true for them all, silently.
+        // one's instance is chosen by them: closureForPointer), and it may drop noexcept. Until 2026-11-30 any closure
+        // converted to any pointer to function, so `take(i32 (*)(i32))` was chosen over `take(...)` for a lambda with
+        // captures, a `[=]` capturing nothing or another signature, and isConvertible was true for them all, silently;
+        // until 2026-12-23 a generic one still did.
         if (!hasFunctionPointerConversion(a))
           return NotViable;
-        if (!isGenericLambda(a) && !sameFunctionSignature(a, types.unqualified(p->inner)))
+        Subst own;
+        if (isGenericLambda(a) ? closureForPointer(a, types.unqualified(p->inner), own) == std::optional<const Ty*>(nullptr)
+                               : !sameFunctionSignature(a, types.unqualified(p->inner)))
           return NotViable;
         // (a closure's call operator noexcept or not: its pointer's type, which converts as one does)
-        if (ClosureCall* c = p->inner->isNoexcept() ? closureCall(a) : nullptr; c && isNoexcept(&c->decl, nullptr) != std::optional<bool>(true))
+        if (ClosureCall* c = p->inner->isNoexcept() ? closureCall(a) : nullptr;
+            c && isNoexcept(&c->decl, own.pairs.empty() ? nullptr : &own) != std::optional<bool>(true))
           return NotViable;
         return 3;
       }
@@ -2749,13 +2847,18 @@ auto GlobalScope::Impl::pushFunctionParams(Decl* d, LocalStack& own) -> void
         own.push(static_cast<ParamDecl*>(p)->name, p);
 }
 
-auto GlobalScope::Impl::constraintLocals(Decl* d, bool parameters) -> LocalStack
+auto GlobalScope::Impl::namesOutside(Decl* d) -> LocalStack
 {
   LambdaEnv env;
-  ClosureCall* closure = maybeClosureCall(d) ? closureCallOf(static_cast<FunctionDecl*>(d)) : nullptr;
-  const bool placed = closure && lambdaEnvOf(closure->closure, env);
-  LocalStack own = placed ? std::move(env.locals) : namesAround(d);
-  if (placed || declaredInFunction(d))
+  if (ClosureCall* closure = maybeClosureCall(d) ? closureCallOf(static_cast<FunctionDecl*>(d)) : nullptr; closure && lambdaEnvOf(closure->closure, env))
+    return std::move(env.locals);
+  return namesAround(d);
+}
+
+auto GlobalScope::Impl::constraintLocals(Decl* d, bool parameters) -> LocalStack
+{
+  LocalStack own = namesOutside(d);
+  if (maybeClosureCall(d) || declaredInFunction(d))
   {
     for (Decl* p : d->templateParams)
       own.push(static_cast<TemplateParamDecl*>(p)->name, p);

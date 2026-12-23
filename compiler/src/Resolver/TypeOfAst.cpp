@@ -4491,17 +4491,13 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
     std::optional<bool> taken = accepts(Span<const Ty*>{params.data(), uint32_t(params.size())}, pack);
     if ((result || constrainedCall) && taken && *taken)
     {
-      Subst own;
-      for (Decl* p : l->templateParams)
-        if (const Ty* t = deduced.find(p); t && t->isKnown() && !types.isDependent(t))
-          own.pairs.push_back({p, t});
-      if (own.pairs.size() == l->templateParams.size())
+      if (std::optional<Subst> own = closureTemplateArgs(c, deduced))
       {
-        if (constrainedCall && !constraintsHold(&constrainedCall->decl, own))
+        if (constrainedCall && !constraintsHold(&constrainedCall->decl, *own))
           return false;
         // (its result: that of its call operator for these arguments, its body typed for them, as genericLambdaCall has it)
         if (result)
-          if (const Ty* callTy = checkLambdaInstance(c, own, nullptr, nullptr); callTy && callTy->kind == TyKind::Function)
+          if (const Ty* callTy = checkLambdaInstance(c, *own, nullptr, nullptr); callTy && callTy->kind == TyKind::Function)
             *result = callTy->inner;
       }
     }

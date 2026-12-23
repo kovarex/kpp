@@ -1383,20 +1383,10 @@ auto codegen::Emitter::lambdaThunk(const Ty* t, const Ty* fnTy, Node* at) -> std
   std::string suffix;
   if (l && !l->templateParams.empty())
   {
-    if (fnTy->args.size() != t->args.size())
-      fail(at, "a generic lambda taking " + std::to_string(t->args.size()) + (t->args.size() == 1 ? " argument" : " arguments") +
-                   " converts to no pointer to a function taking " + std::to_string(fnTy->args.size()) + " (" + types.toString(fnTy, &symbols) + "*)");
     TemplateArgs own;
-    for (Decl* p : l->templateParams)
-    {
-      const Ty* found = nullptr;
-      for (size_t i = 0; i < t->args.size() && !found; ++i)
-        if (const Ty* pt = types.unqualified(types.stripRef(t->args[i])); pt->kind == TyKind::Param && pt->decl == p)
-          found = types.unqualified(types.stripRef(fnTy->args[i]));
-      if (!found)
-        unsupported(at, "a generic lambda used as a pointer to function, its parameters not deduced from the pointer's");
-      own.pairs.push_back({p, found});
-    }
+    if (!global.closureForPointer(t, types.unqualified(fnTy), own))
+      fail(at, "a generic lambda converts to no " + types.toString(types.pointer(fnTy), &symbols) + ": the parameters of its call operator, deduced from "
+               "the pointer's, and its result are not the pointer's, or its constraints are not satisfied ([expr.prim.lambda.closure] 9)");
     TemplateArgs instanceArgs;
     LambdaExpr* genericBody = nullptr;
     callTy = global.lambdaInstance(t, own, &instanceArgs, &genericBody);
@@ -1420,17 +1410,13 @@ auto codegen::Emitter::lambdaThunk(const Ty* t, const Ty* fnTy, Node* at) -> std
   }
   // The pointer's parameter and result types are the call operator's ([expr.prim.lambda.closure] 8), references
   // included: a lambda returning `i32&` given as an `i32 (*)(i32)` returned the reference's address as the number
-  // (480880592 for 42), silently, until 2026-11-30. (A generic lambda's instance takes by value what the pointer's
-  // parameter refers to: its parameters are compared so.)
+  // (480880592 for 42), silently, until 2026-11-30; and a generic lambda's `auto a` took by value what an `i32 (*)(i32&)`
+  // refers to, the reference's address as the number, until 2026-12-23.
   const Ty* ret = fnTy->inner;
   const Ty* lambdaRet = callTy->inner ? callTy->inner : types.voidType();
-  bool generic = l && !l->templateParams.empty();
-  auto sameParam = [&](const Ty* a, const Ty* b) {
-    return generic ? types.unqualified(types.stripRef(a)) == types.unqualified(types.stripRef(b)) : types.unqualified(a) == types.unqualified(b);
-  };
   bool same = types.unqualified(ret) == types.unqualified(lambdaRet) && fnTy->args.size() == callTy->args.size();
   for (size_t i = 0; same && i < fnTy->args.size(); ++i)
-    same = sameParam(fnTy->args[i], callTy->args[i]);
+    same = types.unqualified(fnTy->args[i]) == types.unqualified(callTy->args[i]);
   if (!same)
     fail(at, "a lambda converts only to a pointer to its own function, " + types.toString(types.withNoexcept(callTy, false), &symbols) +
                  "*, not to " + types.toString(fnTy, &symbols) + "* ([expr.prim.lambda.closure] 8)");

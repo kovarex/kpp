@@ -1,0 +1,47 @@
+// spec: [expr.prim.lambda.closure] 3, [temp.param] 9 — a lambda's template parameter without an argument takes its default one, which may name the parameters before it, those of the template around the lambda and what is in sight there; for a call, std::isInvocable, std::InvokeResult and the pointer to function it converts to alike
+// found by reading how the arguments of a generic lambda's call are completed: a default argument was never read, so such a call had no type
+template<typename T, typename U> constexpr bool same = std::isSame<T, U>;
+
+template<typename T>
+struct Holder
+{
+  T value;
+
+  i32 counted() const
+  {
+    auto f = []<typename U, typename V = T, i32 N = sizeof(T)>(U x) { return N * 100 + i32(sizeof(V)) * 10 + i32(x); };
+    return f(3);
+  }
+};
+
+template<typename T>
+i32 around(T)
+{
+  using Wide = i64;
+  auto f = []<typename U, typename V = Wide, i32 N = sizeof(T)>(U) { return N * 100 + i32(sizeof(U)) * 10 + i32(sizeof(V)); };
+  return f('a');
+}
+
+template<typename F, typename... Ts> constexpr bool takes = requires(F f, Ts... values) { f(values...); };
+
+i32 main()
+{
+  auto halved = []<typename T, typename U = i32>(T x) { return U(x / 2); };
+  std::println(halved(7.5), " ", halved(9), " ", same<decltype(halved(7.5)), i32>);
+  auto size = []<typename T, i32 N = sizeof(T)>(T) { return N; };
+  std::println(size('a'), " ", size(1), " ", size(1.5));
+  std::println(std::isInvocable<decltype(size), char>, " ", std::isInvocable<decltype(size)>, " ", takes<decltype(size), i32>, " ",
+               takes<decltype(size), i32, i32>);
+  std::println(same<std::InvokeResult<decltype(halved), f64>, i32>);
+  auto none = []<typename T = i64>() { return sizeof(T); };
+  std::println(none(), " ", none.operator()<char>());
+  auto counted = []<typename T, typename... Rest>(T, Rest... rest) { return sizeof...(Rest) + sizeof...(rest); };
+  std::println(counted(1), " ", counted(1, 2, 3));
+  auto small = []<typename T, bool Small = (sizeof(T) <= 4)>(T) requires Small { return 1; };
+  std::println(takes<decltype(small), i32>, " ", takes<decltype(small), i64>);
+  i32 (*pointer)(f64) = halved;
+  std::println(pointer(5.0));
+  std::println(Holder<char>{'a'}.counted(), " ", Holder<i64>{1}.counted());
+  std::println(around(1.5), " ", around(i16(1)));
+  return 0;
+}
