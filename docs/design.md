@@ -4427,8 +4427,8 @@ special). Any function with a body may run, marked `constexpr` or not.
   a base's part refers to that part. An object whose own class is not known (what a reference bound at run time refers
   to) runs no virtual function: such a call is no constant.
 - Statements: local declarations, assignment and compound assignment, `++`/`--`, `if`/`else`, `switch`, `for`,
-  `while`, `do`, range-for over arrays, brace lists and objects with begin/end, `break`, `continue`, `return`, `if
-  constexpr`, `for constexpr`, `static_assert`, `assert`. A block's classes, enumerations and aliases, `using enum`,
+  `while`, `do`, range-for over whatever a program's takes, `break`, `continue`, `return`, `if constexpr`, `for
+  constexpr`, `static_assert`, `assert`. A block's classes, enumerations and aliases, `using enum`,
   using-declarations and `using namespace` name for the statements after them what they name when the program runs,
   in a switch's labels and groups too. A void function runs for what it checks.
 - C functions: none has a body to run, but for these over the evaluation's own objects: `strlen`, `memcmp`, `memchr`
@@ -4763,12 +4763,13 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   that has the name, with what its using-declarations and using-directives bring there. A member of the name hides none
   of them. They are ranked together, with the members of the left operand's class and the built-in operators.
 - **A range-for's begin and end.** Over a class with both as members, `for (T x : range)` calls `range.begin()` and
-  `range.end()`; over any other it calls the free functions `begin(range)` and `end(range)` that argument-dependent
-  lookup finds, as C++ does ([stmt.ranged] 1). Where that finds none that takes the range, it calls those that a call
-  written in the loop's code finds: a program adds no function to a library's namespace (section 16), so its file's
-  `private` pair makes a library's class a range there. Two that take the range equally well are an error, as in any
-  call, and so are functions private to other code: "a range-for over Shelf, which has no begin() and end(), neither
-  members nor free functions that take it (begin is private to load)". A loop in a constant calls the same functions.
+  `range.end()`; over any other class, a pointer (`for (Item& item : &this)`) and an enumeration's value it calls the
+  free functions `begin(range)` and `end(range)` that argument-dependent lookup finds, as C++ does ([stmt.ranged] 1).
+  Where that finds none that takes the range, it calls those that a call written in the loop's code finds: a program
+  adds no function to a library's namespace (section 16), so its file's `private` pair makes a library's class a range
+  there. Two that take the range equally well are an error, as in any call, and so are functions private to other code:
+  "a range-for over Shelf, which has no begin() and end(), neither members nor free functions that take it (begin is
+  private to load)". A loop in a constant calls the same functions.
 - **A range-for's variable** is declared from each element as `T x = *iterator;` declares it, where the iterator is a
   variable, no const one and no object that ends: an element that `operator*` returns by value is the variable itself,
   or the object that `const T& x` and `auto&& x` refer to, and lives until the body has run. `T&& x` binds such an
