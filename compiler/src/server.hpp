@@ -26,6 +26,9 @@ int runClient(int argc, char** argv, CompileFunction compile, const std::functio
 int runServer(const char* key, const char* origin, const char* stamp, CompileFunction compile);
 
 // `kpp --stop-server ARGS`: stops the server for ARGS if one runs.
+// Whether the compile server of these arguments (args[0]: kpp) in the current directory runs.
+bool serverRuns(const std::vector<std::string>& args);
+
 int stopServer(int argc, char** argv);
 // The same without a word: whether one ran.
 bool stopServerQuietly(int argc, char** argv);

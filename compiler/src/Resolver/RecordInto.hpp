@@ -17,7 +17,7 @@ struct RecordInto
     unitNumber = into ? ++unitNumbers : 0;
     lastUse = nullptr;
     if (into && !recentUses)
-      recentUses = std::make_unique<RecentUses>();
+      recentUses = madeOfThread<RecentUses, 4>();
     savedUnit = recordingUnit;
     recordingUnit = ++unitCounter;
     savedReporting = reportingUnit;

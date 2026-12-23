@@ -358,8 +358,15 @@ namespace projects
     if (!writeText(directory / "settings.kpp", source, what.c_str()))
       return false;
     std::vector<std::string> command = describeArguments(root, request, cache, threads);
+    // (by a compile server where build.kpp was described here before, or where one runs already. The first description of a build/,
+    // a clean build's, is made by a process of its own: starting a server for it took 0.07 s of the game's clean build until
+    // 2026-12-30, and most builds never describe build.kpp again.)
     if (request.server)
+    {
       command.insert(command.begin() + 1, "--server");
+      if (!fs::exists(directory / "describe.key", ec) && !serverRuns(command))
+        command.erase(command.begin() + 1);
+    }
     std::string text;
     fs::path said = directory / "describe.said"; // (what a quiet description said on stderr, removed after)
     // (a project's own takes longer than any library's: those its text names are described beside it)

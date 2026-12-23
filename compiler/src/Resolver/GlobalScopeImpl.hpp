@@ -410,6 +410,12 @@ struct Recent
     s = {key, unit, collection};
     return false;
   }
+  // The same without taking it.
+  bool has(Key key, size_t hash) const
+  {
+    const Slot& s = slots[hash % std::size(slots)];
+    return s.key == key && s.unit == (recordingInto ? unitNumber : 0) && s.collection == (usesCollector ? collectionNumber : 0);
+  }
 
   struct Slot
   {
@@ -418,8 +424,17 @@ struct Recent
     uint64_t collection = 0;
   } slots[4096];
 };
-inline thread_local std::unique_ptr<Recent<RecordedName>> recentNames;
-inline thread_local std::unique_ptr<Recent<const void*>> recentLists;
+// (Each is made by its thread's first use and freed as the thread ends: OF_THREAD's owner. What is read at every lookup is the plain
+// pointer: a thread_local variable with a destructor asks at every use whether the thread's variables are made.)
+template<typename T, int OF_THREAD>
+T* madeOfThread()
+{
+  static thread_local std::unique_ptr<T> owner;
+  owner = std::make_unique<T>();
+  return owner.get();
+}
+constinit inline thread_local Recent<RecordedName>* recentNames = nullptr;
+constinit inline thread_local Recent<const void*>* recentLists = nullptr;
 inline thread_local const void* lastUse = nullptr;
 
 // What the current collection took already, the last of 4096 in each slot: a name or a use (a reported error is taken each
@@ -427,7 +442,7 @@ inline thread_local const void* lastUse = nullptr;
 // replays what it read; and what an inner collection gathered goes to the outer one, which may have most of it already.
 // Until 2026-12-08 each was taken every time: the declared types BlankProgram's compile server keeps under a substitution
 // collected 206 M reads, 14 M of them different within their answers (4.7 GB).
-inline thread_local std::unique_ptr<Recent<uint64_t>> recentCollected;
+constinit inline thread_local Recent<uint64_t>* recentCollected = nullptr;
 inline bool collectedAlready(const CollectedUse& u)
 {
   if (u.first >= USE_ReportedError)
@@ -436,7 +451,7 @@ inline bool collectedAlready(const CollectedUse& u)
   uint64_t key = u.first == 0 ? uint64_t(reinterpret_cast<uintptr_t>(u.second)) << 1 | 1
                               : uint64_t(reinterpret_cast<uintptr_t>(u.second) + u.first) << 1;
   if (!recentCollected)
-    recentCollected = std::make_unique<Recent<uint64_t>>();
+    recentCollected = madeOfThread<Recent<uint64_t>, 1>();
   return recentCollected->taken(key, size_t((key * 0x9E3779B97F4A7C15ull) >> 52));
 }
 
@@ -485,7 +500,7 @@ inline void takeName(RecordedName n)
   if (!recordingInto && !usesCollector)
     return;
   if (!recentNames)
-    recentNames = std::make_unique<Recent<RecordedName>>();
+    recentNames = madeOfThread<Recent<RecordedName>, 2>();
   if (recentNames->taken(n, size_t((n * 0x9E3779B97F4A7C15ull) >> 52)))
     return;
   collectName(n);
@@ -521,7 +536,7 @@ struct RecentUses
   const void* what[4096] = {};
   uint32_t unit[4096] = {};
 };
-inline thread_local std::unique_ptr<RecentUses> recentUses;
+constinit inline thread_local RecentUses* recentUses = nullptr;
 inline thread_local uint32_t recordingUnit = 0, unitCounter = 0;
 
 inline void recordUse(uint8_t kind, const void* what)
@@ -601,14 +616,20 @@ struct CollectNothing
 
 // A cached answer's collected reads, replayed into the asker's unit (and an outer collection).
 // (Impl::replayUses: a body run tells the code generator's hooks too.)
-// (Once into a unit and a collection: an answer asked again replays nothing new, recentLists.)
-inline void replayCollected(const std::vector<CollectedUse>& uses)
+// (Once into a unit and a collection: an answer asked again replays nothing new, recentLists. told: it holds what each asker is told
+// though its unit took it, a body run or an error; such a list is under another key, so that replayedWhole does not find it.)
+inline size_t listHash(const std::vector<CollectedUse>& uses) { return size_t(reinterpret_cast<uintptr_t>(uses.data()) >> 4); }
+inline bool replayedWhole(const std::vector<CollectedUse>& uses)
+{
+  return recentLists && (recordingInto || usesCollector) && !uses.empty() && recentLists->has(uses.data(), listHash(uses));
+}
+inline void replayCollected(const std::vector<CollectedUse>& uses, bool told)
 {
   if ((!recordingInto && !usesCollector) || uses.empty())
     return;
   if (!recentLists)
-    recentLists = std::make_unique<Recent<const void*>>();
-  if (recentLists->taken(uses.data(), size_t(reinterpret_cast<uintptr_t>(uses.data()) >> 4)))
+    recentLists = madeOfThread<Recent<const void*>, 3>();
+  if (recentLists->taken(reinterpret_cast<const char*>(uses.data()) + told, listHash(uses)))
     return;
   for (const auto& [kind, what] : uses)
     if (kind == 0)

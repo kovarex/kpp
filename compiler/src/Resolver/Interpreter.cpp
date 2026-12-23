@@ -430,9 +430,16 @@ auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses) -> voi
         lookInto(static_cast<const Ty*>(what));
     return;
   }
+  // (names and uses that this unit and collection took from it already: nothing is new, and no one else is told of them)
+  if (!constHooks() && !layoutsUnderWay && !measuredInto && replayedWhole(uses))
+    return;
+  bool told = false;
   for (const auto& [kind, what] : uses)
     if (kind == USE_RanBody)
+    {
       ran(what);
+      told = true;
+    }
     else if (kind == USE_ClassMembers && layoutsUnderWay && static_cast<const Decl*>(what)->kind == NodeKind::EnumDecl)
     {
       // (a cached declared type that read an enumeration's enumerators, asked by a layout: enumeratorsRead's note)
@@ -441,7 +448,10 @@ auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses) -> voi
         enumsLaidOutSink->insert(what);
     }
     else if (kind == USE_ReportedError)
+    {
       reportCheckerError(*static_cast<const CheckerError*>(what));
+      told = true;
+    }
     else if (kind == USE_MeasuredLayout)
       measuredLayout(static_cast<const Ty*>(what));
     else if (kind == USE_UsedCopy)
@@ -449,8 +459,11 @@ auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses) -> voi
     else if (kind == USE_TakenValue)
       tookValue(*static_cast<const TakenValue*>(what));
     else if (kind == USE_LeftInstance)
+    {
       lookInto(static_cast<const Ty*>(what));
-  replayCollected(uses);
+      told = told || !TypeTable::isLookedInto(static_cast<const Ty*>(what)); // (left again: the unit's next asker may be another)
+    }
+  replayCollected(uses, told);
 }
 
 auto GlobalScope::Impl::tookValue(const TakenValue& taken) -> void

@@ -206,6 +206,13 @@ namespace
     fflush(stderr);
   }
 
+  // How long connectPipe sleeps before it asks for the server again: a started one is there after 5 to 20 ms (a sleep of 20 ms each
+  // time, until 2026-12-30, was all of what the client waited for it), one that is not soon there is asked for less often.
+  int pollMs(std::chrono::steady_clock::time_point start)
+  {
+    return std::chrono::steady_clock::now() - start < std::chrono::milliseconds(100) ? 1 : 20;
+  }
+
   // The seconds since start, as a log line has them ("1.25 s").
   std::string secondsSince(std::chrono::steady_clock::time_point start)
   {
@@ -547,7 +554,7 @@ namespace
       }
       if (server)
         noteWaitingForServer(told, start, GetProcessId(server));
-      Sleep(20);
+      Sleep(pollMs(start));
     }
   }
 
@@ -769,7 +776,7 @@ namespace
       }
       if (server)
         noteWaitingForServer(told, start, (unsigned long)server->pid);
-      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      std::this_thread::sleep_for(std::chrono::milliseconds(pollMs(start)));
     }
   }
 
@@ -2522,6 +2529,20 @@ namespace
 #endif
     return true;
   }
+}
+
+bool serverRuns(const std::vector<std::string>& args)
+{
+  std::vector<std::string> own = args;
+  std::vector<char*> argv;
+  for (std::string& a : own)
+    argv.push_back(a.data());
+  const std::string key = serverKey(modulePath(), currentDirectory(), argumentsOf(int(argv.size()), argv.data()));
+#ifdef _WIN32
+  return WaitNamedPipeA(pipeName(key).c_str(), 1) || GetLastError() == ERROR_SEM_TIMEOUT; // (one that builds for another client is busy)
+#else
+  return lockHeld(lockPath(key));
+#endif
 }
 
 bool stopServerQuietly(int argc, char** argv)

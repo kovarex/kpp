@@ -402,8 +402,9 @@ compiler/src/Project/ and projectlib/Project.kpp; tests/project.ps1 in run_tests
   An argument that is an existing file or directory makes it a plain build of those sources, unless it is `debug` or
   `release`: these are configurations.
 - **How build.kpp runs.** kpp runs `kpp --run-build matrix` on build.kpp, projectlib and a generated
-  `build\kpp\settings.kpp` (the `--set` values and the project's name), through the compile server. The interpreter
-  (GlobalScope::runBuild) default-constructs a Project, runs build(project) and then projectlib's
+  `build\kpp\settings.kpp` (the `--set` values and the project's name), through the compile server; the first time in
+  a `build\` in a process of its own, as most builds never run it again and would start a server for nothing. The
+  interpreter (GlobalScope::runBuild) default-constructs a Project, runs build(project) and then projectlib's
   `String describe(const Project&)` (which runs configure() for every cell), and kpp reads the text it returns.
   The description is made in parts at once, as many as kpp's threads and at most 8: each part is an evaluation on a
   thread of its own that runs build(project) and then `kppDescribe(project, part, parts)`, the part of describe()'s
