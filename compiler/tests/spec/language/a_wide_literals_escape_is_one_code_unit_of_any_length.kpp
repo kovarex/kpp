@@ -1,0 +1,49 @@
+// spec: a hexadecimal or octal escape of a wide string literal is one code unit however many digits it has (`U"\x00FF\x013A"` has two), in its constant, its array's length, its size and at compile time alike ([lex.string] 10, [lex.ccon]); a character above 0xFFFF is two units of UTF-16; `\x{...}`, `\o{...}` and `\u{...}` (C++23), and `\e`, the terminals' escape character, are read as g++ and clang read them; a literal is wide if any of its adjacent tokens is
+// found by the Blender thread, 2026-12-23: string_utf8.cc's tables of upper and lower case letters (`static const char32_t from[] = U"\x00FF\x013A\x013C..."`): the checker read each escape as one byte and the bytes as UTF-8, so the array had 235 elements for the 379 characters the code generator then found; `sizeof` and a constant expression used the wrong ones without a word, `"\e[0m"` printed "e[0m" and `"\x{41}"` was a zero byte and "{41}"
+template<typename T, usize N>
+void show(std::StringView name, const T (&units)[N])
+{
+  std::print(name, " ", N, ":");
+  for (T unit : units)
+    std::print(" ", i64(unit));
+  std::println("");
+}
+
+constexpr i64 sum(const char32_t* text)
+{
+  i64 result = 0;
+  for (; *text; ++text)
+    result += i64(*text);
+  return result;
+}
+
+static const char32_t from[] = U"\x00FF\x013A\x013C";
+static const char16_t mixed[] = u"\x00FF\x013A\101\1012";
+static const char narrow[] = "\e[0m\E\x41\1012\?";
+static const char32_t largest[] = U"\xFFFFFFFF\x110000\U0001F600é";
+static const char16_t pairs[] = u"\U0001F600\xD83D\xDE00é";
+static const char16_t joined[] = u"" "\x013A" "b";
+static const char16_t joinedLater[] = "a" u"\x013A";
+static const char32_t delimited[] = U"\x{13A}\o{101}\u{1F600}";
+static const char delimitedNarrow[] = "\x{41}\o{101}b\u{e9}";
+static const char32_t raw[] = UR"(\x41é)";
+
+static_assert(sum(U"\x0100\x0200") == 0x300 && U"\x013A\x013C"[1] == 0x13C && sizeof(U"\x013A\x013C") == 12);
+static_assert(u8"\xC3"[0] == 0xC3 && "\xC3"[0] == -61);
+
+i32 main()
+{
+  show("from", from);
+  show("mixed", mixed);
+  show("narrow", narrow);
+  show("largest", largest);
+  show("pairs", pairs);
+  show("joined", joined);
+  show("joinedLater", joinedLater);
+  show("delimited", delimited);
+  show("delimitedNarrow", delimitedNarrow);
+  show("raw", raw);
+  std::println(sizeof(u"\x013A\U0001F600"), " ", sizeof("\e["), " ", sum(from), " ", sum(U"\x013A"));
+  std::println(i32('\e'), " ", i64(U'\xFFFFFFFF'), " ", i32(u'\xFFFF'), " ", i32('\o{101}'), " ", i32(U'\u{1F600}'));
+  return 0;
+}

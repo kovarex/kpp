@@ -18075,6 +18075,11 @@ auto GlobalScope::Impl::Walker::typeOfLiteral(LiteralExpr* l) -> const Ty*
     case TokenKind::Char:
     {
       std::string_view s = spelling(l);
+      std::string why;
+      ConstArith arith{types};
+      arith.why = &why;
+      if (s.size() > 3 && !arith.literal(TokenKind::Char, s)) // (`'a'` needs no look)
+        reportCheck(l->token, why);
       if (s.starts_with("u8")) return types.charType(8, true);
       if (s.starts_with("u")) return types.charType(16, true);
       if (s.starts_with("U")) return types.charType(32, true);
@@ -18083,13 +18088,15 @@ auto GlobalScope::Impl::Walker::typeOfLiteral(LiteralExpr* l) -> const Ty*
     }
     case TokenKind::String:
     {
-      std::string_view s = spelling(l);
-      const Ty* ch = types.charType(8, false);
-      if (s.starts_with("u8")) ch = types.charType(8, true);
-      else if (s.starts_with("u")) ch = types.charType(16, true);
-      else if (s.starts_with("U")) ch = types.charType(32, true);
-      else if (s.starts_with("L")) ch = types.wcharType();
-      return types.pointer(types.qualified(ch, true, false));
+      const bool elsewhere = l->file && l->file->tokens && l->token < l->file->tokens->size();
+      const std::string_view in = elsewhere ? l->file->text : text;
+      const std::vector<Token>& toks = elsewhere ? *l->file->tokens : tokens;
+      bool escapes = false;
+      for (size_t i = l->token; i < toks.size() && toks[i].getKind() == TokenKind::String && !escapes; ++i)
+        escapes = in.substr(toks[i].offset, toks[i].length).find('\\') != std::string_view::npos;
+      if (std::string why; escapes && !stringLiteralUnits(types, in, toks, l->token, &why))
+        reportCheck(l->token, "a string literal: " + why);
+      return types.pointer(types.qualified(stringLiteralUnit(types, in, toks, l->token), true, false));
     }
     case TokenKind::Number:
     {

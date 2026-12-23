@@ -6,103 +6,237 @@
 #include <limits>
 #include <vector>
 
-bool decodeNarrowString(std::string_view s, std::string& out)
+namespace
 {
-  size_t q = s.find('"');
-  if (q == std::string_view::npos || s.size() < q + 2 || s.back() != '"')
-    return false;
-  std::string_view prefix = s.substr(0, q);
-  bool raw = !prefix.empty() && prefix.back() == 'R';
-  if (raw)
-    prefix.remove_suffix(1);
-  if (!prefix.empty() && prefix != "u8")
-    return false; // L"", u"", U"": wide characters
-  if (raw)
+  // One escape sequence of a character or string literal: its value, and whether it is a code unit (`\x41`, `\101`) or a
+  // character's code point (`\n`, `\u00e9`).
+  struct Escape
   {
-    // R"delim(text)delim"
-    size_t open = s.find('(', q);
-    if (open == std::string_view::npos)
-      return false;
-    size_t delim = open - q - 1, closing = 1 + delim + 1;
-    if (s.size() < open + 1 + closing)
-      return false;
-    appendRawStringBody(out, s.substr(open + 1, s.size() - open - 1 - closing));
+    uint32_t value;
+    bool isUnit;
+  };
+}
+
+// The escape sequence whose backslash stands before s[at] ([lex.ccon]), at then behind it. nullopt for none: no digits, more
+// than 32 bits, `\u` of too few digits or of no character, `\N{...}`, a character by its Unicode name. One that C++ gives no
+// meaning (`\%`) is its character, and `\e` the terminals' escape character, as g++ and clang read them.
+static std::optional<Escape> readEscape(std::string_view s, size_t& at)
+{
+  if (at >= s.size())
+    return std::nullopt;
+  const char e = s[at++];
+  static const char named[] = "n\nt\tr\ra\ab\bf\fv\ve\033E\033";
+  for (const char* n = named; *n; n += 2)
+    if (*n == e)
+      return Escape{uint32_t(n[1]), false};
+  const bool isOctal = e >= '0' && e <= '7';
+  if (!isOctal && !strchr("xouUN", e))
+    return uint8_t(e) < 0x80 ? std::optional<Escape>(Escape{uint32_t(e), false}) : std::nullopt;
+  const bool isBraced = !isOctal && e != 'U' && at < s.size() && s[at] == '{'; // (`\x{13a}`, `\o{101}`, `\u{1f600}`)
+  if (e == 'N' || (e == 'o' && !isBraced))
+    return std::nullopt;
+  if (isOctal)
+    --at; // (its first digit)
+  else if (isBraced)
+    ++at;
+  const uint32_t base = isOctal || e == 'o' ? 8 : 16;
+  const size_t most = isBraced ? SIZE_MAX : isOctal ? 3 : e == 'u' ? 4 : e == 'U' ? 8 : SIZE_MAX;
+  const bool isUnit = e != 'u' && e != 'U';
+  uint64_t value = 0;
+  size_t digits = 0;
+  for (; digits < most && at < s.size(); ++digits, ++at)
+  {
+    const char c = s[at];
+    const uint32_t digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : 99;
+    if (digit >= base)
+      break;
+    value = value * base + digit;
+    if (value > UINT32_MAX)
+      return std::nullopt;
+  }
+  if (digits == 0 || (!isUnit && !isBraced && digits != most))
+    return std::nullopt;
+  if (isBraced && (at >= s.size() || s[at++] != '}'))
+    return std::nullopt;
+  if (!isUnit && (value > 0x10FFFF || (value >= 0xD800 && value < 0xE000)))
+    return std::nullopt; // (no character's code point)
+  return Escape{uint32_t(value), isUnit};
+}
+
+static void appendUtf8(std::string& out, uint32_t code)
+{
+  if (code < 0x80)
+    out += char(code);
+  else if (code < 0x800)
+    out += char(0xC0 | (code >> 6)), out += char(0x80 | (code & 0x3F));
+  else if (code < 0x10000)
+    out += char(0xE0 | (code >> 12)), out += char(0x80 | ((code >> 6) & 0x3F)), out += char(0x80 | (code & 0x3F));
+  else
+    out += char(0xF0 | (code >> 18)), out += char(0x80 | ((code >> 12) & 0x3F)), out += char(0x80 | ((code >> 6) & 0x3F)), out += char(0x80 | (code & 0x3F));
+}
+
+// The code point of the UTF-8 (the source is) at s[at], at then behind it; nullopt for bytes that are none.
+static std::optional<uint32_t> readUtf8(std::string_view s, size_t& at)
+{
+  const uint32_t c = uint8_t(s[at]);
+  const size_t n = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
+  if (n == 0 || at + n > s.size())
+    return std::nullopt;
+  uint32_t code = n == 1 ? c : c & (0x7F >> n);
+  for (size_t k = 1; k < n; ++k)
+  {
+    const uint32_t next = uint8_t(s[at + k]);
+    if ((next & 0xC0) != 0x80)
+      return std::nullopt;
+    code = code << 6 | (next & 0x3F);
+  }
+  at += n;
+  return code;
+}
+
+// A string literal token taken apart: its encoding prefix ("", u8, L, u, U), and what stands between its quotes, a raw one's
+// delimiters aside. False for what is no string literal.
+static bool splitStringLiteral(std::string_view s, std::string_view& prefix, std::string_view& body, bool& isRaw)
+{
+  const size_t open = s.find('"'), close = s.rfind('"');
+  if (open == std::string_view::npos || close == open)
+    return false;
+  prefix = s.substr(0, open);
+  isRaw = prefix.ends_with('R');
+  if (isRaw)
+    prefix.remove_suffix(1);
+  body = s.substr(open + 1, close - open - 1);
+  if (!isRaw)
+    return true;
+  const size_t delimiter = body.find('('); // (R"delimiter(text)delimiter")
+  if (delimiter == std::string_view::npos || body.size() < 2 * delimiter + 2)
+    return false;
+  body = body.substr(delimiter + 1, body.size() - 2 * delimiter - 2);
+  return true;
+}
+
+// The escape sequence whose backslash is body[i], i then behind it, of a literal of units of unitBits each; nullopt with why it
+// is none.
+static std::optional<Escape> readEscapeOf(std::string_view body, size_t& i, int unitBits, std::string* why)
+{
+  const size_t start = i;
+  const std::optional<Escape> escape = readEscape(body, ++i);
+  const bool fits = escape && (!escape->isUnit || unitBits == 32 || escape->value < (1u << unitBits));
+  if (!fits && why)
+    *why = escape ? "the escape `" + std::string(body.substr(start, i - start)) + "` is more than a character of " + std::to_string(unitBits) + " bits holds"
+                  : "`" + std::string(body.substr(start, std::max<size_t>(i - start, 2))) + "` is no escape sequence";
+  return fits ? escape : std::nullopt;
+}
+
+static bool decodeNarrow(std::string_view spelling, std::string& out, std::string* why)
+{
+  std::string_view prefix, body;
+  bool isRaw = false;
+  if (!splitStringLiteral(spelling, prefix, body, isRaw) || (!prefix.empty() && prefix != "u8"))
+    return false; // (L"", u"", U"": decodeWide)
+  if (isRaw)
+  {
+    appendRawStringBody(out, body);
     return true;
   }
-  auto utf8 = [&](uint32_t c) {
-    if (c < 0x80)
-      out += char(c);
-    else if (c < 0x800)
-      out += char(0xC0 | (c >> 6)), out += char(0x80 | (c & 0x3F));
-    else if (c < 0x10000)
-      out += char(0xE0 | (c >> 12)), out += char(0x80 | ((c >> 6) & 0x3F)), out += char(0x80 | (c & 0x3F));
-    else
-      out += char(0xF0 | (c >> 18)), out += char(0x80 | ((c >> 12) & 0x3F)), out += char(0x80 | ((c >> 6) & 0x3F)), out += char(0x80 | (c & 0x3F));
-  };
-  auto digit = [](char c, int base) {
-    int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : 99;
-    return d < base ? d : -1;
-  };
-  size_t end = s.size() - 1; // the closing quote
-  for (size_t i = q + 1; i < end; ++i)
+  for (size_t i = 0; i < body.size();)
   {
-    char c = s[i];
-    if (c != '\\')
+    if (body[i] != '\\')
     {
-      out += c;
+      out += body[i++];
       continue;
     }
-    if (++i >= end)
+    const std::optional<Escape> escape = readEscapeOf(body, i, 8, why);
+    if (!escape)
       return false;
-    char e = s[i];
-    switch (e)
-    {
-      case 'n': out += '\n'; break;
-      case 't': out += '\t'; break;
-      case 'r': out += '\r'; break;
-      case 'a': out += '\a'; break;
-      case 'b': out += '\b'; break;
-      case 'f': out += '\f'; break;
-      case 'v': out += '\v'; break;
-      case '\\': case '\'': case '"': case '?': out += e; break;
-      case 'x':
-      {
-        uint32_t v = 0;
-        int n = 0;
-        for (; i + 1 < end && digit(s[i + 1], 16) >= 0; ++n)
-          v = v * 16 + uint32_t(digit(s[++i], 16));
-        if (n == 0)
-          return false;
-        out += char(v & 0xFF);
-        break;
-      }
-      case 'u':
-      case 'U':
-      {
-        int want = e == 'u' ? 4 : 8;
-        uint32_t v = 0;
-        for (int n = 0; n < want; ++n)
-        {
-          if (i + 1 >= end || digit(s[i + 1], 16) < 0)
-            return false;
-          v = v * 16 + uint32_t(digit(s[++i], 16));
-        }
-        utf8(v);
-        break;
-      }
-      default:
-      {
-        if (digit(e, 8) < 0)
-          return false;
-        uint32_t v = uint32_t(digit(e, 8));
-        for (int n = 1; n < 3 && i + 1 < end && digit(s[i + 1], 8) >= 0; ++n)
-          v = v * 8 + uint32_t(digit(s[++i], 8));
-        out += char(v & 0xFF);
-        break;
-      }
-    }
+    if (escape->isUnit)
+      out += char(escape->value);
+    else
+      appendUtf8(out, escape->value);
   }
   return true;
+}
+
+bool decodeNarrowString(std::string_view spelling, std::string& out)
+{
+  return decodeNarrow(spelling, out, nullptr);
+}
+
+// The units of 16 or 32 bits of a wide string literal's token, or of one without a prefix beside it: a hexadecimal or octal
+// escape is one unit, a character its code point's (two in UTF-16 above 0xFFFF). Until 2026-12-23 the checker and the
+// evaluator read such a token as a narrow one's bytes, `\x013A` as the byte 3A, and then as UTF-8: `U"\x00FF\x013A"`, a table
+// of Blender's, had one element for two, silently where nothing asked the code generator, which read it right.
+static bool decodeWide(std::string_view spelling, int unitBits, std::vector<uint32_t>& units, std::string* why)
+{
+  std::string_view prefix, body;
+  bool isRaw = false;
+  if (!splitStringLiteral(spelling, prefix, body, isRaw) || prefix == "u8")
+    return false;
+  std::string raw;
+  if (isRaw)
+  {
+    appendRawStringBody(raw, body);
+    body = raw;
+  }
+  for (size_t i = 0; i < body.size();)
+  {
+    uint32_t value = 0;
+    bool isUnit = false;
+    if (body[i] == '\\' && !isRaw)
+    {
+      const std::optional<Escape> escape = readEscapeOf(body, i, unitBits, why);
+      if (!escape)
+        return false;
+      value = escape->value;
+      isUnit = escape->isUnit;
+    }
+    else if (const std::optional<uint32_t> code = readUtf8(body, i))
+      value = *code;
+    else
+      return false;
+    if (!isUnit && unitBits == 16 && value >= 0x10000)
+    {
+      units.push_back(0xD800 + ((value - 0x10000) >> 10));
+      units.push_back(0xDC00 + ((value - 0x10000) & 0x3FF));
+    }
+    else
+      units.push_back(value);
+  }
+  return true;
+}
+
+const Ty* stringLiteralUnit(TypeTable& types, std::string_view text, const std::vector<Token>& tokens, uint32_t first)
+{
+  for (size_t i = first; i < tokens.size() && tokens[i].getKind() == TokenKind::String; ++i)
+  {
+    const std::string_view spelled = text.substr(tokens[i].offset, tokens[i].length);
+    if (spelled.starts_with("u8"))
+      return types.charType(8, true);
+    if (spelled.starts_with("L"))
+      return types.wcharType();
+    if (spelled.starts_with("u") || spelled.starts_with("U"))
+      return types.charType(spelled[0] == 'u' ? 16 : 32, true);
+  }
+  return types.charType(8, false);
+}
+
+std::optional<StringLiteralUnits> stringLiteralUnits(TypeTable& types, std::string_view text, const std::vector<Token>& tokens, uint32_t first,
+                                                     std::string* why)
+{
+  if (why)
+    *why = "it is no string literal the compiler can read";
+  if (first >= tokens.size() || tokens[first].getKind() != TokenKind::String)
+    return std::nullopt; // (another file's tokens: never a wrong string)
+  StringLiteralUnits units;
+  units.unit = stringLiteralUnit(types, text, tokens, first);
+  std::string spliced;
+  for (size_t i = first; i < tokens.size() && tokens[i].getKind() == TokenKind::String; ++i)
+  {
+    const std::string_view spelled = tokenSpelling(text, tokens[i], spliced);
+    if (!(units.unit->bits == 8 ? decodeNarrow(spelled, units.narrow, why) : decodeWide(spelled, units.unit->bits, units.wide, why)))
+      return std::nullopt;
+  }
+  return units;
 }
 
 std::optional<P> constOperator(uint32_t op, bool isKeyword)
@@ -290,37 +424,10 @@ bool multiCharacterLiteral(std::string_view spelling, std::vector<uint8_t>* byte
     uint8_t value = uint8_t(body[i++]);
     if (value == '\\')
     {
-      if (i >= body.size())
-        return false;
-      char e = body[i++];
-      static const char names[] = "n\nt\tr\ra\ab\bf\fv\v\\\\''\"\"??";
-      if (e == 'x')
-      {
-        size_t start = i;
-        unsigned digits = 0;
-        for (; i < body.size() && isxdigit(uint8_t(body[i])); ++i)
-          digits = digits * 16 + unsigned(isdigit(uint8_t(body[i])) ? body[i] - '0' : (body[i] | 32) - 'a' + 10);
-        if (i == start)
-          return false;
-        value = uint8_t(digits);
-      }
-      else if (e >= '0' && e <= '7')
-      {
-        unsigned digits = unsigned(e - '0');
-        for (int more = 0; more < 2 && i < body.size() && body[i] >= '0' && body[i] <= '7'; ++more)
-          digits = digits * 8 + unsigned(body[i++] - '0');
-        value = uint8_t(digits);
-      }
-      else
-      {
-        const char* found = nullptr;
-        for (const char* n = names; *n; n += 2)
-          if (*n == e)
-            found = n;
-        if (!found)
-          return false; // (`\u`: a code point, no byte of a narrow literal)
-        value = uint8_t(found[1]);
-      }
+      const std::optional<Escape> escape = readEscape(body, i);
+      if (!escape || escape->value > (escape->isUnit ? 0xFF : 0x7F))
+        return false; // (`\u00e9`: a code point, no byte of a narrow literal)
+      value = uint8_t(escape->value);
     }
     if (bytes)
       bytes->push_back(value);
@@ -353,59 +460,21 @@ std::optional<ConstValue> ConstArith::literal(TokenKind kind, std::string_view s
         packed = packed << 8 | b;
       return ConstValue::integer(int32_t(packed), types.intType(32));
     }
-    if (body[0] != '\\')
-    {
-      // One character of the (UTF-8) source: in a wide literal its code point (`L'é'`), in a narrow
-      // one a single byte (more is a multicharacter literal).
-      uint32_t c = static_cast<unsigned char>(body[0]);
-      size_t n = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
-      bool wide = prefix == "L" || prefix == "u" || prefix == "U";
-      if (body.size() != 1 && !(wide && n > 1 && body.size() == n))
-        return fail("a character literal of more than one character (" + std::string(spelling) + ")");
-      if (n > 1 && body.size() == n)
-        c &= 0x7F >> n;
-      for (size_t k = 1; k < body.size(); ++k)
-        c = (c << 6) | (static_cast<unsigned char>(body[k]) & 0x3F);
-      v = c;
-    }
-    else
-    {
-      if (body.size() < 2)
-        return fail("a character literal it cannot read");
-      char e = body[1];
-      std::string rest(body.substr(2));
-      auto digitsOf = [](int base, std::string_view text) {
-        std::string s(text);
-        char* end = nullptr;
-        long long n = std::strtoll(s.c_str(), &end, base);
-        return !s.empty() && end && *end == 0 ? std::optional<int64_t>(n) : std::nullopt;
-      };
-      std::optional<int64_t> n;
-      switch (e)
-      {
-        case 'n': n = '\n'; break;
-        case 't': n = '\t'; break;
-        case 'r': n = '\r'; break;
-        case 'a': n = '\a'; break;
-        case 'b': n = '\b'; break;
-        case 'f': n = '\f'; break;
-        case 'v': n = '\v'; break;
-        case '\\': case '\'': case '"': case '?':
-          if (rest.empty())
-            n = e;
-          break;
-        case 'x': n = digitsOf(16, rest); break;
-        case 'u': n = rest.size() == 4 ? digitsOf(16, rest) : std::nullopt; break;
-        case 'U': n = rest.size() == 8 ? digitsOf(16, rest) : std::nullopt; break;
-        default:
-          if (e >= '0' && e <= '7' && body.size() <= 4) // up to three octal digits
-            n = digitsOf(8, body.substr(1));
-          break;
-      }
-      if (!n)
-        return fail("a character literal it cannot read (" + std::string(spelling) + ")");
-      v = *n;
-    }
+    // One character of the source or one escape, in a unit of the literal's type: `L'é'` is its code point, `'\x41'` its value.
+    // (until 2026-12-23 what the type does not hold lost its upper bits, silently: `'\x141'` was 'A')
+    size_t at = body[0] == '\\' ? 1 : 0;
+    std::optional<Escape> read;
+    if (at)
+      read = readEscape(body, at);
+    else if (const std::optional<uint32_t> code = readUtf8(body, at))
+      read = Escape{*code, false};
+    if (!read)
+      return fail("a character literal the compiler cannot read (" + std::string(spelling) + ")");
+    if (at != body.size())
+      return fail("a character literal of more than one character (" + std::string(spelling) + ")");
+    if (type->bits < 32 && read->value > (type->bits == 16 ? 0xFFFF : read->isUnit ? 0xFF : 0x7F))
+      return fail("a character literal of more than its type holds (" + std::string(spelling) + ")");
+    v = read->value;
     return ConstValue::integer(normalise(v, intTypeOf(type)), type);
   }
   if (kind != TokenKind::Number)

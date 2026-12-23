@@ -469,9 +469,8 @@ auto codegen::Emitter::asmStatement(AsmStmt* s) -> void
     for (size_t i = l->token; i < toks.size() && toks[i].getKind() == TokenKind::String; ++i)
     {
       std::string_view spelling = literalSpelling(l, uint32_t(i), spliced);
-      if (!spelling.starts_with("\"") && !spelling.starts_with("R\""))
+      if ((!spelling.starts_with("\"") && !spelling.starts_with("R\"")) || !decodeNarrowString(spelling, bytes))
         fail(l, "an asm statement's strings are narrow string literals: " + std::string(spelling) + " is not one");
-      bytes += decodeString(spelling);
     }
     return bytes;
   };
