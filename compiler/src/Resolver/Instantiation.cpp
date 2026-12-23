@@ -1851,6 +1851,14 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     Type* pattern = static_cast<PackType*>(arg)->pattern;
     return expansionOf(pattern, ctx, [&](const TypeContext& c) { return templateArgument(pattern, param, c, depth + 1, earlier); });
   }
+  else if (arg->kind == NodeKind::PackType && param && param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(param)->isPack &&
+           !static_cast<TemplateParamDecl*>(param)->isType && static_cast<TemplateParamDecl*>(param)->innerParams.empty() &&
+           uint8_t(static_cast<PackType*>(arg)->pattern->kind) > uint8_t(NodeKind::PackType))
+  {
+    // `all<&size<Ts>...>` for `template<i32 (*... Fs)()>`: an expression for each element, of the type that the pack has
+    Type* pattern = static_cast<PackType*>(arg)->pattern;
+    return expansionOf(pattern, ctx, [&](const TypeContext& c) { return templateArgument(pattern, param, c, depth + 1, earlier); });
+  }
   else if (uint8_t(arg->kind) <= uint8_t(NodeKind::PackType))
     return convertType(static_cast<Type*>(arg), ctx, depth);
   else if (arg->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(arg)->isKeyword && P(static_cast<UnaryExpr*>(arg)->op) == P::Amp &&
