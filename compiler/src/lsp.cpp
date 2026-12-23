@@ -1304,6 +1304,9 @@ namespace
       ScopesByName scopes;
       std::unordered_map<const Decl*, Decl*> staticDeclarations;
       std::unordered_map<const Decl*, std::vector<ClassDecl*>> derived; // direct derived classes, by the base's canonical declaration
+      // The call graph's copies of functions it types again for each element of a `for constexpr` or an expansion, by the
+      // instantiation's code.
+      std::unordered_map<const FunctionDecl*, FunctionDecl*> elementCopies;
     };
 
 
@@ -3270,17 +3273,9 @@ namespace
 
     // The constructions written in a body or a file's declarations; `at`: the place they are shown
     // at instead (an instance's request), null for where they are.
-    // copies: an object made from another of its class too (`T x = y;`, an argument by value), which references leave out.
-    static void scanConstructions(GlobalScope& global, Scanned& out, const ParsedFile& file, Node* root, Span<Decl*> decls, const ParsedFile* atFile, uint32_t atToken,
-                                  bool copies = false, const TemplateArgs* args = nullptr)
+    static void scanConstructions(GlobalScope& global, Scanned& out, const ParsedFile& file, Node* root, Span<Decl*> decls, const ParsedFile* atFile, uint32_t atToken)
     {
       TypeTable& types = global.types();
-      // (args: those of the instance whose copy is scanned)
-      auto declared = [&](Decl* d)
-      {
-        const Ty* t = global.typeOfDecl(d);
-        return args && !args->empty() && (!t || !t->isKnown() || types.isDependent(t)) ? global.typeOfDeclIn(d, *args) : t;
-      };
       auto classOf = [&](const Ty* t) -> const Ty*
       {
         t = t ? types.unqualified(types.stripRef(t)) : nullptr;
@@ -3340,8 +3335,6 @@ namespace
         const Ty* from = classOf(e->ty);
         if (from && from != cls && types.unqualified(types.stripRef(to))->kind != TyKind::Class)
           out.conversions.push_back({&file, token, from, types.unqualified(types.stripRef(to)), false}); // by a conversion operator
-        if (copies && cls && from == cls && !to->isReference() && argumentType(e, e->ty, types)->isReference())
-          out.constructions.push_back({&file, token, cls, {argumentType(e, e->ty, types)}, true});
         if (!cls || from == cls)
           return;
         if (to->isReference() && !to->inner->isConst)
@@ -3384,10 +3377,10 @@ namespace
           {
             done.insert(v->init); // `T x{a}`, `T x = {a}`
             if (!atFile && v->templateParams.empty() && typesOf(static_cast<BraceInitExpr*>(v->init)->args, args))
-              add(name, classOf(declared(v)), args, !v->bracedInit);
+              add(name, classOf(global.typeOfDecl(v)), args, !v->bracedInit);
           }
           else if (!atFile && v->templateParams.empty() && v->kind == NodeKind::VariableDecl)
-            conversion(out, file, v->init, declared(v), v->init->token); // `T x = a`
+            conversion(out, file, v->init, global.typeOfDecl(v), v->init->token); // `T x = a`
           return;
         }
         case NodeKind::FunctionalCastExpr:

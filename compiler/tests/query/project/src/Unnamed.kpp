@@ -1,0 +1,122 @@
+// What code runs without naming it (kpp query's calls): each function here has one kind of it.
+class Lid
+{
+public:
+  Lid() = default;
+  Lid(const Lid& other) : opened(other.opened) {}
+  Lid(Lid&& other) : opened(other.opened) {}
+  ~Lid() {}
+
+  Lid& operator=(const Lid& other)
+  {
+    this.opened = other.opened;
+    return this;
+  }
+
+  bool operator==(const Lid& other) const { return this.opened == other.opened; }
+  implicit operator bool() const { return this.opened > 0; }
+
+  i32 opened = 0;
+};
+
+// It writes none of what it is made, copied, assigned, compared and destroyed by.
+struct Jar
+{
+  Lid lid;
+  i32 size = 1;
+};
+
+class Cellar
+{
+public:
+  virtual ~Cellar() = default;
+
+  Jar jar;
+};
+
+template<class T>
+class Cover
+{
+public:
+  Cover& operator=(const T& value)
+  {
+    this.value = value;
+    return this;
+  }
+
+  T value;
+};
+
+template<class T>
+class TightCover : public Cover<T>
+{
+public:
+  TightCover& operator=(const T& value)
+  {
+    super::operator=(value);
+    return this;
+  }
+};
+
+template<class T>
+void discard(T* at) { at->~T(); }
+
+template<class T>
+T* chosen(std::Function<bool(T*)> filter = nullptr) { return filter ? nullptr : (T*)nullptr; }
+
+namespace Jars
+{
+  i32 whole(const Jar& jar) { return jar.size; }
+  i32 half(const Jar& jar) { return jar.size / 2; }
+}
+
+// The functions a call through it may run.
+using Measure = i32 (*)(const Jar& jar);
+const Measure measures[] = {Jars::whole, Jars::half, [](const Jar& jar) { return Jars::whole(jar) * 2; }};
+
+void showLid(const Lid&) {}
+void showSize(const i32&) {}
+
+class Tests
+{
+public:
+  static void copied(const Jar& jar) { Jar another = jar; }
+  static void assigned(Jar& to, const Jar& from) { to = from; }
+  static bool compared(const Jar& a, const Jar& b) { return a == b; }
+  static void covered(TightCover<Lid>& cover, const Lid& lid) { cover = lid; }
+  static void discarded(Jar* jar) { discard(jar); }
+  static i32 measured(const Jar& jar, i32 how) { return measures[how](jar); }
+  static Jar* filtered() { return chosen<Jar>(); }
+
+  static i32 inCondition(const Jar& jar)
+  {
+    if (const Lid lid = jar.lid)
+      return 1;
+    return jar.lid ? 2 : 3;
+  }
+
+  // Each data member's own branch.
+  static void eachMember(const Jar& jar)
+  {
+    for constexpr (auto m : members(Jar))
+      if constexpr (std::isSame<m.type, Lid>)
+        showLid(jar.[m]);
+      else
+        showSize(jar.[m]);
+  }
+
+  // Each type's own function.
+  template<class... Ts>
+  static void eachType() { (Ts::describe(), ...); }
+  static void bothTypes() { Tests::eachType<RoundJar, SquareJar>(); }
+};
+
+struct RoundJar
+{
+  static void describe() {}
+};
+
+struct SquareJar
+{
+  static void describe() {}
+};

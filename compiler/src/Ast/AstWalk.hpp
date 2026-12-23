@@ -18,6 +18,10 @@ void forEachNode(Node* root, const std::function<void(Node*)>& each);
 // class's members, which are walked as their own functions).
 void forEachNodeExcept(Node* root, const std::function<void(Node*)>& each, const std::function<bool(Node*)>& prune);
 
+// The statements from s down to target, target last, through statements alone (a block's, a branch's, a loop's or switch's
+// body, a try's); false, path as it was, when target is not among them (in a lambda).
+bool statementPath(Stmt* s, Stmt* target, std::vector<Stmt*>& path, int depth = 0);
+
 // The names (NameExpr, NamedType) a lambda has as a part of the pattern it is written in (`([&] { use<Ts>(args); }(), ...)`):
 // those of its parameters, initializers and body, but for the lambda's own and for what an expansion or a fold in it expands
 // itself and `sizeof...` counts.

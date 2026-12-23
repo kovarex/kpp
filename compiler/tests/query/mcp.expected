@@ -345,7 +345,7 @@
   unpack calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
     Seal::~Seal  src/Parcel.kpp:7  (called at src/Parcel.kpp:22)
     std::UniquePtr::~UniquePtr  <std>/core/UniquePtr.kpp:41  (called at src/Parcel.kpp:24)
-  calls deeper than depth 1, not followed (1)
+  calls deeper than depth 1, not followed (2)
 
 > {"jsonrpc":"2.0","id":47,"method":"tools/call","params":{"name":"path","arguments":{"names":["main","Box::grow"]}}}
 < isError false

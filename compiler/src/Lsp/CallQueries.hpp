@@ -669,16 +669,17 @@ struct CallQueries
   std::string cannotFollow(const Walk& walk, const char* why)
   {
     std::string text;
-    for (bool noType : {false, true})
+    for (CallGraph::Unfollowed::Why which : {CallGraph::Unfollowed::Value, CallGraph::Unfollowed::Untyped, CallGraph::Unfollowed::NoType})
     {
       std::set<std::string> rows;
       for (const auto& [in, u] : walk.unfollowed)
-        if (u.noType == noType)
+        if (u.why == which)
           rows.insert(this->title(in) + "  " + this->q.pathOf(u.file) + ":" + std::to_string(this->q.lineOf(u.file, u.token)) + ": " +
                       this->q.lineText(u.file, this->q.lineOf(u.file, u.token), 100));
       if (rows.empty())
         continue;
-      text += noType ? "\nvirtual calls that no object of the types given receives (" + std::to_string(rows.size()) + "), left out:"
+      text += which == CallGraph::Unfollowed::Untyped ? "\nplaces whose types are not known (" + std::to_string(rows.size()) + "), where a call may be missing:"
+              : which == CallGraph::Unfollowed::NoType ? "\nvirtual calls that no object of the types given receives (" + std::to_string(rows.size()) + "), left out:"
                      : "\ncalls it cannot follow (" + std::to_string(rows.size()) + "): through a function pointer or a std::Function, " + why;
       size_t k = 0;
       for (const std::string& row : rows)
@@ -722,10 +723,13 @@ struct CallQueries
 
   void putEnd(const CallGraph& graph, const Walk& walk)
   {
+    std::set<std::tuple<std::string, const ParsedFile*, uint32_t, CallGraph::Unfollowed::Why>> said;
     for (const auto& [in, u] : walk.unfollowed)
     {
+      if (!said.insert({this->idOf(in), u.file, u.token, u.why}).second)
+        continue;
       Json r = this->record("unfollowed");
-      r.set("in", this->idOf(in)).set("why", u.noType ? "no type" : "function value");
+      r.set("in", this->idOf(in)).set("why", CallGraph::whyWord(u.why));
       this->setPlace(r, u.file, u.token);
       this->put(r);
     }
@@ -1131,7 +1135,8 @@ struct CallQueries
   // ---- the whole graph ----
 
   // Every function with a body under a path (from the project's folder; empty: the program's files), by file and place.
-  std::vector<Decl*> functionsUnder(const std::string& under)
+  // lambdas, when given: those written outside any function too.
+  std::vector<Decl*> functionsUnder(const std::string& under, std::vector<Unit>* lambdas = nullptr)
   {
     std::vector<std::pair<std::string, const ParsedFile*>> files;
     for (const ParsedFile* f : this->program.files)
@@ -1149,14 +1154,29 @@ struct CallQueries
     {
       for (Decl* d : decls)
       {
-        if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body && Queries::hasTokens(d))
+        if (d->kind == NodeKind::FunctionDecl && (static_cast<FunctionDecl*>(d)->body || (d->flags & DF_Default)) && Queries::hasTokens(d))
         {
           if (Decl* c = this->server.canonical(this->q.global(), d); seen.insert(c).second)
             out.push_back(c);
         }
+        else if (lambdas && d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->init && Queries::hasTokens(d))
+          forEachNode(static_cast<VariableDecl*>(d)->init, [&](::Node* n)
+          {
+            if (n->kind == NodeKind::LambdaExpr && static_cast<LambdaExpr*>(n)->ownFunction)
+              lambdas->push_back({this->server.canonical(this->q.global(), d), n->token});
+          });
         walk(childrenOf(d));
         if (d->kind == NodeKind::EnumDecl)
           walk(static_cast<EnumDecl*>(d)->members);
+        // (the member functions of the classes written in a function)
+        if (d->kind == NodeKind::FunctionDecl)
+          forEachNode(static_cast<FunctionDecl*>(d)->body, [&](::Node* n)
+          {
+            if (n->kind == NodeKind::DeclStmt)
+              for (Decl* inner : static_cast<DeclStmt*>(n)->decls)
+                if (inner->kind == NodeKind::ClassDecl || inner->kind == NodeKind::EnumDecl)
+                  walk(Span<Decl*>{&inner, 1});
+          });
       }
     };
     for (const auto& [path, f] : files)
@@ -1164,9 +1184,22 @@ struct CallQueries
     return out;
   }
 
+  // What a template's instances do alike, or a function's code for several elements, is said once.
+  static void onceEach(CallGraph::Found& found)
+  {
+    std::set<std::tuple<Decl*, uint32_t, const ParsedFile*, uint32_t, How, Decl*, Decl*, Decl*, std::string>> calls;
+    std::erase_if(found.calls, [&](const CallGraph::Call& c)
+                  { return !calls.insert({c.unit.function, c.unit.lambda, c.file, c.token, c.how, c.overrides, c.deletes, c.receiver, c.object.text}).second; });
+    std::set<std::tuple<Decl*, const ParsedFile*, uint32_t, bool, std::string>> accesses;
+    std::erase_if(found.accesses, [&](const CallGraph::Access& a) { return !accesses.insert({a.variable, a.file, a.token, a.write, a.path.text}).second; });
+    std::set<std::tuple<const ParsedFile*, uint32_t, CallGraph::Unfollowed::Why>> unfollowed;
+    std::erase_if(found.unfollowed, [&](const CallGraph::Unfollowed& u) { return !unfollowed.insert({u.file, u.token, u.why}).second; });
+  }
+
   std::string graph(const std::string& under, std::string& error)
   {
-    std::vector<Decl*> functions = this->functionsUnder(under);
+    std::vector<Unit> starts;
+    std::vector<Decl*> functions = this->functionsUnder(under, &starts);
     if (functions.empty())
     {
       error = "graph: no function of the program is in a file under " + (under.empty() ? this->q.project() : under);
@@ -1179,9 +1212,10 @@ struct CallQueries
     // (a function's lambdas after it, when they are nodes of their own)
     std::unordered_set<Node, NodeHash> done;
     std::string text;
-    for (Decl* d : functions)
+    starts.insert(starts.begin(), functions.begin(), functions.end());
+    for (const Unit& start : starts)
     {
-      std::deque<Unit> pending{Unit{d}};
+      std::deque<Unit> pending{start};
       while (!pending.empty())
       {
         Unit unit = pending.front();
@@ -1190,6 +1224,7 @@ struct CallQueries
         if (!done.insert(n).second)
           continue;
         CallGraph::Found found = graph.read(unit);
+        this->onceEach(found);
         calls += found.calls.size();
         accesses += found.accesses.size();
         for (const CallGraph::Call& c : found.calls)
@@ -1207,7 +1242,7 @@ struct CallQueries
           for (const CallGraph::Unfollowed& u : found.unfollowed)
           {
             Json x = this->record("unfollowed");
-            x.set("in", this->idOf(n)).set("why", u.noType ? "no type" : "function value");
+            x.set("in", this->idOf(n)).set("why", CallGraph::whyWord(u.why));
             this->setPlace(x, u.file, u.token);
             this->put(x);
           }

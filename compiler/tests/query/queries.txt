@@ -287,6 +287,15 @@ callees Machine::stop --format jsonl
 effects Laboratory::act --depth 0 --format jsonl
 callees Laboratory::act Nothing --format jsonl
 graph --under src/Doubling.kpp --format jsonl
+# What code runs without naming it: the parts' constructors, destructors and operators where a class writes none, a condition's
+# conversion, a class template's operator= through its base's, a template's parameter's destructor, a default argument, what a
+# table of functions holds, and the code each element of a list or a pack has of its own.
+callees Tests::copied Tests::assigned Tests::compared Cellar::~Cellar Tests::inCondition
+callees Tests::covered Tests::discarded Tests::filtered --depth 2
+callees Tests::measured --lambdas
+callees Tests::eachMember Tests::bothTypes --depth 2
+callers Lid::operator= Lid::~Lid
+graph --under src/Unnamed.kpp --format jsonl
 graph --under src/nowhere/ --format jsonl
 owners Tank Miner
 owners Tank --format jsonl

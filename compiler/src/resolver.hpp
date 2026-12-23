@@ -984,6 +984,11 @@ public:
   bool methodDescriptorsOf(const Ty* cls, std::vector<const Ty*>& out);
   // enumerators(E)'s descriptors of enumeration enumType, one per value (design.md 8.3); false when the compiler cannot list them.
   bool enumeratorDescriptorsOf(const Ty* enumType, std::vector<const Ty*>& out);
+  // What the variable of a `for constexpr` in function, an instantiation for args, is bound to in turn; false when the
+  // compiler cannot list them. held: the typed union whose alternatives the switch of a `u[]` goes over, null for a loop
+  // the program writes.
+  bool forConstexprElementsIn(ForConstexprStmt* loop, FunctionDecl* function, const TemplateArgs& args, const Ty* held,
+                              std::vector<const Ty*>& out);
   // The value of the constant expression e (read from file, written in context: a function, the
   // variable whose initializer it is, a class) under args: the checker's compile-time evaluator,
   // with the code generator's arithmetic mode, enumeration storage and layouts (hooks). Null when
@@ -1246,6 +1251,9 @@ private:
   struct Impl;
   const Ty* inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args, bool inClass = true,
                             const TemplateArgs* earlier = nullptr, const Ty* destroyed = nullptr);
+  // use(the names and arguments in scope where t is written, an Impl::TypeContext).
+  template<typename Use>
+  auto withTypeContextOf(Node* t, Decl* context, const TemplateArgs& args, bool inClass, Use&& use);
   // aliasNameOf's table, made again after the index changed or an alias's declared type was forgotten (under
   // Impl::aliasNamesMutex).
   void makeAliasNames();

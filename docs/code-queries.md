@@ -279,21 +279,35 @@ too.
 ### Calls
 
 `callees FUNCTION` (CallQueries::called over CallGraph::read) gives the functions it calls, each once with the
-place of its first call: those its code names, the operators, conversions and constructors it calls without naming them
-(a data member's or a base's too, where its class writes no constructor), a range for's `begin` and `end`, the
-destructors it runs, and what a virtual call can run: the function, and its overrides in the classes derived from the
-object's static class (marked `an override of`). A call written with its class (`super::update()`, `Base::update()`) and
-one of a function that is not virtual run that function alone. The destructors are a local's or a temporary's at its
-scope's end, a member's and a base's after a destructor's body, and an owning pointer's (`T^`, `std::UniquePtr<T>`)
-object's; a `delete` through a pointer to a class with virtual functions also runs those of its derived classes (marked
-`a delete of`). A lambda's code is part of the function's it is written in, unless `--lambdas`. A template's code is that
-of its instances: of the one a call's arguments and object say, else of all of them. Not listed: the member-wise
-assignment the compiler makes for a class, and what a `std::Text` parameter's pieces run.
+place of its first call: those its code names, those it runs without naming them, and what a virtual call can run: the
+function, and its overrides in the classes derived from the object's static class (marked `an override of`). A call
+written with its class (`super::update()`, `Base::update()`) and one of a function that is not virtual run that function
+alone. A lambda's code is part of the function's it is written in, unless `--lambdas`. A template's code is that of its
+instances: of the one a call's arguments and object say, else of all of them. The body of a `for constexpr` and the
+pattern of a pack's expansion or of a fold are read for each element.
+
+What runs unnamed is read from the types (CallGraph::Reader): operators and conversions (a condition's, an argument's, a
+comparison's operand's), the constructor of each object made (a variable, an argument given by value, a temporary, a
+returned value), the default arguments of a call, a range for's `begin`, `end` and its iterators' operators, and the
+destructors of locals and temporaries at their scope's end. Where a class writes no constructor, assignment, comparison
+or destructor, those of its bases and data members are listed in its place, as they are for one written `= default`. A
+constructor runs its members' and bases' constructors, and, when it throws, their destructors; a destructor those of the
+members and bases after its body. An owning pointer's destructor (`T^`, `std::UniquePtr<T>`) and a `delete` run the
+object's, and for a class with virtual functions those of its derived classes (marked `a delete of`).
+
+What the compiler cannot tell is listed apart with its places, never left out:
+
+- `calls it cannot follow (N)`: through a function pointer or a `std::Function`. The functions and lambdas the program
+  puts into that variable, data member or table are listed as callees (`a value called at`); there may be others
+- `places whose types are not known (N), where a call may be missing`: a part of a template no instance's types say
+- `virtual calls that no object of the types given receives (N), left out`: with `--types`
+
+Not listed: what a failed `assert`, a failed allocation, a bad cast and a destructor that throws run, the destructor of an
+exception (what catches it destroys it), and what makes the globals before `main`.
 
 `--depth N` follows N calls from it (default 1, its own code's), each function under the depth it is first reached at with
-the function and place of that call; the calls beyond the depth are counted, and those through a function pointer or a
-`std::Function` are listed apart. `--limit` (200) cuts each list. `--sites` lists every call instead, with its line and
-column and its object's path (`on this.machines[]`).
+the function and place of that call; the calls beyond the depth are counted. `--limit` (200) cuts each list. `--sites`
+lists every call instead, with its line and column and its object's path (`on this.machines[]`).
 
 `path FROM TO` gives one shortest chain of calls from the first function to the second, by the same walk: each function
 under its file with its line and the line it makes the next call at (`calls at 907`; with the file when that is
@@ -336,7 +350,8 @@ a declaration's stable id, `file`, `line` and `column` a place:
   `thread_local`, `result`, `other`), `goes` (a lambda's)
 - `write`, `read` (`effects`, `reach --effects`, `graph`): `in`, `variable`, `storage` (`member`, `static`, `global`,
   `thread_local`), its place, `path` and `root`
-- `unfollowed`: `in`, its place, `why` (`function value`, `no type`)
+- `unfollowed`: `in`, its place, `why`: `function value` (a call through one), `untyped` (a place whose types are not
+  known), `no type` (a virtual call no object of the types given receives)
 - `declaration` (`body` with `text`, `outline`), `use`, `unresolved`, `field`, `capture` (`references`), `derived`,
   `override` (`implementations`), `owner`, `unowned` (`owners`), `changed`
 - `note`, `error` (of one name of several), and `end` with the counts after a walk
