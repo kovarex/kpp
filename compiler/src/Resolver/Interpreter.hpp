@@ -1552,6 +1552,12 @@
   bool constFunctionIsNoexcept(const ConstTarget& t);
   // Whether an Address names a variable template's object: its primary and the primary's arguments (constDesignated).
   static bool constVariableTemplate(const ConstTarget& t);
+  // The class object given as a template argument that t names (`&name` of `template<Text name>`), that argument; null for
+  // any other.
+  static const Ty* constArgumentNamed(const ConstTarget& t) { return !t.decl && !t.storage && t.owner && t.owner->isObjectValue() ? t.owner : nullptr; }
+  // Whether t names an object that no run holds: a variable, or such an argument. Until 2026-12-23 an argument's was a copy the
+  // evaluation held, so that a pointer into it was no constant (`constexpr const char* text = name.text;`).
+  static bool constNamesVariable(const ConstTarget& t) { return !t.storage && t.decl ? t.decl->kind == NodeKind::VariableDecl : constArgumentNamed(t) != nullptr; }
   // The declaration that gives that object's type and value (a specialization its arguments pick, or the primary) and, in s,
   // that one's arguments, a class template instance's around it beside; null while none is known.
   VariableDecl* constVariableInstance(const ConstTarget& t, Subst& s);
