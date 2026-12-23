@@ -81,7 +81,7 @@ Early::Early()
   std::println(slots[1].name, ' ', *(i16*)slots[1].place, ' ', ((Take)slots[1].handler)("ab"));
   std::println(slots[2].name, ' ', slots[2].place == &found, ' ', ((Take)slots[2].handler)("ab"));
   std::println(slots[3].name, ' ', slots[3].place == (void**)1, ' ', slots[3].handler == nullptr);
-  std::println(bytes == (char*)&items[0], ' ', later == (u8*)&items[1], ' ', text[1], ' ', back("ab"), ' ', plain == &nothing, ' ', all == &number);
+  std::println(bytes == (char*)&items[0], ' ', later == (u8*)&items[1], ' ', i32(text[1]), ' ', back("ab"), ' ', plain == &nothing, ' ', all == &number);
   std::println(ownerProperty.kind, ' ', userProperty.kind, ' ', constProperty.kind);
   std::println(((Take)Table<i16>::slots[0].handler)("ab"), ' ', passed(true));
 }

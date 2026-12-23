@@ -4381,6 +4381,14 @@ no aggregate initializer, a member initializer is a direct-initialization, expli
 function template called with the running function's parameters deduces from their values, and a literal is read from
 the tokens of the file it was parsed from.
 
+A pointer cast to a pointer type that it does not convert to (`(Handler)&open`, `reinterpret_cast<u8*>(&x)`, `(Item*)1`)
+is no constant expression, but the data of a global or of a static local that needs none holds it, as g++ and clang++
+emit it: a table of handlers (Python's methods, oneTBB's links) is in place before any startup code runs. It is stored
+and copied there; an initializer that compares one, moves it or reads through it runs at startup. A reference bound
+through such a cast (`Shape& shape = reinterpret_cast<Shape&>(x);`) is x's address from the start too. The address of a
+thread_local variable is no constant: a global initialized with it has that of the thread that starts the program, a
+static local that of the thread that runs its declaration first, and a constexpr variable is an error.
+
 *Objects of the run.* The interpreter runs the program's object lifetimes, so that build.kpp can compute with Vector
 and String (section 12):
 - Copies and moves run the class's own copy and move constructors with C++'s value categories: `T b = a;` copies, as
