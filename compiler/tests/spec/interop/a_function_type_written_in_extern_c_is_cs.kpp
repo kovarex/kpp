@@ -1,0 +1,53 @@
+// spec: a function type that is written inside extern "C" is C's ([dcl.link] 5): a typedef's, an alias's, a member's and a parameter's pointer, in a block and after the words alone; one that takes or returns a class by value is called as C's functions are, and takes them
+// found by Blender's xxHash (typedef XXH128_hash_t (*XXH3_hashLong128_f)(...) in its extern "C" block): "a pointer (extern C ...) does not convert", and a C library's function given by such a pointer was called as kpp's, silently
+struct S8 { i32 a, b; };
+struct S24 { i64 a, b, c; };
+extern "C"
+{
+  typedef i64 (*Visit)(S24 value, void *data);
+  using Combine = S8 (*)(S8, S8);
+  struct Table
+  {
+    S8 (*combine)(S8, S8);
+    Visit visit;
+  };
+  // (these are in the .c file)
+  i64 callVisit(Visit visit, void *data);
+  S8 callCombine(Combine combine, S8 (*other)(S8, S8));
+  i64 callTable(const Table *table, void *data);
+  Combine combineOfC(i32 which);
+  // (and these are given to it)
+  i64 visitSum(S24 value, void *data)
+  {
+    *static_cast<i64 *>(data) += 1;
+    return value.a + value.b * 10 + value.c * 100;
+  }
+  S8 combineSum(S8 x, S8 y) { return S8{x.a + y.a, x.b + y.b}; }
+  S8 throughBoth(S8 x, Combine f, S8 (*g)(S8, S8)) { return f(g(x, x), x); }
+}
+extern "C" typedef S24 (*Widen)(S8);
+extern "C" S24 widen(S8 s) { return S24{s.a, s.b, s.a + s.b}; }
+template<typename F> S8 callAny(F f, S8 x, S8 y) { return f(x, y); }
+
+i32 main()
+{
+  i64 calls = 0;
+  std::println(callVisit(visitSum, &calls), " ", calls);
+  S8 s = callCombine(combineSum, &combineSum);
+  std::println(s.a, " ", s.b);
+  Table table{combineSum, visitSum};
+  std::println(callTable(&table, &calls), " ", calls);
+  Visit visit = &visitSum;
+  std::println(visit(S24{4, 5, 6}, &calls), " ", calls);
+  Combine difference = combineOfC(0), product = combineOfC(1);
+  s = difference(S8{10, 20}, S8{3, 4});
+  std::println(s.a, " ", s.b);
+  s = callAny(product, S8{10, 20}, S8{3, 4});
+  std::println(s.a, " ", s.b);
+  s = throughBoth(S8{2, 3}, difference, combineSum);
+  std::println(s.a, " ", s.b);
+  Widen w = widen;
+  S24 wide = w(S8{7, 8});
+  std::println(wide.a, " ", wide.b, " ", wide.c);
+  return 0;
+}

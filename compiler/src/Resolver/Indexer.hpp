@@ -13,6 +13,10 @@
   // and a compile server's build that adds such definitions (step 4). ownerless: those whose name's qualifier names no
   // class, enum or namespace, each with the scope it is written in (reportNoOwner).
   std::unordered_map<const FunctionDecl*, Scope*> outOfLineScope; // the class each out-of-line definition was attached to
+  // The scope in which a function of a namespace is defined outside it, where its name has template arguments, which are looked
+  // up there and not in the namespace ([basic.lookup.unqual] 7): `template<> i32 space::leaf<front>(i32) {...}` is of the
+  // file's front, not of space's (which it was, silently, until 2026-12-23).
+  std::unordered_map<const FunctionDecl*, Scope*> nameWrittenIn;
   void attachOutOfLine(std::vector<FunctionDecl*>& attached, std::vector<std::pair<FunctionDecl*, Scope*>>& ownerless);
   // The out-of-line definition d of name, a member of nothing that context sees: an error, as in C++ ([dcl.meaning] 1).
   void reportNoOwner(const Decl* d, const QualifiedName& name, Scope* context);

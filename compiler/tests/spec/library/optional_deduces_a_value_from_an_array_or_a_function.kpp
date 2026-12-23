@@ -1,0 +1,34 @@
+// spec: [optional.syn]: Optional's guide takes its argument by value, so an array gives a pointer and a function a pointer to it, as Pair's and Tuple's do; makeOptional decays too
+// found by Blender's OpenImageIO (std::optional of a string literal): "an array's element of type char is initialized from a value of type const char[5]"
+i32 twice(i32 v) { return v * 2; }
+template<typename T> constexpr i32 which = 0;
+template<> constexpr i32 which<const char *> = 1;
+template<> constexpr i32 which<char *> = 2;
+template<> constexpr i32 which<i32 (*)(i32)> = 3;
+template<> constexpr i32 which<const i32 *> = 4;
+template<> constexpr i32 which<i32> = 5;
+i32 main()
+{
+  char name[8] = "abc";
+  const i32 numbers[2] = {1, 2};
+  const i32 five = 5;
+  std::Optional a("text");
+  std::Optional b(name);
+  std::Optional c(twice);
+  std::Optional d(numbers);
+  std::Optional e(five);
+  std::Optional f(e);
+  std::Optional g = 6;
+  std::println(which<std::RemoveCvRef<decltype(*a)>>, " ", which<std::RemoveCvRef<decltype(*b)>>, " ", which<std::RemoveCvRef<decltype(*c)>>, " ", which<std::RemoveCvRef<decltype(*d)>>, " ", which<std::RemoveCvRef<decltype(*e)>>, " ",
+               which<std::RemoveCvRef<decltype(*f)>>, " ", which<std::RemoveCvRef<decltype(*g)>>);
+  std::println(*a, " ", *b, " ", (*c)(4), " ", (*d)[1], " ", *e, " ", *f, " ", *g);
+  auto h = std::makeOptional("abc");
+  auto i = std::makeOptional(five);
+  auto j = std::makeOptional<i64>(7);
+  auto k = std::makeOptional<std::String>("xyz");
+  std::println(which<std::RemoveCvRef<decltype(*h)>>, " ", which<std::RemoveCvRef<decltype(*i)>>, " ", sizeof(*j), " ", *h, " ", *i, " ", *j, " ", *k);
+  std::String text = "moved";
+  auto l = std::makeOptional(std::move(text));
+  std::println(*l, " ", text.size());
+  return 0;
+}

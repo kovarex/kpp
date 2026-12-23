@@ -588,8 +588,12 @@ auto GlobalScope::Impl::expressionForms(Node* value, const Ty* target, bool know
                  (from->kind != TyKind::Float || to->kind == TyKind::Float || to->kind == TyKind::Class) &&
                  (to != types.boolType() || (!pointer(from) && from->kind != TyKind::Nullptr));
     }
+    // (a reference parameter's names a variable with static storage (objectArgumentOf): a value converts to none, a part of a variable not yet)
+    const bool unnamed = !known && target->isReference() && to->kind != TyKind::Function;
+    converts = converts && !unnamed;
     if (!converts && mismatch)
-      *mismatch = types.toString(from, &symbols) + " does not convert to " + types.toString(target, &symbols);
+      *mismatch = types.toString(from, &symbols) + (unnamed ? " that names no whole variable with static storage" : "") + " does not convert to " +
+                  types.toString(target, &symbols);
     if (!converts)
       return Formed::No;
   }

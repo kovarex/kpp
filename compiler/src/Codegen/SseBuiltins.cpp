@@ -27,7 +27,7 @@ auto codegen::Emitter::sseArg(Expr* arg, const Ty* vecTy, Node* at) -> std::stri
     const Ty* element = types.unqualified(vecTy->inner);
     const Ty* reg = element->kind == TyKind::Int ? types.vectorType(types.intType(32), element->bits * vecTy->count / 32) : vecTy;
     if (!conversionOperator(conversionObject(v), reg, at, nullptr, true))
-      unsupported(at, "an SSE operation on " + types.toString(vt, &symbols) + ", a class without a conversion to " + types.toString(reg, &symbols));
+      error(at, "an SSE operation on " + types.toString(vt, &symbols) + ", a class without a conversion to " + types.toString(reg, &symbols));
     v = explicitConvert(v, reg, at);
     vt = types.unqualified(types.stripRef(v.ty));
   }

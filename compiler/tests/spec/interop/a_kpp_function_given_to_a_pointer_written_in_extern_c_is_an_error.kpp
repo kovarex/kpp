@@ -1,0 +1,14 @@
+// spec: a function pointer type written inside extern "C" that takes or returns a class by value takes no function that is not C's: the call would pass the class as the function does not take it
+// found by Blender's oneTBB (tcm_adaptor.cpp gives its renegotiation_callback, a C++ function, to the C library's tcm_callback_t)
+// error: a_kpp_function_given_to_a_pointer_written_in_extern_c_is_an_error.kpp:10: error: a pointer (int32(S8)*) does not convert to extern C int32(S8)* without a cast (in main())
+struct S8 { i32 a, b; };
+extern "C" { typedef i32 (*Taking)(S8); typedef i32 (*Plain)(i32); i32 own(S8 s) { return s.a; } }
+i32 other(S8 s) { return s.b; }
+i32 same(i32 v) { return v; }
+i32 main()
+{
+  Taking t = other;
+  Taking right = own;
+  Plain p = same; // (without a class by value the two are one type)
+  return t(S8{1, 2}) + right(S8{1, 2}) + p(3);
+}

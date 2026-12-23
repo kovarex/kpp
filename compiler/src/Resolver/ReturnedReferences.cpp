@@ -202,8 +202,8 @@ private:
       return {};
     if (d->kind == NodeKind::EnumeratorDecl)
       return this->temporary(n->ty);
-    if (d->kind == NodeKind::TemplateParamDecl) // (a constant; a class's is an object of the program)
-      return types.unqualified(types.stripRef(n->ty))->kind == TyKind::Class ? Ended{} : this->temporary(n->ty);
+    if (d->kind == NodeKind::TemplateParamDecl) // (a constant; a class's, and what a reference parameter names, are objects of the program)
+      return n->ty->isReference() || types.unqualified(n->ty)->kind == TyKind::Class ? Ended{} : this->temporary(n->ty);
     if ((d->kind != NodeKind::VariableDecl && d->kind != NodeKind::ParamDecl) || (d->flags & (DF_Static | DF_Extern | DF_ThreadLocal | DF_Typedef)) ||
         n->name.empty() || !this->ownLocal(d))
       return {};

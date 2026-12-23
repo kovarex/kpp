@@ -6890,6 +6890,8 @@ auto GlobalScope::Impl::specializationMatches(FunctionDecl* f, FunctionDecl* spe
   // one of a template with a pack never, both silently.
   LocalStack ofSpecialization(spec);
   TypeContext ctx = contextOf(spec, ofSpecialization, of);
+  if (auto it = nameWrittenIn.find(spec); it != nameWrittenIn.end())
+    ctx.scope = it->second;
   const size_t own = f->templateParams.size();
   size_t at = 0;
   std::vector<const Ty*> rest;

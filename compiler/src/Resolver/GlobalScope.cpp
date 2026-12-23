@@ -5275,6 +5275,7 @@ void GlobalScope::unindexFunction(FunctionDecl* f)
   ++impl->indexVersion;
   impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
   impl->specializationMembers.erase(f); // (the walk reads it for any declaration: semanticScopeFor)
+  impl->nameWrittenIn.erase(f);
   auto attachedTo = impl->outOfLineScope.find(f);
   if (attachedTo != impl->outOfLineScope.end())
   {

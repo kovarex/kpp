@@ -19987,6 +19987,8 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
             scope = saved;
             thisType = savedThis;
           }
+          else if (auto it = impl.nameWrittenIn.find(f); it != impl.nameWrittenIn.end())
+            scope = it->second;
           for (Node* arg : part.templateArgs)
             walkTemplateArgument(arg);
         }
