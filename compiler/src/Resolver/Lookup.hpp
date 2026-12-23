@@ -622,8 +622,9 @@
                                       Subst& friendArgs, InstanceArgs& instances, const std::vector<Entry>** privateOnly);
 
   // The function that `begin(range)` or `end(range)` (symbol) calls in a range-for of the code at scope, over a class that
-  // has not both as members: one that argument-dependent lookup finds ([stmt.ranged] 1), else, where none of those takes the
-  // range, one the code around the loop sees, which C++ does not look for. The walk, the evaluator and codegen ask it here.
+  // has not both as members, a pointer or an enumeration: one that argument-dependent lookup finds ([stmt.ranged] 1), else,
+  // where none of those takes the range, one the code around the loop sees, which C++ does not look for. The walk, the
+  // evaluator and codegen ask it here.
   // (Until 2026-12-22 it was looked for from the scope of the range's class, so that the loop called the private begin and
   // end of that class's file, silently: kpp/range_for_calls_the_private_begin_and_end_its_code_sees.)
   struct RangeFunction

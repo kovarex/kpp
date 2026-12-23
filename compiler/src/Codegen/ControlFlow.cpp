@@ -273,12 +273,15 @@ auto codegen::Emitter::forEachConstexprElement(ForConstexprStmt* f, const std::f
     retypeForElement(original, false, &path);
 }
 
-// The string literal a range is, parenthesised or not (`for (char c : "GIMS")`), or null.
-static LiteralExpr* stringLiteralRange(Expr* e)
+auto codegen::Emitter::placeOfRange(Expr* range, const Ty* t) -> std::string
 {
-  while (e && e->kind == NodeKind::ParenExpr)
-    e = static_cast<ParenExpr*>(e)->inner;
-  return e && e->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(e)->literalKind == TokenKind::String ? static_cast<LiteralExpr*>(e) : nullptr;
+  if (isLvalueExpression(range) || range->ty->isReference())
+    return lvalue(range);
+  const Value value = rvalue(range);
+  std::string slot = "%v" + std::to_string(temp++);
+  append(allocas, "  ", slot, " = alloca ", llType(t, range), "\n");
+  store(value, slot, t, range);
+  return slot;
 }
 
 auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
@@ -339,13 +342,14 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
     append(fn, "  ", endV, " = getelementptr inbounds ", llType(rt, f), ", ptr ", base, ", i64 0, i64 ", decimal(rt->count), "\n");
     elementTy = rt->inner;
   }
-  else if (isClass(rt))
+  else if (isClass(rt) || rangeOfFreeFunctionsAlone(f->range, rt))
   {
+    const bool object = isClass(rt); // (else a pointer, `for (Item& item : &this)`: a value of the loop's own where the range is no variable)
     Value range;
     {
       ExtendingScope extending(*this);
       extendingObjects = boundObjects(f->range);
-      range = rvalue(f->range);
+      range = object ? rvalue(f->range) : Value{placeOfRange(f->range, rt), rt};
       if (range.isTemporary)
         extendedTemporaries.push_back(range.text); // (made by an expression whose class the checker left open)
       extending.keepInScope();
@@ -370,12 +374,12 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
           unsupported(f, "a range's begin() and end() the checker chose, on a class that does not declare them");
       }
     }
-    else
+    else if (object)
     {
       // On the range's const as the checker typed it: a const range's `begin() const`.
-      const Ty* object = withCheckedConst(range, f->range).ty;
-      begin = findMember(object, "begin", f, &beginIn);
-      end = findMember(object, "end", f, &endIn);
+      const Ty* checked = withCheckedConst(range, f->range).ty;
+      begin = findMember(checked, "begin", f, &beginIn);
+      end = findMember(checked, "end", f, &endIn);
     }
     Value b, e;
     if (recorded && verifyDecisions() && begin && end)
@@ -466,7 +470,7 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
     endV = e.text;
     elementTy = b.ty->inner;
   }
-  else if (LiteralExpr* text = stringLiteralRange(f->range); text && rt->kind == TyKind::Pointer)
+  else if (LiteralExpr* text = stringLiteralOf(f->range); text && rt->kind == TyKind::Pointer)
   {
     // `for (char c : "GIMS")`: the literal's array, its characters and the terminating zero, as C++ iterates an array to its
     // bound ([lex.string] 1, [stmt.ranged] 1); OpenTTD's `for (char c : "GIMSbcmnpqrstv")` was "this kind of range" until
