@@ -8,6 +8,7 @@ struct NullOpt
   struct Tag {};
   NullOpt(Tag) {}
 };
+
 const NullOpt nullopt{NullOpt::Tag{}};
 
 // Whether T is an Optional (what Optional's comparisons with a value leave out).

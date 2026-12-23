@@ -5,7 +5,7 @@ class Piece
 public:
   int id;
   Piece() : id(-1) { ++built; }
-  Piece(int i) : id(i)
+  IMPLICIT Piece(int i) : id(i)
   {
     if (i == 13)
       throw 13;

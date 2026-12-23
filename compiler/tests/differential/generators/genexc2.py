@@ -22,7 +22,7 @@ class T
 {
 public:
   int id;
-  T(int i) : id(i) { if (--budget == 0) { printf("T%d! ", id); throw id; } printf("+T%d ", id); }
+  IMPLICIT T(int i) : id(i) { if (--budget == 0) { printf("T%d! ", id); throw id; } printf("+T%d ", id); }
   T(const T& o) : id(o.id + 100) { printf("cT%d ", id); }
   ~T() { printf("-T%d ", id); }
 };

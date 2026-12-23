@@ -8831,6 +8831,17 @@ auto GlobalScope::Impl::Walker::listedParts(const Ty* t, Span<Expr*> elements, c
   bool ambiguous = false;
   if (braced && (listConstructorFor(t, elements, elements[0]->token, nullptr, &element, nullptr, &ambiguous) || ambiguous))
     return element && !ambiguous ? each(element) : std::vector<ListedPart>();
+  if (const Ty* g = n == 1 && values.types[0] ? types.unqualified(types.stripRef(values.types[0])) : nullptr;
+      g && g->kind == TyKind::Class && !g->isBraceList() && impl.hasConversionOperator(g))
+  {
+    // (an object that converts: a conversion function to t makes the t, and nothing is converted after it)
+    using By = GlobalScope::ObjectFrom::By;
+    const GlobalScope::ObjectFrom from = impl.objectFrom(t, values.types[0], false);
+    if (from.by == By::Constructor)
+      return constructorParts(from.function, from.in ? from.in : t, values);
+    if (from.by != By::Nothing)
+      return {};
+  }
   const std::vector<bool> nulls = nullConstantsOf(elements, n);
   const Ty* inheritedFrom = nullptr;
   FunctionDecl* chosen = impl.chooseConstructor(t, values.types, nulls.empty() ? nullptr : &nulls, &inheritedFrom, false, &ambiguous);
