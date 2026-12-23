@@ -492,6 +492,8 @@ void GlobalScope::finishIndex()
       if (tied)
         impl->reportTiedSpecializations(v, v->name);
     }
+    if (l.scope)
+      impl->checkDefinedAround(v, v->name, context, l.scope);
     // (a kpp enum's static data member too, `const std::Array<Dir, 2> Dir::vertical = {...};`: until 2026-11-11 the definition was
     // another variable, and the member read zeros, silently)
     // `template<> constexpr i32 Plain::rank<f64> = 3;`, `template<typename T> constexpr i32 Plain::rank<T*> = 5;`: a

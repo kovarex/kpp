@@ -4240,6 +4240,42 @@
       return std::string::npos;
     }
 
+    // Whether the `>` at close of text ends a template's arguments: its `<` stands right after a name, `Box<T> isnan(...)`.
+    static bool closesTemplateArguments(const std::string& text, size_t close)
+    {
+      int angles = 0, parens = 0;
+      for (size_t k = close + 1; k-- > 0;)
+      {
+        const char c = text[k];
+        if (c == ')' || c == ']')
+          ++parens;
+        else if (c == '(' || c == '[')
+        {
+          if (--parens < 0)
+            return false;
+        }
+        else if (c == ';' || c == '{' || c == '}')
+          return false;
+        else if (parens > 0)
+          continue;
+        else if (c == '>' && k > 0 && text[k - 1] == '-')
+          --k;
+        else if (c == '>')
+          ++angles;
+        else if (c == '<' && --angles == 0)
+          return k > 0 && isIdentChar(text[k - 1]);
+        else if ((c == '&' || c == '|') && k > 0 && text[k - 1] == c)
+        {
+          // (`a < b && c > d` compares, `Box<T&&>` does not)
+          const size_t next = text.find_first_not_of(" \t\r\n", k + 1);
+          if (c == '|' || next == std::string::npos || (text[next] != '>' && text[next] != ','))
+            return false;
+          --k;
+        }
+      }
+      return false;
+    }
+
     // C's <math.h> classifications, whose bare calls cMathNames writes `std::` before.
     static bool cMathClassification(std::string_view name)
     {
@@ -4308,8 +4344,12 @@
         size_t wordStart = last;
         while (wordStart != std::string::npos && wordStart > 0 && isIdentChar(out[wordStart - 1]))
           --wordStart;
-        bool declared = last != std::string::npos && isIdentChar(out[last]) && out.compare(wordStart, last + 1 - wordStart, "return") != 0 &&
-                        out.compare(wordStart, last + 1 - wordStart, "else") != 0 && out.compare(wordStart, last + 1 - wordStart, "case") != 0;
+        // (after a template's arguments too, `template<typename T> Mask<T> isnan(const Array<T>& x)`: until 2026-12-23 that
+        // was `std::isnan`, for Eigen's arrays inside namespace Eigen)
+        bool declared = last != std::string::npos &&
+                        ((isIdentChar(out[last]) && out.compare(wordStart, last + 1 - wordStart, "return") != 0 &&
+                          out.compare(wordStart, last + 1 - wordStart, "else") != 0 && out.compare(wordStart, last + 1 - wordStart, "case") != 0) ||
+                         (out[last] == '>' && closesTemplateArguments(out, last)));
         if (!member && !declared && after != std::string::npos && text[after] == '(' && cMathClassification(word))
           out += "std::";
         out += word;

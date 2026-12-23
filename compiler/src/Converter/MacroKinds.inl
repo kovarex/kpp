@@ -1290,13 +1290,23 @@
     return false;
   }
 
+  // Whether name is a function that the compiler makes itself, its builtins and the processor's operations: it has no
+  // address, so no constant holds it.
+  bool isCompilersFunction(const std::string& name)
+  {
+    return name == "alloca" || name == "_alloca" || name.rfind("__builtin_", 0) == 0 || name.rfind("_mm", 0) == 0;
+  }
+
   // Whether `#define name body` makes name another name for a function or variable, written out at
   // its uses as the preprocessor does: override_printf.h's `#define sprintf trio_sprintf`, which
   // Lua's C++ build is force-included with so that it formats as trio does (a constant of it would
-  // be another sprintf beside the library's). A name in capitals keeps its constant.
+  // be another sprintf beside the library's). A name in capitals keeps its constant, but for one of a
+  // function of the compiler's own (Eigen's `#define EIGEN_ALLOCA alloca`, abseil's `#define
+  // ABSL_INTERNAL_STRING_VIEW_MEMCMP __builtin_memcmp`: until 2026-12-23 constants, whose functions the link missed).
   bool isAliasMacro(const std::string& name, const std::string& body)
   {
-    if (body.empty() || body == name || isAllCapsName(name) || !(isalpha((unsigned char)body[0]) || body[0] == '_'))
+    if (body.empty() || body == name || !(isalpha((unsigned char)body[0]) || body[0] == '_') ||
+        (isAllCapsName(name) && !isCompilersFunction(body)))
       return false;
     for (char c : body)
       if (!(isalnum((unsigned char)c) || c == '_'))

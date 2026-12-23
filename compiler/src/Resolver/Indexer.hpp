@@ -20,6 +20,9 @@
   void attachOutOfLine(std::vector<FunctionDecl*>& attached, std::vector<std::pair<FunctionDecl*, Scope*>>& ownerless);
   // The out-of-line definition d of name, a member of nothing that context sees: an error, as in C++ ([dcl.meaning] 1).
   void reportNoOwner(const Decl* d, const QualifiedName& name, Scope* context);
+  // The definition d, written in context, of a member of the namespace, class or enumeration `of` by its qualified name: an
+  // error where context's namespace is not around `of` ([namespace.memdef] 2, [class.mfct.non-inline] 1).
+  void checkDefinedAround(Decl* d, const QualifiedName& name, const Scope* context, const Scope* of);
   // Whether explicit specialization f of a member of the class cls specializes a member template of cls
   // (FunctionDecl::ofMemberTemplate), not cls's own member for the instance that its qualifier names.
   bool specializesMemberTemplate(const FunctionDecl* f, const Decl* cls) const;

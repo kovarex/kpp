@@ -366,6 +366,14 @@ auto codegen::Emitter::useFunctionOnce(FunctionDecl* f, const TemplateArgs& args
       queueInstantiation(def, args, classTy, own);
     return own;
   }
+  // A builtin of C's compilers, which no library has: the calls that kpp builds do not come here (sseCall and the others). (Until
+  // 2026-12-23 the check passed over both, and the link missed the name.)
+  if (def->file && def->file->isImported && symbols.name(f->name.last().symbol).starts_with("__builtin_"))
+  {
+    if (at && at->kind == NodeKind::CallExpr)
+      unsupported(at, "a call to " + writtenName(f));
+    error(at ? at : f, writtenName(f) + " is a function of the compiler's own, which has no address: only a call names it");
+  }
   if (!declaredNames.claim(name))
     return name;
   // A C declaration of one of the runtime's functions (the library's `extern "C" void kpp_throw(...)`):
