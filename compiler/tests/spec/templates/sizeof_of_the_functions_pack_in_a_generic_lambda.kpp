@@ -1,0 +1,16 @@
+// spec: `sizeof...(vs)` in the body of a generic lambda counts the elements of the parameter pack of the function around it, the lambda's own pack beside it or not ([expr.sizeof] 5)
+// found 2026-12-23: beside Unreal's Lyra; code generation knew no such pack there
+template<typename F, typename... Ts> i32 call(F f, Ts... ts) { return f(ts...); }
+template<typename... Vs> i32 plain(Vs... vs) { return call([](auto x) { return i32(sizeof...(vs)) * 10 + i32(x); }, 5) + i32(sizeof...(vs)) * 1000; }
+template<typename... Vs> i32 pack(Vs... vs) { return call([](auto... xs) { return i32(sizeof...(vs)) * 10 + i32(sizeof...(xs)); }, 5, 6, 7) + (0 + ... + i32(vs)) * 1000; }
+template<typename... Vs> i32 typed(const Vs&... vs) { return call([]<typename T>(T x) { return i32(sizeof...(vs)) * 10 + i32(sizeof(x)); }, i64(5)) + i32(sizeof...(Vs)) * 1000; }
+template<typename... Vs> i32 nested(Vs... vs) { return call([](auto x) { return call([](auto y) { return i32(sizeof...(vs)) * 10 + i32(y); }, x); }, 5) + i32(sizeof...(vs)) * 1000; }
+template<typename... Vs> struct Held { template<typename... Us> i32 give(Us... us) { return call([](auto x) { return i32(sizeof...(us)) * 100 + i32(sizeof...(Vs)) * 10 + i32(x); }, 5) + i32(sizeof...(us)) * 1000; } };
+i32 main()
+{
+  std::println(plain(1, 2, 3), " ", plain(), " ", plain(i8(1)));
+  std::println(pack(1, 2), " ", pack());
+  std::println(typed(1, i8(2)), " ", nested(1, 2, 3, 4));
+  std::println(Held<i8, i16>().give(1, 2, 3));
+  return 0;
+}
