@@ -1,10 +1,11 @@
 // spec: a definition of a member of a namespace or class by its qualified name stands in a namespace around it, as in C++ ([namespace.memdef] 2, [class.mfct.non-inline] 1): elsewhere it is an error
 // found by Blender's converted Eigen, whose own isnan became `std::isnan` inside namespace Eigen: kpp took it for an overload of std's without a word
-// error: a_definition_outside_its_namespace_stands_in_one_around_it_is_an_error.kpp:29: error: tools::twice is defined in namespace shapes, which is not around tools (a definition outside its namespace or class stands in a namespace around it)
-// error: a_definition_outside_its_namespace_stands_in_one_around_it_is_an_error.kpp:33: error: tools::Box::size is defined in namespace shapes, which is not around tools::Box
-// error: a_definition_outside_its_namespace_stands_in_one_around_it_is_an_error.kpp:37: error: tools::Box::count is defined in namespace shapes, which is not around tools::Box
-// error: a_definition_outside_its_namespace_stands_in_one_around_it_is_an_error.kpp:41: error: shapes::area is defined in namespace shapes::inner, which is not around shapes
-// error: a_definition_outside_its_namespace_stands_in_one_around_it_is_an_error.kpp:46: error: ::everywhere is defined in namespace shapes, which is not around the global namespace
+// error: a_definition_outside_its_namespace_stands_in_one_around_it_is_an_error.kpp:30: error: tools::twice is defined in namespace shapes, which is not around tools (a definition outside its namespace or class stands in a namespace around it)
+// error: a_definition_outside_its_namespace_stands_in_one_around_it_is_an_error.kpp:34: error: tools::Box::size is defined in namespace shapes, which is not around tools::Box
+// error: a_definition_outside_its_namespace_stands_in_one_around_it_is_an_error.kpp:38: error: tools::Box::count is defined in namespace shapes, which is not around tools::Box
+// error: a_definition_outside_its_namespace_stands_in_one_around_it_is_an_error.kpp:42: error: shapes::area is defined in namespace shapes::inner, which is not around shapes
+// error: a_definition_outside_its_namespace_stands_in_one_around_it_is_an_error.kpp:47: error: ::everywhere is defined in namespace shapes, which is not around the global namespace
+// error: a_definition_outside_its_namespace_stands_in_one_around_it_is_an_error.kpp:51: error: ::limit is defined in namespace shapes, which is not around the global namespace
 namespace tools
 {
 i32 twice(i32 value);
@@ -43,10 +44,11 @@ i32 shapes::area(i32 side)
   return side * side;
 }
 }
-i32 ::everywhere(i32 value)
+void ::everywhere(i32& value)
 {
-  return value;
+  value += limit;
 }
+const auto ::limit = 7;
 }
 
 i32 tools::Box::half() const
@@ -57,5 +59,7 @@ i32 tools::Box::half() const
 i32 main()
 {
   const tools::Box box{};
-  return box.half() + box.size() + tools::twice(1) + tools::deep::third(3) + shapes::area(2) + everywhere(1);
+  i32 sum = box.half() + box.size() + tools::twice(1) + tools::deep::third(3) + shapes::area(2);
+  everywhere(sum);
+  return sum;
 }

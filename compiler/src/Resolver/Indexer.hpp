@@ -23,6 +23,10 @@
   // The definition d, written in context, of a member of the namespace, class or enumeration `of` by its qualified name: an
   // error where context's namespace is not around `of` ([namespace.memdef] 2, [class.mfct.non-inline] 1).
   void checkDefinedAround(Decl* d, const QualifiedName& name, const Scope* context, const Scope* of);
+  // The namespace that s is, or is in: of a file's or an audience's private names in a namespace that namespace.
+  static const Scope* namespaceAround(const Scope* s);
+  // Whether name, declared in scope s, is the global namespace's by its `::`, `void ::f() {...}`, and s is in another one.
+  bool namesTheGlobal(const QualifiedName& name, const Scope* s) const { return name.global && name.parts.size() == 1 && namespaceAround(s) != &root; }
   // Whether explicit specialization f of a member of the class cls specializes a member template of cls
   // (FunctionDecl::ofMemberTemplate), not cls's own member for the instance that its qualifier names.
   bool specializesMemberTemplate(const FunctionDecl* f, const Decl* cls) const;
