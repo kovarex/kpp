@@ -3346,13 +3346,15 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
                                                                     op == P::EqEq || op == P::NotEq || op == P::Spaceship);
     if (rewrittenRelation)
       member = nullptr;
+    // (a braced right side as the list a call is given: `matrix *= {1, 0, 0}`, until 2026-12-23 "Matrix has no operator*="
+    // where the operator is a free one)
+    const bool listGiven = isAssignment(op) && op != P::Assign && b->rhs && b->rhs->kind == NodeKind::BraceInitExpr;
+    const Ty* leftGiven = b->lhs->ty && b->lhs->ty->isKnown() ? argumentType(b->lhs, b->lhs->ty, types) : nullptr;
+    const Ty* rightGiven = listGiven ? argTypesOf(one)[0] : b->rhs && b->rhs->ty && b->rhs->ty->isKnown() ? argumentType(b->rhs, b->rhs->ty, types) : nullptr;
     // A free operator taking the operands strictly better than the member is called: C++ ranks
     // them together, as the checker does (classes/operator_member_and_free_ranked_together).
-    if (member && op != P::Assign && b->lhs->ty && b->rhs->ty && b->lhs->ty->isKnown() && b->rhs->ty->isKnown())
-    {
-      if (freeOperatorBeats(member, foundIn, op, argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types), b))
-        member = nullptr;
-    }
+    if (member && op != P::Assign && leftGiven && rightGiven && freeOperatorBeats(member, foundIn, op, leftGiven, rightGiven, b))
+      member = nullptr;
     if (member)
     {
       verifyOperatorCall(b, OperatorCall::Function, member, true);
@@ -3360,15 +3362,15 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     }
     // A free `operator+(const char*, const String&)` and the like, templates among them
     // (`template<class B, class E> bool operator!=(const Opt<B, E>&, const Opt<B, E>&)`).
-    if (!rewrittenRelation && b->lhs->ty && b->rhs && b->rhs->ty && b->lhs->ty->isKnown() && b->rhs->ty->isKnown())
-      if (FunctionDecl* f = global.findFreeOperator(uint32_t(op), argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types), currentFunction))
+    if (!rewrittenRelation && leftGiven && rightGiven)
+      if (FunctionDecl* f = global.findFreeOperator(uint32_t(op), leftGiven, rightGiven, currentFunction))
       {
         verifyOperatorCall(b, OperatorCall::Function, f, false);
-        const Ty* classTy = friendClass(f, {argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types)}, b);
+        const Ty* classTy = friendClass(f, {leftGiven, rightGiven}, b);
         TemplateArgs fnArgs = classTy ? global.classArgsOf(classTy) : TemplateArgs{};
         if (!f->templateParams.empty())
         {
-          global.deduceArgs(f, {argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types)}, fnArgs);
+          global.deduceArgs(f, {leftGiven, rightGiven}, fnArgs);
           if (fnArgs.pairs.size() < f->templateParams.size())
             unsupported(b, "a call to " + writtenName(f) + " whose template arguments could not be deduced");
         }

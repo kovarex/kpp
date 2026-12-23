@@ -2099,6 +2099,18 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
       return "ptr " + addr;
     }
     const Ty* referenced = types.stripRef(pt);
+    if (arg->kind == NodeKind::BraceInitExpr && types.unqualified(referenced)->kind != TyKind::Function)
+    {
+      // `t = {};`, `t = {5};` where the operator chosen takes a reference to a scalar, `operator=(U&&)` with U an i32: a
+      // temporary that the list initializes ([dcl.init.list] 3.10). Until 2026-12-23 "does not support the expression kind
+      // BraceInitExpr". (The braces of a call's argument name their type: design.md "Explicit by default".)
+      refuseTemporary("a braced list");
+      Value v = braceScalar(static_cast<BraceInitExpr*>(arg), referenced, at);
+      std::string slot = "%v" + std::to_string(temp++);
+      append(allocas, "  ", slot, " = alloca ", llType(v.ty, at), "\n");
+      append(fn, "  store ", llType(v.ty, at), " ", v.text, ", ptr ", slot, "\n");
+      return "ptr " + slot;
+    }
     if (referenced->kind == TyKind::Pointer && referenced->inner && referenced->inner->kind == TyKind::Function && arg->ty &&
         isLambda(types.stripRef(arg->ty)))
     {
