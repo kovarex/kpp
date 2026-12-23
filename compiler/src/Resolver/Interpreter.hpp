@@ -1235,6 +1235,9 @@
   // The type and the operand of a C cast, a static_cast or a const_cast, which designates its operand's object where the
   // type is a reference; nulls of any other expression.
   static std::pair<Type*, Expr*> constReferenceCast(Expr* e);
+  // What the operator[] of object's class refers to for this index (`box[1]` of a constexpr std::Array), where that is static
+  // storage too.
+  std::optional<ConstDesignated> constElementOfStatic(const ConstDesignated& object, const ConstValue& index, const Ty* indexType, int depth);
   // What the variable `reference`, a reference to `type`, refers to, where its initializer designates a variable of static
   // storage or a part of one.
   std::optional<ConstDesignated> constReferredTo(const ConstTarget& reference, const Ty* type, const TypeContext& ctx, int depth);

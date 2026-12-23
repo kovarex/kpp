@@ -169,6 +169,10 @@ public:
   // elements' ([basic.type.qualifier] 3), so `int (*)[2]` converts to `const int (*)[2]`, and an array
   // of a bound to one of unknown bound (C++20).
   bool qualificationConverts(const Ty* from, const Ty* to);
+  // Whether a and b are alike but for the cv of each level of pointers, pointers to members and arrays ([conv.qual] 2: `i32**`
+  // and `const i32* const*`, `f32[4]` and `const f32[4]`, whose const is its elements', an array of a bound and one of none),
+  // which qualification conversions bring to one type.
+  bool similar(const Ty* a, const Ty* b);
 
   // Reference and top-level qualifier removal, as for `auto` deduction.
   const Ty* decay(const Ty* t);

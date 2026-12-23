@@ -17525,27 +17525,6 @@ static bool sameFunctionButNoexcept(const Ty* a, const Ty* b)
   return true;
 }
 
-// Two types alike but for their qualifiers at each level of pointers and arrays (`i32**` and `const i32* const*`,
-// `f32[4]` and `const f32[4]`, whose const is its elements'), which qualification conversions bring to one ([conv.qual]
-// 1: an array of a bound and one of none are alike too).
-static bool similarTypes(TypeTable& types, const Ty* a, const Ty* b)
-{
-  for (int depth = 0; depth < 16 && a && b; ++depth)
-  {
-    a = types.unqualified(a);
-    b = types.unqualified(b);
-    if (a == b)
-      return true;
-    bool pointers = a->kind == TyKind::Pointer && b->kind == TyKind::Pointer;
-    bool arrays = a->kind == TyKind::Array && b->kind == TyKind::Array && (a->count == b->count || !a->count || !b->count);
-    if (!pointers && !arrays)
-      return false;
-    a = a->inner;
-    b = b->inner;
-  }
-  return false;
-}
-
 auto GlobalScope::Impl::Walker::builtinOperatorRefused(P op, const Ty* l, const Ty* r, Expr* le, Expr* re) -> std::string
 {
   // Until 2026-12-14 the walk gave each of these operators a type whatever its scalar operands were, so a requirement
@@ -17755,7 +17734,7 @@ auto GlobalScope::Impl::Walker::compositePointerFormed(const Ty* a, const Ty* b)
     return false;
   if (pa->kind == TyKind::Function || pb->kind == TyKind::Function)
     return pa->kind == TyKind::Function && pb->kind == TyKind::Function && sameFunctionButNoexcept(pa, pb);
-  if (pa->kind == TyKind::Void || pb->kind == TyKind::Void || similarTypes(types, pa, pb))
+  if (pa->kind == TyKind::Void || pb->kind == TyKind::Void || types.similar(pa, pb))
     return true;
   if (pa->kind != TyKind::Class || pb->kind != TyKind::Class)
     return false;
@@ -18080,7 +18059,7 @@ auto GlobalScope::Impl::Walker::staticCastRefused(Expr* operand, const Ty* from,
       if (fromFunction || toFunction)
         return head +
                "a pointer to a function and a pointer to an object convert by reinterpret_cast alone ([expr.reinterpret.cast] 8)";
-      if (pf->kind == TyKind::Void || pt->kind == TyKind::Void || similarTypes(types, pf, pt) ||
+      if (pf->kind == TyKind::Void || pt->kind == TyKind::Void || types.similar(pf, pt) ||
           (classLike(pf) && classLike(pt) && related(pf, pt)))
         return {};
       return head + "a pointer to one type becomes a pointer to another by reinterpret_cast alone, or through a void*, unless "

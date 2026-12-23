@@ -1,0 +1,61 @@
+// spec: an array that an index with a side effect or a call names converts to the address of its own first element, at compile time too, C++ [conv.array]
+// found by the work on addresses of elements in constants (a constexpr function's `i32* row = rows[next++];` was no constant)
+struct Holder
+{
+  i32 at[2][2] = {{1, 2}, {3, 4}};
+};
+
+constexpr i32 pointerToRow()
+{
+  i32 rows[2][2] = {{1, 2}, {3, 4}};
+  i32 next = 0;
+  i32* row = rows[next++];
+  row[1] = 50;
+  return rows[0][1] + next;
+}
+constexpr i32 pointerToMembersRow()
+{
+  Holder holders[2];
+  i32 next = 0;
+  i32* row = holders[next++].at[next];
+  row[1] = 50;
+  return holders[0].at[1][1] * 100 + next;
+}
+constexpr i32 pointerToElement()
+{
+  i32 rows[2][2] = {{1, 2}, {3, 4}};
+  i32 next = 0;
+  i32* element = &rows[1][next++];
+  element[1] = 50;
+  i32* after = &rows[next][next++];
+  *after += 7;
+  return rows[1][1] * 10 + next;
+}
+constexpr i32 total(const i32* from, i32 count)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < count; ++i)
+    sum += from[i];
+  return sum;
+}
+constexpr i32 rowsInTurn()
+{
+  i32 rows[3][2] = {{1, 2}, {30, 40}, {500, 600}};
+  i32 next = 0, sum = 0;
+  while (next < 3)
+    sum += total(rows[next++], 2);
+  return sum * 10 + next;
+}
+
+constexpr i32 first = pointerToRow();
+constexpr i32 second = pointerToMembersRow();
+constexpr i32 third = pointerToElement();
+constexpr i32 fourth = rowsInTurn();
+
+i32 main()
+{
+  std::println(first, " ", second, " ", third, " ", fourth);
+  const i32 a = pointerToRow(), b = pointerToMembersRow(), c = pointerToElement(), d = rowsInTurn();
+  std::println(a, " ", b, " ", c, " ", d);
+  return 0;
+}

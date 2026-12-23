@@ -759,9 +759,11 @@ auto GlobalScope::Impl::constPointerTo(const ConstValue& v, const Ty* t) -> std:
     return ConstValue::integer(0, t);
   if (t->kind != TyKind::Pointer || !t->inner)
     return std::nullopt;
+  // (The pointee's own type, but for the const of each level: `const char* const* all = words;` of `char* words[2]`, `const i32
+  // (*row)[3] = grid;`, [conv.qual]. Until 2026-12-23 only the first level's: no constant, so such a global was made at startup.)
   const Ty* want = types.unqualified(t->inner);
   const Ty* vt = v.type ? types.unqualified(types.stripRef(v.type)) : nullptr;
-  if (v.isPointer() && vt && vt->kind == TyKind::Pointer && vt->inner && types.unqualified(vt->inner) == want)
+  if (v.isPointer() && vt && vt->kind == TyKind::Pointer && vt->inner && types.similar(vt->inner, want))
     return ConstValue::pointer(t, v.parts, v.i);
   if (v.isCast() && vt && vt->kind == TyKind::Pointer && vt->inner)
   {
@@ -769,7 +771,7 @@ auto GlobalScope::Impl::constPointerTo(const ConstValue& v, const Ty* t) -> std:
     const Ty* have = types.unqualified(vt->inner);
     const bool function = want->kind == TyKind::Function && have->kind == TyKind::Function && (!want->isNoexcept() || have->isNoexcept()) &&
                           types.withNoexcept(have, false) == types.withNoexcept(want, false);
-    return have == want || want->kind == TyKind::Void || function ? std::optional(ConstValue::cast(t, v.parts->front())) : std::nullopt;
+    return want->kind == TyKind::Void || function || types.similar(have, want) ? std::optional(ConstValue::cast(t, v.parts->front())) : std::nullopt;
   }
   // A lambda with nothing in its brackets as a pointer to function ([expr.prim.lambda.closure] 8, a constant since C++17):
   // the address of the function the code generator makes of it (lambdaThunk), a target of no declaration owned by the
@@ -794,7 +796,7 @@ auto GlobalScope::Impl::constPointerTo(const ConstValue& v, const Ty* t) -> std:
   {
     // `const Point* p = &origin;`, `void* p = &x;`, `Base* b = &derived;` (the base's part)
     const Ty* have = types.unqualified(vt->inner);
-    if (have == want || want->kind == TyKind::Void)
+    if (want->kind == TyKind::Void || types.similar(have, want))
       return ConstValue::address(t, *v.target);
     // A function's address as a pointer to a function without its noexcept ([conv.fctptr]), and a noexcept function's as
     // a pointer to a noexcept one, which its address is though the type it is given here (declaredTypeOf's) has no
@@ -815,7 +817,7 @@ auto GlobalScope::Impl::constPointerTo(const ConstValue& v, const Ty* t) -> std:
       // `(T*)p` of a void* or another pointer to the evaluation's own memory: to what is there,
       // when it is a T; malloc's bytes become Ts, also bytes typed as chars no one wrote yet
       // (`(E**)this->slots`).
-      if (const Ty* there = constPointedType(v, 0); there && types.unqualified(there) == want)
+      if (const Ty* there = constPointedType(v, 0); there && types.similar(there, want))
         return ConstValue::address(t, *v.target);
       if (std::optional<ConstValue> typed = constTypeAllocation(v, want, 0, have->kind != TyKind::Void))
         return ConstValue::address(t, *typed->target);
@@ -832,7 +834,7 @@ auto GlobalScope::Impl::constPointerTo(const ConstValue& v, const Ty* t) -> std:
     }
     return std::nullopt;
   }
-  if (v.isObject() && vt && vt->kind == TyKind::Array && vt->inner && types.unqualified(vt->inner) == want)
+  if (v.isObject() && vt && vt->kind == TyKind::Array && vt->inner && types.similar(vt->inner, want))
     return ConstValue::pointer(t, v.parts, 0);
   return std::nullopt;
 }
@@ -1269,9 +1271,10 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
         return ConstValue::address(types.pointer(array->inner), std::move(first));
       }
   // `item(1).m`, `rows()[1]`: a part of what a call's reference result refers to, the call run once: the array where it is.
-  // (Its value was a copy's: `constexpr const int* m = item(1).m;` pointed into the copy, silently.)
+  // (Its value was a copy's: `constexpr const int* m = item(1).m;` pointed into the copy, silently.) And one that an index
+  // with a call or a side effect names, `grid[row++]`, `grid[std::size(grid) - 1]`: until 2026-12-23 no constant.
   if (const Ty* at = (e->kind == NodeKind::MemberExpr || e->kind == NodeKind::IndexExpr) && e->ty ? types.unqualified(types.stripRef(e->ty)) : nullptr;
-      at && at->kind == TyKind::Array && at->inner && constPartOfCall(e))
+      at && at->kind == TyKind::Array && at->inner && (constPartOfCall(e) || !constPure(e)))
   {
     std::optional<ConstValue> ran;
     setCallPlaceRan(false);
@@ -8666,6 +8669,8 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
       if (std::optional<ConstDesignated> base = constDesignated(ix->base, ctx, depth + 1))
       {
         const Ty* at = types.unqualified(types.stripRef(base->type));
+        if (at->kind == TyKind::Class)
+          return constElementOfStatic(*base, *index, argumentType(ix->args[0], ix->args[0]->ty, types), depth);
         if (at->kind != TyKind::Array || !at->count || index->i < 0 || uint64_t(index->i) >= at->count)
           return std::nullopt;
         base->target.path.push_back(size_t(index->i));
@@ -8700,6 +8705,21 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
     default:
       return std::nullopt;
   }
+}
+
+auto GlobalScope::Impl::constElementOfStatic(const ConstDesignated& object, const ConstValue& index, const Ty* indexType, int depth) -> std::optional<ConstDesignated>
+{
+  const std::optional<ConstPlace> self = constStaticTargetPlace(object.target, object.type, depth);
+  if (!self)
+    return std::nullopt;
+  Subst subst;
+  const std::vector<const Ty*> given{indexType};
+  FunctionDecl* f = constPlaceMember(types.unqualified(types.stripRef(object.type)), opSymbols[uint32_t(P::LBracket)], 1, self->writable(), subst, depth + 1, nullptr, &given);
+  const std::optional<ConstPlace> element = f && f->templateParams.empty() ? constCallPlace(f, subst, {index}, *self, depth + 1) : std::nullopt;
+  if (!element || !element->type || element->type->isReference() || !constAddressable(*element))
+    return std::nullopt;
+  ConstDesignated out{constStorageTarget(*element), element->type};
+  return out.target.storage ? std::nullopt : std::optional<ConstDesignated>(std::move(out)); // (an object of the call)
 }
 
 auto GlobalScope::Impl::constReferredTo(const ConstTarget& reference, const Ty* type, const TypeContext& ctx, int depth) -> std::optional<ConstDesignated>
@@ -9055,6 +9075,17 @@ auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, in
   std::optional<ConstPlace> at;
   std::optional<ConstValue> ran;
   const bool once = !constPure(x) && x->kind != NodeKind::CallExpr;
+  if (auto* ix = once && x->kind == NodeKind::IndexExpr ? static_cast<IndexExpr*>(x) : nullptr;
+      ix && ix->args.size() == 1 && ix->base && ix->base->ty && constPure(ix->base))
+    if (const Ty* bt = types.unqualified(types.stripRef(ix->base->ty)); bt->kind == TyKind::Array || bt->kind == TyKind::Pointer)
+      if (const std::optional<ConstValue> first = constValue(ix->base, ctx, depth + 1); first && first->isAddress())
+      {
+        // `&names[COUNT(names) - 1]`, `&at[i++]`: `names + (COUNT(names) - 1)` ([expr.sub] 2), the one past the end included.
+        // Until 2026-12-23 no constant where the elements are none (a const array of no constexpr, a variable's): a global so
+        // initialized was made at startup, and one made before it read null.
+        const std::optional<ConstValue> index = constValue(ix->args[0], ctx, depth + 1);
+        return index && index->kind == ConstValue::Kind::Int ? constAddressMove(*first, index->i, depth) : std::nullopt;
+      }
   if (once)
   {
     setCallPlaceRan(false);
@@ -12687,14 +12718,17 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
         base = constStaticPlace(x->base, ctx, depth + 1);
     std::optional<ConstValue> array = base ? constRead(*base) : std::nullopt;
     if (base && calls && !array && base->type && types.unqualified(base->type)->kind == TyKind::Array && base->env == &constStatics().bindings)
-      if (std::optional<ConstValue> index = constPure(x->args[0]) ? constValue(x->args[0], ctx, depth + 1) : std::nullopt;
-          index && index->kind == ConstValue::Kind::Int && index->i >= 0 && uint64_t(index->i) < types.unqualified(base->type)->count)
-      {
-        base->path.push_back(size_t(index->i)); // (of one no constant expression reads: its place all the same)
-        base->type = types.unqualified(base->type)->inner;
-        base->bits = 0;
-        return base;
-      }
+    {
+      const std::optional<ConstValue> index = constValue(x->args[0], ctx, depth + 1);
+      if (!constPure(x->args[0]))
+        setCallPlaceRan(true); // (evaluated here: never a second time)
+      if (!index || index->kind != ConstValue::Kind::Int || index->i < 0 || uint64_t(index->i) >= types.unqualified(base->type)->count)
+        return std::nullopt;
+      base->path.push_back(size_t(index->i)); // (of one no constant expression reads: its place all the same)
+      base->type = types.unqualified(base->type)->inner;
+      base->bits = 0;
+      return base;
+    }
     const Ty* at = array && array->type ? types.unqualified(array->type) : nullptr;
     bool classObject = array && array->isObject() && at && at->kind == TyKind::Class && !at->isBraceList();
     if (const ConstClassLayout* layout = classObject ? constLayoutOf(at, depth + 1) : nullptr; layout && layout->decl && layout->decl->isTypedUnion)

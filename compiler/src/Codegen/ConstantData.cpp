@@ -738,7 +738,7 @@ auto codegen::Emitter::referenceConstant(const Ty* t, Expr* value, VariableDecl*
   const Ty* given = init->ty && init->ty->isKnown() && !types.isDependent(init->ty) ? withCurrentArgs(types.unqualified(types.stripRef(init->ty))) : nullptr;
   std::vector<std::pair<std::string, uint32_t>> path;
   if (!given || !isLvalueExpression(init) || bindsBitField(init) ||
-      (!reinterprets && given != target &&
+      (!reinterprets && !types.similar(given, target) &&
        !(isClass(given) && isClass(target) && (canonicalClass(given, at) == canonicalClass(target, at) || basePath(given, target, path, at)))))
     return std::nullopt; // (a temporary, a conversion: bound at run time)
   UnaryExpr address{};

@@ -675,6 +675,25 @@ bool TypeTable::qualificationConverts(const Ty* from, const Ty* to)
   return false;
 }
 
+bool TypeTable::similar(const Ty* a, const Ty* b)
+{
+  for (int depth = 0; depth < 16 && a && b; ++depth)
+  {
+    a = unqualified(a);
+    b = unqualified(b);
+    if (a == b)
+      return true;
+    const bool pointers = a->kind == TyKind::Pointer && b->kind == TyKind::Pointer;
+    const bool members = a->kind == TyKind::MemberPointer && b->kind == TyKind::MemberPointer && !a->args.empty() && !b->args.empty() && a->args[0] == b->args[0];
+    const bool arrays = a->kind == TyKind::Array && b->kind == TyKind::Array && (a->count == b->count || !a->count || !b->count);
+    if (!pointers && !members && !arrays)
+      return false;
+    a = a->inner;
+    b = b->inner;
+  }
+  return false;
+}
+
 const Ty* TypeTable::unqualified(const Ty* t)
 {
   if (!t || (!t->isConst && !t->isVolatile))
