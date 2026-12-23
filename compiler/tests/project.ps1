@@ -2604,7 +2604,8 @@ if (Run 'licenses')
 # further root(), which the passes and the checks build with src/); --check finding src/ and tests/converted/ the
 # recipe's output byte for byte, and not after an edit of either; a port whose tests are converted refused without the
 # library's sources.txt; an upstream file changed refused; score, which uses tally, written with tally's names
-# qualified, its port, own/ too, found beside it or given with --use, and refused without it.
+# qualified, its port, own/ too, found beside it or given with --use, and refused without it; check-merge.py, which
+# convert.py runs for each platform, finding a merged text that is Linux's own conversion there and not Windows'.
 # The passes build for this host's own target. Written to run on Linux too (pwsh project.ps1 -KppExe
 # compiler/build/kpp -Section ports).
 if (Run 'ports')
@@ -2793,6 +2794,16 @@ test tallysMeanIsRounded
   if ($code -ne 1 -or $output -notmatch 'uses tally, whose port is not at .*: give it with --use tally=DIR') { Fail "convert.py without the port a recipe uses: exit $code`n$output" }
   $output = Convert @($score, '--check', '--use', "tally=$elsewhere")
   if ($code -ne 0 -or $output -notmatch 'score: src/ is the conversion of its recipe, byte for byte') { Fail "convert.py --use: exit $code`n$output" }
+  $merged = Join-Path $root 'merged'
+  $alone = Join-Path $root 'alone'
+  WriteText (Join-Path $merged 'which.kpp') "when (config::platform == Platform::Linux) private int two = 2;`nint which(int a)`n{`n  if constexpr (config::platform == Platform::Windows)`n    if (a)`n      return 1;`n    else`n      return 0;`n  if constexpr (config::platform == Platform::Linux)`n  {`n    return two + a;`n  }`n}`n"
+  WriteText (Join-Path $alone 'which.kpp') "private int two = 2;`nint which(int a)`n{`n  /*kpp:if which.c:3*/return two + a;/*kpp:endif which.c:3*/`n}`n"
+  foreach ($platform in 'Linux', 'Windows')
+  {
+    $output = (& $python -I (Join-Path (Split-Path $convert) 'check-merge.py') $merged $alone $platform 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    if ($LASTEXITCODE -ne [int]($platform -eq 'Windows') -or ($platform -eq 'Windows' -and $output -notmatch "^error: which\.kpp: line 2 ``int which .*, where Windows's own conversion has line 1 ``private int two"))
+    { Fail "check-merge.py of Linux's own conversion as $platform's: exit $LASTEXITCODE`n$output" }
+  }
 }
 
 # A --no-server build's own compile reads its arguments from a file: as a command line they were refused by cmd over

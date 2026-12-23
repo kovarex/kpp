@@ -22,7 +22,8 @@
 # config::arch before the platforms' merge, as convert.cmd does for a C library with an arm64.txt; with a NAME.freebsd
 # file, for FreeBSD too (tools\ports\freebsd-predefines.txt), and that conversion made one with Linux's by
 # config::platform before Windows' merge (Windows against Linux,FreeBSD), as convert.cmd and tools\ports\convert.py
-# merge three platforms. A case with
+# merge three platforms. The merged files must be, on each of the platforms, its own conversion
+# (tools\ports\check-merge.py). A case with
 # NAME.uses\LIB\ directories uses the scoped libraries LIB, each one's kpp files as a converted C library's are
 # (its interface files begin with the interface's line): it is converted with --convert-library LIB, and built
 # with --library-root LIB. A case with a NAME.libraries file uses those of kpp's own libraries (libraries\) that it names,
@@ -149,6 +150,12 @@ $runCase =
     }
     if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge-platform "$out-windows" $linuxOut "$out-both" Windows $posixNames 2>&1 | ForEach-Object { "$_" } | Out-String }
     if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge "$out-both" "$out-both" $out 2>&1 | ForEach-Object { "$_" } | Out-String }
+    foreach ($own in @('windows', 'Windows'), @('linux', 'Linux'), @('linux-arm64', 'Linux', 'Arm64'), @('freebsd', 'FreeBSD'))
+    {
+      if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$out-$($own[0])")) { continue }
+      $names = @($own | Select-Object -Skip 1)
+      $log += & python -I (Join-Path $root '..\..\tools\ports\check-merge.py') $out "$out-$($own[0])" @names 2>&1 | ForEach-Object { "$_" } | Out-String
+    }
   }
   elseif ($c -and $sourceFiles.Count) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption @usesOption @baseOption --convert $out --ext .c,.h @options @sourceFiles 2>&1 | ForEach-Object { "$_" } | Out-String }
   elseif ($c) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption @usesOption --convert $out --ext .c,.h @options $in 2>&1 | ForEach-Object { "$_" } | Out-String }

@@ -1,0 +1,4 @@
+# Converted for Windows and for Linux with marks, and the two made one (cppinput.ps1): the text of the region that
+# HAVE_NAMES keeps ends in `} else {`, and one line of it is Windows' alone. The merge took the region with the
+# statement after it for whole statements, since its brackets add up, and wrote it into an `if constexpr` block, whose
+# end was then the region's own `}`: both platforms ran parts of both branches (the converted program returned 1).

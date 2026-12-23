@@ -1,0 +1,183 @@
+/* A region of #if lines that closes the block it stands in and opens the else's, with code of one platform in it
+   (OpenSSL's addr_strings, crypto/bio/bio_addr.c): each platform has the whole if statement. */
+// macro written out at its uses: HAVE_NAMES
+
+private int named, numbered;
+
+private void describe(int known, const char **name, const char **number)
+{
+    if constexpr (config::platform == Platform::Windows)
+    {
+      if (known) {
+          int failed = 0;
+
+          if (named < 0) {
+              if (named < -1) {
+                  failed = 2;
+              } else
+              {
+                  failed = 1;
+              }
+          }
+          if (name != nullptr)
+              *name = failed ? "failed" : "name";
+          if (number != nullptr)
+              *number = "number";
+          ++named;
+      } else {
+          if (name != nullptr)
+              *name = "unknown";
+          if (number != nullptr) {
+              *number = "none";
+              ++numbered;
+          }
+      }
+    }
+    if constexpr (config::platform == Platform::Linux)
+    {
+      if (known) {
+          int failed = 0;
+
+          if (named < 0) {
+              {
+                  failed = 1;
+              }
+          }
+          if (name != nullptr)
+              *name = failed ? "failed" : "name";
+          if (number != nullptr)
+              *number = "number";
+          ++named;
+      } else {
+          if (name != nullptr)
+              *name = "unknown";
+          if (number != nullptr) {
+              *number = "none";
+              ++numbered;
+          }
+      }
+    }
+}
+
+/* One that closes its block and goes on after it, into another. */
+private int total(int first, int second)
+{
+    int count = 0;
+    if constexpr (config::platform == Platform::Windows)
+    {
+      if (first) {
+          count += 1;
+          if (second)
+              count += 0;
+          else
+              count += 10;
+      }
+      count += 100;
+      if (second) {
+          count += 1000;
+      }
+    }
+    if constexpr (config::platform == Platform::Linux)
+    {
+      if (first) {
+          count += 1;
+              count += 10;
+      }
+      count += 100;
+      if (second) {
+          count += 1000;
+      }
+    }
+    return count;
+}
+
+/* One platform's closes it, the other has none. */
+private int part(int first)
+{
+    int count = 0;
+    if constexpr (config::platform == Platform::Windows)
+    {
+      if (first) {
+          count += 1;
+          count += 100;
+      }
+    }
+    if constexpr (config::platform == Platform::Linux)
+    {
+      if (first) {
+          count += 1;
+      } else {
+          count += 10;
+          count += 100;
+      }
+    }
+    return count;
+}
+
+/* Two regions of one platform: the second closes what the first opens. */
+private int repeated(int times)
+{
+    int count = 0;
+if constexpr (config::platform == Platform::Windows)
+{
+          count += 1;
+          count += 10;
+      count += 100;
+}
+if constexpr (config::platform == Platform::Linux)
+{
+      do {
+          count += 1;
+          count += 10;
+      } while (--times > 0);
+      count += 100;
+}
+    return count + times;
+}
+
+/* A region that opens one block on one platform and two on the other. */
+private int nested(int first, int second)
+{
+    int count = 0;
+if constexpr (config::platform == Platform::Windows)
+{
+      if (first > second) {
+              count += 1;
+          }
+      return count;
+}
+if constexpr (config::platform == Platform::Linux)
+{
+      while (first > 0) {
+          --first;
+          if (second) {
+              count += 1;
+          }
+      }
+      return count;
+}
+}
+
+int main(void)
+{
+    const char *name = nullptr, *number = nullptr;
+    describe(1, &name, &number);
+    if (strcmp(name, "name") != 0 || strcmp(number, "number") != 0 || named != 1 || numbered != 0)
+        return 1;
+    describe(0, &name, &number);
+    if (strcmp(name, "unknown") != 0 || strcmp(number, "none") != 0 || named != 1 || numbered != 1)
+        return 2;
+    if (total(0, 0) != 100 || total(1, 0) != 111 || total(0, 1) != 1100)
+        return 3;
+    if constexpr (config::platform == Platform::Windows)
+    {
+      if (part(1) != 101 || part(0) != 0 || repeated(3) != 114 || nested(2, 1) != 1 || nested(2, 3) != 0)
+          return 4;
+    }
+    if constexpr (config::platform == Platform::Linux)
+    {
+      if (part(1) != 1 || part(0) != 110 || repeated(3) != 133 || nested(2, 1) != 2 || nested(2, 0) != 0)
+          return 4;
+    }
+    return 0;
+}
