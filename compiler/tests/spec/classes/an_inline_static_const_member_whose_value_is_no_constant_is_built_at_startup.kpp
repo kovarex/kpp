@@ -1,0 +1,31 @@
+// spec: a `static const` member of an integral or enumeration type that is `inline` and whose initializer is no constant, `inline static const i32 index = add(field(), 2);`, is initialized at the program's start, in the order of the class's members, as one of a class type is ([class.static.data] 4, [basic.start.dynamic]); one whose initializer is a constant is a constant still, an array's length
+// found in Unreal's data layouts (2026-12-23), whose fields register themselves so: "the compiler cannot evaluate it"
+i32 counter = 0;
+i32 seen(i32 n) { counter += n; return counter; }
+constexpr i32 twice(i32 n) { return n * 2; }
+struct Field { i32 at; };
+struct Block
+{
+  static Field* field() { static Field f{3}; return &f; }
+  static i32 add(Field* f, i32 n) { counter += n; return counter * 10 + f->at; }
+  inline static const i32 index = This::add(This::field(), 2);
+  inline static const i32 second = This::add(This::field(), 1);
+  inline static const i32 known = twice(2);
+  inline static const bool flag = seen(0) > 0;
+  enum class Kind : u8 { A, B };
+  inline static const Kind kind = seen(0) > 0 ? Kind::B : Kind::A;
+  i32 cells[Block::known];
+};
+template<typename T> struct Of
+{
+  inline static const i32 at = seen(i32(sizeof(T))) > 0 ? i32(sizeof(T)) : 0;
+  inline static const i32 size = i32(sizeof(T));
+  i32 cells[Of::size];
+};
+
+i32 main()
+{
+  std::println(Block::index, " ", Block::second, " ", Block::known, " ", Block::flag, " ", Block::kind == Block::Kind::B, " ", sizeof(Block));
+  std::println(Of<i8>::at, Of<i64>::at, " ", Of<i8>::size, Of<i64>::size, " ", sizeof(Of<i8>), " ", sizeof(Of<i64>), " ", counter);
+  return 0;
+}
