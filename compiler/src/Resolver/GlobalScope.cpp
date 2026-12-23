@@ -553,7 +553,7 @@ void GlobalScope::finishIndex(unsigned threads)
         Impl::TokenScope tokenScope(v->file ? v->file->tokens : nullptr, v->file ? v->file->text : std::string_view());
         written = impl->specializedClassOf(v, v->name);
       }
-      const bool instanceOnly = written && !written->args.empty();
+      const bool instanceOnly = written && TypeTable::ofInstance(written);
       v->flags &= ~DF_ExternC; // (in an `extern "C"` block too, as a member function's definition: attachOutOfLine)
       if (l.scope->kind == ScopeKind::Class)
         impl->noteOutOfLineParams(v, l.scope);
@@ -3292,7 +3292,7 @@ Decl* GlobalScope::definitionOf(Decl* d)
           !Impl::effectiveParams(cls).empty())
       {
         Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
-        if (const Ty* instance = impl->specializedClassOf(f); instance && !instance->args.empty())
+        if (const Ty* instance = impl->specializedClassOf(f); instance && TypeTable::ofInstance(instance))
         {
           const Subst args = impl->substFor(instance);
           const Ty* type = impl->declaredTypeOf(f, &args, 0);
@@ -7493,7 +7493,7 @@ void GlobalScope::makeAliasNames()
       if (!why.empty())
         continue;
       const Ty* aliased = impl->declaredTypeOf(d, nullptr, 0);
-      if (!aliased || (aliased->kind != TyKind::Class && aliased->kind != TyKind::Enum) || aliased->args.empty() || aliased->isConst ||
+      if (!aliased || (aliased->kind != TyKind::Class && aliased->kind != TyKind::Enum) || !TypeTable::ofInstance(aliased) || aliased->isConst ||
           aliased->isVolatile || Impl::mentionsUnknown(aliased) || impl->types.isDependent(aliased))
         continue; // (`using Named = Imm<opaqueLength("...")>;`, whose argument is no constant, names no instance)
       size_t depth = 0;
