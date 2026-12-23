@@ -32,12 +32,22 @@ extern "C" double cbrt(double x);
 bool isnormal(double value) { return std::isfinite(value) && std::abs(value) >= 2.2250738585072014e-308; }
 bool isnormal(float value) { return std::isfinite(value) && std::abs(value) >= 1.17549435e-38f; }
 
-float acos(float x) { return (float)acos((double)x); }
-float asin(float x) { return (float)asin((double)x); }
-float atan(float x) { return (float)atan((double)x); }
-float tan(float x) { return (float)tan((double)x); }
-float log2(float x) { return (float)log2((double)x); }
-float log10(float x) { return (float)log10((double)x); }
+// Of a float each is C's float function, as <cmath>'s overloads are and core/Math.kpp's sin, cos, exp, log and pow. (Until
+// 2026-12-23 they were computed through the double function and rounded, which gives another last digit for up to a quarter
+// of the values and takes longer: Blender's Gabor noise.) hypot's double function is exact enough for a float, and
+// Windows' runtime has no hypotf (its math.h makes one of _hypotf).
+extern "C" float acosf(float x);
+extern "C" float asinf(float x);
+extern "C" float atanf(float x);
+extern "C" float tanf(float x);
+extern "C" float log2f(float x);
+extern "C" float log10f(float x);
+float acos(float x) { return acosf(x); }
+float asin(float x) { return asinf(x); }
+float atan(float x) { return atanf(x); }
+float tan(float x) { return tanf(x); }
+float log2(float x) { return log2f(x); }
+float log10(float x) { return log10f(x); }
 float hypot(float x, float y) { return (float)hypot((double)x, (double)y); }
 // A float's integral part, which a float pointer takes, and its fractional part: C's modff, as <cmath>'s std::modf(float, float*)
 // (a float's parts are floats exactly, so they are the double modf's).
@@ -45,19 +55,27 @@ extern "C" float modff(float x, float* intpart);
 float modf(float x, float* intpart) { return modff(x, intpart); }
 
 // The hyperbolic functions and their inverses, cbrt, copysign, remainder, ldexp and frexp of a float are floats, as
-// <cmath>'s overloads are, computed through the double function as acos's are (until 2026-12-13 a float took the
-// double function, a double result where C++'s is a float; asinh, acosh and atanh were not declared). A C call of them
-// keeps the double function: the converter casts C's arguments to double (cMathDoubleParameters).
+// <cmath>'s overloads are, C's float functions (until 2026-12-13 a float took the double function, a double result where
+// C++'s is a float; asinh, acosh and atanh were not declared); copysign, remainder, ldexp and frexp go through the double
+// function, which is exact for them. A C call of them keeps the double function: the converter casts C's arguments to
+// double (cMathDoubleParameters).
 extern "C" double asinh(double x);
 extern "C" double acosh(double x);
 extern "C" double atanh(double x);
-float sinh(float x) { return (float)sinh((double)x); }
-float cosh(float x) { return (float)cosh((double)x); }
-float tanh(float x) { return (float)tanh((double)x); }
-float asinh(float x) { return (float)asinh((double)x); }
-float acosh(float x) { return (float)acosh((double)x); }
-float atanh(float x) { return (float)atanh((double)x); }
-float cbrt(float x) { return (float)cbrt((double)x); }
+extern "C" float sinhf(float x);
+extern "C" float coshf(float x);
+extern "C" float tanhf(float x);
+extern "C" float asinhf(float x);
+extern "C" float acoshf(float x);
+extern "C" float atanhf(float x);
+extern "C" float cbrtf(float x);
+float sinh(float x) { return sinhf(x); }
+float cosh(float x) { return coshf(x); }
+float tanh(float x) { return tanhf(x); }
+float asinh(float x) { return asinhf(x); }
+float acosh(float x) { return acoshf(x); }
+float atanh(float x) { return atanhf(x); }
+float cbrt(float x) { return cbrtf(x); }
 float copysign(float magnitude, float sign) { return (float)copysign((double)magnitude, (double)sign); }
 float remainder(float x, float y) { return (float)remainder((double)x, (double)y); }
 float ldexp(float x, int exp) { return (float)ldexp((double)x, exp); }
