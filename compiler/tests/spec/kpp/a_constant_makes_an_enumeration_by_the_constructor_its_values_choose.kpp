@@ -1,0 +1,21 @@
+// spec: a constant makes a value of a kpp enum by the constructor that two values choose, in parentheses or in braces, whether the enum is named by its own name, an alias or a template's parameter
+// found 2026-12-23: beside a large converted program; "the compiler cannot evaluate `D(1, 2).code()`" of `using D = Plain;`, and of `Plain{1, 2}`
+enum class Plain : i32
+{
+  { None, One, Two }
+  Plain() { this = One; }
+  Plain(i32 a, i32 b) { this = a + b > 2 ? Two : None; }
+  i32 code() const { return i32(this) * 10; }
+};
+using D = Plain;
+constexpr i32 a = D(1, 2).code(), b = Plain(1, 2).code(), c = D().code(), d = D{1, 2}.code(), e = Plain{1, 0}.code(), f = D{}.code();
+constexpr i32 local() { using E = Plain; E e = E(1, 2); E f(2, 3); E g{1, 2}; E h = {1, 0}; E k = E{2, 3}; return e.code() * 1000000 + f.code() * 10000 + g.code() * 100 + h.code() + k.code(); }
+template<typename E, typename... Ts> constexpr i32 made(Ts... ts) { E e(ts...); return e.code() * 1000 + E(ts...).code() + E{ts...}.code(); }
+constexpr i32 g = local(), h = made<Plain>(1, 2), k = made<Plain>();
+i32 main()
+{
+  std::println(a, " ", b, " ", c, " ", d, " ", e, " ", f);
+  std::println(g, " ", h, " ", k);
+  std::println(local(), " ", made<Plain>(1, 2), " ", made<Plain>());
+  return 0;
+}
