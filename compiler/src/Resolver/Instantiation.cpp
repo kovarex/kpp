@@ -1675,10 +1675,15 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     const ConstTarget& t = *v->target;
     if (!t.path.empty() || t.owner || !t.args.empty() || !v->type)
       return types.unknown();
-    if (paramClass && paramClass->kind == TyKind::Pointer && !types.isDependent(paramClass) && !mentionsUnknown(paramClass) &&
-        v->type->kind == TyKind::Pointer && !pointerArgumentFits(types.unqualified(v->type), paramClass))
-      return types.unknown(); // (an `int*` for a `Data (*)()`: a conversion no argument has)
-    return types.functionValue(types.unqualified(v->type), t.decl);
+    const Ty* of = types.unqualified(v->type);
+    if (paramClass && paramClass->kind == TyKind::Pointer && !types.isDependent(paramClass) && !mentionsUnknown(paramClass) && !containsAuto(paramClass) &&
+        of->kind == TyKind::Pointer)
+    {
+      if (!pointerArgumentFits(of, paramClass))
+        return types.unknown(); // (an `int*` for a `Data (*)()`: a conversion no argument has)
+      of = paramClass; // (until 2026-12-23 the constant's own: for an `i32 (*)()` one that is noexcept was another argument, silently)
+    }
+    return types.functionValue(of, t.decl);
   }
   if (v->kind != ConstValue::Kind::Int)
     return types.unknown(); // an object, a pointer into an array the evaluation made: never a number

@@ -1,0 +1,41 @@
+// spec: a constant that points to a function or a variable, given for a pointer parameter, is converted to the parameter's type ([temp.arg.nontype] 2), so it is the argument that the function or the variable itself is, also where the constant's type is noexcept or points to no const
+// found 2026-12-23 beside clang: the argument kept the constant's own type, so `std::isSame<Of<held>, Of<&quiet>>` was false, silently, where held is noexcept and Of's parameter is not
+i32 quiet() noexcept { return 2; }
+i32 other() noexcept { return 3; }
+constexpr i32 (*held)() noexcept = &quiet;
+constexpr i32 (*loose)() = &quiet;
+struct Q { static i32 give() noexcept { return 4; } };
+constexpr i32 (*heldGive)() noexcept = &Q::give;
+i32 cell = 7;
+constexpr i32* heldCell = &cell;
+
+template<i32 (*F)()> struct Of { static constexpr i32 value = 1; };
+template<> struct Of<&quiet> { static constexpr i32 value = 2; };
+template<const i32* P> struct Address { static constexpr i32 value = 1; };
+template<> struct Address<&cell> { static constexpr i32 value = 2; };
+template<i32 (*F)()> i32 count()
+{
+  static i32 calls = 0;
+  return ++calls * 10 + F();
+}
+template<const i32* P> i32 countOf()
+{
+  static i32 calls = 0;
+  return ++calls * 10 + *P;
+}
+template<auto* P> struct Any { static constexpr i32 size = i32(sizeof(*P)); };
+template<i32 (*F)()> struct Tag { };
+template<i32 (*F)()> i32 pick(Tag<F>, Tag<F>) { return 1; }
+struct Else { template<typename T> implicit Else(T) { } };
+i32 pick(Else, Else) { return 2; }
+
+i32 main()
+{
+  std::println(Of<held>::value, " ", Of<loose>::value, " ", Of<&quiet>::value, " ", Of<&other>::value, " ", Of<heldGive>::value);
+  std::println(count<held>(), " ", count<&quiet>(), " ", count<loose>(), " ", count<heldGive>(), " ", count<&Q::give>());
+  std::println(std::isSame<Of<held>, Of<&quiet>>, " ", std::isSame<Of<held>, Of<loose>>, " ", std::isSame<Of<heldGive>, Of<&Q::give>>, " ", std::isSame<Of<held>, Of<&other>>);
+  std::println(pick(Tag<held>(), Tag<&quiet>()), " ", pick(Tag<held>(), Tag<&other>()));
+  std::println(Address<heldCell>::value, " ", Address<&cell>::value, " ", std::isSame<Address<heldCell>, Address<&cell>>, " ", countOf<heldCell>(), " ", countOf<&cell>());
+  std::println(Any<heldCell>::size, " ", std::isSame<Any<heldCell>, Any<&cell>>);
+  return 0;
+}
