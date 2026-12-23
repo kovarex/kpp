@@ -10124,6 +10124,19 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
       list.args = init.args;
       return constBraceInit(types.unqualified(target), &list, fctx, depth + 1, delegatedTo);
     }
+    // An array member's elements from the values, `v{x, x + 1, x + 2}` as `int v[3] = {...}` has them (until 2026-11-10 no
+    // constant: the list was taken for a constructor's arguments; thread A's battery): the one list of `cells{{1, 2}}` is the
+    // first element's (until 2026-12-23 it was the array's own, silently: the elements 1 and 2). So with `v(4, 5)` (C++20,
+    // [dcl.init.general] 16.5: each value one element, the checker refused another), and with an expansion among the values
+    // (until 2026-12-23 no constant).
+    if (!init.designated && types.unqualified(types.stripRef(target))->kind == TyKind::Array && (init.braced || !target->isReference()))
+    {
+      BraceInitExpr list{};
+      list.kind = NodeKind::BraceInitExpr;
+      list.token = init.args[0] ? init.args[0]->token : ctor->token;
+      list.args = init.args;
+      return constInitialize(target, &list, fctx, depth + 1);
+    }
     bool expands = false;
     for (Expr* a : init.args)
       expands = expands || constIsExpansion(a);
@@ -10154,17 +10167,6 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
                  ? constFromObject(tu, values[0], places[0], categories[0], depth, delegatedTo) // copied, or moved from where it is
                  : constConstruct(tu, values, false, depth + 1, nullptr, delegatedTo, &places, &categories);
       return values.size() == 1 ? constConvertTo(values[0], target, depth + 1) : std::nullopt;
-    }
-    if (init.braced && types.unqualified(types.stripRef(target))->kind == TyKind::Array &&
-        !(init.args.size() == 1 && init.args[0]->kind == NodeKind::BraceInitExpr))
-    {
-      // `S(int x) : v{x, x + 1, x + 2}` of an array member: its elements from the list, as `int v[3] = {...}` has them
-      // (until 2026-11-10 no constant: the list was taken for a constructor's arguments; thread A's battery).
-      BraceInitExpr list{};
-      list.kind = NodeKind::BraceInitExpr;
-      list.token = init.args.empty() ? 0 : init.args[0]->token;
-      list.args = init.args;
-      return constInitialize(target, &list, fctx, depth + 1);
     }
     if (init.args.size() == 1)
     {
