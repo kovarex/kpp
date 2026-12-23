@@ -2823,6 +2823,11 @@ auto GlobalScope::Impl::sameArgument(const Ty* a, const Ty* b) -> bool
     return true;
   if (!a || !b || a->kind != TyKind::Value || b->kind != TyKind::Value || a->value != b->value || a->decl != b->decl)
     return false;
+  // A class object is its class and parts, one Ty for each value (TypeTable::objectValue); a function is its class template's
+  // instance and its own arguments too (functionValue). Until 2026-12-23 neither was looked at: `template<> struct S<Point{1, 2}>`
+  // was taken for S<Point{3, 4}>, and one for &Box<i8>::make for &Box<i16>::make, silently.
+  if (a->isObjectValue() || b->isObjectValue() || !std::equal(a->args.begin(), a->args.end(), b->args.begin(), b->args.end()))
+    return false;
   // (a floating value's bits (TypeTable::floatBits) are one with another's of its type only: 0.0's are 0's)
   bool floatA = a->inner && a->inner->kind == TyKind::Float, floatB = b->inner && b->inner->kind == TyKind::Float;
   return floatA == floatB && (!floatA || a->inner->bits == b->inner->bits);
