@@ -4097,7 +4097,16 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         // parameter, silently.
         const Ty* elements = pd->isPack ? expandedParameter(pd, ctx, depth) : nullptr;
         if (!elements)
-          elements = convertType(pd->type, ctx, depth);
+        {
+          TypeContext pctx = ctx;
+          Subst wholeSubst;
+          if (pd->isPack) // (`Pair<Ts, void (*)(Ts...)>...`: the pack whole, not the element that Ts is around it)
+          {
+            pctx.subst = withPacksWhole(ctx, wholeSubst);
+            pctx.elementPacks = nullptr;
+          }
+          elements = convertType(pd->type, pctx, depth);
+        }
         std::vector<const Ty*> expanded;
         if (pd->isPack && spliceIfPack(elements, expanded))
           for (const Ty* e : expanded)
@@ -6053,11 +6062,14 @@ auto GlobalScope::Impl::packsNamedIn(Node* n, const Subst& s, std::vector<Decl*>
       packsNamedIn(static_cast<ArrayType*>(n)->asIndex, s, out, depth + 1); // (the reading that the walk bound the names of)
       break;
     case NodeKind::DecltypeType: packsNamedIn(static_cast<DecltypeType*>(n)->expr, s, out, depth + 1); break;
+    // (A parameter pack in it, `Pair<Us, void (*)(Ts...)>...`, expands its own packs. Until 2026-12-23 Ts was gone over with
+    // Us, so that each Pair had a function of one parameter, silently; and the packs of `noexcept(Ns)` were not found.)
     case NodeKind::FunctionType:
       packsNamedIn(static_cast<FunctionType*>(n)->result, s, out, depth + 1);
       for (Decl* p : static_cast<FunctionType*>(n)->params)
-        if (p && p->kind == NodeKind::ParamDecl)
+        if (p && p->kind == NodeKind::ParamDecl && !static_cast<ParamDecl*>(p)->isPack)
           packsNamedIn(static_cast<ParamDecl*>(p)->type, s, out, depth + 1);
+      packsNamedIn(static_cast<FunctionType*>(n)->noexceptCondition, s, out, depth + 1);
       packsNamedIn(static_cast<FunctionType*>(n)->asCall, s, out, depth + 1); // (`Numbers<Wrap<decltype(ps)>::width()...>`)
       break;
     case NodeKind::NameExpr: inName(static_cast<NameExpr*>(n)->name); break;

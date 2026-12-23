@@ -1,0 +1,18 @@
+// spec: the condition of `noexcept(...)` in a function type is checked where it is written, as any other constant is
+// error: a_name_in_a_function_types_noexcept_that_nothing_declares_is_error.kpp:6: error: 'nowhere' is not declared
+// error: a_name_in_a_function_types_noexcept_that_nothing_declares_is_error.kpp:7: error: 'nowhereToo' is not declared
+// error: a_name_in_a_function_types_noexcept_that_nothing_declares_is_error.kpp:8: error: 'notThere' is not declared
+// found 2026-12-23: beside Unreal's Lyra; nothing looked into it
+template<typename T> struct Late { using Type = void (*)(T) noexcept(nowhere); };
+using Direct = void (*)(i32) noexcept(nowhereToo);
+void take(void (*f)() noexcept(notThere)) { (void)f; }
+constexpr bool quiet = true;
+using Right = void (*)(i32) noexcept(quiet);
+i32 main()
+{
+  Late<i32>::Type a = nullptr;
+  Direct b = nullptr;
+  Right c = nullptr;
+  std::println(a == nullptr, b == nullptr, c == nullptr);
+  return 0;
+}

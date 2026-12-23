@@ -469,10 +469,20 @@ auto codegen::Emitter::typePacksIn(Node* n, std::vector<Decl*>& out, int depth) 
     // argument I" (Unreal's TVariant VisitApplyEncoded, `GetValueAsIndexedType<DecodeIndex(EncodedIndex, VariantIndices,
     // VariantSizes)>()...`).
     case NodeKind::FunctionType:
-      visit(static_cast<FunctionType*>(n)->asCall);
+    {
+      auto* f = static_cast<FunctionType*>(n);
+      visit(f->asCall);
+      visit(f->result);
+      visit(f->noexceptCondition);
+      for (Decl* p : f->params)
+        if (p && p->kind == NodeKind::ParamDecl && !static_cast<ParamDecl*>(p)->isPack) // (a pack of parameters expands its own)
+          visit(static_cast<ParamDecl*>(p)->type);
       return;
+    }
     case NodeKind::ArrayType:
       visit(static_cast<ArrayType*>(n)->asIndex);
+      visit(static_cast<ArrayType*>(n)->element);
+      visit(static_cast<ArrayType*>(n)->size);
       return;
     case NodeKind::LiteralExpr: case NodeKind::ThisExpr: case NodeKind::BuiltinType: case NodeKind::AutoType: return;
     // A lambda (a closure per element: `([&] { count += sizeof(Ts); }(), ...)`), and whatever else names one in what it holds

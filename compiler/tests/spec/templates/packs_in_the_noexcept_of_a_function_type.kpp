@@ -1,0 +1,30 @@
+// spec: a pack that the pattern of an expansion names in a function type's `noexcept(Ns)` or `noexcept(sizeof(Us) > 1)` is gone over as any other of the pattern's, and deduced from the functions' types ([temp.variadic] 5, [temp.deduct.type] 8)
+// found 2026-12-23: beside Unreal's Lyra; a specialization for `List<void (*)(Ts) noexcept(Ns)...>` was never taken, silently, and a pattern that names a pack there alone was no expansion to the code generator
+template<typename T> struct Kind { static i32 give() { return 0; } };
+template<typename R, typename... As> struct Kind<R (*)(As...)> { static i32 give() { return 100 + i32(sizeof...(As)); } };
+template<typename R, typename... As> struct Kind<R (*)(As...) noexcept> { static i32 give() { return 200 + i32(sizeof...(As)); } };
+template<typename... Ts> struct C
+{
+  template<typename... Us> static i32 f(Us... us) { i32 n = 0; ((n = n * 1000 + Kind<void (*)(Ts...) noexcept(sizeof(Us) > 1)>::give()), ...); return n + i32(sizeof...(us)); }
+  template<typename... Us> static i32 g(Us... us) { i32 n = 0; ((n = n * 1000 + Kind<void (*)(decltype(us), decltype(us)...)>::give()), ...); return n; }
+  template<bool... Ns> static i32 h() { i32 n = 0; ((n = n * 1000 + Kind<void (*)(Ts...) noexcept(Ns)>::give()), ...); return n; }
+};
+template<typename... Ts> i32 all(Ts... ts) { i32 n = 0; ((n = n * 1000 + ts()), ...); return n; }
+template<typename... Ts> i32 lambdas() { return all([] { return Kind<void (*)(Ts...) noexcept(sizeof(Ts) > 1)>::give(); }...); }
+template<typename... Ts> struct List { };
+template<typename T> struct One { constexpr static i32 value = 0; };
+template<typename... Ts, bool... Ns> struct One<List<void (*)(Ts) noexcept(Ns)...>> { constexpr static i32 value = 1 + (0 + ... + i32(Ns)); };
+template<typename T> struct Two { constexpr static i32 value = 0; };
+template<typename T, bool... Ns> struct Two<List<T, void (*)(i8) noexcept(Ns)...>> { constexpr static i32 value = 10 + (0 + ... + i32(Ns)); };
+template<typename... Ts, bool... Ns> i32 quiet(void (*...)(Ts) noexcept(Ns)) { return 100 + (0 + ... + i32(Ns)); }
+void loud16(i16) { }
+void quiet8(i8) noexcept { }
+i32 main()
+{
+  std::println(C<i8, i16>::f(i8(1), 2), " ", C<>::f(1), " ", C<i8>::f());
+  std::println(C<i8, i16>::g(i8(1), 2), " ", C<i8, i16>::h<true, false>(), " ", lambdas<i8, i16>());
+  std::println(One<List<void (*)(i8) noexcept, void (*)(i16)>>::value, " ", One<List<>>::value, " ", One<List<void (*)(i8) noexcept, i32>>::value);
+  std::println(Two<List<i8, void (*)(i8) noexcept, void (*)(i8)>>::value, " ", Two<List<i8, void (*)(i8)>>::value, " ", Two<List<i8, void (*)(i16)>>::value);
+  std::println(quiet(&quiet8, &loud16), " ", quiet(&quiet8, &quiet8, &quiet8), " ", quiet());
+  return 0;
+}

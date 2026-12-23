@@ -1,0 +1,46 @@
+// spec: in the pattern of an expansion a function type's parameters `Ts...`, `Box<Ts>...`, `const Ts&...`, `void (*...)(Ts)` are an expansion of their own, which has all of Ts, whether the pattern's expansion goes over another pack, `Pair<Us, void (*)(Ts...)>...`, or over Ts itself ([temp.variadic] 5)
+// found 2026-12-23: beside Unreal's Lyra; each element had a function type of one parameter, silently: `Pair<i32, void (*)(i8)>, Pair<i64, void (*)(i16)>`, and calls chose another overload
+template<typename... Ts> struct List { };
+template<typename A, typename B> struct Pair { };
+template<typename T> struct Box { };
+template<typename... Ts> struct H
+{
+  template<typename... Us> using Functions = List<Pair<Us, void (*)(Ts...)>...>;
+  template<typename... Us> using Results = List<Us (*)(Ts...)...>;
+  template<typename... Us> using Boxed = List<Us (*)(Box<Ts>...)...>;
+  using Own = List<Pair<Ts, void (*)(Ts...)>...>;
+  using OwnBoxed = List<Pair<Ts, void (*)(Box<Ts>...)>...>;
+  using OwnReferences = List<Ts (*)(const Ts&...)...>;
+  using OwnMembers = List<Ts (Pair<Ts, i8>::*)(Ts...)...>;
+  template<typename... Us> using Named = List<i32 (*)(Us (*...)(Ts))>;
+};
+template<typename T> i32 count(void (*)(T)) { return 1; }
+template<typename... Ts> i32 count(void (*)(Ts...)) { return i32(sizeof...(Ts)) * 10; }
+template<typename... Ts> struct Calls
+{
+  template<typename... Us> static i32 all(Us...) { i32 n = 0; ((n = n * 100 + count(static_cast<void (*)(Us, Ts...)>(nullptr))), ...); return n; }
+  template<typename... Us> static i32 plain(Us...) { i32 n = 0; ((n = n * 100 + i32(sizeof(Us)) + count(static_cast<void (*)(Ts...)>(nullptr))), ...); return n; }
+  static i32 own() { i32 n = 0; ((n = n * 100 + i32(sizeof(Ts)) + count(static_cast<void (*)(Ts...)>(nullptr))), ...); return n; }
+  static i32 ownBoxed() { i32 n = 0; ((n = n * 100 + i32(sizeof(Ts)) + count(static_cast<void (*)(Box<Ts>...)>(nullptr))), ...); return n; }
+  static constexpr i32 constant = (0 + ... + i32(sizeof(Ts) * sizeof(Pair<Ts, void (*)(Ts...)>)));
+};
+template<typename... Fs> i32 total(Fs... fs) { return (0 + ... + fs(1, i8(2))); }
+i32 main()
+{
+  using F = H<i8, i16>::Functions<i32, i64>;
+  std::println(std::isSame<F, List<Pair<i32, void (*)(i8, i16)>, Pair<i64, void (*)(i8, i16)>>>);
+  using R = H<i8, i16>::Results<i32, i64>;
+  std::println(std::isSame<R, List<i32 (*)(i8, i16), i64 (*)(i8, i16)>>);
+  using R3 = H<i8, i16, i32>::Results<i32, i64>;
+  std::println(std::isSame<R3, List<i32 (*)(i8, i16, i32), i64 (*)(i8, i16, i32)>>);
+  using B = H<i8, i16>::Boxed<i32, i64>;
+  std::println(std::isSame<B, List<i32 (*)(Box<i8>, Box<i16>), i64 (*)(Box<i8>, Box<i16>)>>);
+  std::println(std::isSame<H<i8, i16>::Own, List<Pair<i8, void (*)(i8, i16)>, Pair<i16, void (*)(i8, i16)>>>);
+  std::println(std::isSame<H<i8, i16>::OwnBoxed, List<Pair<i8, void (*)(Box<i8>, Box<i16>)>, Pair<i16, void (*)(Box<i8>, Box<i16>)>>>);
+  std::println(std::isSame<H<i8, i16>::OwnReferences, List<i8 (*)(const i8&, const i16&), i16 (*)(const i8&, const i16&)>>);
+  std::println(std::isSame<H<i8, i16>::OwnMembers, List<i8 (Pair<i8, i8>::*)(i8, i16), i16 (Pair<i16, i8>::*)(i8, i16)>>);
+  std::println(std::isSame<H<i8, i16>::Named<i32, i64>, List<i32 (*)(i32 (*)(i8), i64 (*)(i16))>>);
+  std::println(Calls<i8, i16>::all(1, i64(2)), " ", Calls<i8, i16>::plain(1, i64(2)), " ", Calls<i8, i16>::plain(1));
+  std::println(Calls<i8, i16>::own(), " ", Calls<i8, i16>::ownBoxed(), " ", Calls<i8, i16>::constant);
+  return 0;
+}

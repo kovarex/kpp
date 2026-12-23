@@ -9102,6 +9102,7 @@ auto GlobalScope::Impl::Walker::packParamIn(Node* n, int depth) -> Decl*
       }, [](Node* x) {
         auto* u = static_cast<UnaryExpr*>(x);
         return x->kind == NodeKind::PackType || x->kind == NodeKind::FoldExpr || x->kind == NodeKind::LambdaExpr ||
+               (x->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(x)->isPack) || // (`void (*)(decltype(args)...)`)
                (x->kind == NodeKind::SizeofExpr && static_cast<SizeofExpr*>(x)->isPack) ||
                (x->kind == NodeKind::UnaryExpr && !u->isKeyword && u->postfix && P(u->op) == P::Ellipsis);
       });
