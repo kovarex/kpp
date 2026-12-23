@@ -1921,43 +1921,43 @@ cut: nothing is named nothing in the program of <project> (branch query-tests)
 
 > callees Keeper::afterLoop Keeper::throughConstructor Keeper::afterAnyBig Keeper::afterNever --assume "!Keeper::ready"
 Keeper::afterLoop calls 3 functions in its own code (a virtual call: every override; the destructors it runs too)
-  alsoKept  src/Kept.kpp:5  (called at src/Kept.kpp:82)
-  kept  src/Kept.kpp:4  (called at src/Kept.kpp:86)
-  undecided  src/Kept.kpp:6  (called at src/Kept.kpp:77)
+  alsoKept  src/Kept.kpp:5  (called at src/Kept.kpp:134)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:138)
+  undecided  src/Kept.kpp:6  (called at src/Kept.kpp:129)
 note: no code reached asks `!Keeper::ready`: the assumption left nothing out
 
 Keeper::throughConstructor calls 3 functions in its own code (a virtual call: every override; the destructors it runs too)
-  Switch::Switch  src/Kept.kpp:18  (called at src/Kept.kpp:93)
-  Switch::flip  src/Kept.kpp:19  (called at src/Kept.kpp:94)
-  kept  src/Kept.kpp:4  (called at src/Kept.kpp:96)
+  Switch::Switch  src/Kept.kpp:18  (called at src/Kept.kpp:145)
+  Switch::flip  src/Kept.kpp:19  (called at src/Kept.kpp:146)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:148)
 note: no code reached asks `!Keeper::ready`: the assumption left nothing out
 
 Keeper::afterAnyBig calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
-  Keeper::anyBig  src/Kept.kpp:119  (called at src/Kept.kpp:131)
-  kept  src/Kept.kpp:4  (called at src/Kept.kpp:132)
+  Keeper::anyBig  src/Kept.kpp:171  (called at src/Kept.kpp:183)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:184)
 note: no code reached asks `!Keeper::ready`: the assumption left nothing out
 
 Keeper::afterNever calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
-  Keeper::never  src/Kept.kpp:136  (called at src/Kept.kpp:140)
-  kept  src/Kept.kpp:4  (called at src/Kept.kpp:141)
+  Keeper::never  src/Kept.kpp:188  (called at src/Kept.kpp:192)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:193)
 note: no code reached asks `!Keeper::ready`: the assumption left nothing out
 
 > callees Keeper::pointedTo --assume "Keeper::flag != nullptr"
 Keeper::pointedTo calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
-  alsoKept  src/Kept.kpp:5  (called at src/Kept.kpp:106)
-  kept  src/Kept.kpp:4  (called at src/Kept.kpp:104)
+  alsoKept  src/Kept.kpp:5  (called at src/Kept.kpp:158)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:156)
 note: no code reached asks `Keeper::flag != nullptr`: the assumption left nothing out
 
 > callees Keeper::twoNames --assume "Keeper::heading == Heading::West"
 Keeper::twoNames calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
-  kept  src/Kept.kpp:4  (called at src/Kept.kpp:113)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:165)
 
 > reach Keeper::fires --cut "std::*"
 Keeper::fires can run 12 functions at any depth (a virtual call: every override; the destructors it runs too)
 depth 1 (3):
-  Signal::Signal  src/Kept.kpp:48  (called at src/Kept.kpp:146)
-  Signal::fire  src/Kept.kpp:50  (called at src/Kept.kpp:147)
-  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called at src/Kept.kpp:146)  cut
+  Signal::Signal  src/Kept.kpp:48  (called at src/Kept.kpp:198)
+  Signal::fire  src/Kept.kpp:50  (called at src/Kept.kpp:199)
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called at src/Kept.kpp:198)  cut
 depth 2 (7):
   LoudSignal::changed  src/Kept.kpp:58  (called in Signal::Signal at src/Kept.kpp:48, an override of Signal::changed)
   QuietSignal::changed  src/Kept.kpp:66  (called in Signal::Signal at src/Kept.kpp:48, an override of Signal::changed)
@@ -1990,6 +1990,19 @@ Tray::Tray writes 1 data member or global, itself and the 0 functions it can cal
 globals
   keptCount  written in Tray::Tray  src/Kept.kpp:42:18  through keptCount
 calls deeper than depth 0, not followed (2)
+
+> effects fillGauge Keeper::bound
+fillGauge writes 2 data members and globals, itself and the 3 functions it can call (a virtual call: every override; the destructors it runs too)
+Gauge: amount, spare
+
+Keeper::bound writes 2 data members and globals, itself and the 2 functions it can call (a virtual call: every override; the destructors it runs too); (N): in N functions
+Keeper: on
+Switch: flag (2)
+
+> callees mixed
+mixed calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
+  operator+  src/Kept.kpp:106  (called at src/Kept.kpp:110)
+  operator+  src/Kept.kpp:107  (called at src/Kept.kpp:110)
 
 > declaration "Amount::operator ()"
 function Amount::operator()  src/Amount.kpp:12
@@ -2958,7 +2971,7 @@ function Ledger::add  src/Ledger.kpp:80-84
   }
 
 > changed --stamp stamp.txt
-note: the stamp of 269 functions and classes is written to <project>/stamp.txt
+note: the stamp of 282 functions and classes is written to <project>/stamp.txt
 
 > changed --since stamp.txt
 functions whose code changed (0)

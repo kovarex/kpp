@@ -539,7 +539,8 @@ struct CallGraph
         pattern = const_cast<Expr*>(e);
     if (!pattern)
       return nullptr;
-    bool more = false;
+    // (a fold's own operator, and the conversions of its operands, are each element's)
+    bool more = n->kind == NodeKind::FoldExpr;
     forEachNode(pattern, [&](Node* x)
     {
       switch (x->kind)
@@ -1965,7 +1966,7 @@ struct CallGraph
   const std::vector<Decl*>& returnedVariables(Decl* function, int depth = 0)
   {
     auto [it, fresh] = this->returned.try_emplace(function);
-    if (!fresh || depth > 6)
+    if (!fresh || depth > 64)
       return it->second;
     std::vector<Decl*> out;
     auto add = [&](Decl* d)
@@ -1980,10 +1981,22 @@ struct CallGraph
         switch (e->kind)
         {
           case NodeKind::ParenExpr: e = static_cast<ParenExpr*>(e)->inner; break;
+          case NodeKind::CastExpr: e = static_cast<CastExpr*>(e)->operand; break;
+          case NodeKind::NamedCastExpr: e = static_cast<NamedCastExpr*>(e)->operand; break;
           case NodeKind::NameExpr:
-            if (Decl* d = static_cast<NameExpr*>(e)->resolved; d && d->kind == NodeKind::VariableDecl)
-              add(d);
+          {
+            Decl* d = static_cast<NameExpr*>(e)->resolved;
+            if (!d || d->kind != NodeKind::VariableDecl)
+              return;
+            // (a local reference is what it was given)
+            if (auto* v = static_cast<VariableDecl*>(d); isLocal(d) && v->init && isMutableReference(v->type) && !(d->flags & DF_Static))
+            {
+              e = v->init;
+              break;
+            }
+            add(d);
             return;
+          }
           case NodeKind::MemberExpr:
           {
             auto* m = static_cast<MemberExpr*>(e);
@@ -2010,7 +2023,7 @@ struct CallGraph
           {
             Expr* callee = unparenthesized(static_cast<CallExpr*>(e)->callee);
             if (Decl* f = callee ? resolvedOf(callee) : nullptr; f && f->kind == NodeKind::FunctionDecl && isMutableReference(static_cast<FunctionDecl*>(f)->returnType))
-              for (Decl* d : std::vector<Decl*>(this->returnedVariables(this->canonical(f), depth + 1)))
+              for (Decl* d : this->returnedThrough(this->canonical(f), depth + 1))
                 add(d);
             return;
           }
@@ -2021,6 +2034,20 @@ struct CallGraph
       forEachNodeExcept(f->body, [&](Node* n) { if (n->kind == NodeKind::ReturnStmt) value(static_cast<ReturnStmt*>(n)->value); },
                         [](Node* n) { return n->kind == NodeKind::LambdaExpr || n->kind == NodeKind::ClassDecl; });
     return this->returned[function] = std::move(out);
+  }
+
+  // The same of a call: a virtual function's overrides give theirs too.
+  std::vector<Decl*> returnedThrough(Decl* function, int depth = 0)
+  {
+    std::vector<Decl*> out = this->returnedVariables(function, depth);
+    if (function->kind == NodeKind::FunctionDecl && isVirtual(function))
+      if (ClassDecl* owner = this->ownerOf(function))
+        for (Decl* target : std::vector<Decl*>(this->targetsOf(static_cast<FunctionDecl*>(function), owner)))
+          if (target != function)
+            for (Decl* d : std::vector<Decl*>(this->returnedVariables(target, depth)))
+              if (std::find(out.begin(), out.end(), d) == out.end())
+                out.push_back(d);
+    return out;
   }
 
   // One body's walk: a unit's code, one instance's.
@@ -2731,6 +2758,24 @@ struct CallGraph
     }
 
     // An object made with the arguments written: `T(a, b)`, `T{a, b}`, `new T(a)`, `T x(a)`, a constructor's initializer.
+    // An argument a constructor of the class can take by a reference that is not const is written: the object may keep
+    // the reference and write through it later (any constructor of as many parameters: which one is chosen from types).
+    void boundByConstructor(ClassDecl* c, Span<Expr*> list)
+    {
+      if (!c)
+        return;
+      WriteFinder writes;
+      for (Decl* m : c->members)
+        if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor))
+        {
+          auto* constructor = static_cast<FunctionDecl*>(m);
+          for (size_t i = 0; i < list.size() && i < constructor->params.size(); ++i)
+            if (Decl* p = constructor->params[i]; p && p->kind == NodeKind::ParamDecl && list[i] && isMutableReference(static_cast<ParamDecl*>(p)->type) && !isConstValue(list[i]))
+              writes.markWritten(list[i]);
+        }
+      this->writtenElsewhere.insert(writes.written.begin(), writes.written.end());
+    }
+
     void makes(const Ty* t, Span<Expr*> list, bool braced, uint32_t token)
     {
       // (what is left out stands in the list as a default: its member's or parameter's own is read where it is written)
@@ -2748,6 +2793,7 @@ struct CallGraph
         return;
       }
       t = this->bare(t);
+      this->boundByConstructor(this->g.classOf(t), list);
       if (braced && list.size() == 1 && list[0] && list[0]->kind == NodeKind::BraceInitExpr)
       {
         if (static_cast<BraceInitExpr*>(list[0])->text)
@@ -3135,7 +3181,7 @@ struct CallGraph
             this->destroys(this->bare(other), r->token);
           element = this->steps(iterator, "operator*", P::Star, {}, r->token);
           this->steps(iterator, "operator++", P::PlusPlus, {}, r->token);
-          this->steps(iterator, "operator==", P::EqEq, {other}, r->token);
+          this->compared(this->g.types.lref(iterator), other, "operator==", P::EqEq, r->token); // (a struct's own, where it writes none)
           this->destroys(iterator, r->token);
         }
       }
@@ -3153,7 +3199,8 @@ struct CallGraph
         if (const Ty* t = this->g.typeIn(v, this->args))
         {
           this->takes(t, element, v->token);
-          if (!element->isReference() && t->isReference())
+          // (the value `*it` gives lives for the turn when the variable refers to it, and until the variable is made from it by a conversion)
+          if (!element->isReference() && (t->isReference() || this->bare(t) != this->bare(element)))
             this->destroys(element, v->token);
         }
     }
@@ -3681,7 +3728,7 @@ struct CallGraph
                          all ? this->deduced(c->callOperator, types, std::move(classArgs)) : std::vector<const Ty*>());
           }
           if (one && this->code.writes.throughCalls.count(c))
-            for (Decl* d : this->g.returnedVariables(one))
+            for (Decl* d : this->g.returnedThrough(one))
               this->out.accesses.push_back({d, file, nameTokenOf(file, callee), true, this->g.wantsPaths ? this->g.pathOf(this->code, c) : Path{}});
           // `slots[i].~T()` of a template's parameter
           auto* destroyed = !function && callee && callee->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(callee) : nullptr;

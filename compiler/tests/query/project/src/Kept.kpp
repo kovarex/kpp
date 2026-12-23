@@ -66,9 +66,61 @@ public:
   virtual void changed() override {}
 };
 
+class Gauge
+{
+public:
+  i32& level()
+  {
+    i32& found = this.amount;
+    return found;
+  }
+
+  virtual i32& slot() { return this.amount; }
+
+  i32 amount = 0;
+  i32 spare = 0;
+};
+
+class WideGauge : public Gauge
+{
+public:
+  virtual i32& slot() override { return this.spare; }
+};
+
+void fillGauge(Gauge& gauge)
+{
+  gauge.level() = 1;
+  gauge.slot() = 2;
+}
+
+struct Ink
+{
+  i32 n = 0;
+};
+
+struct Dye
+{
+  i32 n = 0;
+};
+
+i32 operator+(i32 sum, const Ink& ink) { return sum + ink.n; }
+i32 operator+(i32 sum, const Dye& dye) { return sum + dye.n; }
+
+template<class... Parts>
+i32 mixed(const Parts&... parts) { return (0 + ... + parts); }
+
+i32 mixes() { return mixed(Ink(), Dye()); }
+
 class Keeper
 {
 public:
+  // A member a constructor takes by reference may be written through it.
+  void bound()
+  {
+    Switch flipper(this.on);
+    flipper.flip();
+  }
+
   // A break before a switch leaves the loop: what follows it runs.
   void afterLoop(Heading heading)
   {
@@ -148,6 +200,7 @@ public:
   }
 
   bool* flag = nullptr;
+  bool on = false;
   Heading heading = Heading::North;
   static bool ready = false;
 };

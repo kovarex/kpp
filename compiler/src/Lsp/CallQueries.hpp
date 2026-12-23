@@ -1472,6 +1472,10 @@ struct CallQueries
     std::string name = declarationName(t->decl, *this->program.symbols);
     if (!t->decl->file || !t->decl->file->isLibrary || name.starts_with("Function"))
       return; // (a program's own template says itself what it does with its argument: its members are held where they are)
+    // (the library's templates that point to their argument's objects or only name its type)
+    for (const char* other : {"WeakPtr", "Span", "ReferenceWrapper", "Hash", "Less", "Greater", "EqualTo", "Allocator", "DefaultDelete", "InitializerList"})
+      if (name == other)
+        return;
     bool owns = owning || name == "UniquePtr" || name == "SharedPtr";
     for (const Ty* a : t->args)
       this->held(a, owns, depth + 1, out);

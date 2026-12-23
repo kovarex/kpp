@@ -298,6 +298,10 @@ reach Keeper::fires --cut "std::*"
 callers LoudSignal::changed QuietSignal::changed --runs
 callees Tray::Tray
 effects Tray::Tray --depth 0 --sites
+# A write through a reference a function returns by a local of its own, and by an override; a member a constructor takes by
+# reference; a fold's operator for each element.
+effects fillGauge Keeper::bound
+callees mixed
 declaration "Amount::operator ()"
 callees Laboratory::update --depth 2 --cut "Ledger::add(i32, i32),Pass::*"
 changed --stamp src/Color.kpp

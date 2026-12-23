@@ -149,7 +149,9 @@ functions that write it when more than one (`Depot: boxes (2), last`); `--functi
 with the first function found to write it and that write's place. `--reads` adds those that are only read (after
 `reads` on the class's line). A `thread_local` one and a function's static local are marked (`drains [static]`). The
 walk is that of "Calls", over the uses in each function's code ("Reads and writes" says which use is a write). A write
-through the reference a function returns (`tank.level() = 0`) writes what that function's returns name. The functions
+through the reference a function returns (`tank.level() = 0`) writes what that function's returns name, an override's
+too, also through a local reference and a cast. An argument a constructor of the object's class can take by a reference
+that is not const is written, since the object may keep it. The functions
 visited are freed with the answer. What the walk cannot see is said, never left out: calls through a function pointer
 or a `std::Function` are listed as "calls it cannot follow (N)" with their places, since their target may write
 anything; the functions reached that have no body in the program (imported C, built in) are listed by name. The answer
