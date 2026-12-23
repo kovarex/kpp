@@ -842,6 +842,12 @@ namespace
       ++out.declCount;
       return d;
     }
+    FunctionType* functionType(uint32_t token)
+    {
+      auto* f = node<FunctionType>(token);
+      f->isExternC = externC;
+      return f;
+    }
     template<typename T>
     static constexpr NodeKind nodeKindOf();
 
@@ -1760,7 +1766,7 @@ namespace
           parseFunctionSuffix(d);
           if (!inRecovery && (at(P::Comma) || at(P::Greater) || at(P::Shr) || at(P::ShrAssign)))
           {
-            FunctionType* f = node<FunctionType>(t->token);
+            FunctionType* f = functionType(t->token);
             f->result = t;
             f->params = d.params;
             f->isConst = (d.flags & DF_Const) != 0;
@@ -5432,7 +5438,7 @@ namespace
     // name): its type becomes the function type, and it is a declarator of that type.
     void functionTypeOfDeclarator(Declarator& d, uint32_t start)
     {
-      FunctionType* f = node<FunctionType>(start);
+      FunctionType* f = functionType(start);
       f->result = d.type;
       f->params = d.params;
       f->isVariadic = (d.flags & DF_Variadic) != 0;
@@ -6120,7 +6126,7 @@ namespace
         uint32_t start = pos;
         Declarator d;
         parseFunctionSuffix(d);
-        FunctionType* f = node<FunctionType>(start);
+        FunctionType* f = functionType(start);
         f->result = type;
         f->params = d.params;
         f->isConst = (d.flags & DF_Const) != 0;

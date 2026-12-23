@@ -45,6 +45,6 @@ Members:
   before every value, values by their `<=>`, or `<` where they have none) and `<=>` with a value
   (an empty Optional orders before it), which give `>`, `<=` and `>=` too.
 
-`makeOptional(value)`: an Optional holding a copy of value; `makeOptional<T>(args...)`: one holding a
-T built from args in place. `BadOptionalAccess`: an Exception, what
-value() throws.
+`Optional(value)` and `makeOptional(value)`: an Optional of value's type, decayed (`Optional("name")` holds a
+const char*), built from value, a move from an rvalue; `makeOptional<T>(args...)`: one holding a T built from args in
+place. `BadOptionalAccess`: an Exception, what value() throws.

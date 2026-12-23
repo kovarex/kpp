@@ -441,8 +441,14 @@ struct Optional : OptionalValue<T>
   static constexpr T emptyValue() { return T(); }
 };
 
+// Deduction (std::optional's guide): the value as a by-value argument, so `Optional("name")` holds a const char*, not the
+// literal's array.
 template<typename T>
-Optional<T> makeOptional(const T& value) { return Optional<T>(value); }
+Optional(T) -> Optional<T>;
+
+// An Optional holding value (std::make_optional(value)), decayed as the guide has it.
+template<typename T>
+Optional<Decay<T>> makeOptional(T&& value) { return Optional<Decay<T>>(forward<T>(value)); }
 // An Optional<T> holding a T built from the arguments (std::make_optional<T>(args...)).
 template<typename T, typename... Args>
 Optional<T> makeOptional(Args&&... args) { return Optional<T>(inPlace, forward<Args>(args)...); }

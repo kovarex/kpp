@@ -1,0 +1,36 @@
+// cppinput: a name of std::Chrono's in a function that says `using namespace std::Chrono;` is the function's parameter, a
+// local, its class's member or its namespace's own where one of them has the name, which C++ finds first, and std::Chrono's
+// otherwise. Blender's timeit.cc, `static void format_duration(Nanoseconds duration)` with the directive first in its body,
+// was written with std::Duration for each use of the parameter ("taking the address of Duration"); only a local that the
+// body declares was left.
+
+private i64 count_of(std::Nanoseconds duration)
+{
+  if (duration < std::Microseconds(100))
+    return duration.count();
+  i32 hours = 3;
+  return std::durationCast<std::Microseconds>(duration).count() * 10 + hours;
+}
+
+struct Shift
+{
+  i32 days;
+  i64 length() const { return std::durationCast<std::Minutes>(std::Hours(this->days * 24)).count(); }
+};
+
+namespace clocks {
+struct seconds
+{
+  i32 v;
+};
+private i64 both(i32 minutes)
+{
+  return seconds{minutes}.v + std::durationCast<std::Milliseconds>(std::Microseconds(5000)).count();
+}
+}
+
+i32 main()
+{
+  std::print(count_of(std::Nanoseconds(40)), " ", count_of(std::Milliseconds(3)), " ", Shift{2}.length(), " ", clocks::both(7), "\n");
+  return 0;
+}

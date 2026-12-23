@@ -4616,20 +4616,18 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
       {
         Subst s;
         bindExplicitArgs(f, lastPart, Span<Expr*>{}, s);
+        if (args)
+          for (const Subst::Pair& p : args->pairs)
+            if (!s.find(p.param))
+              s.pairs.push_back(p); // the enclosing instance's (a member of a class template)
         auto bound = [&] { return std::all_of(f->templateParams.begin(), f->templateParams.end(), [&](Decl* p) { return s.find(p); }); };
-        // (a parameter not written that f's type does not name, `typename = EnableIf<...>`: its default. One that it names a
-        // target may deduce, instanceForTarget)
+        // A parameter not written has its default: with it the name is the one function ([temp.arg.explicit] 4), where no target
+        // deduces another (bindTemplateAddress). Until 2026-12-23 only one that f's type does not name: `&This::make<>` given to
+        // a template's `F f` was "a call that did not resolve".
         if (!bound())
-          if (const Ty* t = impl.declaredTypeOf(f, &s, 0); t && t->isKnown() && !types.isDependent(t))
-            impl.fillDefaultTemplateArgs(f, s);
+          impl.fillDefaultTemplateArgs(f, s);
         if (bound())
-        {
-          if (args)
-            for (const Subst::Pair& p : args->pairs)
-              if (!s.find(p.param))
-                s.pairs.push_back(p); // the enclosing instance's (a member of a class template)
           return impl.namedFunctionType(f, impl.declaredTypeOf(f, &s, 0), &s);
-        }
       }
       return impl.namedFunctionType(f, impl.declaredTypeOf(d, args, 0), args);
     }
@@ -5024,16 +5022,14 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
         {
           Subst both;
           bindExplicitArgs(f, e->name.last(), Span<Expr*>{}, both);
-          bool bound = true;
-          for (Decl* p : f->templateParams)
-            bound = bound && both.find(p);
-          if (bound)
-          {
-            for (const Subst::Pair& p : s.pairs)
-              if (!both.find(p.param))
-                both.pairs.push_back(p);
+          for (const Subst::Pair& p : s.pairs)
+            if (!both.find(p.param))
+              both.pairs.push_back(p);
+          auto bound = [&] { return std::all_of(f->templateParams.begin(), f->templateParams.end(), [&](Decl* p) { return both.find(p); }); };
+          if (!bound())
+            impl.fillDefaultTemplateArgs(f, both);
+          if (bound())
             return memberThroughThis(l, impl.namedFunctionType(f, impl.declaredTypeOf(f, &both, 0), &both));
-          }
         }
         // `Bits<u64>::value<i8>` of `template<typename U> static constexpr U value`: its own arguments beside the instance's.
         // Until 2026-12-22 the instance's alone, "a local of unknown type" for `auto x = Bits<u64>::value<i8>;`.
@@ -9135,10 +9131,18 @@ auto GlobalScope::Impl::Walker::overloadSetArgument(Expr* a, size_t index, Overl
       ++(f->templateParams.empty() ? functions : templates);
       one = f->templateParams.empty() ? f : one;
     }
-  if (functions == 0 && !n->resolved->templateParams.empty() && !n->name.last().hasTemplateArgs)
+  // `add(name, &EditorAction::SetCloneTiles)` of a union enum class's creator, a template of a pack: the instance the chosen
+  // callee's parameter deduces, as a variable's type does (bindTemplateAddress through bindOverloadSet). Of a template-id, the
+  // arguments that it does not write.
+  auto writesAll = [&]
   {
-    // `add(name, &EditorAction::SetCloneTiles)` of a union enum class's creator, a template of a pack: the instance
-    // the chosen callee's parameter deduces, as a variable's type does (bindTemplateAddress through bindOverloadSet).
+    auto* f = static_cast<FunctionDecl*>(n->resolved);
+    Subst s;
+    bindExplicitArgs(f, n->name.last(), Span<Expr*>{}, s, false);
+    return std::all_of(f->templateParams.begin(), f->templateParams.end(), [&](Decl* p) { return s.find(p); });
+  };
+  if (!n->resolved->templateParams.empty() && (n->name.last().hasTemplateArgs ? !writesAll() : functions == 0))
+  {
     out = OverloadSetArgument{index, n, address, l, true};
     return true;
   }
@@ -18252,6 +18256,24 @@ auto GlobalScope::Impl::Walker::functionThrows(FunctionDecl* f, const Subst* sub
   return isNoexcept && !*isNoexcept;
 }
 
+auto GlobalScope::Impl::Walker::chosenArguments(FunctionDecl* f, const Subst& ofClass, const std::vector<const Ty*>& argTypes) -> Subst
+{
+  Subst s = ofClass;
+  if (f->templateParams.empty())
+    return s;
+  Subst outer;
+  impl.deduceCall(f, impl.declaredTypeOf(f, argumentsToDeduceFrom(f, s.empty() ? nullptr : &ofClass, outer), 0), argTypes, s);
+  impl.fillDefaultTemplateArgs(f, s);
+  return s;
+}
+
+auto GlobalScope::Impl::Walker::chosenThrows(FunctionDecl* f, const Subst& subst, Span<Expr*> args, std::string& unsupported) -> bool
+{
+  const Subst* s = subst.empty() ? nullptr : &subst;
+  const bool any = callArgumentsThrow(f, impl.declaredTypeOf(f, s, 0), s, args, unsupported);
+  return functionThrows(f, s, unsupported) || any;
+}
+
 auto GlobalScope::Impl::Walker::destroyingThrows(const Ty* t, std::string& unsupported) -> bool
 {
   std::optional<bool> mayThrow = impl.destructorMayThrow(t);
@@ -18550,14 +18572,17 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
     Subst subst;
     if (member && first && first->ty)
       subst = impl.substFor(types.unqualified(types.stripRef(first->ty)));
+    std::vector<const Ty*> operands;
+    for (Expr* x : {member ? nullptr : first, second})
+      if (x)
+        operands.push_back(argumentType(x, x->ty, types));
+    subst = chosenArguments(f, subst, operands);
     const Subst* sp = subst.pairs.empty() ? nullptr : &subst;
     const Ty* signature = impl.declaredTypeOf(f, sp, 0);
     size_t next = 0;
     bool any = canThrow(first, unsupported);
     if (second)
       any = canThrow(second, unsupported) || any;
-    if (!f->templateParams.empty())
-      return any || functionThrows(f, sp, unsupported); // (its parameters are the instance's)
     if (!member && first && signature && next < signature->args.size())
       any = convertingThrows(first, signature->args[next++], false, unsupported) || any;
     if (second && signature && next < signature->args.size())
@@ -18692,8 +18717,7 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
         unsupported = "an index of a class";
         return false;
       }
-      const Subst* sp = r.subst.pairs.empty() ? nullptr : &r.subst;
-      return callArgumentsThrow(f, impl.declaredTypeOf(f, sp, 0), sp, x->args, unsupported) || any || functionThrows(f, sp, unsupported) || temporaryThrows(e);
+      return chosenThrows(f, chosenArguments(f, r.subst, argTypesOf(x->args)), x->args, unsupported) || any || temporaryThrows(e);
     }
     case NodeKind::MemberExpr:
     {
@@ -18856,11 +18880,22 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
         through = types.unqualified(through->inner);
       if (callee && callee->kind == NodeKind::FunctionDecl)
         through = nullptr;
-      if (through && through->kind == TyKind::Lambda)
+      if (ClosureCall* closure = through && through->kind == TyKind::Lambda ? impl.closureCall(through) : nullptr)
       {
-        ClosureCall* closure = impl.closureCall(through);
-        std::optional<bool> isNoexcept = closure ? impl.isNoexcept(&closure->decl, activeSubst) : std::nullopt;
-        through = isNoexcept ? types.function(types.voidType(), {}, false, false, *isNoexcept) : nullptr;
+        // `l(1)`: its call operator, under the arguments of the code that the lambda is written in, and a generic one's as the
+        // call deduces them (recordTemplateArgs).
+        FunctionDecl* f = &closure->decl;
+        Subst own = impl.closureArguments(through).value_or(Subst{});
+        if (activeSubst)
+          for (const Subst::Pair& p : activeSubst->pairs)
+            if (!own.find(p.param))
+              own.pairs.push_back(p);
+        if (const Span<const Ty*> recorded = c->templateArgs(); recorded.size() == f->templateParams.size())
+          for (size_t i = 0; i < recorded.size(); ++i)
+            own.pairs.push_back({f->templateParams[i], recorded[i]});
+        bool any = canThrow(c->callee, unsupported);
+        any = callArgumentsThrow(f, impl.substitute(closure->signature, own), &own, c->args, unsupported) || any;
+        return functionThrows(f, own.empty() ? nullptr : &own, unsupported) || any || temporaryThrows(e);
       }
       // `o(1)`, an object's operator().
       if (through && through->kind == TyKind::Class)
@@ -18873,10 +18908,9 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
           unsupported = "a call of an object";
           return false;
         }
-        const Subst* sp = r.subst.pairs.empty() ? nullptr : &r.subst;
         bool any = canThrow(c->callee, unsupported);
-        any = callArgumentsThrow(f, impl.declaredTypeOf(f, sp, 0), sp, c->args, unsupported) || any;
-        return any || functionThrows(f, sp, unsupported) || temporaryThrows(e);
+        any = chosenThrows(f, chosenArguments(f, r.subst, argTypesOf(c->args)), c->args, unsupported) || any;
+        return any || temporaryThrows(e);
       }
       if (through && through->kind != TyKind::Function)
         through = nullptr;
