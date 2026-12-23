@@ -22299,11 +22299,12 @@ auto GlobalScope::Impl::Walker::recordRangeFunctions(RangeForStmt* f, const Ty* 
   f->begin = f->end = nullptr;
   f->rangeMembers = false;
   const Ty* t = types.unqualified(types.stripRef(range));
-  if (!t || !t->isKnown() || t->kind != TyKind::Class || types.isDependent(t))
+  const bool object = t && t->kind == TyKind::Class;
+  if (!t || !t->isKnown() || !(object || rangeOfFreeFunctionsAlone(f->range, t)) || types.isDependent(t))
     return;
   // C++ [stmt.ranged]: the class's members when it has both a begin and an end, else the free functions found for the range.
-  MemberResult begin = memberOf(range, impl.symBegin, nullptr, 0, false);
-  MemberResult end = memberOf(range, impl.symEnd, nullptr, 0, false);
+  MemberResult begin = object ? memberOf(range, impl.symBegin, nullptr, 0, false) : MemberResult{};
+  MemberResult end = object ? memberOf(range, impl.symEnd, nullptr, 0, false) : MemberResult{};
   if (begin.decl && end.decl)
   {
     if (begin.decl->kind != NodeKind::FunctionDecl || end.decl->kind != NodeKind::FunctionDecl)
@@ -22320,7 +22321,7 @@ auto GlobalScope::Impl::Walker::recordRangeFunctions(RangeForStmt* f, const Ty* 
       noteIterators(f, returnTypeOfCall(f->begin, &begin.subst, none, nullptr), returnTypeOfCall(f->end, &end.subst, none, nullptr));
     return;
   }
-  if (!impl.classDefinition(t) || Impl::mentionsUnknown(t))
+  if ((object && !impl.classDefinition(t)) || Impl::mentionsUnknown(t))
     return; // (a brace list's; a class only declared, codegen's error; one with an argument the checker does not know)
   bool beginTied = false, endTied = false;
   FunctionDecl* freeBegin = freeRangeFunction(range, impl.symBegin, f->token, beginTied);
@@ -22342,7 +22343,8 @@ auto GlobalScope::Impl::Walker::recordRangeFunctions(RangeForStmt* f, const Ty* 
     return;
   const uint32_t missing = freeBegin ? impl.symEnd : impl.symBegin;
   const std::string hidden = impl.rangeFunctionHiddenBy(missing, range, file, scope);
-  reportHere(f->token, "a range-for over " + types.toString(t, &symbols) + ", which has no begin() and end(), neither members nor free functions that take it" +
+  reportHere(f->token, "a range-for over " + types.toString(t, &symbols) +
+                           (object ? ", which has no begin() and end(), neither members nor free functions that take it" : ", which no free functions begin() and end() take") +
                            (hidden.empty() ? std::string() : " (" + std::string(symbols.name(missing)) + " is private to " + hidden + ")"));
 }
 
@@ -23366,13 +23368,14 @@ auto GlobalScope::Impl::Walker::elementTypeOf(const Ty* range, Expr* rangeExpr) 
   const Ty* t = types.stripRef(range);
   if (!t || !t->isKnown())
     return types.unknown();
-  if (t->kind == TyKind::Array || t->kind == TyKind::Pointer)
+  const bool object = t->kind == TyKind::Class, byFreeFunctions = rangeExpr && rangeOfFreeFunctionsAlone(rangeExpr, t);
+  if (t->kind == TyKind::Array || (t->kind == TyKind::Pointer && !byFreeFunctions))
     return types.lref(t->inner);
-  if (t->kind == TyKind::Class)
+  if (object || byFreeFunctions)
   {
     if (types.isDependent(t))
       return types.unknown();
-    MemberResult begin = memberOf(t, impl.symBegin, nullptr, 0, false);
+    MemberResult begin = object ? memberOf(t, impl.symBegin, nullptr, 0, false) : MemberResult{};
     const bool members = begin.decl && memberOf(t, impl.symEnd, nullptr, 0, false).decl; // (recordRangeFunctions)
     const Ty* iterator = nullptr;
     if (members && begin.decl->kind == NodeKind::FunctionDecl)
