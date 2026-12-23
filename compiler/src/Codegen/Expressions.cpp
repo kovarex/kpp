@@ -1086,7 +1086,9 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       }
       if (e->ty && e->ty->isReference() && types.unqualified(types.stripRef(e->ty))->kind == TyKind::Array)
         return load(lvalue(e), e->ty, e); // `(A&&)a` of an array: the array the operand names, as static_cast's below
-      if (e->ty && e->ty->isReference() && referenceCast(e->ty, static_cast<CastExpr*>(e)->operand, e) == ReferenceCast::Reinterprets)
+      if (const ReferenceCast cast = referenceCast(e->ty, static_cast<CastExpr*>(e)->operand, e); cast == ReferenceCast::Constructs)
+        return castTemporary(e->ty, static_cast<CastExpr*>(e)->operand, e);
+      else if (cast == ReferenceCast::Reinterprets)
       {
         // `(u32&)f`: f's bytes read as a u32, as reinterpret_cast<u32&>(f), where no static_cast makes the reference
         // ([expr.cast] 4); `((Item&)storage).~Item()`: the Item in raw bytes. The operand's value converted was 1 for a float's
@@ -1147,6 +1149,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         // to the array was "a conversion from const char* to const char[6]" (language/static_cast_forwards_an_array_reference).
         return load(lvalue(e), e->ty, e);
       }
+      if (c->castKind == Kw::static_cast_ && referenceCast(e->ty, c->operand, e) == ReferenceCast::Constructs)
+        return castTemporary(e->ty, c->operand, e);
       if (c->castKind == Kw::reinterpret_cast_ && e->ty && e->ty->isReference())
       {
         // `reinterpret_cast<unsigned&>(f)`: f's bytes read as an unsigned, no conversion of its value.

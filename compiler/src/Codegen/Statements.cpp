@@ -566,7 +566,17 @@ auto codegen::Emitter::temporaryOfSubobject(Expr* init) -> Expr*
   // temporary at the end of the statement and left x dangling.
   bool part = false;
   Expr* e = designatedObject(init, part);
-  return part && e && e->ty && !e->ty->isReference() && isClass(e->ty) && !isLvalueExpression(e) ? e : nullptr;
+  if (!part || !e || !e->ty || !isClass(types.stripRef(e->ty)))
+    return nullptr;
+  return castIntoTemporary(e) || (!e->ty->isReference() && !isLvalueExpression(e)) ? e : nullptr;
+}
+
+auto codegen::Emitter::castIntoTemporary(Expr* e) -> Expr*
+{
+  while (e && e->kind == NodeKind::ParenExpr)
+    e = static_cast<ParenExpr*>(e)->inner;
+  Expr* operand = referenceCastOperand(e);
+  return operand && referenceCast(e->ty, operand, e) == ReferenceCast::Constructs ? operand : nullptr;
 }
 
 auto codegen::Emitter::temporariesOfSubobject(Expr* init) -> std::vector<const Expr*>
@@ -604,7 +614,7 @@ auto codegen::Emitter::designatedObject(Expr* init, bool& part) -> Expr*
     else if (Expr* b = e->kind == NodeKind::IndexExpr ? static_cast<IndexExpr*>(e)->base : nullptr;
              b && b->ty && types.unqualified(types.stripRef(b->ty))->kind == TyKind::Array)
       part = true, e = b;
-    else if (Expr* operand = referenceCastOperand(e))
+    else if (Expr* operand = castIntoTemporary(e) ? nullptr : referenceCastOperand(e))
       part = part || castNamesOperand(e, operand), e = operand;
     else if (auto* b = e->kind == NodeKind::BinaryExpr ? static_cast<BinaryExpr*>(e) : nullptr;
              b && !b->isKeyword && P(b->op) == P::DotStar && b->rhs && b->rhs->ty && types.stripRef(b->rhs->ty)->kind == TyKind::MemberPointer &&
@@ -627,7 +637,7 @@ auto codegen::Emitter::staticReferenceTarget(VariableDecl* v, const std::string&
     while (e->kind == NodeKind::ParenExpr)
       e = static_cast<ParenExpr*>(e)->inner;
     Expr* operand = referenceCastOperand(e);
-    if (!operand && e->ty && !e->ty->isReference() && isClass(e->ty) && !isLvalueExpression(e))
+    if ((!operand && e->ty && !e->ty->isReference() && isClass(e->ty) && !isLvalueExpression(e)) || castIntoTemporary(e))
       init = e;
     e = operand && castNamesOperand(e, operand) ? operand : nullptr;
   }
@@ -650,7 +660,10 @@ auto codegen::Emitter::staticReferenceTarget(VariableDecl* v, const std::string&
   };
   const Ty* target = types.unqualified(types.stripRef(t));
   const Ty* given = init->ty && init->ty->isKnown() && !types.isDependent(init->ty) ? withCurrentArgs(types.unqualified(types.stripRef(init->ty))) : nullptr;
-  bool named = isLvalueExpression(init) || (init->ty && init->ty->isReference());
+  Expr* castInto = castIntoTemporary(init); // (`static const T& r = static_cast<const T&>(x);`: r's temporary, made of x)
+  bool named = !castInto && (isLvalueExpression(init) || (init->ty && init->ty->isReference()));
+  if (castInto)
+    init = castInto;
   if (!isClass(target) && !(isLambda(target) && given && isClass(given)))
   {
     if (named || (given && isClass(given)) || target->kind == TyKind::Function)

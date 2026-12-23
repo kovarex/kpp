@@ -141,6 +141,8 @@
     // `static_cast<const T&>(make().t)` designate a part of, through `.`, a built-in subscript of an
     // array and a cast to a reference; null for an initializer that is no such part.
     Expr* temporaryOfSubobject(Expr* init);
+    // The operand of a cast to a reference that makes a temporary of it (ReferenceCast::Constructs), else null.
+    Expr* castIntoTemporary(Expr* e);
     // The object that init designates, or a part of it (part) through those; no temporary where it is an lvalue.
     Expr* designatedObject(Expr* init, bool& part);
     // The temporaries that a reference bound to init keeps alive: temporaryOfSubobject's, and where a conditional gives the object,

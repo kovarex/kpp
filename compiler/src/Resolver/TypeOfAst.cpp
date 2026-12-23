@@ -4037,8 +4037,14 @@ auto GlobalScope::Impl::initializerNothrow(Expr* e, const Ty* part, const Subst*
     return d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::UsingAliasDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
                  (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType));
   };
+  // What a functional cast is made from: `T{a, b}`'s braces, which the parser keeps as its one argument, or `T(a, b)`'s arguments.
+  auto givenTo = [](Expr* x) -> Span<Expr*> {
+    auto* cast = static_cast<FunctionalCastExpr*>(x);
+    bool list = cast->braced && cast->args.size() == 1 && cast->args[0] && cast->args[0]->kind == NodeKind::BraceInitExpr;
+    return list ? static_cast<BraceInitExpr*>(cast->args[0])->args : cast->args;
+  };
   bool valueInit = (e->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(e)->args.size() == 0) ||
-                   (e->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(e)->args.size() == 0 && made(e) == barePart) ||
+                   (e->kind == NodeKind::FunctionalCastExpr && givenTo(e).size() == 0 && made(e) == barePart) ||
                    (e->kind == NodeKind::CallExpr && static_cast<CallExpr*>(e)->args.size() == 0 && names(bare(static_cast<CallExpr*>(e)->callee)) && made(e) == barePart);
   if (valueInit && !part->isReference())
     return traitValue("nothrowDefaultConstruction", {part});
@@ -4126,9 +4132,9 @@ auto GlobalScope::Impl::initializerNothrow(Expr* e, const Ty* part, const Subst*
           return combine(std::nullopt);
         return self(self, static_cast<NamedCastExpr*>(x)->operand, false);
       case NodeKind::FunctionalCastExpr:
-        if (!scalarMade(x) || static_cast<FunctionalCastExpr*>(x)->args.size() > 1)
+        if (!scalarMade(x) || givenTo(x).size() > 1)
           return combine(std::nullopt);
-        for (Expr* a : static_cast<FunctionalCastExpr*>(x)->args)
+        for (Expr* a : givenTo(x))
           self(self, a, false);
         return;
       case NodeKind::BraceInitExpr:

@@ -14276,6 +14276,27 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         if (const Ty* typed = impl.declaredTypeOf(d, &qualifier, 0); typed && typed->isKnown() && !impl.containsAuto(typed))
           t = typed;
       }
+    // `IntVecT(value)` in a class with `using IntPacked::IntVecT;` of a base that only a partial specialization defines
+    // (Blender's NormalizedIntVecBase): the type that the declaration names in the instance, as the type path reads it. Until
+    // 2026-12-23 the declaration itself, codegen's "taking the address of IntVecT".
+    if (d && d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum && l.foundIn && l.foundIn->kind == ScopeKind::Class)
+    {
+      NamedType written{};
+      written.kind = NodeKind::NamedType;
+      written.token = n->token;
+      written.name = n->name;
+      if (const Ty* named = typeOf(&written);
+          named && named->isKnown() && !types.isDependent(named) && ((named->kind != TyKind::Class && named->kind != TyKind::Enum) || named->decl))
+      {
+        t = types.unqualified(named);
+        d = n->resolved = t->kind == TyKind::Class || t->kind == TyKind::Enum ? t->decl : nullptr;
+        record(n, t);
+        if (!sets.empty())
+          bindOverloadSetsToConstructor(sets, t, c->args);
+        ++stats.callsResolved;
+        return t;
+      }
+    }
     record(n, t);
     if (!sets.empty())
       bindOverloadSetsToConstructor(sets, t, c->args);

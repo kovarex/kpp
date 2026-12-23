@@ -708,6 +708,19 @@ auto codegen::Emitter::referenceCast(const Ty* to, Expr* operand, Node* at) -> R
   // `u32& r(f)` binds no value converted from f: a static_cast to a reference to a non-const T is x's own object or a part
   // of it ([expr.static.cast] 2 and 4, [dcl.init.ref] 5), where one to const T or an rvalue reference binds a temporary.
   bool bindsNoTemporary = to->kind == TyKind::LRef && !target->isConst;
+  // The reference binds a temporary T that x makes by the rules of a copy-initialization ([dcl.init.ref] 5.4.1), as a
+  // parameter of that type does: abseil's `static_cast<const AlphaNum&>(number)`. Until 2026-12-23 a static_cast was "a
+  // conversion from X to const T" and `(const T&)x` read x's bytes as a T, silently.
+  auto constructs = [&]
+  {
+    if (bindsNoTemporary || !isClass(t))
+      return false;
+    if (ClassDecl* c = typedUnionOf(t, at); c && setsAlternative(c, t, u, at))
+      return true;
+    const Span<Expr*> one{&operand, 1};
+    const Ty* inheritedFrom = nullptr;
+    return constructorFor(t, one, at, true) || global.chooseConstructor(canonicalClass(t, at), argTypesOf(one), nullptr, &inheritedFrom, true);
+  };
   if (isClass(u) || (isLambda(u) && isAggregate(t))) // (a closure and a class derived from it: `(Holder<F>&)f`)
   {
     if (isAggregate(t))
@@ -726,10 +739,10 @@ auto codegen::Emitter::referenceCast(const Ty* to, Expr* operand, Node* at) -> R
       if (!bindsNoTemporary || (result && result->kind == TyKind::LRef))
         return ReferenceCast::Converts;
     }
-    return ReferenceCast::Reinterprets;
+    return constructs() ? ReferenceCast::Constructs : ReferenceCast::Reinterprets;
   }
-  if (isClass(t)) // (a constructor of T from x makes the temporary of a reference to const: as before)
-    return bindsNoTemporary || u->kind == TyKind::Array ? ReferenceCast::Reinterprets : ReferenceCast::Same;
+  if (isClass(t))
+    return constructs() ? ReferenceCast::Constructs : bindsNoTemporary || u->kind == TyKind::Array ? ReferenceCast::Reinterprets : ReferenceCast::Same;
   if (u->kind == TyKind::Array && t->kind != TyKind::Pointer)
     return ReferenceCast::Reinterprets; // `(u32&)bytes`: no value of an array converts to a number
   return bindsNoTemporary ? ReferenceCast::Reinterprets : ReferenceCast::Converts;
@@ -1746,8 +1759,9 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
       // operand's own address was a B& to the first base of a D (`&(B&)d` read D's A, `(D&)b` a D at B's address) and the
       // float's bits for `(const u32&)f` (1065353216 for C++'s 1), until 2026-11-30.
       auto* c = static_cast<CastExpr*>(e);
-      if (e->ty && e->ty->isReference() && referenceCast(e->ty, c->operand, e) != ReferenceCast::Converts)
-        return lvalue(c->operand);
+      if (e->ty && e->ty->isReference())
+        if (const ReferenceCast cast = referenceCast(e->ty, c->operand, e); cast != ReferenceCast::Converts && cast != ReferenceCast::Constructs)
+          return lvalue(c->operand);
       break;
     }
     case NodeKind::NamedCastExpr:
@@ -1755,7 +1769,9 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
       auto* c = static_cast<NamedCastExpr*>(e);
       // A reference to the operand's own type, or a reinterpret_cast or const_cast: the operand's
       // address. Another class (a base or a derived one, or one the operand converts to with
-      // `operator TrainStop&()`) is the cast's value, as explicitConvert makes it.
+      // `operator TrainStop&()`) is the cast's value, as explicitConvert makes it, and so is a temporary made of the operand.
+      if (c->castKind == Kw::static_cast_ && referenceCast(e->ty, c->operand, e) == ReferenceCast::Constructs)
+        break;
       const Ty* from = c->operand && c->operand->ty ? types.unqualified(types.stripRef(c->operand->ty)) : nullptr;
       const Ty* to = e->ty ? types.unqualified(types.stripRef(e->ty)) : nullptr;
       if (e->ty && e->ty->isReference() && c->castKind != Kw::dynamic_cast_ &&

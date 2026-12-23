@@ -3106,7 +3106,12 @@ auto codegen::Emitter::returnTakesRvalue(const Ty* local, Node* at) -> bool
   // template binding a non-const lvalue, `template<class K, i32 N> F(F<K, N>& other)`, ran where C++ slices, silently.)
   const Ty* t = types.unqualified(types.stripRef(currentReturn));
   ClassDecl* c = isClass(t) ? classDef(t->decl, at) : nullptr;
-  return c && !c->isTypedUnion && isOrDerivesFrom(types.unqualified(local), t, at) && !objectCopyOf(t, GlobalScope::givenAs(types.rref(local)), at).how.none;
+  // (A typed union's alternative of the local's type is made of it, design.md 8.5, as a std::variant's constructor takes it.
+  // Until 2026-12-23 it was copied there: `return result;` of a struct that holds a UniquePtr, in a function returning a typed
+  // union, Blender's StaticMeshInfoOrDeformingMeshInfo, was an error, and a copy where C++ moves for any other.)
+  if (c && c->isTypedUnion)
+    return setsAlternative(c, t, local, at);
+  return c && isOrDerivesFrom(types.unqualified(local), t, at) && !objectCopyOf(t, GlobalScope::givenAs(types.rref(local)), at).how.none;
 }
 
 auto codegen::Emitter::returnedLocalObject(Expr* e) -> Decl*

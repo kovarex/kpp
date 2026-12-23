@@ -377,4 +377,6 @@
     // A temporary of class type cls built from a non-class value through a converting
     // constructor, alive until the end of the full expression: what a reference parameter binds to.
     std::string convertedTemporary(const Ty* cls, Expr* arg, Node* at);
+    // The temporary that a cast to the reference type `to` makes of the operand (ReferenceCast::Constructs).
+    Value castTemporary(const Ty* to, Expr* operand, Node* at);
 

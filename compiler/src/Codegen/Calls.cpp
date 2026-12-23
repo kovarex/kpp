@@ -2547,6 +2547,12 @@ auto codegen::Emitter::scalarReferenceTarget(const Ty* refTy, Expr* value, Node*
   return temporary();
 }
 
+auto codegen::Emitter::castTemporary(const Ty* to, Expr* operand, Node* at) -> Value
+{
+  const Ty* t = types.unqualified(types.stripRef(to));
+  return Value{convertedTemporary(t, operand, at), t, true};
+}
+
 auto codegen::Emitter::convertedTemporary(const Ty* cls, Expr* arg, Node* at) -> std::string
 {
   const Ty* source = arg->ty ? types.stripRef(arg->ty) : nullptr;
