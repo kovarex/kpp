@@ -1,0 +1,58 @@
+// spec: a template argument that is a constant deduces a constant parameter of its very type alone, each constant of a pack too, and the parameters that the type of a constant parameter names are deduced from the constant's type ([temp.deduct.type] 17, 18, 20): `template<typename T, T I> i32 f(One<I>)` takes a One<usize(6)> with T = usize, and a T that another argument deduces must agree
+// found 2026-12-23 by a table of constant parameters x uses x arguments beside clang and g++: a pack of i32 parameters took an `Autos<1, usize(2)>` and T was never deduced from the constant, so another function, class or variable template was taken, silently
+template<auto V> struct One { };
+template<auto... Vs> struct Autos { };
+template<typename T, T V> struct Typed { };
+struct Pair { i32 a; i64 b; i32 sum() const { return this.a + i32(this.b); } };
+inline i32 object = 1;
+inline i32 function(i8, i16) { return 1; }
+
+template<i32... Is> i32 ints(const Autos<Is...>&) { return (100 + ... + Is); }
+i32 ints(...) { return -1; }
+template<i32 I, i32... Is> i32 rest(const Autos<I, Is...>&) { return I * 100 + (0 + ... + Is); }
+i32 rest(...) { return -1; }
+template<template<auto...> class C, char... Cs> i32 chars(const C<Cs...>&) { return (0 + ... + i32(Cs)); }
+i32 chars(...) { return -1; }
+
+template<typename T, T I> i32 typeOf(const One<I>&) { return i32(sizeof(T)) * 100 + i32(I); }
+i32 typeOf(...) { return -1; }
+template<typename T, T I> i32 after(T, const One<I>&) { return i32(sizeof(T)) * 100 + i32(I); }
+i32 after(...) { return -1; }
+template<typename T, T I> i32 before(const One<I>&, T) { return i32(sizeof(T)) * 100 + i32(I); }
+i32 before(...) { return -1; }
+template<typename T, T... Is> i32 allOf(const Autos<Is...>&) { return i32(sizeof(T)) * 100 + (0 + ... + i32(Is)); }
+i32 allOf(...) { return -1; }
+template<typename... Ts, Ts... Is> i32 each(const Autos<Is...>&) { return (0 + ... + i32(sizeof(Ts))) * 100 + i32(sizeof...(Is)); }
+template<typename T, T I> i32 typed(const Typed<T, I>&) { return i32(sizeof(T)) * 100 + i32(I); }
+
+template<typename T, T* P> i32 pointer(const One<P>&) { return *P * 10 + i32(sizeof(T)); }
+i32 pointer(...) { return -1; }
+template<typename R, typename... As, R (*F)(As...)> i32 called(const One<F>&) { return i32(sizeof(R)) * 10 + i32(sizeof...(As)); }
+i32 called(...) { return -1; }
+template<typename T, typename C, T C::*M> i32 field(const One<M>&) { return i32(sizeof(T)) * 100 + i32(sizeof(C)); }
+i32 field(...) { return -1; }
+template<typename T, T N> i32 bound(const i32 (&)[N]) { return i32(sizeof(T)) * 100 + i32(N); }
+
+template<typename T> struct Kind { static constexpr i32 value = -1; };
+template<i32... Is> struct Kind<Autos<Is...>> { static constexpr i32 value = (200 + ... + Is); };
+template<typename T, T I> struct Kind<One<I>> { static constexpr i32 value = i32(sizeof(T)) * 100 + i32(I); };
+template<typename T, T N> struct Kind<i32[N]> { static constexpr i32 value = i32(sizeof(T)) * 100 + i32(N); };
+template<typename T> constexpr i32 size = -1;
+template<usize... Is> constexpr i32 size<Autos<Is...>> = i32((300 + ... + Is));
+template<typename T, T I> constexpr i32 size<One<I>> = i32(sizeof(T)) * 100 + i32(I);
+
+i32 main()
+{
+  std::println(ints(Autos<1, 2>()), " ", ints(Autos<1, usize(2)>()), " ", ints(Autos<>()));
+  std::println(rest(Autos<1, 2, 3>()), " ", rest(Autos<1, 'b'>()), " ", rest(Autos<true, 2>()));
+  std::println(chars(Autos<'a', 'b'>()), " ", chars(Autos<'a', 1>()));
+  std::println(typeOf(One<5>()), " ", typeOf(One<usize(6)>()), " ", typeOf(One<i8(7)>()));
+  std::println(after(1, One<5>()), " ", after(1, One<usize(5)>()), " ", before(One<5>(), 1), " ", before(One<usize(5)>(), 1));
+  std::println(allOf(Autos<1, 2>()), " ", allOf(Autos<1, usize(2)>()), " ", each(Autos<1, usize(2), 'a'>()), " ", typed(Typed<i8, 3>()));
+  std::println(pointer(One<&object>()), " ", pointer(One<5>()), " ", called(One<&function>()), " ", called(One<&object>()), " ", field(One<&Pair::b>()), " ", field(One<&object>()));
+  i32 cells[6];
+  std::println(bound(cells), " ", Kind<i32[4]>::value);
+  std::println(Kind<Autos<1, 2>>::value, " ", Kind<Autos<1, usize(2)>>::value, " ", Kind<One<usize(9)>>::value, " ", Kind<i32>::value);
+  std::println(size<Autos<usize(1), usize(2)>>, " ", size<Autos<1>>, " ", size<One<'a'>>, " ", size<i32>);
+  return 0;
+}

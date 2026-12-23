@@ -156,7 +156,8 @@ in the library: isTriviallyAssignable of two types.
 
 IndexSequence (std::index_sequence, tuple.md) is a class of its own, of i32 constants, where C++'s index_sequence is
 an integer_sequence of size_t: a function template that takes an `IntegerSequence<T, I...>` deduces nothing from an
-IndexSequence (an error), and `IndexSequence<...>::size()` is an i32.
+IndexSequence (an error), and `IndexSequence<...>::size()` is an i32. `template<usize... I> void f(IndexSequence<I...>)`
+takes one with I of that type, as C++'s does.
 
 `<charconv>` has fromChars and toChars of an integer alone (std::from_chars and std::to_chars; string.md): from_chars
 and to_chars of a floating value and chars_format are not in the library (a converted call to them is an error).

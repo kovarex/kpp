@@ -1041,7 +1041,8 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
     if (restPack)
     {
       std::vector<const Ty*> rest(args.begin() + fixed, args.end());
-      m.s.pairs.push_back({restPack, types.pack(Span<const Ty*>{rest.data(), uint32_t(rest.size())})});
+      deduceRest(restPack, Span<const Ty*>{rest.data(), uint32_t(rest.size())}, m.s, 0);
+      ok = !m.s.failed;
     }
     Subst names; // (each parameter as itself: what a written argument names of them)
     for (Decl* p : v->templateParams)

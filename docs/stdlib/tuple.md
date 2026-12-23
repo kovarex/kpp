@@ -98,7 +98,9 @@ moved afterwards); with forwardAsTuple, from the arguments as they were passed.
 `IndexSequence<i1, ..., in>`: a sequence of int constants as a type, for expanding a pack of
 indices (`get<I>(t)...`). `MakeIndexSequence<n>` is `IndexSequence<0, 1, ..., n - 1>`, and
 `IndexSequenceFor<T...>` is `MakeIndexSequence<sizeof...(T)>`. `IndexSequence<...>::size()` is
-the number of its constants.
+the number of its constants. They deduce a parameter of any integer type, which is then a constant
+of that type: `template<i32... I> void f(IndexSequence<I...>)` takes one, and so does
+`template<usize... I>`, as C++ writes it. So does the constant of an InPlaceIndex (common.md).
 
 `IntegerSequence<T, i1, ..., in>` (std::integer_sequence): the same of constants of the integer type
 T, each converted to T (`IntegerSequence<u8, 1>` is `IntegerSequence<u8, u8(1)>`); its `value_type` is

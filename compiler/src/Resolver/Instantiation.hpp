@@ -219,6 +219,9 @@
   // it may name (`template<typename R, R (Obj::*m)()>` given `<double, &Obj::weight>`), as C++ substitutes them into it;
   // names: those parameters by name, when not earlier's own. Null for a parameter that is no constant's.
   const Ty* constantParamType(Decl* param, const Subst* earlier, const LocalStack* names, int depth);
+  // The same as its template writes it, whose parameters stand for themselves (the `T` of `template<typename T, T I>`), without
+  // const.
+  const Ty* ownConstantType(Decl* param, int depth);
 
   // Whether a pointer or member pointer constant of type from is an argument for a parameter of type to: of that type, or by
   // a qualification conversion or the loss of noexcept, the only conversions a converted constant expression has between
@@ -632,7 +635,22 @@
   // pack taking the rest as a pack (`TList<Ts...>` given TList<int, float>: Ts = int, float), as
   // an applied template template parameter's does below; a trailing reference or pointer to a pack an
   // element from each argument left (`TList<Ts&...>` given TList<int&, float&>: Ts = int, float).
-  void deduceClassArgs(Span<const Ty*> patterns, Span<const Ty*> args, Subst& out, int depth);
+  // of: the class or enumeration template whose arguments they are.
+  void deduceClassArgs(Span<const Ty*> patterns, Span<const Ty*> args, Subst& out, int depth, Decl* of);
+  // The library's indices, i32 constants where C++'s are of size_t (std::IndexSequence, std::InPlaceIndex, docs/stdlib/tuple.md):
+  // argument i of class template cls, a constant t, as one of the integer type `of` that the parameter it deduces has, `usize... I`
+  // as C++ writes it; null where t is no index, or none that type holds.
+  const Ty* libraryIndexAs(const Ty* of, Decl* cls, size_t i, const Ty* t);
+  // Whether the template parameter p is deduced as the template argument t ([temp.deduct.type]): one of its kind (8) and, for a
+  // constant, one of p's very type (20: `template<i32 I> f(N<I>)` takes no N<'a'> of a `template<auto V> struct N`). The
+  // parameters of p's template that its type names are deduced from the constant's type (17: T of `template<typename T, T I>
+  // f(N<I>)`), into out. of: ownConstantType(p), null of a type's or a template's parameter.
+  bool deducesArgument(Decl* p, const Ty* of, const Ty* t, Subst& out, int depth);
+  // The pack p deduced as the arguments rest, each of which it must take (deducesArgument): bound to them in out, or out.failed.
+  // cls, first: the class template whose arguments they are, from which one on (libraryIndexAs), where it is known.
+  void deduceRest(Decl* p, Span<const Ty*> rest, Subst& out, int depth, Decl* cls = nullptr, size_t first = 0);
+  // Adds to the parameters deduced those that the type of a constant one among them names, which its constant tells.
+  void addNamedByConstants(std::vector<Decl*>& deduced, int depth);
   // The pack a reference or pointer type is to (`Ts&`, `const Ts&`, `Ts*`, `Ts**`), or null.
   Decl* packUnderReferenceOrPointer(const Ty* t);
 

@@ -3097,14 +3097,15 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
         break;
       }
       std::vector<const Ty*> rest(args.begin() + i, args.end());
-      const Ty* pack = types.pack(Span<const Ty*>{rest.data(), uint32_t(rest.size())});
       if (const Ty* bound = s.find(pattern->decl))
       {
-        if (bound != pack)
+        if (bound != types.pack(Span<const Ty*>{rest.data(), uint32_t(rest.size())}))
           return false;
       }
       else
-        s.pairs.push_back({pattern->decl, pack});
+        deduceRest(pattern->decl, Span<const Ty*>{rest.data(), uint32_t(rest.size())}, s, depth);
+      if (s.failed)
+        return false; // (`S<1, usize(2)>` against the `S<Is...>` of a `template<i32... Is>`)
       break;
     }
     if (isPackParam(args[i]))
@@ -3432,6 +3433,7 @@ auto GlobalScope::Impl::undeducedParams(ClassDecl* c, Decl* primary, int depth) 
     for (const Subst::Pair& q : one.pairs)
       deduced.push_back(q.param);
   }
+  addNamedByConstants(deduced, depth);
   std::vector<Decl*> out;
   for (Decl* p : c->templateParams)
     if (std::find(deduced.begin(), deduced.end(), p) == deduced.end())

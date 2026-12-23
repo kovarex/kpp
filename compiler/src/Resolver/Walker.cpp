@@ -4029,6 +4029,7 @@ auto GlobalScope::Impl::Walker::checkVariableSpecializationDeducible(VariableDec
     for (const Subst::Pair& q : one.pairs)
       deduced.push_back(q.param);
   }
+  impl.addNamedByConstants(deduced, 0);
   std::vector<Decl*> undeduced;
   for (Decl* p : v->templateParams)
     if (std::find(deduced.begin(), deduced.end(), p) == deduced.end())

@@ -1224,6 +1224,22 @@ auto GlobalScope::Impl::constantParamType(Decl* param, const Subst* earlier, con
   return convertType(p->valueType, pctx, depth + 1);
 }
 
+auto GlobalScope::Impl::ownConstantType(Decl* param, int depth) -> const Ty*
+{
+  auto* p = param && param->kind == NodeKind::TemplateParamDecl ? static_cast<TemplateParamDecl*>(param) : nullptr;
+  if (!p || p->isType || !p->valueType)
+    return nullptr;
+  LocalStack names(p);
+  if (p->of)
+  {
+    pushEnclosingTemplateParams(p->of, names);
+    for (Decl* q : p->of->templateParams)
+      names.push(static_cast<TemplateParamDecl*>(q)->name, q);
+  }
+  const Ty* t = constantParamType(param, nullptr, &names, depth);
+  return t ? types.unqualified(t) : nullptr;
+}
+
 auto GlobalScope::Impl::pointerArgumentFits(const Ty* from, const Ty* to) -> bool
 {
   if (from == to || types.qualificationConverts(from, to))
@@ -5496,20 +5512,27 @@ auto GlobalScope::Impl::dependsOn(const Ty* t, Span<Decl*> params) -> bool
   }
 }
 
-auto GlobalScope::Impl::deduceClassArgs(Span<const Ty*> patterns, Span<const Ty*> args, Subst& out, int depth) -> void
+auto GlobalScope::Impl::libraryIndexAs(const Ty* of, Decl* cls, size_t i, const Ty* t) -> const Ty*
+{
+  if (!cls || !cls->file || !cls->file->isLibrary || !of || of->kind != TyKind::Int || !t || t->kind != TyKind::Value ||
+      types.unqualified(t->inner) != types.intType() || of == types.intType())
+    return nullptr;
+  Decl* param = parameterFor(cls, i);
+  std::string shown;
+  return param && ownConstantType(param, 0) == types.intType() && constantFitsType(ConstValue::integer(t->value, types.intType()), of, shown)
+             ? types.valueType(of, t->value)
+             : nullptr;
+}
+
+auto GlobalScope::Impl::deduceClassArgs(Span<const Ty*> patterns, Span<const Ty*> args, Subst& out, int depth, Decl* of) -> void
 {
   for (size_t i = 0; i < patterns.size(); ++i)
   {
     const Ty* p = patterns[i];
     if (i + 1 == patterns.size() && isPackParam(p))
     {
-      if (!out.find(p->decl))
-      {
-        std::vector<const Ty*> rest;
-        for (size_t k = i; k < args.size(); ++k)
-          rest.push_back(args[k]);
-        out.pairs.push_back({p->decl, types.pack(Span<const Ty*>{rest.data(), uint32_t(rest.size())})});
-      }
+      const size_t from = std::min(i, size_t(args.size()));
+      deduceRest(p->decl, Span<const Ty*>{args.begin() + from, uint32_t(args.size() - from)}, out, depth, of, from);
       return;
     }
     // An expansion whose pattern is a reference or a pointer to the pack (`Row<Types&...>`, `Row<const Types&...>`,
@@ -5537,8 +5560,116 @@ auto GlobalScope::Impl::deduceClassArgs(Span<const Ty*> patterns, Span<const Ty*
       out.pairs.push_back({pack, types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())})});
       return;
     }
-    if (i < args.size())
-      deduceArgument(p, args[i], out, depth + 1);
+    if (i >= args.size())
+      continue;
+    const bool constant = p && p->kind == TyKind::Param && p->args.empty() && args[i] && args[i]->kind == TyKind::Value;
+    const Ty* index = constant ? libraryIndexAs(ownConstantType(p->decl, depth), of, i, args[i]) : nullptr;
+    deduceArgument(p, index ? index : args[i], out, depth + 1);
+  }
+}
+
+auto GlobalScope::Impl::deducesArgument(Decl* p, const Ty* of, const Ty* t, Subst& out, int depth) -> bool
+{
+  if (!t || !t->isKnown() || !p || p->kind != NodeKind::TemplateParamDecl)
+    return true;
+  auto* param = static_cast<TemplateParamDecl*>(p);
+  if (!argumentKindFits(t, param))
+    return false;
+  if (t->kind != TyKind::Value || !t->inner || !of || !of->isKnown())
+    return true;
+  const Ty* given = types.unqualified(t->inner);
+  if (of == given || of->kind == TyKind::Auto || types.isDependent(given) || mentionsUnknown(given))
+    return true;
+  if (containsAuto(of)) // `auto* P`
+    return types.unqualified(deduceAuto(of, given)) == given;
+  if (isUndeducedClassTemplate(of)) // `Text S` of a class template Text: an instance of it
+    return given->kind == TyKind::Class && (given->decl == of->decl || primaryArgumentsOf(given, of->decl, depth + 1));
+  if (!types.isDependent(of))
+    return false;
+  Subst own;
+  own.ofSpecialization = true;
+  deduceArgument(of, given, own, depth + 1);
+  if (own.failed)
+    return false;
+  for (const Subst::Pair& q : own.pairs)
+    if (const Ty* had = out.find(q.param); had && had != q.type)
+      return false;
+    else if (!had && q.param && q.param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(q.param)->of == param->of)
+      out.pairs.push_back(q);
+  const Ty* made = substitute(of, out);
+  return !made || !made->isKnown() || types.isDependent(made) || mentionsUnknown(made) || types.unqualified(made) == given;
+}
+
+auto GlobalScope::Impl::deduceRest(Decl* p, Span<const Ty*> rest, Subst& out, int depth, Decl* cls, size_t first) -> void
+{
+  if (out.find(p))
+    return;
+  const Ty* of = ownConstantType(p, depth);
+  std::vector<const Ty*> given(rest.begin(), rest.end());
+  for (size_t k = 0; k < given.size(); ++k)
+    if (const Ty* index = libraryIndexAs(of, cls, first + k, given[k]))
+      given[k] = index;
+  rest = Span<const Ty*>{given.data(), uint32_t(given.size())};
+  // `typename... Ts, Ts... Is`: an element of Ts from each constant's type.
+  std::vector<Decl*> packs;
+  if (of && types.isDependent(of))
+    packParamsIn(of, packs);
+  auto ofPacks = [&](Decl* d) { return std::find(packs.begin(), packs.end(), d) != packs.end(); };
+  std::vector<std::vector<const Ty*>> elements(packs.size());
+  for (const Ty* t : rest)
+  {
+    Subst one;
+    if (!packs.empty())
+      for (const Subst::Pair& q : out.pairs)
+        if (!ofPacks(q.param))
+          one.pairs.push_back(q);
+    if (!deducesArgument(p, of, t, packs.empty() ? out : one, depth))
+    {
+      out.failed = true;
+      return;
+    }
+    for (size_t k = 0; k < packs.size(); ++k)
+    {
+      const Ty* e = one.find(packs[k]);
+      elements[k].push_back(e ? e : types.unknown());
+    }
+    if (!packs.empty())
+      for (const Subst::Pair& q : one.pairs)
+        if (!ofPacks(q.param) && !out.find(q.param))
+          out.pairs.push_back(q);
+  }
+  out.pairs.push_back({p, types.pack(rest)});
+  for (size_t k = 0; k < packs.size(); ++k)
+  {
+    const Ty* made = types.pack(Span<const Ty*>{elements[k].data(), uint32_t(elements[k].size())});
+    if (const Ty* had = out.find(packs[k]); had && had != made)
+      out.failed = true;
+    else if (!had && static_cast<TemplateParamDecl*>(packs[k])->of == static_cast<TemplateParamDecl*>(p)->of)
+      out.pairs.push_back({packs[k], made});
+  }
+}
+
+auto GlobalScope::Impl::addNamedByConstants(std::vector<Decl*>& deduced, int depth) -> void
+{
+  auto add = [&](Decl* p)
+  {
+    if (std::find(deduced.begin(), deduced.end(), p) == deduced.end())
+      deduced.push_back(p);
+  };
+  for (size_t i = 0; i < deduced.size(); ++i)
+  {
+    const Ty* of = ownConstantType(deduced[i], depth);
+    if (!of || !of->isKnown() || !types.isDependent(of))
+      continue;
+    std::vector<Decl*> packs;
+    packParamsIn(of, packs);
+    for (Decl* p : packs)
+      add(p);
+    Subst one;
+    one.ofSpecialization = true;
+    deduceArgument(of, of, one, depth + 1);
+    for (const Subst::Pair& q : one.pairs)
+      add(q.param);
   }
 }
 
@@ -5799,11 +5930,8 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
         const Ty* p = pattern->args[i];
         if (i + 1 == pattern->args.size() && isPackParam(p))
         {
-          if (!out.find(p->decl))
-          {
-            std::vector<const Ty*> rest(a->args.begin() + std::min(i, size_t(a->args.size())), a->args.end());
-            out.pairs.push_back({p->decl, types.pack(Span<const Ty*>{rest.data(), uint32_t(rest.size())})});
-          }
+          const size_t from = std::min(i, size_t(a->args.size()));
+          deduceRest(p->decl, Span<const Ty*>{a->args.begin() + from, uint32_t(a->args.size() - from)}, out, depth);
           break;
         }
         // ([temp.deduct.type] 9: a pattern that is no expansion against one that is fails.)
@@ -5852,11 +5980,8 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
       if (i + 1 == pattern->args.size() && isPackParam(p))
       {
         // `Spec<Args...>`: the pack takes the rest of the arguments.
-        if (!out.find(p->decl))
-        {
-          std::vector<const Ty*> rest(given.begin() + std::min(i, given.size()), given.end());
-          out.pairs.push_back({p->decl, types.pack(Span<const Ty*>{rest.data(), uint32_t(rest.size())})});
-        }
+        const size_t from = std::min(i, given.size());
+        deduceRest(p->decl, Span<const Ty*>{given.data() + from, uint32_t(given.size() - from)}, out, depth);
         break;
       }
       if (i < given.size())
@@ -5866,15 +5991,15 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
   }
   if (pattern->kind == TyKind::Param)
   {
-    // A non-type parameter given a value of another type deduces nothing ([temp.deduct.type] 20):
-    // `template<int I> struct N<I>` does not match N<'a'> nor N<nullptr> of `template<auto V>
-    // struct N`, which took the int one for both, the value converted. g++ has it so; clang calls
-    // N<'a'> ambiguous between `int I` and `char C`.
-    if (arg->kind == TyKind::Value && arg->inner && pattern->decl && pattern->decl->kind == NodeKind::TemplateParamDecl)
-      if (const Ty* of = constantParamType(pattern->decl, nullptr, nullptr, depth);
-          of && of->isKnown() && !types.isDependent(of) && of->kind != TyKind::Auto && !(of->inner && of->inner->kind == TyKind::Auto) &&
-          types.unqualified(of) != types.unqualified(arg->inner))
-        return;
+    // A constant parameter takes a constant of its very type alone: `template<int I> struct N<I>` does not match N<'a'> nor
+    // N<nullptr> of `template<auto V> struct N`, which took the int one for both, the value converted. g++ has it so; clang
+    // calls N<'a'> ambiguous between `int I` and `char C`.
+    if (arg->kind == TyKind::Value && arg->inner && !out.find(pattern->decl) &&
+        !deducesArgument(pattern->decl, ownConstantType(pattern->decl, depth), arg, out, depth))
+    {
+      out.failed = true;
+      return;
+    }
     // `const T` and `volatile T` given a function type deduce nothing: no function type has a
     // qualifier, so none is `const T` (S<const T, U> matched S<int(char), U>, T the function; clang
     // and g++ have it so, as for `const T*` given a function below).
@@ -5940,12 +6065,15 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
         deduce(pattern->inner, a->inner, out, depth + 1);
       if (pattern->decl && a->kind == TyKind::Array && a->count > 0 && !out.find(pattern->decl))
       {
-        // `const T (&array)[N]` given an int[5]: N = 5, a constant of N's declared type.
-        auto* p = static_cast<TemplateParamDecl*>(pattern->decl);
-        LocalStack ofParameter(p);
-        const Ty* of = p->valueType ? types.unqualified(convertType(p->valueType, contextOf(p, ofParameter, nullptr), depth + 1))
-                                    : types.sizeType();
-        out.pairs.push_back({pattern->decl, types.valueType(of && of->isKnown() ? of : types.sizeType(), int64_t(a->count))});
+        // `const T (&array)[N]` given an int[5]: N = 5, a constant of N's declared type, usize where that names a parameter
+        // or is a placeholder ([temp.deduct.type] 17: `template<typename T, T N> f(i32 (&)[N])`, T usize).
+        const Ty* of = ownConstantType(pattern->decl, depth);
+        const bool ofItsOwn = of && of->isKnown() && of->kind != TyKind::Auto && !types.isDependent(of);
+        const Ty* bound = types.valueType(ofItsOwn ? of : types.sizeType(), int64_t(a->count));
+        if (deducesArgument(pattern->decl, of, bound, out, depth))
+          out.pairs.push_back({pattern->decl, bound});
+        else
+          out.failed = true;
       }
       else if (pattern->decl && a->kind == TyKind::Array && a->decl && !out.find(pattern->decl))
         out.pairs.push_back({pattern->decl, types.param(a->decl)}); // `T[N]` from `U[M][K]` (partial ordering): N is M, the other's bound
@@ -5987,13 +6115,13 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
           deduceSignature(bases[0]);
       }
       else if (a->kind == TyKind::Class && a->decl == pattern->decl)
-        deduceClassArgs(pattern->args, a->args, out, depth);
+        deduceClassArgs(pattern->args, a->args, out, depth, pattern->decl);
       else if (std::optional<std::vector<const Ty*>> given; a->kind == TyKind::Class && !pattern->args.empty() &&
                (given = primaryArgumentsOf(types.unqualified(a), pattern->decl, depth + 1)))
       {
         // `Owner<T>` given an instance of Owner's specialisation `Owner<T, Del<T>>`: deduced from
         // the primary template's arguments it stands for (Owner<int, Del<int>>).
-        deduceClassArgs(pattern->args, Span<const Ty*>{given->data(), uint32_t(given->size())}, out, depth);
+        deduceClassArgs(pattern->args, Span<const Ty*>{given->data(), uint32_t(given->size())}, out, depth, pattern->decl);
       }
       else if (a->kind == TyKind::Class && a->decl && pattern->decl && (pattern->decl->ownScope || pattern->decl->kind == NodeKind::ClassDecl) &&
                !pattern->args.empty() && !out.ofSpecialization)
@@ -6018,7 +6146,7 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
         if (bases.size() == 1)
         {
           std::vector<const Ty*> given = argsOf(bases[0]).value_or(std::vector<const Ty*>());
-          deduceClassArgs(pattern->args, Span<const Ty*>{given.data(), uint32_t(given.size())}, out, depth);
+          deduceClassArgs(pattern->args, Span<const Ty*>{given.data(), uint32_t(given.size())}, out, depth, pattern->decl);
         }
         else if (bases.size() > 1)
         {
@@ -6041,7 +6169,7 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
           {
             Subst tried = out;
             std::vector<const Ty*> given = argsOf(base).value_or(std::vector<const Ty*>());
-            deduceClassArgs(pattern->args, Span<const Ty*>{given.data(), uint32_t(given.size())}, tried, depth);
+            deduceClassArgs(pattern->args, Span<const Ty*>{given.data(), uint32_t(given.size())}, tried, depth, pattern->decl);
             const Ty* deduced = substitute(pattern, tried);
             if (deduced && !types.isDependent(deduced) && !names(deduced, base, given))
               continue; // another instance than the pattern names
@@ -6058,7 +6186,7 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
       // `const NamedBool<Tag>&` given NamedBool<DragBuildTag>, an enumeration template's instance; an enumeration of a
       // class template's instance (`typename Flag<T>::Enum`) is a non-deduced context, as in C++.
       if (a->kind == TyKind::Enum && a->decl == pattern->decl && !pattern->decl->templateParams.empty())
-        deduceClassArgs(pattern->args, a->args, out, depth);
+        deduceClassArgs(pattern->args, a->args, out, depth, pattern->decl);
       break;
     case TyKind::Function:
       if (a->kind == TyKind::Function || a->kind == TyKind::Lambda)
