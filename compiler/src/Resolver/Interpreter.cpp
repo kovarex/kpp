@@ -4787,6 +4787,8 @@ auto GlobalScope::Impl::constCalledOn(Expr* base, bool arrow, const std::optiona
   if (pointer && pointer->isAddress() && pointer->target && pointer->target->storage)
     if (!(place = constStoragePlace(*pointer, "a use of", depth))) // (an object of the evaluation: run on it there)
       return false;
+  if (!place && arrow && pointer && pointer->isAddress())
+    place = constPointeePlace(*pointer, depth); // (a constexpr variable or a part of it, as in `FIRST.self()` above)
   if (!place && !pointer && !ran && !arrow && !self)
   {
     // `make().size()`: the object is a temporary of the full expression, which the function
@@ -12971,7 +12973,11 @@ auto GlobalScope::Impl::constOperandOf(Expr* e, const ConstValue& v, const TypeC
   if (!placed && o.category == 0)
     o.place = constMaterialize(v, v.type); // `name() + "/in"`: a temporary of the full expression
   else if (!placed && constPure(source))
+  {
     o.place = constPlaceOf(source, ctx, depth + 1);
+    if (!o.place)
+      o.place = constStaticPlace(source, ctx, depth + 1); // (`*FIRST`, `FIRST->size()`: on FIRST, as `FIRST.self()` is; until 2026-12-29 on a copy, silently)
+  }
   if (!o.place)
     o.place = constReferredPlace(v, depth);
   return o;
@@ -14854,6 +14860,14 @@ auto GlobalScope::Impl::constCallee(Expr* callee, const TypeContext& ctx, int de
   const bool reference = callee->ty && (callee->ty->isReference() || bare->kind == NodeKind::ConditionalExpr);
   if (constCallPlaceRan && reference && !constPure(callee))
     return std::nullopt; // (it ran, and gave nothing: never run twice)
+  const Ty* object = callee->ty ? types.unqualified(types.stripRef(callee->ty)) : nullptr;
+  if (object && (object->kind == TyKind::Class || object->kind == TyKind::Lambda) && constPure(callee))
+    if ((place = constStaticPlace(callee, ctx, depth + 1))) // (`FIRST(2)`: on FIRST; until 2026-12-29 on a copy, silently)
+    {
+      if (std::optional<ConstValue> held = constRead(*place))
+        return held;
+      place.reset();
+    }
   return constValue(callee, ctx, depth + 1);
 }
 
