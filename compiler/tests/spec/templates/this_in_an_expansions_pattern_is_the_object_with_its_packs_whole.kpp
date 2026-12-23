@@ -1,0 +1,48 @@
+// spec: `this` in an expansion's pattern is the object of the class around it, whose packs it has whole: in `List<decltype(this.items.with(Ts()))...>` of a class template with the pack Ts, `this.items` is the member of that instance, for each element, not the one of an instance with the element alone ([temp.variadic] 5, [expr.prim.this])
+// found in Unreal's tuples, whose 41 checks of an index failed with "1 < 1" (2026-12-23): the types of a class with one element, silently
+template<typename... Ts> struct List { static constexpr i32 bytes = (0 + ... + i32(sizeof(Ts))); };
+template<i32 N, typename T> struct Block { T cells[N]; };
+template<i32 N> struct Num { i8 bytes[N]; };
+template<i32 N> struct Cells
+{
+  i8 cells[N + 1];
+  template<typename T> Block<N, T> with(T) const { return Block<N, T>{}; }
+  template<typename T> static Block<N, T> of() { return Block<N, T>{}; }
+};
+template<typename Self, typename T> Block<sizeof(Self), T> outside(const Self&, T) { return Block<sizeof(Self), T>{}; }
+
+template<typename... Ts> struct Task
+{
+  Cells<i32(sizeof...(Ts))> items = {};
+  Task const& self() const { return this; }
+  i32 aliased() const { using H = List<decltype(this.items.with(Ts()))...>; return H::bytes; }
+  i32 named() const { return List<decltype(this.items.of<Ts>())...>::bytes; }
+  i32 summed() const { return (0 + ... + i32(sizeof(decltype(this.items.with(Ts()))))); }
+  i32 through() const { return List<decltype(this.self().items.with(Ts()))...>::bytes; }
+  i32 variable() const { List<decltype(this.items.with(Ts()))...> h; return i32(h.bytes); }
+  i32 given() const { return List<decltype(outside(this, Ts()))...>::bytes; }
+  template<typename U> i32 inTemplate(U) const { return List<decltype(this.items.with(Ts()))...>::bytes; }
+  template<typename... Us> i32 ofItsOwn(Us...) const { return List<decltype(this.items.with(Us()))...>::bytes; }
+  bool all() const { return (true && ... && requires { Num<sizeof(this.items.with(Ts()).cells) / sizeof(Ts)>(Num<sizeof...(Ts)>()); }); }
+};
+template<i32... Is> struct Numbers
+{
+  Cells<i32(sizeof...(Is))> items = {};
+  i32 bytes() const { return List<decltype(this.items.with(Num<Is>()))...>::bytes; }
+};
+template<typename... Ts> struct Outer
+{
+  struct Inner
+  {
+    Cells<i32(sizeof...(Ts))> items = {};
+    i32 bytes() const { return List<decltype(this.items.with(Ts()))...>::bytes; }
+  };
+};
+
+i32 main()
+{
+  Task<i8, i32, i64> t;
+  std::println(t.aliased(), " ", t.named(), " ", t.summed(), " ", t.through(), " ", t.variable(), " ", t.given(), " ", t.inTemplate(1), " ", t.ofItsOwn(i8(1), 2), " ", t.all());
+  std::println(Numbers<1, 4, 8>().bytes(), " ", Outer<i8, i32, i64>::Inner().bytes(), " ", Task<>().aliased());
+  return 0;
+}

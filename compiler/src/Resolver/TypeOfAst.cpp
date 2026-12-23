@@ -200,7 +200,13 @@ auto GlobalScope::Impl::thisTypeIn(const TypeContext& ctx) -> const Ty*
   Decl* cls = ctx.scope ? enclosingClassDecl(ctx.scope) : nullptr;
   if (!cls)
     return nullptr;
-  const Ty* self = ctx.subst ? substitute(selfType(cls), *ctx.subst) : selfType(cls);
+  // (the object is the instance's in an expansion's pattern too, for one element of which ctx may stand: the class's packs whole.
+  // Until 2026-12-23 it was typed as the class of that element alone, `List<decltype(this.items.with(Ts()))...>` in a member of
+  // Task<i8, i32, i64> with the items of a Task<i8>, a Task<i32> and a Task<i64>, silently.)
+  Subst whole;
+  Span<Decl*> params = effectiveParams(cls);
+  const Subst* s = withPacksWhole(ctx, whole, &params);
+  const Ty* self = s ? substitute(selfType(cls), *s) : selfType(cls);
   if (const Decl* code = ctx.locals ? ctx.locals->code : nullptr; code && code->kind == NodeKind::FunctionDecl)
     self = types.qualified(self, (code->flags & DF_Const) != 0, (code->flags & DF_Volatile) != 0);
   return cls->kind == NodeKind::EnumDecl ? types.lref(self) : types.pointer(self);
