@@ -1783,7 +1783,7 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   // 2026-12-23 both names found it: with `struct T { ... };` in the program, `T` in `template<typename U> i32 Box<U>::count
   // = i32(sizeof(T));` was the argument of `template<typename T> struct Box`, silently.
   const Decl* renamedIn = locals && !renamedHeaders.empty() ? outsideDefinitionAround(locals->code) : nullptr;
-  if (renamedIn && !renamedHeaders.count(renamedIn))
+  if (renamedIn && !renamedHeaders.count(renamedIn->templateParams[0]))
     renamedIn = nullptr;
   auto namedOtherwise = [&](const Decl* param)
   {

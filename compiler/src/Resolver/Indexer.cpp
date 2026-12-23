@@ -32,7 +32,7 @@ auto GlobalScope::Impl::noteOutOfLineParams(const Decl* d, Scope* cls) -> void
       outOfLineParamClass[d->templateParams[i++]] = c;
     }
   if (renamed)
-    renamedHeaders.insert(d);
+    renamedHeaders.insert(d->templateParams[0]);
 }
 
 auto GlobalScope::Impl::sameNames(Span<Decl*> header, Span<Decl*> params) -> bool

@@ -896,6 +896,22 @@
         return "?";
       return found->key;
     }
+    // Whether C++ finds an unqualified `name` written at offset, before a global one, through a header's using-directive in a
+    // namespace that this file's translation unit reads (readRanges): at the level of the namespace around both it and the
+    // one it names, where no header's `using std::NAME;` stands at that level or inside it. Blender's draw_shader_shared.hh
+    // says `namespace blender { using namespace math; }`, and `abs(float2(...))` in blender::eevee is blender::math's:
+    // until 2026-12-23 written `std::abs`, or `using std::abs;` was written before it, which hid math's, and of a number the
+    // library's was called, silently.
+    bool readDirectiveFinding(const std::string& name, uint32_t offset) const
+    {
+      std::string around; // the innermost namespace around with a header's `using std::NAME;`
+      if (headerStdNames && !readRanges.empty())
+        for (const std::string here = namespaceAround(offset); const StdNamesFound& found : *headerStdNames)
+          if (found.names.count(name) && here.compare(0, found.key.size(), found.key) == 0 && found.key.size() > around.size())
+            around = found.key;
+      return std::any_of(readRanges.begin(), readRanges.end(), [&](const LeakedRange& r)
+                         { return r.begin <= offset && offset < r.end && r.at.size() > around.size() && namespaceFinds(r.key, name, false, true); });
+    }
     // Whether the program declares a class, alias or variable of the name in the global namespace.
     bool globalNamed(const std::string& name) const
     {
@@ -1149,10 +1165,11 @@
     // global (library) one: a namespace's or class's member, a member of a namespace a
     // using-directive names (as ambiguous: the library's needs `::` as well), or a local or
     // parameter of the function around it declared before (`Layer::const_iterator next = std::next(current);`, whose
-    // initializer sees the variable being declared). unit: declaredCloser's.
+    // initializer sees the variable being declared). unit: declaredCloser's, and a header's directive too (readDirectiveFinding).
     bool shadowedAt(const std::string& name, uint32_t offset, bool unit = false) const
     {
-      return declaredCloser(name, offset, std::string(), unit) || (scopeNames && directiveFinding(name, offset, false, unit));
+      return declaredCloser(name, offset, std::string(), unit) ||
+             (scopeNames && (directiveFinding(name, offset, false, unit) || (unit && readDirectiveFinding(name, offset))));
     }
     // Whether the program declares `name` as a namespace or a type in the scope of the ScopeNames key, as a name before
     // `::` finds ([basic.lookup.qual] 1); true where that is not known.

@@ -5286,7 +5286,6 @@ void GlobalScope::unindexFunction(FunctionDecl* f)
   ++impl->indexVersion;
   impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
   impl->specializationMembers.erase(f); // (the walk reads it for any declaration: semanticScopeFor)
-  impl->renamedHeaders.erase(f);
   impl->nameWrittenIn.erase(f);
   auto attachedTo = impl->outOfLineScope.find(f);
   if (attachedTo != impl->outOfLineScope.end())
@@ -5295,7 +5294,10 @@ void GlobalScope::unindexFunction(FunctionDecl* f)
     members.erase(std::remove(members.begin(), members.end(), f), members.end());
     impl->outOfLineScope.erase(attachedTo);
     for (const Decl* p : f->templateParams)
+    {
       impl->outOfLineParamClass.erase(p);
+      impl->renamedHeaders.erase(p);
+    }
   }
   else if (f->name.parts.size() == 1)
   {
@@ -5328,8 +5330,10 @@ void GlobalScope::unindexMember(VariableDecl* v)
   ++impl->indexVersion;
   impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
   for (const Decl* p : v->templateParams)
+  {
     impl->outOfLineParamClass.erase(p); // (an out-of-line static member's: noteOutOfLineParams)
-  impl->renamedHeaders.erase(v);
+    impl->renamedHeaders.erase(p);
+  }
   impl->specializationMembers.erase(v);
   if (v->name.parts.size() == 1)
   {

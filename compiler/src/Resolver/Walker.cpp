@@ -14040,6 +14040,17 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     {
       // (`Args()` in the pattern of one element's expansion: that element's type.)
       const Ty* t = l.decl ? dependentNameType(l.decl) : types.unknown();
+      // `Operation<uint128>()(a, b)` with a template template parameter Operation: an object of the instance that its
+      // argument, a template, has of these. Until 2026-12-23 of the template itself without them: codegen's "the type T (a
+      // template parameter) of FunctionDecl" for a member's call (abseil's `ScaleFixed<std::divides>(*this, r)`).
+      if (l.decl && l.decl->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(l.decl)->isType && n->name.last().hasTemplateArgs)
+      {
+        NamedType written{};
+        written.kind = NodeKind::NamedType;
+        written.token = n->token;
+        written.name = n->name;
+        t = typeOf(&written);
+      }
       record(n, t);
       if (l.decl && l.decl->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(l.decl)->isType)
         return callResultOfValue(t && t->kind == TyKind::Value && t->inner ? t->inner : t, c); // `func(a, b)`: a call through a constant parameter
