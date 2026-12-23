@@ -3517,7 +3517,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     for (const ConstValue& v : values)
       argTypes.push_back(constTypeOfValue(v));
     Subst friendArgs;
-    Lookup friends = hiddenFriendLookup(f->name.last().symbol, argTypes, friendArgs);
+    Lookup friends = hiddenFriendLookup(functionSymbol(f->name), argTypes, friendArgs);
     bool among = friends.overloads ? std::any_of(friends.overloads->begin(), friends.overloads->end(), [&](const Entry& e) { return e.decl == f; })
                                    : friends.decl == f;
     if (among)
