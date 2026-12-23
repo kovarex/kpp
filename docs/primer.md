@@ -209,6 +209,7 @@ reading its files. Ask it before grep and before reading whole files (`kpp query
 | only the lines of a long function that match a regular expression, with lines around them; a range of lines | `kpp query body Map::update --match "wagons?" [--context 2]`, `--lines 820-860` |
 | where it is used; where a variable is written | `kpp query references Inserter::handHeight [--access write]` |
 | the functions that call it, or write it | `kpp query callers Inserter::moveHandTo`, `kpp query callers Inserter::handHeight --access write` |
+| every function that runs it, named there or not: a destructor, a constructor, a conversion, an override | `kpp query callers Inserter::~Inserter --runs` |
 | a class's derived classes, a virtual function's overrides | `kpp query implementations UpdatableEntity::update` |
 | the tests that run it, and the test runner's arguments for just those; those a change reaches | `kpp query tests Inserter::setHandPosition`, `kpp query tests --changed master` |
 | the data members and containers that hold a type, and the lambdas that capture it | `kpp query references Inserter --as field` |

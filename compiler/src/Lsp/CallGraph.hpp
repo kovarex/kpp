@@ -146,36 +146,115 @@ struct CallGraph
   TypeTable& types;
   WalkRules rules;
 
+  // What stands for a declaration in every copy of it: its place.
+  using Place = std::pair<const ParsedFile*, uint32_t>;
+  struct PlaceHash
+  {
+    size_t operator()(const Place& p) const { return std::hash<const void*>()(p.first) * 31 + p.second; }
+  };
+  static Place placeOf(const Decl* d) { return {d->file, d->token}; }
+
+  // A lambda or a function whose value the program puts into a variable.
+  struct Stored
+  {
+    const ParsedFile* file = nullptr;
+    uint32_t lambda = NO_LAMBDA; // the lambda's token, else
+    Decl* function = nullptr;    // the function named
+    uint32_t at = 0;             // where it is written
+  };
+
+  // What every thread reading the program asks, made once: the graphs made of one (CallGraph(CallGraph&)) share it.
+  struct Shared
+  {
+    struct Instances
+    {
+      std::vector<Instance> list;
+      std::once_flag ordered; // (instancesOf puts them in order when they are first asked)
+    };
+    std::unordered_map<Decl*, Instances> instances; // by the template's or the class template's member's declaration
+    // A class template's instances that have a function of their own.
+    std::unordered_map<const ClassDecl*, std::vector<const Ty*>> objects;
+    std::unordered_map<Place, std::vector<LambdaExpr*>, PlaceHash> lambdaCopies;
+    std::unordered_map<Decl*, Decl*> localOriginals; // the functions of the local classes of a template's instances, by those written
+    std::once_flag storesKnown;
+    std::unordered_map<Place, std::vector<Place>, PlaceHash> storesFrom; // a variable's: those whose values go into it
+    std::unordered_map<Place, std::vector<Stored>, PlaceHash> storedIn;
+  };
+  std::shared_ptr<Shared> shared;
+
+  // Another graph of the same program and rules, for a thread of its own: what it finds out on its way is its own.
+  explicit CallGraph(const CallGraph& other)
+    : server(other.server), program(other.program), global(other.global), types(other.types), rules(other.rules), shared(other.shared), wantsPaths(other.wantsPaths)
+  {
+    for (Assumption& a : this->rules.assumptions)
+      a.met = 0;
+  }
+
   CallGraph(Server& server, const KeptProgram& program, WalkRules given = {})
     : server(server), program(program), global(*program.global), types(program.global->types()), rules(std::move(given))
   {
+    if (this->server.cache.callGraph)
+    {
+      this->shared = std::static_pointer_cast<Shared>(this->server.cache.callGraph);
+      return;
+    }
+    this->shared = std::make_shared<Shared>();
+    this->server.cache.callGraph = this->shared;
+    std::unordered_set<const Ty*> objectsSeen;
+    std::unordered_map<Place, std::vector<std::pair<std::string, LambdaExpr*>>, PlaceHash> lambdas;
+    // A class written in a template function is another one in each instance: its functions are the written ones' instances.
+    this->server.knowLocals(this->program);
+    std::vector<Instance> locals;
     this->global.forEachFunctionInstance([&](const Instance& i)
+    {
+      auto written = i.lambda || !i.source || !i.body || !i.body->body ? this->server.cache.localFunctions.end() : this->server.cache.localFunctions.find(i.source);
+      if (written == this->server.cache.localFunctions.end())
+        return;
+      const std::vector<FunctionDecl*> copies = Server::localFunctionsOf(i.body);
+      for (size_t k = 0; k < copies.size() && copies.size() == written->second.size(); ++k)
+        if (copies[k] != written->second[k])
+        {
+          this->shared->localOriginals[copies[k]] = written->second[k];
+          ClassDecl* c = this->ownerOf(copies[k]);
+          Instance own{copies[k], nullptr, written->second[k], c && instanceParamsOf(c).empty() ? this->types.classType(c, {}) : nullptr, i.args};
+          if (copies[k]->templateParams.empty() && copies[k]->body)
+            locals.push_back(std::move(own));
+        }
+    });
+    auto add = [&](const Instance& i)
     {
       if (i.lambda) // (a generic lambda's own instance is of its closure, one in a template of the function)
       {
         if (const ParsedFile* file = i.source && i.source->file ? i.source->file : i.lambda->closure ? i.lambda->closure->file : nullptr)
-          this->lambdaCopies[{file, i.lambda->token}].push_back(i.lambda);
+          // (its closure's mark says which instance of the code around it, whose arguments it does not have)
+          lambdas[{file, i.lambda->token}].push_back({this->argumentsText(i) + " " + (i.lambda->ty ? std::to_string(i.lambda->ty->value) + " " + std::to_string(i.lambda->ty->count) : std::string()), i.lambda});
         return;
       }
       if (!i.source || i.source->kind != NodeKind::FunctionDecl)
         return;
       if (i.body && i.body->body && hasTokens(i.body))
       {
-        Instance& known = this->instances[this->canonical(const_cast<Decl*>(i.source))].emplace_back(i);
+        Instance& known = this->shared->instances[this->canonical(const_cast<Decl*>(i.source))].list.emplace_back(i);
         if (known.thisType && known.thisType->kind == TyKind::Pointer)
           known.thisType = known.thisType->inner;
         if (!known.thisType)
           known.thisType = this->objectOf(this->ownerOf(const_cast<Decl*>(i.source)), i.args);
         if (const Ty* t = known.thisType ? this->types.unqualified(strippedOf(known.thisType)) : nullptr)
-          if (ClassDecl* c = this->classOf(t); c && this->objectsSeen.insert(t).second)
-            this->objects[c].push_back(t);
+          if (ClassDecl* c = this->classOf(t); c && objectsSeen.insert(t).second)
+            this->shared->objects[c].push_back(t);
       }
-    });
+    };
+    this->global.forEachFunctionInstance(add);
+    for (const Instance& i : locals)
+      add(i);
+    // (by their arguments as printed, as instancesOf has a function's)
+    for (auto& [place, copies] : lambdas)
+    {
+      std::stable_sort(copies.begin(), copies.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+      for (const auto& [text, lambda] : copies)
+        this->shared->lambdaCopies[place].push_back(lambda);
+    }
   }
-
-  // A class template's instances that have a function of their own.
-  std::unordered_map<const ClassDecl*, std::vector<const Ty*>> objects;
-  std::unordered_set<const Ty*> objectsSeen;
 
   // The class of a class template's instance with these arguments, null where they do not give all of them.
   const Ty* objectOf(ClassDecl* c, const TemplateArgs& args)
@@ -195,20 +274,22 @@ struct CallGraph
   const std::vector<Instance>& instancesOf(Decl* function)
   {
     static const std::vector<Instance> none;
-    auto found = this->instances.find(function);
-    if (found == this->instances.end())
+    auto found = this->shared->instances.find(function);
+    if (found == this->shared->instances.end())
       return none;
-    if (found->second.size() > 1 && this->ordered.insert(function).second)
-    {
-      std::vector<std::pair<std::string, Instance>> named;
-      for (Instance& i : found->second)
-        named.push_back({this->argumentsText(i), std::move(i)});
-      std::stable_sort(named.begin(), named.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-      found->second.clear();
-      for (auto& [text, i] : named)
-        found->second.push_back(std::move(i));
-    }
-    return found->second;
+    std::vector<Instance>& list = found->second.list;
+    if (list.size() > 1)
+      std::call_once(found->second.ordered, [&]
+      {
+        std::vector<std::pair<std::string, Instance>> named;
+        for (Instance& i : list)
+          named.push_back({this->argumentsText(i), std::move(i)});
+        std::stable_sort(named.begin(), named.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        list.clear();
+        for (auto& [text, i] : named)
+          list.push_back(std::move(i));
+      });
+    return list;
   }
 
   // `T = Inserter, N = 3`: an instance's arguments, its class's too.
@@ -231,7 +312,13 @@ struct CallGraph
     auto [it, fresh] = this->canonicals.emplace(d, nullptr);
     if (fresh)
     {
-      Decl* one = this->server.canonical(this->global, d);
+      Decl* one = d;
+      if (this->copyRead)
+        if (auto of = this->copyRead->originals.find(one); of != this->copyRead->originals.end())
+          one = of->second;
+      if (auto of = this->shared->localOriginals.find(one); of != this->shared->localOriginals.end())
+        one = of->second;
+      one = this->server.canonical(this->global, one);
       this->canonicals[d] = one;
       return one;
     }
@@ -387,18 +474,32 @@ struct CallGraph
 
   // A copy of a function's code that is typed again for each element of its loops and expansions, kept until the program
   // changes.
-  FunctionDecl* copyOf(const FunctionDecl* code, const Instance* instance)
+  FunctionDecl* copyOf(const FunctionDecl* code, const Instance* instance, std::unique_lock<std::mutex>& reading)
   {
-    auto [it, fresh] = this->server.cache.elementCopies.emplace(code, nullptr);
-    if (fresh)
+    Server::Cache::ElementCopy* kept = nullptr;
+    {
+      std::lock_guard lock(this->server.elementCopiesMutex);
+      std::unique_ptr<Server::Cache::ElementCopy>& slot = this->server.cache.elementCopies[code];
+      if (!slot)
+        slot = std::make_unique<Server::Cache::ElementCopy>();
+      kept = slot.get();
+    }
+    reading = std::unique_lock(kept->reading); // (its types are written as it is read)
+    if (!std::exchange(kept->made, true))
     {
       auto* source = const_cast<FunctionDecl*>(instance ? static_cast<const FunctionDecl*>(instance->source) : code);
       const Ty* object = instance && instance->thisType ? this->types.unqualified(strippedOf(instance->thisType)) : nullptr;
-      it->second = this->global.privateInstance(source, instance ? instance->args : TemplateArgs{}, object);
-      if (it->second == code || !it->second || !it->second->body)
-        it->second = nullptr;
+      FunctionDecl* copy = this->global.privateInstance(source, instance ? instance->args : TemplateArgs{}, object);
+      kept->code = copy != code && copy && copy->body ? copy : nullptr;
+      if (kept->code)
+      {
+        const std::vector<FunctionDecl*> own = Server::localFunctionsOf(copy), of = Server::localFunctionsOf(const_cast<FunctionDecl*>(code));
+        for (size_t k = 0; k < own.size() && own.size() == of.size(); ++k)
+          kept->originals[own[k]] = of[k];
+      }
     }
-    return it->second;
+    this->copyRead = kept->code ? kept : nullptr;
+    return kept->code;
   }
 
   // What is known of one body: which names are written, which locals keep their first value, and what cannot run.
@@ -414,6 +515,9 @@ struct CallGraph
     Known result;                                            // what each return that can run gives, when they agree
     bool returns = true;                                     // whether a call of it can come back
   };
+
+  // A class or an enum written in a function: its functions' code is theirs.
+  static bool isLocalType(Node* n) { return n->kind == NodeKind::EnumDecl || (n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->lambda); }
 
   // What a pack expansion or a fold repeats for each element, where that is more than naming or forwarding it; else null.
   static Expr* patternOf(Node* n)
@@ -498,13 +602,15 @@ struct CallGraph
       code.writes.visit(n);
       if (n->kind == NodeKind::LabelStmt)
         code.labels = true;
-      else if (n->kind == NodeKind::ForConstexprStmt || patternOf(n))
-        code.elements = true;
       else if (n->kind == NodeKind::RangeForStmt)
         code.ranges[static_cast<RangeForStmt*>(n)->var] = static_cast<RangeForStmt*>(n)->range;
     };
     forEachNode(const_cast<FunctionDecl*>(f), visit);
-    if (!this->lambdaCopies.empty())
+    forEachNodeExcept(f->body, [&](Node* n) { code.elements = code.elements || n->kind == NodeKind::ForConstexprStmt || patternOf(n); }, isLocalType);
+    for (const FunctionDecl::CtorInit& init : f->ctorInits)
+      for (Expr* e : init.args)
+        forEachNode(e, [&](Node* n) { code.elements = code.elements || patternOf(n); });
+    if (!this->shared->lambdaCopies.empty())
       forEachNode(const_cast<FunctionDecl*>(f), [&](Node* n)
       {
         if (n->kind == NodeKind::LambdaExpr)
@@ -521,8 +627,8 @@ struct CallGraph
 
   std::vector<LambdaExpr*> copiesOf(const ParsedFile* file, const LambdaExpr* lambda)
   {
-    auto found = this->lambdaCopies.find({file, lambda->token});
-    if (found == this->lambdaCopies.end())
+    auto found = this->shared->lambdaCopies.find({file, lambda->token});
+    if (found == this->shared->lambdaCopies.end())
       return {};
     std::vector<LambdaExpr*> out;
     for (LambdaExpr* copy : found->second)
@@ -1403,23 +1509,6 @@ struct CallGraph
     return it->second;
   }
 
-  // What stands for a declaration in every copy of it: its place.
-  using Place = std::pair<const ParsedFile*, uint32_t>;
-  struct PlaceHash
-  {
-    size_t operator()(const Place& p) const { return std::hash<const void*>()(p.first) * 31 + p.second; }
-  };
-  static Place placeOf(const Decl* d) { return {d->file, d->token}; }
-
-  // A lambda or a function whose value the program puts into a variable.
-  struct Stored
-  {
-    const ParsedFile* file = nullptr;
-    uint32_t lambda = NO_LAMBDA; // the lambda's token, else
-    Decl* function = nullptr;    // the function named
-    uint32_t at = 0;             // where it is written
-  };
-
   // The innermost variable or data member whose declaration holds a token outside any function.
   static Decl* variableAround(Span<Decl*> decls, uint32_t token)
   {
@@ -1441,6 +1530,10 @@ struct CallGraph
     if (s.function)
       return Unit{this->canonical(s.function)};
     Decl* in = enclosingFunction(s.file->decls, s.lambda);
+    if (auto own = in ? this->server.cache.localFunctions.find(in) : this->server.cache.localFunctions.end(); own != this->server.cache.localFunctions.end())
+      for (FunctionDecl* f : own->second) // (a local class's function holds it: the innermost, which is last)
+        if (f->token <= s.lambda && s.lambda < f->endToken)
+          in = f;
     if (!in)
       in = variableAround(s.file->decls, s.lambda);
     return in ? Unit{this->canonical(in), s.lambda} : Unit{};
@@ -1450,9 +1543,11 @@ struct CallGraph
   // functions to a range for's variable. One pass over the program, made when the first call through a value asks.
   void knowStores()
   {
-    if (this->storesKnown)
-      return;
-    this->storesKnown = true;
+    std::call_once(this->shared->storesKnown, [&] { this->findStores(); });
+  }
+
+  void findStores()
+  {
     std::vector<std::pair<const ParsedFile*, std::vector<Node*>>> parts;
     std::unordered_map<const ParsedFile*, size_t> at;
     for (const ParsedFile* f : this->program.files)
@@ -1493,9 +1588,9 @@ struct CallGraph
     for (Edges& e : found)
     {
       for (auto& [to, from] : e.between)
-        this->storesFrom[to].push_back(from);
+        this->shared->storesFrom[to].push_back(from);
       for (auto& [to, value] : e.values)
-        this->storedIn[to].push_back(value);
+        this->shared->storedIn[to].push_back(value);
     }
   }
 
@@ -1711,11 +1806,11 @@ struct CallGraph
     {
       Place at = pending.back();
       pending.pop_back();
-      if (auto found = this->storedIn.find(at); found != this->storedIn.end())
+      if (auto found = this->shared->storedIn.find(at); found != this->shared->storedIn.end())
         for (const Stored& s : found->second)
           if (std::none_of(out.begin(), out.end(), [&](const Stored& o) { return o.lambda == s.lambda && o.function == s.function && (s.function || o.file == s.file); }))
             out.push_back(s);
-      if (auto found = this->storesFrom.find(at); found != this->storesFrom.end())
+      if (auto found = this->shared->storesFrom.find(at); found != this->shared->storesFrom.end())
         for (const Place& p : found->second)
           if (seen.insert(p).second)
             pending.push_back(p);
@@ -2099,7 +2194,7 @@ struct CallGraph
     {
       ClassDecl* c = this->g.classOf(t);
       if (!c)
-        return;
+        return this->destroys(t ? this->g.types.unqualified(t) : nullptr, token, depth); // (a lambda's object)
       bool polymorphic = this->isPolymorphic(c), decided = polymorphic && this->g.typesDecide(c);
       if (!decided)
         this->destroys(t, token, depth);
@@ -2274,6 +2369,13 @@ struct CallGraph
       return nullptr;
     }
 
+    // The same of the class alone: its implicit operator= hides its bases'.
+    FunctionDecl* ownTaking(const Ty* t, std::string_view name, const Types& given, const Ty*& in)
+    {
+      FunctionDecl* f = this->memberTaking(t, name, given, in);
+      return f && in == this->bare(t) ? f : nullptr;
+    }
+
     // A call the code makes of a member function without a written one, on an object of type in.
     const Ty* runs(FunctionDecl* f, const Ty* in, const Types& given, How how, uint32_t token)
     {
@@ -2311,8 +2413,12 @@ struct CallGraph
         for (size_t i = 0; i < ft->args.size() && i < given.size(); ++i)
         {
           this->takes(ft->args[i], given[i], token);
-          if (i + 1 < ft->args.size() && !ft->args[i + 1]->isReference() && this->g.classOf(ft->args[i + 1]))
-            this->destroys(ft->args[i], token); // (when a later argument's throws, else in the function)
+          for (size_t k = i + 1; k < ft->args.size(); ++k)
+            if (this->makesNew(ft->args[k], k < given.size() ? given[k] : nullptr))
+            {
+              this->destroys(ft->args[i], token); // (when that one's throws, else in the function)
+              break;
+            }
         }
       for (size_t i = given.size(); i < f->params.size(); ++i)
         this->defaults(f, i, token, args);
@@ -2332,6 +2438,9 @@ struct CallGraph
             this->destroys(to, token);
         }
     }
+
+    // Whether giving a parameter its argument makes an object of a class.
+    bool makesNew(const Ty* to, const Ty* from) { return this->g.classOf(this->bare(to)) && (!to->isReference() || !from || this->bare(to) != this->bare(from)); }
 
     // Whether evaluating an expression may run a function, which may throw.
     static bool mayRun(Expr* e)
@@ -2386,8 +2495,12 @@ struct CallGraph
           this->destroys(element, token); // (the list's elements)
         }
         else if (target->kind == TyKind::Array)
+        {
           for (const Ty* t : elements)
             this->takes(target->inner, t, token);
+          if (elements.size() < target->count)
+            this->constructs(target, {}, false, token);
+        }
         else
           this->constructs(target, elements, !direct && elements.size() == 1, token);
         if (to->isReference())
@@ -2492,6 +2605,12 @@ struct CallGraph
         this->initialized(t, list[0], token, true);
         return;
       }
+      if (!braced && list.size() == 1 && list[0] && list[0]->kind == NodeKind::BraceInitExpr && !static_cast<BraceInitExpr*>(list[0])->text && this->g.classOf(t))
+      {
+        if (const Ty* from = this->typeOf(list[0])) // (`T({a, b})`: what a constructor takes)
+          this->constructs(t, {from}, false, token);
+        return;
+      }
       if (t->kind == TyKind::Array)
       {
         for (Expr* e : list)
@@ -2553,8 +2672,8 @@ struct CallGraph
       const Ty* from = given.size() == 1 && given[0] ? this->bare(elementOf(strippedOf(given[0]))) : nullptr;
       const bool moved = from && (!given[0]->isReference() || given[0]->kind == TyKind::RRef);
       // (a part of an object copied or moved, as its constructor is given it)
-      auto partOf = [&](const Ty* type)
-      { return moved ? this->g.types.rref(this->bare(type)) : this->g.types.lref(this->g.types.qualified(this->bare(type), given[0]->inner->isConst, false)); };
+      auto partOf = [&](const Ty* whole)
+      { const Ty* type = elementOf(whole); return moved ? this->g.types.rref(this->bare(type)) : this->g.types.lref(this->g.types.qualified(this->bare(type), given[0]->inner->isConst, false)); };
       ++this->nesting;
       if (t->kind == TyKind::Enum && from != t && this->g.global.enumWithConstructors(t))
         if (FunctionDecl* f = this->g.global.chooseConstructor(t, given, nullptr, nullptr, copyInit); f && !(f->flags & (DF_Delete | DF_Default)))
@@ -2616,6 +2735,14 @@ struct CallGraph
         {
           withArguments(chosen, own, args);
           this->passes(chosen, args, given, token);
+          if (inherited && this->bare(inherited) != t) // (a base's, `using super::super;`: the rest of the class is made as without one)
+            this->parts(c, t, [&](const Ty* type, Decl* member)
+            {
+              if (member)
+                this->makesMember(static_cast<VariableDecl*>(member), type, c->file, token);
+              else if (type && this->bare(type) != this->bare(inherited))
+                this->constructs(type, {}, false, token);
+            });
           return;
         }
       }
@@ -2703,7 +2830,8 @@ struct CallGraph
           {
             if (!type || type->isReference())
               return;
-            const Ty* part = moved ? this->g.types.rref(this->bare(type)) : this->g.types.lref(this->g.types.qualified(this->bare(type), true, false));
+            const Ty* one = this->bare(elementOf(this->bare(type)));
+            const Ty* part = moved ? this->g.types.rref(one) : this->g.types.lref(this->g.types.qualified(one, true, false));
             this->assigns(type, part, token);
             if (c->isTypedUnion) // (another alternative than the one held: that destroyed, this made)
             {
@@ -2736,7 +2864,7 @@ struct CallGraph
         if (!this->usable(part) || part->kind == TyKind::Pointer)
           return;
         const Ty* operand = this->g.types.lref(this->g.types.qualified(part, true, false));
-        if (!this->compared(operand, operand, name, punctuator, token) && (this->g.classOf(part) || part->kind == TyKind::Enum))
+        if (!this->compared(operand, operand, name, punctuator, token, true) && (this->g.classOf(part) || part->kind == TyKind::Enum))
           this->toBuiltin(operand, this->g.types.intType(32, false), token);
       });
       --this->nesting;
@@ -2752,8 +2880,8 @@ struct CallGraph
     }
 
     // One comparison: a member's, a free function's, either with the operands turned round, else the implicit one of a
-    // struct; whether there is one.
-    bool compared(const Ty* left, const Ty* right, const char* name, P punctuator, uint32_t token)
+    // struct; whether there is one. part: of an order made of its parts', where `<` and `==` give what a missing `<=>` would.
+    bool compared(const Ty* left, const Ty* right, const char* name, P punctuator, uint32_t token, bool part = false)
     {
       if (!left || !right)
         return false;
@@ -2783,12 +2911,12 @@ struct CallGraph
                 return true;
               }
         }
-      if (punctuator == P::Spaceship)
+      if (punctuator == P::Spaceship && part)
       {
         const bool less = this->compared(left, right, "operator<", P::Less, token);
         return this->compared(left, right, "operator==", P::EqEq, token) || less;
       }
-      if (one && this->g.classOf(this->bare(left)) && (punctuator != P::EqEq || this->g.global.hasImplicitEquality(this->bare(left))))
+      if (one && this->g.classOf(this->bare(left)) && punctuator == P::EqEq && (this->g.classOf(this->bare(left))->isTypedUnion || this->g.global.hasImplicitEquality(this->bare(left))))
       {
         this->compares(left, name, punctuator, token);
         return true;
@@ -2980,6 +3108,15 @@ struct CallGraph
       }
       Types given;
       const bool known = this->typesOf(c->args, given);
+      if (value && value->kind == TyKind::Lambda && value->decl && value->decl->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(value->decl)->lambda && known)
+      {
+        // (`auto` ones, whose types only its instances have: made of what they are given)
+        const auto& params = static_cast<ClassDecl*>(value->decl)->lambda->params;
+        for (size_t i = 0; i < params.size() && i < given.size(); ++i)
+          if (auto* p = params[i] && params[i]->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(params[i]) : nullptr;
+              p && p->type && p->type->kind == NodeKind::AutoType && !p->isPack && given[i]->isReference())
+            this->constructs(this->bare(given[i]), {given[i]}, true, c->token);
+      }
       for (size_t i = 0; ft && i < ft->args.size() && i < (known ? given.size() : size_t(c->args.size())); ++i)
         if (known && (given.size() != c->args.size() || expansionOf(c->args[i])))
           this->takes(ft->args[i], given[i], c->token);
@@ -2992,7 +3129,7 @@ struct CallGraph
         {
           this->initialized(ft->args[i], a, a->token);
           for (size_t k = i + 1; k < c->args.size(); ++k)
-            if (mayRun(c->args[k]) || (k < ft->args.size() && !ft->args[k]->isReference() && this->g.classOf(ft->args[k])))
+            if (mayRun(c->args[k]) || (k < ft->args.size() && known && this->makesNew(ft->args[k], given[k])))
             {
               this->destroys(ft->args[i], a->token); // (when that one's throws, else in the function)
               break;
@@ -3082,7 +3219,11 @@ struct CallGraph
         uint32_t token = nameToken(*this->file->tokens, init->member, f->token, f->body ? f->body->token : f->endToken);
         this->makes(type, init->args, init->braced, token == UINT32_MAX ? f->token : token);
       };
-      if (const FunctionDecl::CtorInit* init = namedBy(symbolOf(this->owner)))
+      const FunctionDecl::CtorInit* init = namedBy(symbolOf(this->owner));
+      const bool ofBase = init && init->member.parts.size() > 1 &&
+                          std::any_of(this->owner->bases.begin(), this->owner->bases.end(), [&](const ClassDecl::Base& b)
+                                      { return b.type && b.type->kind == NodeKind::NamedType && static_cast<NamedType*>(b.type)->name.last().symbol == symbolOf(this->owner); });
+      if (init && !ofBase)
       {
         if (self)
         {
@@ -3336,7 +3477,7 @@ struct CallGraph
               // (a function's static or thread_local one outlives the call; its instances' copies are one)
               if (!(one->flags & (DF_Static | DF_ThreadLocal)))
                 return;
-              one = this->g.statics.emplace(placeOf(one), one).first->second;
+              one = this->g.statics.emplace(std::pair{placeOf(one), symbolOf(one)}, one).first->second;
             }
             else if (one->flags & DF_ThreadLocal)
               this->firstUse(static_cast<VariableDecl*>(one), nameTokenOf(file, n));
@@ -3386,6 +3527,19 @@ struct CallGraph
             destroyed = nullptr;
           if (!function && callee && !destroyed && !(f && f->kind == NodeKind::ClassDecl))
             this->throughValue(callee);
+          if (!function && callee && c->args.size() == 1 && !c->callOperator && (callee->kind == NodeKind::NameExpr || callee->kind == NodeKind::MemberExpr))
+          {
+            const QualifiedName& name = callee->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(callee)->name : static_cast<MemberExpr*>(callee)->member;
+            if (!name.empty() && name.last().special == 2 && P(name.last().opToken) == P::Assign)
+            {
+              // (`Base::operator=(other)` of one that writes none)
+              if (const Ty* from = this->typeOf(c->args[0]); from && this->usable(c->ty))
+                this->assigns(c->ty, from, c->token);
+              else
+                this->untyped(c->token);
+              return;
+            }
+          }
           this->arguments(c, callee, f);
           if (auto* m = destroyed)
             if (m->base && this->usable(m->base->ty))
@@ -3663,8 +3817,31 @@ struct CallGraph
       for (Kind kind : pointer ? std::vector<Kind>{Kind::ToPointer} : std::vector<Kind>{Kind::ToIntegral, Kind::ToPointer})
         if (!f && (!to || pointer || kind != Kind::ToPointer))
           f = this->g.global.chooseConversion(from, nullptr, kind, false, &in);
+      if (!f)
+        f = this->anyConversion(t, in); // (an enum's value, a number of another size: the operator converts that)
       if (f)
         this->runs(f, in ? in : t, {}, How::Conversion, token);
+    }
+
+    // The implicit conversion of a class, or of a base, to a type that has built-in operators; in: the class that has it.
+    FunctionDecl* anyConversion(const Ty* t, const Ty*& in, int depth = 0)
+    {
+      ClassDecl* c = this->g.classOf(t);
+      if (!c || depth > 12)
+        return nullptr;
+      const TemplateArgs own = this->argumentsOf(t, c);
+      for (Decl* m : c->members)
+        if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Conversion) && (m->flags & DF_Implicit) && m->templateParams.empty())
+          if (const Ty* ft = this->functionType(m, own); ft && ft->inner && !this->g.classOf(this->bare(ft->inner)))
+          {
+            in = t;
+            return static_cast<FunctionDecl*>(m);
+          }
+      for (const ClassDecl::Base& b : c->bases)
+        if (const Ty* type = this->baseType(b, c, own))
+          if (FunctionDecl* f = this->anyConversion(this->bare(type), in, depth + 1))
+            return f;
+      return nullptr;
     }
 
     // A binary operator that no function of its own does.
@@ -3696,7 +3873,7 @@ struct CallGraph
           this->initialized(left, b->rhs, b->token);
         else if (const Ty* from = this->typeOf(b->rhs); from && !this->bare(from)->isBraceList())
           this->assigns(left, from, b->token);
-        else if (const Ty* in = nullptr; FunctionDecl* f = from ? this->memberTaking(left, "operator=", {from}, in) : nullptr)
+        else if (const Ty* in = nullptr; FunctionDecl* f = from ? this->ownTaking(left, "operator=", {from}, in) : nullptr)
           this->runs(f, in, {from}, How::Operator, b->token);
         else if (from)
         {
@@ -3827,12 +4004,39 @@ struct CallGraph
           this->visit(n);
       }, [&](Node* n)
       {
-        return this->code.dead.count(n) || n->kind == NodeKind::SizeofExpr || n->kind == NodeKind::DecltypeType || n->kind == NodeKind::NoexceptExpr ||
+        return this->code.dead.count(n) || isLocalType(n) || n->kind == NodeKind::SizeofExpr || n->kind == NodeKind::DecltypeType || n->kind == NodeKind::NoexceptExpr ||
                n->kind == NodeKind::RequiresExpr || n->kind == NodeKind::ForConstexprStmt || patternOf(n) ||
                (n->kind == NodeKind::LambdaExpr && (this->g.rules.lambdas || this->leftOut.count(n)));
       });
     }
   };
+
+  // body(i, the graph to read with) for each of count, on as many threads as there are, each with a graph of its own.
+  template<class Body>
+  void forEach(size_t count, Body&& body)
+  {
+    const size_t threads = std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), count / 4);
+    if (threads < 2)
+    {
+      for (size_t i = 0; i < count; ++i)
+        body(i, *this);
+      return;
+    }
+    // (what the threads ask of the server is made before them)
+    this->server.knowStatics();
+    this->server.knowDerived(this->program);
+    while (this->workers.size() < threads)
+      this->workers.push_back(std::make_unique<CallGraph>(*this));
+    std::atomic<size_t> next{0};
+    parallelFor(threads, unsigned(threads), [&](size_t t)
+    {
+      for (size_t i; (i = next.fetch_add(1, std::memory_order_relaxed)) < count;)
+        body(i, *this->workers[t]);
+    });
+    for (std::unique_ptr<CallGraph>& w : this->workers)
+      for (size_t k = 0; k < this->rules.assumptions.size(); ++k)
+        this->rules.assumptions[k].met += std::exchange(w->rules.assumptions[k].met, 0);
+  }
 
   bool isRangeVariable(const Code& code, const Decl* d) const { return code.ranges.count(d) != 0; }
 
@@ -3881,14 +4085,17 @@ struct CallGraph
     {
       out.body = true;
       const Instance* instance = this->instanceOf(unit.function, f);
-      FunctionDecl* own = this->codeOf(f).elements ? this->copyOf(f, instance) : nullptr;
+      std::unique_lock<std::mutex> reading;
+      this->copyRead = nullptr;
+      ClassDecl* localClass = instance && this->shared->localOriginals.count(const_cast<FunctionDecl*>(f)) ? this->ownerOf(const_cast<FunctionDecl*>(f)) : nullptr;
+      FunctionDecl* own = this->codeOf(f).elements ? this->copyOf(f, instance, reading) : nullptr;
       f = own ? own : f;
       Code& code = this->reached(f);
       Reader reader{*this, unit, f, code, out, f->file};
       reader.own = own;
       reader.args = instance ? &instance->args : nullptr;
       reader.thisType = instance ? instance->thisType : nullptr;
-      reader.owner = this->ownerOf(unit.function);
+      reader.owner = localClass ? localClass : this->ownerOf(unit.function);
       // (a constructor's and a destructor's object is of their own class while they run)
       const bool ofItsClass = f->flags & (DF_Constructor | DF_Destructor);
       reader.as = unit.lambda == NO_LAMBDA && ofItsClass ? reader.owner : unit.as;
@@ -3946,7 +4153,7 @@ struct CallGraph
       out.body = reader.owner != nullptr;
       if (const Ty* t = reader.owner && instanceParamsOf(reader.owner).empty() ? this->types.classType(reader.owner, {}) : nullptr)
         reader.defaulted(f, t);
-      else if (auto known = reader.owner ? this->objects.find(reader.owner) : this->objects.end(); known != this->objects.end())
+      else if (auto known = reader.owner ? this->shared->objects.find(reader.owner) : this->shared->objects.end(); known != this->shared->objects.end())
       {
         // (by name: they are kept in the order of addresses, which no answer shows)
         std::map<std::string, const Ty*> named;
@@ -3971,7 +4178,7 @@ struct CallGraph
     // (what two instances' copies do alike is once)
     auto sameCall = [](const Call& a, const Call& b)
     {
-      return a.unit == b.unit && a.file == b.file && a.token == b.token && a.how == b.how && a.object.text == b.object.text;
+      return a.unit == b.unit && a.file == b.file && a.token == b.token && a.how == b.how && a.receiver == b.receiver && a.object.text == b.object.text;
     };
     out.calls.erase(std::unique(out.calls.begin(), out.calls.end(), sameCall), out.calls.end());
     auto sameAccess = [](const Access& a, const Access& b)
@@ -3983,11 +4190,9 @@ struct CallGraph
   }
 
   bool wantsPaths = false; // whether an answer shows the accesses' paths
-  std::unordered_map<Decl*, std::vector<Instance>> instances; // by the template's or the class template's member's declaration
 
 private:
-  std::unordered_set<const Decl*> ordered; // the templates whose instances instancesOf has put in order
-  std::unordered_map<Place, Decl*, PlaceHash> statics;
+  std::map<std::pair<Place, uint32_t>, Decl*> statics; // by place and name (an enum's `count` and `values` start at one token)
   std::unordered_map<const Decl*, bool> functionClasses, uniquePointers;
   std::unordered_map<Decl*, Decl*> canonicals;
   std::unordered_map<Decl*, bool> locals;
@@ -3996,9 +4201,7 @@ private:
   std::map<std::pair<const Decl*, const ClassDecl*>, std::vector<Decl*>> targets;
   std::unordered_map<Decl*, std::vector<Decl*>> returned;
   std::unordered_map<const FunctionDecl*, std::unique_ptr<Code>> codes;
-  std::unordered_map<Place, std::vector<LambdaExpr*>, PlaceHash> lambdaCopies;
-  std::unordered_map<Place, std::vector<Place>, PlaceHash> storesFrom; // a variable's: those whose values go into it
-  std::unordered_map<Place, std::vector<Stored>, PlaceHash> storedIn;
-  bool storesKnown = false;
+  std::vector<std::unique_ptr<CallGraph>> workers; // (forEach's)
+  Server::Cache::ElementCopy* copyRead = nullptr;  // the copy whose code is read now (copyOf)
   int nested = 0;
 };

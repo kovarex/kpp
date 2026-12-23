@@ -74,6 +74,28 @@ namespace Jars
 using Measure = i32 (*)(const Jar& jar);
 const Measure measures[] = {Jars::whole, Jars::half, [](const Jar& jar) { return Jars::whole(jar) * 2; }};
 
+class Helper
+{
+public:
+  virtual ~Helper() = default;
+  virtual void help() {}
+};
+
+// Each instance has a class of its own.
+template<class T>
+Helper* helperOf(T* at)
+{
+  class Local : public Helper
+  {
+    T* at;
+
+  public:
+    Local(T* at) : at(at) {}
+    virtual void help() override { discard(this.at); }
+  };
+  return new Local(at);
+}
+
 void showLid(const Lid&) {}
 void showSize(const i32&) {}
 
@@ -108,6 +130,7 @@ public:
   // Each type's own function.
   template<class... Ts>
   static void eachType() { (Ts::describe(), ...); }
+  static void helped(Jar* jar) { helperOf(jar)->help(); }
   static void bothTypes() { Tests::eachType<RoundJar, SquareJar>(); }
 };
 

@@ -295,6 +295,9 @@ callees Tests::covered Tests::discarded Tests::filtered --depth 2
 callees Tests::measured --lambdas
 callees Tests::eachMember Tests::bothTypes --depth 2
 callers Lid::operator= Lid::~Lid
+callers "Lid::Lid(const Lid&)" Lid::~Lid Jars::half --runs
+callers Jar::size --runs
+callees Tests::helped Helper::help --depth 2
 graph --under src/Unnamed.kpp --format jsonl
 graph --under src/nowhere/ --format jsonl
 owners Tank Miner

@@ -74,6 +74,43 @@ struct CallQueries
 
   std::string qualified(Decl* d) { return this->q.qualified(d); }
 
+  // The paths, ids and names of records, kept: a walk's records say each many times.
+  std::unordered_map<const ParsedFile*, std::string> paths;
+  std::unordered_map<Decl*, std::string> ids, names;
+  std::unordered_map<const ParsedFile*, const LineStarts*> starts;
+
+  const LineStarts& startsKept(const ParsedFile* f)
+  {
+    const LineStarts*& kept = this->starts[f];
+    if (!kept)
+      kept = &this->server.startsOf(f);
+    return *kept;
+  }
+
+  const std::string& pathKept(const ParsedFile* f)
+  {
+    auto [it, fresh] = this->paths.try_emplace(f);
+    if (fresh)
+      it->second = this->q.pathOf(f);
+    return it->second;
+  }
+
+  const std::string& idKept(Decl* d)
+  {
+    auto [it, fresh] = this->ids.try_emplace(d);
+    if (fresh)
+      it->second = this->q.idOf(d);
+    return it->second;
+  }
+
+  const std::string& nameKept(Decl* d)
+  {
+    auto [it, fresh] = this->names.try_emplace(d);
+    if (fresh)
+      it->second = this->qualified(d);
+    return it->second;
+  }
+
   // The tokens of the lambdas in a function's code, in their order: a lambda's number is its place in them.
   size_t lambdaNumber(const Node& n)
   {
@@ -109,7 +146,7 @@ struct CallQueries
 
   std::string idOf(const Node& n)
   {
-    std::string id = this->q.idOf(n.function);
+    std::string id = this->idKept(n.function);
     return n.lambda == CallGraph::NO_LAMBDA ? id : id + "::lambda#" + std::to_string(this->lambdaNumber(n));
   }
 
@@ -138,13 +175,15 @@ struct CallQueries
 
   void setPlace(Json& r, const ParsedFile* f, uint32_t token)
   {
-    r.set("file", this->q.pathOf(f)).set("line", this->q.lineOf(f, token)).set("column", this->columnOf(f, token));
+    const LineStarts& starts = this->startsKept(f);
+    const size_t offset = (*f->tokens)[token].offset, line = starts.line(offset);
+    r.set("file", this->pathKept(f)).set("line", line).set("column", offset - starts[line - 1] + 1);
   }
 
   // A declaration's id, name, kind, file and lines.
   void setDeclaration(Json& r, Decl* d)
   {
-    r.set("id", this->q.idOf(d)).set("name", this->qualified(d)).set("kind", this->server.kindWord(d));
+    r.set("id", this->idKept(d)).set("name", this->nameKept(d)).set("kind", this->server.kindWord(d));
     Decl* defined = this->q.global().definitionOf(d);
     Decl* shown = defined && Queries::hasTokens(defined) ? defined : d;
     if (!Queries::hasTokens(shown))
@@ -605,12 +644,27 @@ struct CallQueries
           walk.order.push_back(nodeOf(u));
         pending.push_back({u, 0});
       }
-    while (!pending.empty() && !walk.hit.function)
+    // (a depth's units are read at once, on several threads, and then taken in their order)
+    std::vector<CallGraph::Found> read;
+    std::vector<Unit> units;
+    size_t next = 0;
+    while (!walk.hit.function)
     {
+      if (next == read.size())
+      {
+        if (pending.empty())
+          break;
+        units.clear();
+        for (size_t k = 0; k < pending.size() && k < 4096 && pending[k].second == pending.front().second; ++k)
+          units.push_back(pending[k].first);
+        read.assign(units.size(), {});
+        graph.forEach(units.size(), [&](size_t i, CallGraph& g) { read[i] = g.read(units[i]); });
+        next = 0;
+      }
       auto [unit, depth] = pending.front();
       pending.pop_front();
       Node node = nodeOf(unit);
-      CallGraph::Found found = graph.read(unit);
+      CallGraph::Found found = std::move(read[next++]);
       if (!found.body)
       {
         walk.steps[node].body = false;
@@ -754,11 +808,11 @@ struct CallQueries
     if (depth >= 0)
       r.set("depth", depth);
     if (c.overrides)
-      r.set("overrides", this->q.idOf(c.overrides));
+      r.set("overrides", this->idKept(c.overrides));
     if (c.deletes)
-      r.set("deletes", this->qualified(c.deletes));
+      r.set("deletes", this->nameKept(c.deletes));
     if (c.receiver)
-      r.set("receiverClass", this->qualified(c.receiver));
+      r.set("receiverClass", this->nameKept(c.receiver));
     if (c.object.root != CallGraph::Root::None)
       r.set("object", c.object.text).set("root", CallGraph::rootWord(c.object.root));
     if (!c.goes.empty())
@@ -769,7 +823,7 @@ struct CallQueries
   void putAccess(const Node& in, const CallGraph::Access& a)
   {
     Json r = this->record(a.write ? "write" : "read");
-    r.set("in", this->idOf(in)).set("variable", this->qualified(a.variable)).set("storage", storageOf(a.variable));
+    r.set("in", this->idOf(in)).set("variable", this->nameKept(a.variable)).set("storage", storageOf(a.variable));
     this->setPlace(r, a.file, a.token);
     if (a.path.root != CallGraph::Root::None)
       r.set("path", a.path.text).set("root", CallGraph::rootWord(a.path.root));
@@ -1046,6 +1100,81 @@ struct CallQueries
     return found.empty() ? std::string() : this->called(found, this->q.named(found, name), false, error);
   }
 
+  // The calls of the whole program, its libraries' too, by what they run.
+  struct CallsTo
+  {
+    struct Row
+    {
+      Node by;
+      const ParsedFile* file = nullptr;
+      uint32_t token = 0;
+      How how = How::Call;
+      size_t places = 1;
+    };
+    std::unordered_map<Decl*, std::vector<Row>> rows;
+  };
+
+  const CallsTo& callsTo()
+  {
+    std::shared_ptr<void>& kept = this->server.cache.callsTo;
+    if (!kept)
+    {
+      auto made = std::make_shared<CallsTo>();
+      std::vector<Unit> starts; // (the lambdas in variables outside functions beside them)
+      const std::vector<Decl*> functions = this->functionsUnder(std::string(), &starts, true);
+      starts.insert(starts.begin(), functions.begin(), functions.end());
+      CallGraph graph(this->server, this->program, {});
+      std::vector<std::vector<std::pair<Decl*, CallsTo::Row>>> read(starts.size());
+      graph.forEach(starts.size(), [&](size_t i, CallGraph& g)
+      {
+        for (const CallGraph::Call& c : g.read(starts[i]).calls)
+        {
+          auto same = std::find_if(read[i].begin(), read[i].end(), [&](const auto& r) { return r.first == c.unit.function; });
+          if (same == read[i].end())
+            read[i].push_back({c.unit.function, {nodeOf(starts[i]), c.file, c.token, c.how}});
+          else if (same->second.file != c.file || same->second.token != c.token)
+            ++same->second.places;
+        }
+      });
+      for (auto& each : read)
+        for (auto& [to, row] : each)
+          made->rows[to].push_back(row);
+      kept = made;
+    }
+    return *std::static_pointer_cast<CallsTo>(kept);
+  }
+
+  // `callers --runs`: every function whose code runs one, named in it or not.
+  std::string callers(const std::string& name, int64_t line, std::string& error)
+  {
+    std::vector<Decl*> found = this->q.functionsNamed("callers", name, line, error);
+    if (found.empty())
+      return std::string();
+    const CallsTo& all = this->callsTo();
+    std::vector<Queries::FiledRow> rows;
+    std::unordered_set<Node, NodeHash> functions;
+    for (Decl* d : found)
+      if (auto of = all.rows.find(this->server.canonical(this->q.global(), d)); of != all.rows.end())
+        for (const CallsTo::Row& r : of->second)
+        {
+          if (!functions.insert(r.by).second)
+            continue;
+          std::string notes = r.how == How::Call ? "" : CallGraph::howWord(r.how);
+          if (r.places > 1)
+            notes += (notes.empty() ? "" : ", ") + std::to_string(r.places) + " places";
+          rows.push_back({this->pathKept(r.file), this->q.lineOf(r.file, r.token), this->title(r.by) + (notes.empty() ? "" : "  (" + notes + ")"), std::string()});
+        }
+    std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return std::tie(a.path, a.line, a.head) < std::tie(b.path, b.line, b.head); });
+    std::string out = std::to_string(rows.size()) + (rows.size() == 1 ? " function runs " : " functions run ") + this->q.named(found, name);
+    const size_t more = rows.size() > this->asked.limit ? rows.size() - this->asked.limit : 0;
+    rows.resize(rows.size() - more);
+    if (!rows.empty())
+      out += "\n" + this->q.byFile(rows);
+    if (more)
+      out += "\n... " + std::to_string(more) + " more (limit shows more)";
+    return out + this->q.errorsNote();
+  }
+
   // Everything some functions can run, as one walk from all of them.
   std::string reach(const std::vector<std::pair<std::string, int64_t>>& names, std::string& error)
   {
@@ -1136,7 +1265,7 @@ struct CallQueries
 
   // Every function with a body under a path (from the project's folder; empty: the program's files), by file and place.
   // lambdas, when given: those written outside any function too.
-  std::vector<Decl*> functionsUnder(const std::string& under, std::vector<Unit>* lambdas = nullptr)
+  std::vector<Decl*> functionsUnder(const std::string& under, std::vector<Unit>* lambdas = nullptr, bool library = false)
   {
     std::vector<std::pair<std::string, const ParsedFile*>> files;
     for (const ParsedFile* f : this->program.files)
@@ -1144,7 +1273,7 @@ struct CallQueries
       if (!f->tokens || f->path.empty() || f->path[0] == '<' || f->isImported || isGeneratedSource(f->path))
         continue;
       std::string path = this->q.pathOf(f);
-      if (under.empty() ? !f->isLibrary : path.starts_with(under))
+      if (under.empty() ? library || !f->isLibrary : path.starts_with(under))
         files.push_back({path, f});
     }
     std::sort(files.begin(), files.end());
@@ -1184,6 +1313,25 @@ struct CallQueries
     return out;
   }
 
+  // A node's records: itself, its calls, its reads and writes, what it could not follow.
+  void putFound(const Node& n, const CallGraph::Found& found)
+  {
+    Json r = this->record("function");
+    this->setNode(r, n);
+    this->put(r);
+    for (const CallGraph::Call& c : found.calls)
+      this->putCall(n, c, -1);
+    for (const CallGraph::Access& a : found.accesses)
+      this->putAccess(n, a);
+    for (const CallGraph::Unfollowed& u : found.unfollowed)
+    {
+      Json x = this->record("unfollowed");
+      x.set("in", this->idOf(n)).set("why", CallGraph::whyWord(u.why));
+      this->setPlace(x, u.file, u.token);
+      this->put(x);
+    }
+  }
+
   // What a template's instances do alike, or a function's code for several elements, is said once.
   static void onceEach(CallGraph::Found& found)
   {
@@ -1208,49 +1356,72 @@ struct CallQueries
     this->rules.sites = true;
     CallGraph graph(this->server, this->program, this->rules);
     graph.wantsPaths = true;
+    // One function's, or one lambda's, part of the answer.
+    struct Part
+    {
+      Node node;
+      std::string text;
+      size_t calls = 0, accesses = 0;
+    };
     size_t calls = 0, accesses = 0;
-    // (a function's lambdas after it, when they are nodes of their own)
     std::unordered_set<Node, NodeHash> done;
     std::string text;
     starts.insert(starts.begin(), functions.begin(), functions.end());
-    for (const Unit& start : starts)
+    // (each thread's own: what it keeps of ids, names and places)
+    std::unordered_map<CallGraph*, std::unique_ptr<CallQueries>> writers;
+    std::mutex writersMutex;
+    for (size_t from = 0; from < starts.size(); from += 8192)
     {
-      std::deque<Unit> pending{start};
-      while (!pending.empty())
+      std::vector<std::vector<Part>> parts(std::min<size_t>(8192, starts.size() - from));
+      graph.forEach(parts.size(), [&](size_t i, CallGraph& g)
       {
-        Unit unit = pending.front();
-        pending.pop_front();
-        Node n = nodeOf(unit);
-        if (!done.insert(n).second)
-          continue;
-        CallGraph::Found found = graph.read(unit);
-        this->onceEach(found);
-        calls += found.calls.size();
-        accesses += found.accesses.size();
-        for (const CallGraph::Call& c : found.calls)
-          if (c.how == How::Lambda)
-            pending.push_back({c.unit.function, c.unit.lambda});
-        if (this->asked.records)
+        CallQueries* w = nullptr;
         {
-          Json r = this->record("function");
-          this->setNode(r, n);
-          this->put(r);
-          for (const CallGraph::Call& c : found.calls)
-            this->putCall(n, c, -1);
-          for (const CallGraph::Access& a : found.accesses)
-            this->putAccess(n, a);
-          for (const CallGraph::Unfollowed& u : found.unfollowed)
+          std::lock_guard lock(writersMutex);
+          std::unique_ptr<CallQueries>& slot = writers[&g];
+          if (!slot)
           {
-            Json x = this->record("unfollowed");
-            x.set("in", this->idOf(n)).set("why", CallGraph::whyWord(u.why));
-            this->setPlace(x, u.file, u.token);
-            this->put(x);
+            slot = std::make_unique<CallQueries>(this->q);
+            slot->asked = this->asked;
+            slot->rules = this->rules;
+            slot->of = this->of;
           }
+          w = slot.get();
         }
-        else if (done.size() <= this->asked.limit)
-          text += "\n" + this->title(n) + "  " + this->placeOf(n) + "  " + std::to_string(found.calls.size()) + (found.calls.size() == 1 ? " call, " : " calls, ") +
-                  std::to_string(found.accesses.size()) + (found.accesses.size() == 1 ? " access" : " accesses");
-      }
+        // (a function's lambdas after it, when they are nodes of their own)
+        std::deque<Unit> pending{starts[from + i]};
+        while (!pending.empty())
+        {
+          Unit unit = pending.front();
+          pending.pop_front();
+          CallGraph::Found found = g.read(unit);
+          onceEach(found);
+          for (const CallGraph::Call& c : found.calls)
+            if (c.how == How::Lambda)
+              pending.push_back({c.unit.function, c.unit.lambda});
+          Part part{nodeOf(unit), {}, found.calls.size(), found.accesses.size()};
+          if (this->asked.records)
+          {
+            w->out.clear();
+            w->putFound(part.node, found);
+            part.text = std::move(w->out);
+          }
+          parts[i].push_back(std::move(part));
+        }
+      });
+      for (std::vector<Part>& each : parts)
+        for (Part& part : each)
+        {
+          if (!done.insert(part.node).second)
+            continue;
+          calls += part.calls;
+          accesses += part.accesses;
+          if (this->asked.records)
+            this->out += part.text;
+          else if (done.size() <= this->asked.limit)
+            text += "\n" + this->title(part.node) + "  " + this->placeOf(part.node) + "  " + std::to_string(part.calls) + (part.calls == 1 ? " call, " : " calls, ") +
+                    std::to_string(part.accesses) + (part.accesses == 1 ? " access" : " accesses");
+        }
     }
     if (this->asked.records)
     {
@@ -1500,14 +1671,18 @@ struct CallQueries
       return it->second;
     };
     std::unordered_set<Decl*> classes;
-    for (Decl* d : this->functionsUnder(std::string()))
+    const std::vector<Decl*> functions = this->functionsUnder(std::string());
+    std::vector<CallGraph::Found> read(functions.size());
+    graph.forEach(functions.size(), [&](size_t i, CallGraph& g) { read[i] = g.read(Unit{functions[i]}); });
+    for (size_t i = 0; i < functions.size(); ++i)
     {
+      Decl* d = functions[i];
       Mark m;
       m.d = d;
       FunctionDecl* defined = graph.bodyOf(d);
       m.text = defined ? tokensHash(defined->file, defined->token, defined->endToken, hashed("")) : 0;
       std::set<std::string> links;
-      CallGraph::Found found = graph.read(Unit{d});
+      const CallGraph::Found found = std::move(read[i]);
       for (const CallGraph::Call& c : found.calls)
         links.insert("c" + idOf(c.unit.function));
       for (const CallGraph::Access& a : found.accesses)

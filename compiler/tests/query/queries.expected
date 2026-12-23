@@ -1921,41 +1921,41 @@ cut: nothing is named nothing in the program of <project> (branch query-tests)
 
 > callees Tests::copied Tests::assigned Tests::compared Cellar::~Cellar Tests::inCondition
 Tests::copied calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
-  Lid::Lid  src/Unnamed.kpp:6  (called at src/Unnamed.kpp:83)
-  Lid::~Lid  src/Unnamed.kpp:8  (called at src/Unnamed.kpp:83)
+  Lid::Lid  src/Unnamed.kpp:6  (called at src/Unnamed.kpp:105)
+  Lid::~Lid  src/Unnamed.kpp:8  (called at src/Unnamed.kpp:105)
 
 Tests::assigned calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
-  Lid::operator=  src/Unnamed.kpp:10  (called at src/Unnamed.kpp:84)
+  Lid::operator=  src/Unnamed.kpp:10  (called at src/Unnamed.kpp:106)
 
 Tests::compared calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
-  Lid::operator==  src/Unnamed.kpp:16  (called at src/Unnamed.kpp:85)
+  Lid::operator==  src/Unnamed.kpp:16  (called at src/Unnamed.kpp:107)
 
 Cellar::~Cellar calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
   Lid::~Lid  src/Unnamed.kpp:8  (called at src/Unnamed.kpp:32)
 
 Tests::inCondition calls 3 functions in its own code (a virtual call: every override; the destructors it runs too)
-  Lid::Lid  src/Unnamed.kpp:6  (called at src/Unnamed.kpp:93)
-  Lid::operator bool  src/Unnamed.kpp:17  (called at src/Unnamed.kpp:93)
-  Lid::~Lid  src/Unnamed.kpp:8  (called at src/Unnamed.kpp:93)
+  Lid::Lid  src/Unnamed.kpp:6  (called at src/Unnamed.kpp:115)
+  Lid::operator bool  src/Unnamed.kpp:17  (called at src/Unnamed.kpp:115)
+  Lid::~Lid  src/Unnamed.kpp:8  (called at src/Unnamed.kpp:115)
 
 > callees Tests::covered Tests::discarded Tests::filtered --depth 2
 Tests::covered calls 2 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
 depth 1 (1):
-  TightCover::operator=  src/Unnamed.kpp:54  (called at src/Unnamed.kpp:86)
+  TightCover::operator=  src/Unnamed.kpp:54  (called at src/Unnamed.kpp:108)
 depth 2 (1):
   Cover::operator=  src/Unnamed.kpp:41  (called in TightCover::operator= at src/Unnamed.kpp:56)
 calls deeper than depth 2, not followed (1)
 
 Tests::discarded calls 2 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
 depth 1 (1):
-  discard  src/Unnamed.kpp:62  (called at src/Unnamed.kpp:87)
+  discard  src/Unnamed.kpp:62  (called at src/Unnamed.kpp:109)
 depth 2 (1):
   Lid::~Lid  src/Unnamed.kpp:8  (called in discard at src/Unnamed.kpp:62)
 
 Tests::filtered calls 4 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
 depth 1 (2):
-  chosen  src/Unnamed.kpp:65  (called at src/Unnamed.kpp:89)
-  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:40  (called at src/Unnamed.kpp:89)
+  chosen  src/Unnamed.kpp:65  (called at src/Unnamed.kpp:111)
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:40  (called at src/Unnamed.kpp:111)
 depth 2 (2):
   std::FunctionImpl::operator bool  <std>/core/Function.kpp:124  (called in chosen at src/Unnamed.kpp:65)
   std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called in chosen at src/Unnamed.kpp:65)
@@ -1964,29 +1964,62 @@ calls it cannot follow (1): through a function pointer or a std::Function, whose
 
 > callees Tests::measured --lambdas
 Tests::measured calls 3 functions in its own code (a virtual call: every override; the destructors it runs too)
-  Jars::half  src/Unnamed.kpp:70  (a value called at src/Unnamed.kpp:88)
-  Jars::whole  src/Unnamed.kpp:69  (a value called at src/Unnamed.kpp:88)
-  measures::lambda#1  src/Unnamed.kpp:75  (a value called at src/Unnamed.kpp:88)
+  Jars::half  src/Unnamed.kpp:70  (a value called at src/Unnamed.kpp:110)
+  Jars::whole  src/Unnamed.kpp:69  (a value called at src/Unnamed.kpp:110)
+  measures::lambda#1  src/Unnamed.kpp:75  (a value called at src/Unnamed.kpp:110)
 calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
-  Tests::measured  src/Unnamed.kpp:88: static i32 measured(const Jar& jar, i32 how) { return measures[how](jar); }
+  Tests::measured  src/Unnamed.kpp:110: static i32 measured(const Jar& jar, i32 how) { return measures[how](jar); }
 
 > callees Tests::eachMember Tests::bothTypes --depth 2
 Tests::eachMember calls 2 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
-  showLid  src/Unnamed.kpp:77  (called at src/Unnamed.kpp:103)
-  showSize  src/Unnamed.kpp:78  (called at src/Unnamed.kpp:105)
+  showLid  src/Unnamed.kpp:99  (called at src/Unnamed.kpp:125)
+  showSize  src/Unnamed.kpp:100  (called at src/Unnamed.kpp:127)
 
 Tests::bothTypes calls 3 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
 depth 1 (1):
-  Tests::eachType  src/Unnamed.kpp:110  (called at src/Unnamed.kpp:111)
+  Tests::eachType  src/Unnamed.kpp:132  (called at src/Unnamed.kpp:134)
 depth 2 (2):
-  RoundJar::describe  src/Unnamed.kpp:116  (called in Tests::eachType at src/Unnamed.kpp:110)
-  SquareJar::describe  src/Unnamed.kpp:121  (called in Tests::eachType at src/Unnamed.kpp:110)
+  RoundJar::describe  src/Unnamed.kpp:139  (called in Tests::eachType at src/Unnamed.kpp:132)
+  SquareJar::describe  src/Unnamed.kpp:144  (called in Tests::eachType at src/Unnamed.kpp:132)
 
 > callers Lid::operator= Lid::~Lid
 1 function uses Lid::operator=
-Tests::covered  src/Unnamed.kpp:86
+Tests::covered  src/Unnamed.kpp:108
 
 0 functions use Lid::~Lid
+
+> callers "Lid::Lid(const Lid&)" Lid::~Lid Jars::half --runs
+2 functions run Lid::Lid
+src/Unnamed.kpp
+  105 Tests::copied  (construction)
+  115 Tests::inCondition  (construction)
+
+4 functions run Lid::~Lid
+src/Unnamed.kpp
+  32 Cellar::~Cellar  (destruction)
+  62 discard  (destruction)
+  105 Tests::copied  (destruction)
+  115 Tests::inCondition  (destruction)
+
+1 function runs Jars::half
+Tests::measured  (stored)  src/Unnamed.kpp:110
+
+> callers Jar::size --runs
+callers: of a function, not field Jar::size  src/Unnamed.kpp:26
+[exit 1]
+
+> callees Tests::helped Helper::help --depth 2
+Tests::helped calls 5 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+depth 1 (3):
+  Helper::help  src/Unnamed.kpp:81  (called at src/Unnamed.kpp:133)
+  Local::help  src/Unnamed.kpp:94  (called at src/Unnamed.kpp:133, an override of Helper::help)
+  helperOf  src/Unnamed.kpp:86  (called at src/Unnamed.kpp:133)
+depth 2 (2):
+  Local::Local  src/Unnamed.kpp:93  (called in helperOf at src/Unnamed.kpp:96)
+  discard  src/Unnamed.kpp:62  (called in Local::help at src/Unnamed.kpp:94)
+calls deeper than depth 2, not followed (1)
+
+Helper::help calls 0 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
 
 > graph --under src/Unnamed.kpp --format jsonl
 {"record":"function","id":"Lid::Lid()","name":"Lid::Lid","kind":"constructor","file":"src/Unnamed.kpp","line":5,"endLine":5}
@@ -2021,50 +2054,63 @@ Tests::covered  src/Unnamed.kpp:86
 {"record":"read","in":"Jars::whole(const Jar&)","variable":"Jar::size","storage":"member","file":"src/Unnamed.kpp","line":69,"column":42,"path":"jar.size","root":"parameter"}
 {"record":"function","id":"Jars::half(const Jar&)","name":"Jars::half","kind":"function","file":"src/Unnamed.kpp","line":70,"endLine":70}
 {"record":"read","in":"Jars::half(const Jar&)","variable":"Jar::size","storage":"member","file":"src/Unnamed.kpp","line":70,"column":41,"path":"jar.size","root":"parameter"}
-{"record":"function","id":"showLid(const Lid&)","name":"showLid","kind":"function","file":"src/Unnamed.kpp","line":77,"endLine":77}
-{"record":"function","id":"showSize(const i32&)","name":"showSize","kind":"function","file":"src/Unnamed.kpp","line":78,"endLine":78}
-{"record":"function","id":"Tests::copied(const Jar&)","name":"Tests::copied","kind":"member function","file":"src/Unnamed.kpp","line":83,"endLine":83}
-{"record":"call","from":"Tests::copied(const Jar&)","to":"Lid::Lid(const Lid&)","how":"construction","file":"src/Unnamed.kpp","line":83,"column":40,"receiverClass":"Lid"}
-{"record":"call","from":"Tests::copied(const Jar&)","to":"Lid::~Lid()","how":"destruction","file":"src/Unnamed.kpp","line":83,"column":40,"receiverClass":"Lid"}
-{"record":"function","id":"Tests::assigned(Jar&, const Jar&)","name":"Tests::assigned","kind":"member function","file":"src/Unnamed.kpp","line":84,"endLine":84}
-{"record":"call","from":"Tests::assigned(Jar&, const Jar&)","to":"Lid::operator=(const Lid&)","how":"operator","file":"src/Unnamed.kpp","line":84,"column":55,"receiverClass":"Lid"}
-{"record":"function","id":"Tests::compared(const Jar&, const Jar&)","name":"Tests::compared","kind":"member function","file":"src/Unnamed.kpp","line":85,"endLine":85}
-{"record":"call","from":"Tests::compared(const Jar&, const Jar&)","to":"Lid::operator==(const Lid&) const","how":"operator","file":"src/Unnamed.kpp","line":85,"column":63,"receiverClass":"Lid"}
-{"record":"function","id":"Tests::covered(TightCover<Lid>&, const Lid&)","name":"Tests::covered","kind":"member function","file":"src/Unnamed.kpp","line":86,"endLine":86}
-{"record":"call","from":"Tests::covered(TightCover<Lid>&, const Lid&)","to":"TightCover::operator=(const T&)","how":"operator","file":"src/Unnamed.kpp","line":86,"column":71,"receiverClass":"TightCover","object":"cover","root":"parameter"}
-{"record":"function","id":"Tests::discarded(Jar*)","name":"Tests::discarded","kind":"member function","file":"src/Unnamed.kpp","line":87,"endLine":87}
-{"record":"call","from":"Tests::discarded(Jar*)","to":"discard(T*)","how":"call","file":"src/Unnamed.kpp","line":87,"column":37}
-{"record":"function","id":"Tests::measured(const Jar&, i32)","name":"Tests::measured","kind":"member function","file":"src/Unnamed.kpp","line":88,"endLine":88}
-{"record":"call","from":"Tests::measured(const Jar&, i32)","to":"Jars::whole(const Jar&)","how":"stored","file":"src/Unnamed.kpp","line":88,"column":65,"object":"measures[]","root":"global"}
-{"record":"call","from":"Tests::measured(const Jar&, i32)","to":"Jars::half(const Jar&)","how":"stored","file":"src/Unnamed.kpp","line":88,"column":65,"object":"measures[]","root":"global"}
-{"record":"call","from":"Tests::measured(const Jar&, i32)","to":"measures::lambda#1","how":"stored","file":"src/Unnamed.kpp","line":88,"column":65,"object":"measures[]","root":"global"}
-{"record":"read","in":"Tests::measured(const Jar&, i32)","variable":"measures","storage":"global","file":"src/Unnamed.kpp","line":88,"column":57,"path":"measures","root":"global"}
-{"record":"unfollowed","in":"Tests::measured(const Jar&, i32)","why":"function value","file":"src/Unnamed.kpp","line":88,"column":65}
-{"record":"function","id":"Tests::filtered()","name":"Tests::filtered","kind":"member function","file":"src/Unnamed.kpp","line":89,"endLine":89}
-{"record":"call","from":"Tests::filtered()","to":"chosen(std::FunctionImpl<bool, T*>)","how":"call","file":"src/Unnamed.kpp","line":89,"column":35}
-{"record":"call","from":"Tests::filtered()","to":"std::FunctionImpl::FunctionImpl(nullptr_t)","how":"construction","file":"src/Unnamed.kpp","line":89,"column":46,"receiverClass":"std::FunctionImpl"}
-{"record":"function","id":"Tests::inCondition(const Jar&)","name":"Tests::inCondition","kind":"member function","file":"src/Unnamed.kpp","line":91,"endLine":96}
-{"record":"call","from":"Tests::inCondition(const Jar&)","to":"Lid::operator bool() const","how":"conversion","file":"src/Unnamed.kpp","line":93,"column":9,"receiverClass":"Lid"}
-{"record":"call","from":"Tests::inCondition(const Jar&)","to":"Lid::Lid(const Lid&)","how":"construction","file":"src/Unnamed.kpp","line":93,"column":9,"receiverClass":"Lid"}
-{"record":"call","from":"Tests::inCondition(const Jar&)","to":"Lid::operator bool() const","how":"conversion","file":"src/Unnamed.kpp","line":95,"column":15,"receiverClass":"Lid"}
-{"record":"call","from":"Tests::inCondition(const Jar&)","to":"Lid::~Lid()","how":"destruction","file":"src/Unnamed.kpp","line":93,"column":9,"receiverClass":"Lid"}
-{"record":"read","in":"Tests::inCondition(const Jar&)","variable":"Jar::lid","storage":"member","file":"src/Unnamed.kpp","line":93,"column":29,"path":"jar.lid","root":"parameter"}
-{"record":"read","in":"Tests::inCondition(const Jar&)","variable":"Jar::lid","storage":"member","file":"src/Unnamed.kpp","line":95,"column":16,"path":"jar.lid","root":"parameter"}
-{"record":"function","id":"Tests::eachMember(const Jar&)","name":"Tests::eachMember","kind":"member function","file":"src/Unnamed.kpp","line":99,"endLine":106}
-{"record":"call","from":"Tests::eachMember(const Jar&)","to":"showLid(const Lid&)","how":"call","file":"src/Unnamed.kpp","line":103,"column":9}
-{"record":"call","from":"Tests::eachMember(const Jar&)","to":"showSize(const i32&)","how":"call","file":"src/Unnamed.kpp","line":105,"column":9}
-{"record":"read","in":"Tests::eachMember(const Jar&)","variable":"Jar::lid","storage":"member","file":"src/Unnamed.kpp","line":103,"column":20,"path":"jar.lid","root":"parameter"}
-{"record":"read","in":"Tests::eachMember(const Jar&)","variable":"Jar::size","storage":"member","file":"src/Unnamed.kpp","line":105,"column":21,"path":"jar.size","root":"parameter"}
-{"record":"function","id":"Tests::eachType()","name":"Tests::eachType","kind":"member function","file":"src/Unnamed.kpp","line":110,"endLine":110}
-{"record":"call","from":"Tests::eachType()","to":"RoundJar::describe()","how":"call","file":"src/Unnamed.kpp","line":110,"column":33}
-{"record":"call","from":"Tests::eachType()","to":"SquareJar::describe()","how":"call","file":"src/Unnamed.kpp","line":110,"column":33}
-{"record":"function","id":"Tests::bothTypes()","name":"Tests::bothTypes","kind":"member function","file":"src/Unnamed.kpp","line":111,"endLine":111}
-{"record":"call","from":"Tests::bothTypes()","to":"Tests::eachType()","how":"call","file":"src/Unnamed.kpp","line":111,"column":36}
-{"record":"function","id":"RoundJar::describe()","name":"RoundJar::describe","kind":"member function","file":"src/Unnamed.kpp","line":116,"endLine":116}
-{"record":"function","id":"SquareJar::describe()","name":"SquareJar::describe","kind":"member function","file":"src/Unnamed.kpp","line":121,"endLine":121}
+{"record":"function","id":"Helper::~Helper()","name":"Helper::~Helper","kind":"member function","file":"src/Unnamed.kpp","line":80,"endLine":80}
+{"record":"function","id":"Helper::help()","name":"Helper::help","kind":"member function","file":"src/Unnamed.kpp","line":81,"endLine":81}
+{"record":"function","id":"helperOf(T*)","name":"helperOf","kind":"function","file":"src/Unnamed.kpp","line":85,"endLine":97}
+{"record":"call","from":"helperOf(T*)","to":"Local::Local(T*)","how":"construction","file":"src/Unnamed.kpp","line":96,"column":10,"receiverClass":"Local"}
+{"record":"function","id":"Local::Local(T*)","name":"Local::Local","kind":"constructor","file":"src/Unnamed.kpp","line":93,"endLine":93}
+{"record":"write","in":"Local::Local(T*)","variable":"Local::at","storage":"member","file":"src/Unnamed.kpp","line":93,"column":20,"path":"this.at","root":"this"}
+{"record":"function","id":"Local::help()","name":"Local::help","kind":"member function","file":"src/Unnamed.kpp","line":94,"endLine":94}
+{"record":"call","from":"Local::help()","to":"discard(T*)","how":"call","file":"src/Unnamed.kpp","line":94,"column":36}
+{"record":"read","in":"Local::help()","variable":"Local::at","storage":"member","file":"src/Unnamed.kpp","line":94,"column":49,"path":"this.at","root":"this"}
+{"record":"function","id":"showLid(const Lid&)","name":"showLid","kind":"function","file":"src/Unnamed.kpp","line":99,"endLine":99}
+{"record":"function","id":"showSize(const i32&)","name":"showSize","kind":"function","file":"src/Unnamed.kpp","line":100,"endLine":100}
+{"record":"function","id":"Tests::copied(const Jar&)","name":"Tests::copied","kind":"member function","file":"src/Unnamed.kpp","line":105,"endLine":105}
+{"record":"call","from":"Tests::copied(const Jar&)","to":"Lid::Lid(const Lid&)","how":"construction","file":"src/Unnamed.kpp","line":105,"column":40,"receiverClass":"Lid"}
+{"record":"call","from":"Tests::copied(const Jar&)","to":"Lid::~Lid()","how":"destruction","file":"src/Unnamed.kpp","line":105,"column":40,"receiverClass":"Lid"}
+{"record":"function","id":"Tests::assigned(Jar&, const Jar&)","name":"Tests::assigned","kind":"member function","file":"src/Unnamed.kpp","line":106,"endLine":106}
+{"record":"call","from":"Tests::assigned(Jar&, const Jar&)","to":"Lid::operator=(const Lid&)","how":"operator","file":"src/Unnamed.kpp","line":106,"column":55,"receiverClass":"Lid"}
+{"record":"function","id":"Tests::compared(const Jar&, const Jar&)","name":"Tests::compared","kind":"member function","file":"src/Unnamed.kpp","line":107,"endLine":107}
+{"record":"call","from":"Tests::compared(const Jar&, const Jar&)","to":"Lid::operator==(const Lid&) const","how":"operator","file":"src/Unnamed.kpp","line":107,"column":63,"receiverClass":"Lid"}
+{"record":"function","id":"Tests::covered(TightCover<Lid>&, const Lid&)","name":"Tests::covered","kind":"member function","file":"src/Unnamed.kpp","line":108,"endLine":108}
+{"record":"call","from":"Tests::covered(TightCover<Lid>&, const Lid&)","to":"TightCover::operator=(const T&)","how":"operator","file":"src/Unnamed.kpp","line":108,"column":71,"receiverClass":"TightCover","object":"cover","root":"parameter"}
+{"record":"function","id":"Tests::discarded(Jar*)","name":"Tests::discarded","kind":"member function","file":"src/Unnamed.kpp","line":109,"endLine":109}
+{"record":"call","from":"Tests::discarded(Jar*)","to":"discard(T*)","how":"call","file":"src/Unnamed.kpp","line":109,"column":37}
+{"record":"function","id":"Tests::measured(const Jar&, i32)","name":"Tests::measured","kind":"member function","file":"src/Unnamed.kpp","line":110,"endLine":110}
+{"record":"call","from":"Tests::measured(const Jar&, i32)","to":"Jars::whole(const Jar&)","how":"stored","file":"src/Unnamed.kpp","line":110,"column":65,"object":"measures[]","root":"global"}
+{"record":"call","from":"Tests::measured(const Jar&, i32)","to":"Jars::half(const Jar&)","how":"stored","file":"src/Unnamed.kpp","line":110,"column":65,"object":"measures[]","root":"global"}
+{"record":"call","from":"Tests::measured(const Jar&, i32)","to":"measures::lambda#1","how":"stored","file":"src/Unnamed.kpp","line":110,"column":65,"object":"measures[]","root":"global"}
+{"record":"read","in":"Tests::measured(const Jar&, i32)","variable":"measures","storage":"global","file":"src/Unnamed.kpp","line":110,"column":57,"path":"measures","root":"global"}
+{"record":"unfollowed","in":"Tests::measured(const Jar&, i32)","why":"function value","file":"src/Unnamed.kpp","line":110,"column":65}
+{"record":"function","id":"Tests::filtered()","name":"Tests::filtered","kind":"member function","file":"src/Unnamed.kpp","line":111,"endLine":111}
+{"record":"call","from":"Tests::filtered()","to":"chosen(std::FunctionImpl<bool, T*>)","how":"call","file":"src/Unnamed.kpp","line":111,"column":35}
+{"record":"call","from":"Tests::filtered()","to":"std::FunctionImpl::FunctionImpl(nullptr_t)","how":"construction","file":"src/Unnamed.kpp","line":111,"column":46,"receiverClass":"std::FunctionImpl"}
+{"record":"function","id":"Tests::inCondition(const Jar&)","name":"Tests::inCondition","kind":"member function","file":"src/Unnamed.kpp","line":113,"endLine":118}
+{"record":"call","from":"Tests::inCondition(const Jar&)","to":"Lid::operator bool() const","how":"conversion","file":"src/Unnamed.kpp","line":115,"column":9,"receiverClass":"Lid"}
+{"record":"call","from":"Tests::inCondition(const Jar&)","to":"Lid::Lid(const Lid&)","how":"construction","file":"src/Unnamed.kpp","line":115,"column":9,"receiverClass":"Lid"}
+{"record":"call","from":"Tests::inCondition(const Jar&)","to":"Lid::operator bool() const","how":"conversion","file":"src/Unnamed.kpp","line":117,"column":15,"receiverClass":"Lid"}
+{"record":"call","from":"Tests::inCondition(const Jar&)","to":"Lid::~Lid()","how":"destruction","file":"src/Unnamed.kpp","line":115,"column":9,"receiverClass":"Lid"}
+{"record":"read","in":"Tests::inCondition(const Jar&)","variable":"Jar::lid","storage":"member","file":"src/Unnamed.kpp","line":115,"column":29,"path":"jar.lid","root":"parameter"}
+{"record":"read","in":"Tests::inCondition(const Jar&)","variable":"Jar::lid","storage":"member","file":"src/Unnamed.kpp","line":117,"column":16,"path":"jar.lid","root":"parameter"}
+{"record":"function","id":"Tests::eachMember(const Jar&)","name":"Tests::eachMember","kind":"member function","file":"src/Unnamed.kpp","line":121,"endLine":128}
+{"record":"call","from":"Tests::eachMember(const Jar&)","to":"showLid(const Lid&)","how":"call","file":"src/Unnamed.kpp","line":125,"column":9}
+{"record":"call","from":"Tests::eachMember(const Jar&)","to":"showSize(const i32&)","how":"call","file":"src/Unnamed.kpp","line":127,"column":9}
+{"record":"read","in":"Tests::eachMember(const Jar&)","variable":"Jar::lid","storage":"member","file":"src/Unnamed.kpp","line":125,"column":20,"path":"jar.lid","root":"parameter"}
+{"record":"read","in":"Tests::eachMember(const Jar&)","variable":"Jar::size","storage":"member","file":"src/Unnamed.kpp","line":127,"column":21,"path":"jar.size","root":"parameter"}
+{"record":"function","id":"Tests::eachType()","name":"Tests::eachType","kind":"member function","file":"src/Unnamed.kpp","line":132,"endLine":132}
+{"record":"call","from":"Tests::eachType()","to":"RoundJar::describe()","how":"call","file":"src/Unnamed.kpp","line":132,"column":33}
+{"record":"call","from":"Tests::eachType()","to":"SquareJar::describe()","how":"call","file":"src/Unnamed.kpp","line":132,"column":33}
+{"record":"function","id":"Tests::helped(Jar*)","name":"Tests::helped","kind":"member function","file":"src/Unnamed.kpp","line":133,"endLine":133}
+{"record":"call","from":"Tests::helped(Jar*)","to":"helperOf(T*)","how":"call","file":"src/Unnamed.kpp","line":133,"column":34}
+{"record":"call","from":"Tests::helped(Jar*)","to":"Helper::help()","how":"call","file":"src/Unnamed.kpp","line":133,"column":49,"receiverClass":"Helper","object":"helperOf()","root":"result"}
+{"record":"call","from":"Tests::helped(Jar*)","to":"Local::help()","how":"call","file":"src/Unnamed.kpp","line":133,"column":49,"overrides":"Helper::help()","receiverClass":"Helper","object":"helperOf()","root":"result"}
+{"record":"function","id":"Tests::bothTypes()","name":"Tests::bothTypes","kind":"member function","file":"src/Unnamed.kpp","line":134,"endLine":134}
+{"record":"call","from":"Tests::bothTypes()","to":"Tests::eachType()","how":"call","file":"src/Unnamed.kpp","line":134,"column":36}
+{"record":"function","id":"RoundJar::describe()","name":"RoundJar::describe","kind":"member function","file":"src/Unnamed.kpp","line":139,"endLine":139}
+{"record":"function","id":"SquareJar::describe()","name":"SquareJar::describe","kind":"member function","file":"src/Unnamed.kpp","line":144,"endLine":144}
 {"record":"function","id":"measures::lambda#1","name":"measures::lambda#1","kind":"lambda","in":"measures","file":"src/Unnamed.kpp","line":75,"column":54}
 {"record":"call","from":"measures::lambda#1","to":"Jars::whole(const Jar&)","how":"call","file":"src/Unnamed.kpp","line":75,"column":88}
-{"record":"end","functions":30,"calls":27,"accesses":17}
+{"record":"end","functions":36,"calls":32,"accesses":19}
 
 > graph --under src/nowhere/ --format jsonl
 graph: no function of the program is in a file under src/nowhere/
@@ -2550,7 +2596,7 @@ usage: kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VA
   declaration NAME... [--line N] [--max-chars N] [--cursor TEXT]
   members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT] [--rev REV] [--max-chars N] [--cursor TEXT]
   references NAME... [--line N] [--limit N] [--access read|write] [--as field] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
-  callers NAME... [--line N] [--limit N] [--access read|write] [--max-chars N] [--cursor TEXT]
+  callers NAME... [--line N] [--limit N] [--access read|write] [--runs] [--max-chars N] [--cursor TEXT]
   body NAME... [--line N] [--limit N] [--full] [--match TEXT] [--context N] [--lines TEXT] [--rev REV] [--diff REV] [--only function|class|variable] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
   implementations NAME... [--line N] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
   tests NAME... [--line N] [--limit N] [--changed TEXT] [--max-chars N] [--cursor TEXT]
@@ -2811,7 +2857,7 @@ function Ledger::add  src/Ledger.kpp:80-84
   }
 
 > changed --stamp stamp.txt
-note: the stamp of 232 functions and classes is written to <project>/stamp.txt
+note: the stamp of 239 functions and classes is written to <project>/stamp.txt
 
 > changed --since stamp.txt
 functions whose code changed (0)

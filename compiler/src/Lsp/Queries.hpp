@@ -87,7 +87,10 @@ const std::vector<QueryTool>& queryTools()
      {{"names", "strings", names, true, true, nullptr, "name"},
       {"line", "integer", line},
       {"limit", "integer", "At most this many functions of each (default 200)"},
-      {"access", "string", "Only the functions that read it, or only those that write it", false, false, "read,write"}}},
+      {"access", "string", "Only the functions that read it, or only those that write it", false, false, "read,write"},
+      {"runs", "boolean",
+       "Every function that runs it, not only those that name it: a destructor, a constructor, a conversion, an override of a "
+       "virtual function called. Some seconds on a large program, the first time after a change"}}},
     {"body",
      "A function's or a class's code, instead of reading its file: the text that edit and replace change. "
      "A class over 60 lines is an overview, its functions folded (body CLASS::FUNCTION gives one). rev: its text at a "

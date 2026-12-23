@@ -8,6 +8,7 @@
 #include "lexer.hpp"
 #include "parser.hpp"
 #include "LineStarts.hpp"
+#include "Parallel.hpp"
 #include "fix.hpp"
 #include <chrono>
 #include <algorithm>
@@ -1304,10 +1305,25 @@ namespace
       ScopesByName scopes;
       std::unordered_map<const Decl*, Decl*> staticDeclarations;
       std::unordered_map<const Decl*, std::vector<ClassDecl*>> derived; // direct derived classes, by the base's canonical declaration
+      // The classes written in functions, and by function the member functions of its own.
+      bool localsKnown = false;
+      std::vector<ClassDecl*> localClasses;
+      std::unordered_map<const Decl*, std::vector<FunctionDecl*>> localFunctions;
+      // What the queries that walk calls ask of the whole program (CallGraph::Shared), kept from one to the next.
+      std::shared_ptr<void> callGraph;
+      std::shared_ptr<void> callsTo; // the calls of the whole program by what they run (CallQueries::CallsTo)
       // The call graph's copies of functions it types again for each element of a `for constexpr` or an expansion, by the
       // instantiation's code.
-      std::unordered_map<const FunctionDecl*, FunctionDecl*> elementCopies;
+      struct ElementCopy
+      {
+        std::mutex reading;
+        bool made = false;
+        FunctionDecl* code = nullptr; // null where there is none
+        std::unordered_map<Decl*, Decl*> originals; // its local classes' functions, and those they are copies of
+      };
+      std::unordered_map<const FunctionDecl*, std::unique_ptr<ElementCopy>> elementCopies;
     };
+    std::mutex elementCopiesMutex, startsMutex; // of cache.elementCopies and cache.starts
 
 
     // An open document's URI as the client sent it, another file's in the client's style (driveStyle).
@@ -2020,6 +2036,7 @@ namespace
 
     const LineStarts& startsOf(const ParsedFile* f)
     {
+      std::lock_guard lock(startsMutex); // (a query's threads ask it)
       auto found = cache.starts.find(f);
       if (found == cache.starts.end())
         found = cache.starts.emplace(f, LineStarts(f->text)).first;
@@ -3606,12 +3623,89 @@ namespace
       log("constructions: %zu, %.3f s", cache.constructions.size(), std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
     }
 
+    // The member functions of the classes and enums written in a function's code, in their order; classes: those classes.
+    static std::vector<FunctionDecl*> localFunctionsOf(FunctionDecl* f, std::vector<ClassDecl*>* classes = nullptr)
+    {
+      std::vector<FunctionDecl*> out;
+      auto add = [&](Span<Decl*> members)
+      {
+        for (Decl* m : members)
+          if (m->kind == NodeKind::FunctionDecl)
+            out.push_back(static_cast<FunctionDecl*>(m));
+      };
+      forEachNode(f->body, [&](Node* n)
+      {
+        if (n->kind == NodeKind::EnumDecl)
+          add(static_cast<EnumDecl*>(n)->members);
+        else if (auto* c = n->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(n) : nullptr; c && !c->lambda)
+        {
+          add(c->members);
+          if (classes)
+            classes->push_back(c);
+        }
+      });
+      return out;
+    }
+
+    void knowLocals(const KeptProgram& program)
+    {
+      if (cache.localsKnown)
+        return;
+      cache.localsKnown = true;
+      struct Part
+      {
+        std::vector<ClassDecl*> classes;
+        std::vector<std::pair<const Decl*, std::vector<FunctionDecl*>>> functions;
+      };
+      std::vector<Part> parts(program.files.size());
+      parallelFor(program.files.size(), std::max(1u, std::thread::hardware_concurrency()), [&](size_t i)
+      {
+        std::function<void(Span<Decl*>)> walk = [&](Span<Decl*> decls)
+        {
+          for (Decl* d : decls)
+          {
+            if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body)
+            {
+              std::vector<FunctionDecl*> own = localFunctionsOf(static_cast<FunctionDecl*>(d), &parts[i].classes);
+              for (FunctionDecl* inner : own) // (one of a local class can have a class of its own)
+                if (inner->body)
+                  if (std::vector<FunctionDecl*> of = localFunctionsOf(inner); !of.empty())
+                    parts[i].functions.push_back({inner, std::move(of)});
+              if (!own.empty())
+                parts[i].functions.push_back({d, std::move(own)});
+            }
+            else if (d->kind == NodeKind::EnumDecl)
+              walk(static_cast<EnumDecl*>(d)->members);
+            else
+              walk(childrenOf(d));
+          }
+        };
+        walk(program.files[i]->decls);
+      });
+      for (Part& p : parts)
+      {
+        cache.localClasses.insert(cache.localClasses.end(), p.classes.begin(), p.classes.end());
+        for (auto& [f, own] : p.functions)
+          cache.localFunctions[f] = std::move(own);
+      }
+    }
+
     // Every class definition's direct bases, as derived classes by the base's canonical declaration
     // (a base's NamedType as the resolver resolved it; an alias or a dependent base is left out).
     void knowDerived(const KeptProgram& program)
     {
       if (cache.derivedKnown)
         return;
+      auto add = [&](ClassDecl* c)
+      {
+        for (const ClassDecl::Base& b : c->bases)
+        {
+          Type* t = b.type;
+          if (t && t->kind == NodeKind::NamedType)
+            if (Decl* base = static_cast<NamedType*>(t)->resolved; base && base->kind == NodeKind::ClassDecl)
+              cache.derived[canonical(*program.global, base)].push_back(c);
+        }
+      };
       std::function<void(Span<Decl*>)> walk = [&](Span<Decl*> decls)
       {
         for (Decl* d : decls)
@@ -3619,19 +3713,15 @@ namespace
             walk(static_cast<NamespaceDecl*>(d)->decls);
           else if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isDefinition)
           {
-            auto* c = static_cast<ClassDecl*>(d);
-            for (const ClassDecl::Base& b : c->bases)
-            {
-              Type* t = b.type;
-              if (t && t->kind == NodeKind::NamedType)
-                if (Decl* base = static_cast<NamedType*>(t)->resolved; base && base->kind == NodeKind::ClassDecl)
-                  cache.derived[canonical(*program.global, base)].push_back(c);
-            }
-            walk(c->members);
+            add(static_cast<ClassDecl*>(d));
+            walk(static_cast<ClassDecl*>(d)->members);
           }
       };
       for (ParsedFile* f : program.files)
         walk(f->decls);
+      knowLocals(program);
+      for (ClassDecl* c : cache.localClasses)
+        add(c);
       cache.derivedKnown = true;
     }
 
@@ -6410,6 +6500,13 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
         one = q.holders(value, line, limit, wrong);
       else if (tool == "references")
         one = q.references(value, line, limit, text("access"), wrong);
+      else if (tool == "callers" && args["runs"].boolean)
+      {
+        if (!text("access").empty())
+          wrong = "callers: runs is of a function, access of a variable's reads or writes: one of them";
+        else if (CallQueries c = calls(wrong); wrong.empty())
+          one = c.callers(value, line, wrong);
+      }
       else if (tool == "callers")
         one = q.callers(value, line, limit, text("access"), wrong);
       else if (tool == "body")

@@ -25,7 +25,7 @@ files. `kpp query --help` lists the tools:
 | `declaration NAME... [--line N]` | each declaration of the name (several under their files) as written (a signature, an alias's type, a variable's type and initializer, a template's header), its comment, and its definition's place when that is elsewhere |
 | `members NAME... [--what all\|fields\|methods\|types] [--inherited] [--filter TEXT] [--rev REV]` | a class's, struct's or enum's members by group, each with its line, its access (in a class; with its label's audience, `private(package)`, `private(Belt::drop)`), its declaration and its comment's first line; its friend classes last (`friends:`); an enum's built-ins (`count`, `str()` ...) on one line; `--inherited` adds the bases' public and protected members, an overridden one once; a class whose members would take more than 4,000 characters is answered by their number of each kind, unless `--what` (`all` too) or `--filter` says which; a filter no member's name holds says so ("Templates and aliases" for a template's and an alias's); `--rev`: the members its file declares at a revision |
 | `references NAME... [--line N] [--limit N] [--access read\|write] [--as field]` | every use the compiler resolved, by file and line, each with the function it is in and the line's text (a virtual function's through what it overrides and its overrides, a constructor's constructions, a function's or class's name in an audience's list, `private(Belt::drop)`); a variable's, data member's or parameter's each marked `read` or `write` and the writes counted, or with `--access` one kind alone ("Reads and writes"); then the places where the name appears and nothing was resolved: code the cell does not compile (`if constexpr`, `when`: "not compiled in this cell") and templates no instance uses; with `--access` those are counted, not listed, as none is known to read or write; `--as field`: not a type's uses but what holds it ("What holds a type") |
-| `callers NAME... [--line N] [--limit N] [--access read\|write]` | the functions with a use, each once, under its file with the line of its first use and the number of uses; of a variable or data member, `writes` on those that write it, or with `--access` only the functions that write it (or read it); an audience's list that names a function calls it not |
+| `callers NAME... [--line N] [--limit N] [--access read\|write] [--runs]` | the functions with a use, each once, under its file with the line of its first use and the number of uses; of a variable or data member, `writes` on those that write it, or with `--access` only the functions that write it (or read it); an audience's list that names a function calls it not; `--runs`: every function that runs it, named there or not (a destructor, a constructor, a conversion, an override of what is called), as `callees` reads each ("Calls"), over the whole program and its libraries |
 | `body NAME... [--line N] [--limit N] [--full] [--match REGEX [--context N]] [--lines FIRST-LAST] [--rev REV] [--diff REV]` | the text and the comment above it, its first line and every tenth numbered: a function's definition (an out-of-line member's, with its in-class comment), a variable's declaration, a test, a class or enum; one of more than 60 lines as an overview ("A class's overview"), `--full` its whole text; `--match` and `--lines`: only some lines of its whole text ("Part of a declaration"); `--rev`: its text at a revision, `--diff`: what changed in it since one ("Another revision") |
 | `implementations NAME... [--line N]` | a class's derived classes at every depth, or a virtual function's overrides |
 | `tests NAME... [--line N] [--limit N]`, `tests --changed REV [--limit N]` | the tests that reach it and the test runner's arguments that run them ("Which tests run it"); `--changed`: those that reach the functions the files change against a revision ("The tests of a change") |
@@ -284,7 +284,8 @@ function, and its overrides in the classes derived from the object's static clas
 written with its class (`super::update()`, `Base::update()`) and one of a function that is not virtual run that function
 alone. A lambda's code is part of the function's it is written in, unless `--lambdas`. A template's code is that of its
 instances: of the one a call's arguments and object say, else of all of them. The body of a `for constexpr` and the
-pattern of a pack's expansion or of a fold are read for each element.
+pattern of a pack's expansion or of a fold are read for each element. A class written in a function has functions of its
+own, which a virtual call can run too; written in a template, it is one in each instance.
 
 What runs unnamed is read from the types (CallGraph::Reader): operators and conversions (a condition's, an argument's, a
 comparison's operand's), the constructor of each object made (a variable, an argument given by value, a temporary, a
@@ -308,6 +309,11 @@ exception (what catches it destroys it), and what makes the globals before `main
 `--depth N` follows N calls from it (default 1, its own code's), each function under the depth it is first reached at with
 the function and place of that call; the calls beyond the depth are counted. `--limit` (200) cuts each list. `--sites`
 lists every call instead, with its line and column and its object's path (`on this.machines[]`).
+
+`callers FUNCTION --runs` (CallQueries::callers) turns it round: every function of the program and its libraries whose
+code runs it, with how when it does not name it (`(destruction)`, `(stored)` for a call through a value it is put into).
+The first such query after a change reads the whole program's calls (some seconds on a large one); the compile server keeps
+them for the next.
 
 `path FROM TO` gives one shortest chain of calls from the first function to the second, by the same walk: each function
 under its file with its line and the line it makes the next call at (`calls at 907`; with the file when that is
