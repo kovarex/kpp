@@ -18319,6 +18319,9 @@ auto GlobalScope::Impl::constRangeFor(RangeForStmt* r, const TypeContext& ctx, s
   if (!structured && v->name.parts.size() != 1)
     return ConstFlow::Failed;
   uint32_t name = structured ? constHiddenSymbol : v->name.parts[0].symbol;
+  const Ty* typed = r->range->ty && r->range->ty->isKnown() && !types.isDependent(r->range->ty) ? types.stripRef(r->range->ty) : nullptr;
+  // `for (i32 x : &row)`: the loop is over the pointer itself. (An array's value is a pointer too, to its first element.)
+  const bool byFreeFunctions = typed && rangeOfFreeFunctionsAlone(r->range, types.unqualified(typed));
   std::optional<ConstPlace> range;
   {
     // `auto&& range = r->range;`, a full expression of its own: the object it makes or names a part of lives for the loop, and
@@ -18344,7 +18347,7 @@ auto GlobalScope::Impl::constRangeFor(RangeForStmt* r, const TypeContext& ctx, s
       std::optional<ConstValue> value = ran    ? ran
                                         : list ? constKeeping(true, [&] { return constInitialize(list, r->range, ctx, depth + 1); })
                                                : constKeeping(true, [&] { return constValue(r->range, ctx, depth + 1); });
-      if (!value || !value->isObject())
+      if (!value || !(value->isObject() || byFreeFunctions))
         return ConstFlow::Failed;
       constKeepBound(env, env.size(), 0);
       env.push_back(constBinding(constRangeSymbol, *value, value->type)); // the temporary the loop holds
@@ -18365,9 +18368,15 @@ auto GlobalScope::Impl::constRangeFor(RangeForStmt* r, const TypeContext& ctx, s
       return ConstFlow::Failed;
   }
   std::optional<ConstValue> held = constRead(*range);
-  if (!held || !held->isObject())
+  const Ty* ht = held && held->type ? types.unqualified(held->type) : nullptr;
+  if (!held || !(held->isObject() || byFreeFunctions))
     return ConstFlow::Failed;
-  const Ty* ht = held->type ? types.unqualified(held->type) : nullptr;
+  // The object whose elements the loop visits: the range, or what it points to.
+  auto iterated = [&]() -> std::optional<ConstValue>
+  {
+    std::optional<ConstValue> now = constRead(*range);
+    return now && byFreeFunctions && now->isAddress() ? constReadTarget(*now, depth + 1) : now;
+  };
   std::shared_ptr<const std::vector<ConstValue>> pointed; // the array begin() and end() point into
   std::optional<ConstValue> first;                        // or the element of the evaluation's own begin() points at
   size_t from = 0, to = 0;
@@ -18381,12 +18390,11 @@ auto GlobalScope::Impl::constRangeFor(RangeForStmt* r, const TypeContext& ctx, s
     pointed = held->parts;
     to = pointed->size();
   }
-  else if (ht->kind == TyKind::Class)
+  else if (ht->kind == TyKind::Class || byFreeFunctions)
   {
     // The range as the loop holds it, `auto&& range`: const where its expression is, as the walk typed it (else as its place
     // is), whose begin() and end() overload resolution chooses, `begin() const` for a const one alone. (Until 2026-12-22 a
     // loop reading its elements, `for (const T& v : table)`, called `begin() const` of a table that is not const, silently.)
-    const Ty* typed = r->range->ty && r->range->ty->isKnown() && !types.isDependent(r->range->ty) ? types.stripRef(r->range->ty) : nullptr;
     const Ty* object = types.qualified(ht, typed ? typed->isConst : !range->writable(), false);
     std::optional<ConstValue> b = constRangeEnd(*held, object, symBegin, *range, ctx, depth + 1);
     std::optional<ConstValue> e = constRangeEnd(*held, object, symEnd, *range, ctx, depth + 1);
@@ -18414,6 +18422,8 @@ auto GlobalScope::Impl::constRangeFor(RangeForStmt* r, const TypeContext& ctx, s
       pointed = b->parts;
       from = size_t(b->i);
       to = size_t(e->i);
+      if (byFreeFunctions)
+        held = iterated();
     }
   }
   else
@@ -18503,10 +18513,10 @@ auto GlobalScope::Impl::constRangeFor(RangeForStmt* r, const TypeContext& ctx, s
       return ConstFlow::Failed;
     if (flow == ConstFlow::Returned || flow == ConstFlow::Failed)
       return flow;
-    if (!places && pointed && ht && ht->kind == TyKind::Class)
+    if (!places && pointed && ht && (ht->kind == TyKind::Class || byFreeFunctions))
     {
-      std::optional<ConstValue> now = constRead(*range);
-      if (!now || now->parts != held->parts)
+      std::optional<ConstValue> now = iterated();
+      if (!now || !held || now->parts != held->parts)
         return ConstFlow::Failed; // the object iterated was changed: its pointers read the old array
     }
     if (flow == ConstFlow::Break)
