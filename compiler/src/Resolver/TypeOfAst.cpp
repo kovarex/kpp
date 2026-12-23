@@ -4456,6 +4456,8 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
     LambdaExpr* l = lambdaOf(c);
     if (!l)
       return std::nullopt;
+    // (its constraints: until 2026-12-23 not asked, `isInvocable<decltype([](Small auto x) {...}), i64>` true, silently)
+    ClosureCall* constrainedCall = constrainedClosure(c);
     if (l->templateParams.empty())
     {
       if (result)
@@ -4463,6 +4465,8 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
       size_t required = 0;
       for (Decl* p : l->params)
         required += !static_cast<ParamDecl*>(p)->defaultValue;
+      if (constrainedCall && !constraintsHold(&constrainedCall->decl, {}))
+        return false;
       return accepts(c->args, false, 0, l->params.size() == c->args.size() ? required : SIZE_MAX);
     }
     // A generic lambda: its `auto` parameters deduce from the arguments.
@@ -4485,16 +4489,21 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
     if (!pack && args.size() != params.size())
       return false;
     std::optional<bool> taken = accepts(Span<const Ty*>{params.data(), uint32_t(params.size())}, pack);
-    if (result && taken && *taken)
+    if ((result || constrainedCall) && taken && *taken)
     {
-      // (its result: that of its call operator for these arguments, its body typed for them, as genericLambdaCall has it)
       Subst own;
       for (Decl* p : l->templateParams)
         if (const Ty* t = deduced.find(p); t && t->isKnown() && !types.isDependent(t))
           own.pairs.push_back({p, t});
       if (own.pairs.size() == l->templateParams.size())
-        if (const Ty* callTy = checkLambdaInstance(c, own, nullptr, nullptr); callTy && callTy->kind == TyKind::Function)
-          *result = callTy->inner;
+      {
+        if (constrainedCall && !constraintsHold(&constrainedCall->decl, own))
+          return false;
+        // (its result: that of its call operator for these arguments, its body typed for them, as genericLambdaCall has it)
+        if (result)
+          if (const Ty* callTy = checkLambdaInstance(c, own, nullptr, nullptr); callTy && callTy->kind == TyKind::Function)
+            *result = callTy->inner;
+      }
     }
     return taken;
   }

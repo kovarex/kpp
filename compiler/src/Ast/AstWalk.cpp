@@ -460,6 +460,7 @@ namespace
           stmt(c->body);
           decl(c->closure);
           expr(c->noexceptCondition);
+          expr(c->requiresClause);
           break;
         }
         case NodeKind::BraceInitExpr:
@@ -681,8 +682,8 @@ void markRequiredThis(Span<Decl*> decls)
         declaredTypes.push_back(static_cast<FunctionDecl*>(n)->returnType); // (a trailing one is code: `this` is in scope there)
         break;
       // A data member's type keeps a bare name. So do, as before the walk reached them (until 2026-12-12 it did not, and a
-      // compile server's kept file left their tokens stale), a class's, a variable template's and a deduction guide's
-      // requires clause, a variable's alignas, a deduction guide's types, a lambda's and a function type's noexcept
+      // compile server's kept file left their tokens stale), a class's, a variable template's, a deduction guide's and a
+      // lambda's requires clause, a variable's alignas, a deduction guide's types, a lambda's and a function type's noexcept
       // condition and a placeholder's concept.
       case NodeKind::ClassDecl:
         for (Decl* member : static_cast<ClassDecl*>(n)->members)
@@ -704,6 +705,7 @@ void markRequiredThis(Span<Decl*> decls)
       }
       case NodeKind::LambdaExpr:
         declaredTypes.push_back(static_cast<LambdaExpr*>(n)->noexceptCondition);
+        declaredTypes.push_back(static_cast<LambdaExpr*>(n)->requiresClause);
         break;
       case NodeKind::FunctionType:
         declaredTypes.push_back(static_cast<FunctionType*>(n)->noexceptCondition);

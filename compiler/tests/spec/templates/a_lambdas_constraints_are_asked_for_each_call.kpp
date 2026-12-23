@@ -1,0 +1,68 @@
+// spec: [temp.constr.decl] 3, [over.match.viable] 3 — a lambda's constraints, the clause after its template parameters, the one after its parameters and its parameters' concepts, are its call operator's: a call that they refuse is none, for `requires { f(t); }`, std::isInvocable and an overload set of closures alike
+// found by reading what remains of Blender's conversion: the clause after the parameters was read and dropped (`[](auto x) requires (sizeof(x) == 4) {...}` took an i64), the one before them a parse error, and `Small auto x` was asked only among several closures of one class: every call and every isInvocable held, silently
+template<typename T> concept Small = sizeof(T) <= 4;
+template<typename T, typename U> concept Same = std::isSame<T, U>;
+
+template<typename... Ts> struct Overload : Ts...
+{
+  using Ts::operator()...;
+};
+template<typename... Ts> Overload(Ts...) -> Overload<Ts...>;
+
+template<typename F, typename... Ts> constexpr bool takes = requires(F f, Ts... values) { f(values...); };
+
+template<typename F> void show(const char *name, F)
+{
+  std::println(name, ": ", takes<F, i8>, " ", takes<F, i32>, " ", takes<F, i64>, " | ", std::isInvocable<F, i8>, " ", std::isInvocable<F, i32>, " ",
+               std::isInvocable<F, i64>);
+}
+
+// What a clause names of the template around the lambda: its parameter, an alias and a constant of its body.
+template<typename T> void around(const char *name)
+{
+  using Pair = std::Pair<T, T>;
+  static constexpr usize limit = sizeof(Pair);
+  std::println(name);
+  show("  parameter", [](auto x) requires (sizeof(x) == sizeof(T)) { (void)x; });
+  show("  alias", [](auto x) requires (sizeof(x) <= sizeof(Pair)) { (void)x; });
+  show("  constant", [](auto x) requires (sizeof(x) < limit) { (void)x; });
+  show("  concept's argument", [](Same<T> auto x) { (void)x; });
+  show("  no template itself", [](i32 x) requires (sizeof(T) == 4) { (void)x; });
+}
+
+template<typename T> struct Kept
+{
+  static constexpr usize size = sizeof(T);
+  auto filter() const { return [](auto x) requires (sizeof(x) == size) { (void)x; }; }
+};
+
+// One closure for each element, constrained by that element.
+template<typename... Ts> auto each()
+{
+  return Overload{[](auto x) requires Same<decltype(x), Ts> { (void)x; return i32(sizeof(Ts)); }...};
+}
+
+i32 main()
+{
+  show("after the parameters", [](auto x) requires (sizeof(x) == 4) { (void)x; });
+  show("a concept there", []<typename T>(T x) requires Small<T> { (void)x; });
+  show("before the parameters", []<typename T> requires Small<T> (T x) { (void)x; });
+  show("in parentheses", []<typename T> requires (sizeof(T) == 1 || sizeof(T) == 8) (T x) { (void)x; });
+  show("both", []<typename T> requires Small<T> (T x) requires (sizeof(x) > 1) { (void)x; });
+  show("a concept's parameter", []<Small T>(T x) { (void)x; });
+  show("a constrained auto", [](Small auto x) { (void)x; });
+  show("a requires expression", [](auto x) requires requires { x << 40; } && (!Small<decltype(x)>) { (void)x; });
+  around<i32>("of i32");
+  around<i64>("of i64");
+  show("of a member", Kept<i32>{}.filter());
+
+  Overload sizes{[](auto x) requires (sizeof(x) <= 4) { (void)x; return 1; }, [](auto x) requires (sizeof(x) > 4) { (void)x; return 2; }};
+  std::println(sizes(i8(1)), " ", sizes(1), " ", sizes(i64(1)));
+  Overload narrower{[](auto x) { (void)x; return 1; }, [](Small auto x) { (void)x; return 2; }, [](Small auto x) requires (sizeof(x) == 1) { (void)x; return 3; }};
+  std::println(narrower(i64(1)), " ", narrower(1), " ", narrower(i8(1)));
+  auto set = each<i8, i64>();
+  std::println(set(i8(1)), " ", set(i64(1)), " ", takes<decltype(set), i32>);
+
+  auto called = []<typename T> requires Small<T> (T x) { return x + 1; };
+  std::println(called(1), " ", called.operator()<i8>(2));
+}
