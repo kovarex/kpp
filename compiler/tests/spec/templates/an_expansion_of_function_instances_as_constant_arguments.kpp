@@ -1,0 +1,51 @@
+// spec: an expansion of an expression gives a constant template argument for each element of its packs ([temp.variadic] 5): `all<&size<Ts>...>()` the functions size<i8> and size<i16>, also a member's and a converted function's
+// found 2026-12-23: `all<&size<Ts>...>()` was an error, "no matching function"
+template<typename T>
+constexpr i32 size() { return i32(sizeof(T)); }
+struct Q
+{
+  template<typename T>
+  constexpr i32 plus() const { return i32(sizeof(T)) + 10; }
+};
+template<typename T>
+i32 pick(T) { return i32(sizeof(T)); }
+
+template<i32 (*... Fs)()>
+constexpr i32 all()
+{
+  i32 result = 0;
+  ((result = result * 10 + Fs()), ...);
+  return result;
+}
+template<auto... Fs>
+constexpr i32 any() { return (0 + ... + Fs()); }
+template<i32 (Q::*... Ms)() const>
+constexpr i32 members()
+{
+  Q q;
+  return (0 + ... + (q.*Ms)());
+}
+
+template<typename... Ts>
+constexpr i32 every() { return all<&size<Ts>...>(); }
+template<typename... Ts>
+constexpr i32 everyAny() { return any<size<Ts>...>(); }
+template<typename... Ts>
+constexpr i32 everyMember() { return members<&Q::plus<Ts>...>(); }
+template<typename... Ts>
+constexpr i32 afterOne() { return all<&size<i64>, &size<Ts>...>(); }
+template<typename... Ts>
+i32 oneEach() { return (0 + ... + all<&size<Ts>>()); }
+
+i32 main()
+{
+  constexpr i32 two = every<i8, i16>();
+  constexpr i32 none = every<>();
+  constexpr i32 anyOfThree = everyAny<i8, i16, i32>();
+  constexpr i32 member = everyMember<i8, i16>();
+  constexpr i32 after = afterOne<i8, i16>();
+  std::println(two, " ", every<i8, i16>(), " ", none, " ", every<>());
+  std::println(anyOfThree, " ", everyAny<i8, i16, i32>(), " ", member, " ", everyMember<i8, i16>(), " ", after, " ", afterOne<i8, i16>());
+  std::println(oneEach<i8, i16, i32>());
+  return 0;
+}
