@@ -1,0 +1,45 @@
+// spec: every element of an expansion takes part in deducing what its pattern names: a pack beside the element, `List<Ts, Us...>...`, constants of a pack of types, `Constant<Ts, Vs>...`, bounds, `const Ts (&... cells)[Ns]`, and members of a pack of classes, `Rs (Cs::*...)() const` ([temp.deduct.type] 9, 13)
+// found 2026-12-23: beside Unreal's Lyra; such partial specializations were never taken, and the calls did not resolve or called another function, silently
+template<typename... Ts> struct List { };
+template<typename T> struct Box { };
+template<typename T, T V> struct Constant { };
+template<i32 N> struct Num { };
+// inner packs deduced from every element
+template<typename T> struct Same { constexpr static i32 value = 0; };
+template<typename... Ts, typename... Us> struct Same<List<List<Ts, Us...>...>> { constexpr static i32 value = 100 * i32(sizeof...(Ts)) + i32(sizeof...(Us)); };
+template<typename... Ts, typename... Us> i32 same(List<Ts, Us...>...) { return 100 * i32(sizeof...(Ts)) + i32(sizeof...(Us)); }
+// constants whose types are a pack
+template<typename T> struct Typed { constexpr static i32 value = 0; };
+template<typename... Ts, Ts... Vs> struct Typed<List<Constant<Ts, Vs>...>> { constexpr static i32 value = 10 * i32(sizeof...(Vs)) + (0 + ... + i32(Vs)); };
+template<typename... Ts, Ts... Vs> i32 typed(Constant<Ts, Vs>...) { return 10 * i32(sizeof...(Vs)) + (0 + ... + i32(Vs)); }
+// arrays of two packs
+template<typename... Ts, usize... Ns> i32 arrays(const Ts (&... cells)[Ns]) { return (0 + ... + i32(sizeof(cells) * 10 / Ns + Ns)); }
+template<typename T> struct Rows { constexpr static i32 value = 0; };
+template<typename... Ts, usize... Ns> struct Rows<List<Ts[Ns]...>> { constexpr static i32 value = (0 + ... + i32(sizeof(Ts) * 10 + Ns)); };
+// aliases that make a function type
+template<typename A, typename... Bs> using Fn = A (*)(Bs...);
+template<typename T> struct Arity { constexpr static i32 value = -1; };
+template<typename R, typename... As> struct Arity<R (*)(As...)> { constexpr static i32 value = 10 * i32(sizeof(R)) + i32(sizeof...(As)); };
+template<typename... Ts> struct Outer { template<typename... Us> static i32 f() { i32 n = 0; ((n = n * 100 + Arity<Fn<Us, Ts...>>::value), ...); return n; }
+  template<typename... Us> static i32 g(List<Fn<Us, Ts...>...>) { return i32(sizeof...(Us)); } };
+template<typename... Ts> i32 own() { i32 n = 0; ((n = n * 100 + Arity<Fn<Ts, Ts...>>::value), ...); return n; }
+// members of classes of a pack
+struct A { i8 a = 1; i8 get() const { return 5; } };
+struct B { i16 b = 2; i16 get() const { return 6; } };
+template<typename... Cs, typename... Ms> i32 members(Ms Cs::*...) { return i32(sizeof...(Cs)) * 100 + (0 + ... + i32(sizeof(Ms))); }
+template<typename... Cs, typename... Rs> i32 functions(Rs (Cs::*...fs)() const) { return i32(sizeof...(Rs)) * 100 + (0 + ... + i32((Cs().*fs)())); }
+template<typename T> struct Member { constexpr static i32 value = 0; };
+template<typename... Cs, typename... Rs> struct Member<List<Rs (Cs::*)() const...>> { constexpr static i32 value = (1 + ... + i32(sizeof(Rs) + sizeof(Cs))); };
+i32 main()
+{
+  std::println(Same<List<List<i8, i32, i64>, List<i16, i32, i64>>>::value, " ", Same<List<List<i8, i32>, List<i16, i64>>>::value, " ", Same<List<List<i8>>>::value, " ", Same<List<>>::value);
+  std::println(same(List<i8, i32, i64>(), List<i16, i32, i64>()), " ", same(List<i8>()), " ", same());
+  std::println(Typed<List<Constant<i8, i8(3)>, Constant<i32, 4>>>::value, " ", Typed<List<Constant<bool, true>>>::value, " ", Typed<List<>>::value, " ", Typed<List<i8>>::value);
+  std::println(typed(Constant<i8, i8(3)>(), Constant<i32, 4>()), " ", typed());
+  const i8 x[3] = {};
+  const i32 y[2] = {};
+  std::println(arrays(x, y), " ", arrays(x), " ", arrays(), " ", Rows<List<i8[3], i32[2]>>::value, " ", Rows<List<i8>>::value);
+  std::println(Outer<i8, i16>::f<i32, i64>(), " ", Outer<>::f<i32>(), " ", Outer<i8, i16>::g(List<i32 (*)(i8, i16), i64 (*)(i8, i16)>()), " ", own<i8, i16>());
+  std::println(members(&A::a, &B::b), " ", functions(&A::get, &B::get), " ", Member<List<i8 (A::*)() const, i16 (B::*)() const>>::value, " ", Member<List<i8 A::*>>::value);
+  return 0;
+}

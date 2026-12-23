@@ -1,0 +1,22 @@
+// spec: a pack that a pattern of parameters names inside, `Us` of `List<Ts, Us...>...`, is empty where the call has no argument for the parameters ([temp.arg.explicit] 4)
+// found 2026-12-23: beside Unreal's Lyra; the call did not resolve
+template<typename... Ts> struct List { };
+template<typename A, typename B> struct Pair { };
+template<typename... Ts, typename... Us> i32 same(List<Ts, Us...>...) { return 100 * i32(sizeof...(Ts)) + i32(sizeof...(Us)); }
+template<typename... Ts, typename... Us> i32 inner(List<Ts, Pair<Us, i8>...>...) { return 100 * i32(sizeof...(Ts)) + i32(sizeof...(Us)); }
+template<typename... Ts, typename... Us> i32 beside(List<Us...>, List<Ts, Us...>...) { return 100 * i32(sizeof...(Ts)) + i32(sizeof...(Us)); }
+template<typename T, typename... Ts> i32 one(List<T, Ts...>...) { return 1; }
+template<typename... Ts> i32 one() { return 2; }
+template<typename... Os> struct Outer
+{
+  template<typename... Ts, typename... Us> static i32 f(List<Os...>, Pair<List<Os...>, List<Ts, Us...>>...) { return 100 * i32(sizeof...(Ts)) + 10 * i32(sizeof...(Us)) + i32(sizeof...(Os)); }
+};
+i32 main()
+{
+  std::println(same(), " ", same(List<i8, i16>()), " ", inner(), " ", inner(List<i8, Pair<i32, i8>, Pair<i64, i8>>(), List<i16, Pair<i32, i8>, Pair<i64, i8>>()));
+  std::println(beside(List<i8, i16>()), " ", beside(List<i8, i16>(), List<i32, i8, i16>()), " ", beside(List<>()), " ", one());
+  std::println(Outer<i8>::f(List<i8>()), " ", Outer<i8>::f(List<i8>(), Pair<List<i8>, List<i8, i16>>()), " ", Outer<>::f(List<>()));
+  auto lambda = []<typename... Ts, typename... Us>(List<Ts, Us...>...) { return 100 * i32(sizeof...(Ts)) + i32(sizeof...(Us)); };
+  std::println(lambda(), " ", lambda(List<i8, i16, i32>()));
+  return 0;
+}

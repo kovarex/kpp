@@ -1,0 +1,53 @@
+// spec: `List<Box<Ts>...>` deduces Ts also for class template arguments, a conversion function, a target type, an explicit specialization, a constrained partial specialization, a class derived from it, and beside default arguments and qualifiers ([temp.deduct.type] 9, [over.match.class.deduct], [temp.deduct.conv], [temp.deduct.funcaddr])
+// found 2026-12-23: beside Unreal's Lyra; none of these deduced it, some of them silently
+template<typename... Ts> struct List { };
+template<typename T> struct Box { };
+template<typename A, typename B> struct Pair { };
+template<typename T> concept Small = sizeof(T) <= 2;
+// class template argument deduction
+template<typename... Ts> struct Held { constexpr static i32 count = i32(sizeof...(Ts)); constexpr static i32 size = (0 + ... + i32(sizeof(Ts))); Held(List<Box<Ts>...>) { } };
+template<typename T> struct Kept { constexpr static i32 value = i32(sizeof(T)); Kept(T) { } template<typename... Ts> Kept(List<Box<Ts>...>, i32) { } };
+template<typename... Ts> Kept(List<Box<Ts>...>, i32) -> Kept<i64>;
+// conversion functions
+struct Any { template<typename... Ts> implicit operator List<Box<Ts>...>() const { Any::last = 10 * i32(sizeof...(Ts)) + (0 + ... + i32(sizeof(Ts))); return {}; } static inline i32 last = 0; };
+i32 taken(List<Box<i8>, Box<i16>>) { return Any::last; }
+// a target type
+template<typename... Ts> i32 aimed(List<Box<Ts>...>) { return 10 * i32(sizeof...(Ts)) + (0 + ... + i32(sizeof(Ts))); }
+template<typename T> i32 aimed(T) { return -1; }
+// an explicit specialization
+template<typename... Ts> i32 special(List<Box<Ts>...>) { return 1; }
+template<> i32 special(List<Box<i8>, Box<i16>>) { return 2; }
+template<> i32 special<i32>(List<Box<i32>>) { return 3; }
+// constraints
+template<typename T> struct S { constexpr static i32 value = 0; };
+template<typename... Ts> requires (sizeof...(Ts) > 1) struct S<List<Box<Ts>...>> { constexpr static i32 value = 1; };
+template<Small... Ts> struct S<List<Box<Box<Ts>>...>> { constexpr static i32 value = 2 + i32(sizeof...(Ts)); };
+// bases
+struct Derived : List<Box<i8>, Box<i16>> { };
+template<typename... Ts> i32 through(const List<Box<Ts>...>&) { return i32(sizeof...(Ts)); }
+template<typename... Ts> struct Below : S<List<Box<Ts>...>> { };
+template<typename... Ts> i32 below(const S<List<Box<Ts>...>>&) { return i32(sizeof...(Ts)); }
+// defaults
+template<typename... Ts, typename R = List<Ts...>> i32 defaulted(List<Box<Ts>...>) { return std::isSame<R, List<Ts...>> ? i32(sizeof...(Ts)) : -1; }
+// qualifiers
+template<typename... Ts> i32 qualified(const List<const Box<Ts>*...>&) { return i32(sizeof...(Ts)); }
+template<typename... Ts> i32 qualified(const List<Box<Ts>*...>&) { return 10 + i32(sizeof...(Ts)); }
+template<typename... Ts> i32 qualified(const List<Ts...>&) { return 100 + i32(sizeof...(Ts)); }
+template<typename... Ts> i32 shape(i32 (*)(const Box<Ts>&...)) { return i32(sizeof...(Ts)); }
+i32 given(const Box<i8>&, const Box<i16>&) { return 0; }
+i32 main()
+{
+  std::println(decltype(Held(List<Box<i8>, Box<i16>>()))::size, " ", decltype(Held(List<>()))::count, " ", decltype(Kept(List<Box<i8>>(), 1))::value);
+  i32 a = taken(Any());
+  std::println(a);
+  i32 (*p)(List<Box<i8>, Box<i16>>) = &aimed;
+  i32 (*q)(List<Box<i8>, i16>) = &aimed;
+  std::println(p({}), " ", q({}));
+  std::println(special(List<Box<i8>, Box<i16>>()), " ", special(List<Box<i32>>()), " ", special(List<Box<i64>>()));
+  std::println(S<List<Box<i8>, Box<i16>>>::value, " ", S<List<Box<i8>>>::value, " ", S<List<Box<Box<i8>>>>::value, " ", S<List<Box<Box<i64>>>>::value, " ", S<List<>>::value);
+  std::println(through(Derived()), " ", below(Below<i8, i16, i32>()));
+  std::println(defaulted(List<Box<i8>, Box<i16>>()));
+  std::println(qualified(List<const Box<i8>*, const Box<i16>*>()), " ", qualified(List<Box<i8>*>()), " ", qualified(List<const Box<i8>*, Box<i16>*>()));
+  std::println(shape(&given));
+  return 0;
+}

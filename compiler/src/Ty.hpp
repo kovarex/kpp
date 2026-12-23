@@ -29,7 +29,8 @@ enum class TyKind : uint8_t
            // count = 1 marks a brace list argument (TypeTable::braceList), whose value then holds the members its
            // elements name, if any (`{.x = 1}`, TypeTable::designatorsOf)
   Enum,    // decl = EnumDecl
-  Param,   // decl = TemplateParamDecl: dependent on a template parameter
+  Param,   // decl = TemplateParamDecl: dependent on a template parameter; count = 1 marks one element of a parameter pack, what
+           // the pack's name is in an Expansion's pattern (TypeTable::element), beside the pack whole
   DependentMember, // inner = a dependent type, value = a member's symbol: `T::Unit`, resolved when T is substituted;
                    // count = 1 marks a type trait applied to it instead, value the trait's symbol: `std::RemoveReference<T>`,
                    // applied when T is substituted (TypeTable::dependentTrait)
@@ -37,7 +38,9 @@ enum class TyKind : uint8_t
            // the element of a pack expansion's pattern the closure is made for, 0 for none (TypeTable::lambda)
   MemberPointer, // inner = member type, decl = owning class decl (may be null)
   Auto,    // Placeholder inside a declared type, replaced by deduction.
-  Pack,    // args = the types a parameter pack was deduced to.
+  Pack,    // args = the types a parameter pack was deduced to; decl = the parameter among an Expansion's packs (TypeTable::boundPack)
+  Expansion, // `Box<Ts>...` with Ts not bound: inner = the type of its pattern, where Ts is one of its elements, args = the
+             // packs it expands (TypeTable::expansion). `Ts...`, `Ts&...` and `Ts*...` alone are the pack's Param and what is made of it.
   Value,   // A non-type template argument: inner = its type, value = the constant.
   Member,  // A data member as a compile-time value (reflection, design.md 8.3): decl = its VariableDecl,
            // inner = its type in the class's instantiation, args[0] = the class type.

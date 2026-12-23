@@ -3132,7 +3132,7 @@ auto GlobalScope::Impl::parameterFor(Decl* primary, size_t i) -> Decl*
 
 auto GlobalScope::Impl::isPackParam(const Ty* t) -> bool
 {
-  return t && t->kind == TyKind::Param && t->args.empty() && t->decl && t->decl->kind == NodeKind::TemplateParamDecl &&
+  return t && t->kind == TyKind::Param && !t->count && t->args.empty() && t->decl && t->decl->kind == NodeKind::TemplateParamDecl &&
          static_cast<TemplateParamDecl*>(t->decl)->isPack;
 }
 
@@ -3151,8 +3151,7 @@ auto GlobalScope::Impl::specializationPatterns(ClassDecl* c, Decl* primary, std:
   {
     Node* a = part.templateArgs[i];
     EarlierArguments earlier = EarlierArguments::of(primary ? primary->templateParams : Span<Decl*>{}, Span<const Ty* const>{out.data(), uint32_t(out.size())});
-    const Ty* t = a && a->kind == NodeKind::PackType ? convertType(static_cast<PackType*>(a)->pattern, sctx, depth + 1)
-                                                     : templateArgument(a, parameterFor(primary, i), sctx, depth, earlier.get());
+    const Ty* t = templateArgument(a, parameterFor(primary, i), sctx, depth, earlier.get());
     // `Width<T, EnableIfT<(sizeof(T) > 2)>>`: a value the parameters decide, which no type of the template's own
     // holds; matchPatterns, which asks for these, converts it once they are deduced (a non-deduced context).
     // Until 2026-11-10 such a specialization matched nothing, silently (the primary was taken). So with one inside a
@@ -3299,6 +3298,61 @@ auto GlobalScope::Impl::deducesFrom(const Ty* pattern, const Ty* arg, Subst& s) 
   return true;
 }
 
+auto GlobalScope::Impl::expansionDeducesFrom(const Ty* pattern, Span<const Ty*> rest, Subst& s, Decl* primary, size_t first, bool& undecided) -> bool
+{
+  Subst one;
+  one.ofSpecialization = true;
+  deduceExpansion(pattern, rest, one, 1, primary, first);
+  if (one.failed)
+    return false;
+  for (const Subst::Pair& q : one.pairs)
+  {
+    if (const Ty* had = s.find(q.param))
+    {
+      if (!sameArgumentFor(q.param, had, q.type))
+        return false;
+    }
+    else
+      s.pairs.push_back(q);
+  }
+  if (undecided)
+    return true;
+  std::vector<const Ty*> made;
+  if (const Ty* sub = substitute(pattern, s); !spliceIfPack(sub, made))
+    made.push_back(sub);
+  if (made.size() != rest.size())
+    return false;
+  for (size_t k = 0; k < made.size(); ++k)
+  {
+    auto* param = parameterFor(primary, first + k);
+    if (sameArgumentFor(param, made[k], rest[k]) || (types.isDependent(rest[k]) && settledType(made[k]) == settledType(rest[k])))
+      continue;
+    const bool constant = param && param->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(param)->isType;
+    if (!types.isDependent(made[k]) && !mentionsUnknown(made[k]) && !constant)
+      return false;
+    undecided = true;
+  }
+  return true;
+}
+
+auto GlobalScope::Impl::expansionMatches(PackType* written, Span<const Ty* const> args, size_t first, Decl* primary, const TypeContext& ctx,
+                                         int depth) -> bool
+{
+  // (the earlier parameters' arguments the instance's, which the patterns before matched)
+  const Span<Decl*> params = primary ? primary->templateParams : Span<Decl*>{};
+  EarlierArguments earlier = EarlierArguments::of(params, Span<const Ty* const>{args.begin(), uint32_t(first)});
+  Decl* param = parameterFor(primary, first);
+  size_t at = first;
+  bool same = true;
+  auto matches = [&](const TypeContext& ectx)
+  {
+    const Ty* t = same && at < args.size() ? templateArgument(written->pattern, param, ectx, depth, earlier.get()) : nullptr;
+    same = t && t->isKnown() && !types.isDependent(t) && sameArgumentFor(param, t, args[at]);
+    ++at;
+  };
+  return forEachElement(written->pattern, ctx, matches) && same && at == args.size();
+}
+
 auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::vector<const Ty*>& args, std::vector<const Ty*>& deduced, int depth,
                                        const Subst* enclosing) -> bool
 {
@@ -3324,81 +3378,31 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
   for (size_t i = 0; i < n; ++i)
   {
     const Ty* pattern = patterns[i];
-    if (std::find(valueDependent.begin(), valueDependent.end(), i) != valueDependent.end())
+    const bool byValue = std::find(valueDependent.begin(), valueDependent.end(), i) != valueDependent.end();
+    if (expansion && i == n - 1)
+    {
+      // `V<Ts...>`, `V<Box<Ts>...>`, `V<Ts*...>`: each remaining argument deduces one element of each pack the pattern
+      // names ([temp.deduct.type] 9), as a call's `const Vector<Args>&...` does (deduceParams). Until 2026-11-07 such a
+      // specialization matched nothing: V<Box<int>, Box<char>> took the primary.
+      std::vector<const Ty*> rest(args.begin() + i, args.end());
+      bool undecided = byValue;
+      if (pattern->isKnown() && !expansionDeducesFrom(pattern, Span<const Ty*>{rest.data(), uint32_t(rest.size())}, s, primary, i, undecided))
+        return false; // (so `S<1, usize(2)>` against the `S<Is...>` of a `template<i32... Is>`)
+      if (undecided)
+        deferred.push_back(i);
+      break;
+    }
+    if (byValue)
     {
       // A value the parameters decide: compared once they are deduced. (What is beside it deduces them all the same, the T
       // of `Sized<Pair<T, Num<sizeof(T)>>>`.)
-      if (pattern->isKnown() && !(expansion && i == n - 1) && !deducesFrom(pattern, args[i], s))
+      if (pattern->isKnown() && !deducesFrom(pattern, args[i], s))
         return false;
       deferred.push_back(i);
       continue;
     }
-    if (expansion && i == n - 1)
-    {
-      if (!isPackParam(pattern))
-      {
-        // `V<Box<Ts>...>`, `V<Ts*...>`: each remaining argument matches the pattern, deducing one
-        // element of each pack the pattern names ([temp.deduct.type] 9), as a call's `const
-        // Vector<Args>&...` does (deduceParams). Until 2026-11-07 such a specialization matched
-        // nothing: V<Box<int>, Box<char>> took the primary.
-        std::vector<Decl*> packs;
-        packParamsIn(pattern, packs);
-        if (packs.empty())
-          return false;
-        auto isPack = [&](Decl* d) { return std::find(packs.begin(), packs.end(), d) != packs.end(); };
-        std::vector<std::vector<const Ty*>> elems(packs.size());
-        for (size_t j = i; j < args.size(); ++j)
-        {
-          if (isPackParam(args[j]))
-            return false; // (partial ordering: another specialization's bare `Us...` is no `Box<Ts>`)
-          if (!patternFits(pattern, args[j], true))
-            return false;
-          Subst one;
-          one.ofSpecialization = true;
-          for (const Subst::Pair& q : s.pairs)
-            if (!isPack(q.param))
-              one.pairs.push_back(q);
-          deduceArgument(pattern, args[j], one, 1);
-          if (one.failed || !sameArgumentFor(parameterFor(primary, j), substitute(pattern, one), args[j]))
-            return false;
-          for (size_t k = 0; k < packs.size(); ++k)
-          {
-            const Ty* e = one.find(packs[k]);
-            if (!e)
-              return false;
-            elems[k].push_back(e);
-          }
-          for (const Subst::Pair& q : one.pairs)
-            if (!isPack(q.param) && !s.find(q.param))
-              s.pairs.push_back(q); // (`Two<T, Ts>...`: T the same in every element, the first deducing it)
-        }
-        for (size_t k = 0; k < packs.size(); ++k)
-        {
-          const Ty* pack = types.pack(Span<const Ty*>{elems[k].data(), uint32_t(elems[k].size())});
-          if (const Ty* bound = s.find(packs[k]))
-          {
-            if (bound != pack)
-              return false;
-          }
-          else
-            s.pairs.push_back({packs[k], pack});
-        }
-        break;
-      }
-      std::vector<const Ty*> rest(args.begin() + i, args.end());
-      if (const Ty* bound = s.find(pattern->decl))
-      {
-        if (bound != types.pack(Span<const Ty*>{rest.data(), uint32_t(rest.size())}))
-          return false;
-      }
-      else
-        deduceRest(pattern->decl, Span<const Ty*>{rest.data(), uint32_t(rest.size())}, s, depth);
-      if (s.failed)
-        return false; // (`S<1, usize(2)>` against the `S<Is...>` of a `template<i32... Is>`)
-      break;
-    }
-    if (isPackParam(args[i]))
-      return false;
+    if (standsForAny(args[i]))
+      return false; // (partial ordering: another specialization's expansion against one argument, [temp.deduct.type] 9)
     if (types.isDependent(pattern))
     {
       if (!deducesFrom(pattern, args[i], s))
@@ -3475,21 +3479,15 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
           return false;
         continue;
       }
-      // (the earlier parameters' arguments the instance's, which the patterns before matched)
-      EarlierArguments earlier = EarlierArguments::of(primary ? primary->templateParams : Span<Decl*>{}, Span<const Ty* const>{args.data(), uint32_t(std::min(i, args.size()))});
       if (expansion && i == n - 1)
       {
         // (`Sized<List<Ts...>, Num<sizeof(Ts)>...>`: one of the remaining arguments for each element)
-        size_t at = i;
-        auto matches = [&](const TypeContext& ectx)
-        {
-          const Ty* t = at < args.size() ? templateArgument(static_cast<PackType*>(part.templateArgs[i])->pattern, parameterFor(primary, i), ectx, depth + 1, earlier.get()) : nullptr;
-          at = t && t->isKnown() && !types.isDependent(t) && sameArgumentFor(parameterFor(primary, i), t, args[at]) ? at + 1 : SIZE_MAX;
-        };
-        if (!forEachElement(static_cast<PackType*>(part.templateArgs[i])->pattern, sctx, matches) || at != args.size())
+        if (!expansionMatches(static_cast<PackType*>(part.templateArgs[i]), Span<const Ty* const>{args.data(), uint32_t(args.size())}, i, primary, sctx, depth + 1))
           return false;
         continue;
       }
+      // (the earlier parameters' arguments the instance's, which the patterns before matched)
+      EarlierArguments earlier = EarlierArguments::of(primary ? primary->templateParams : Span<Decl*>{}, Span<const Ty* const>{args.data(), uint32_t(std::min(i, args.size()))});
       const Ty* retyped = templateArgument(part.templateArgs[i], parameterFor(primary, i), sctx, depth + 1, earlier.get());
       if (!retyped || !retyped->isKnown() || mentionsUnknown(retyped))
       {
@@ -3644,6 +3642,7 @@ auto GlobalScope::Impl::undecidedAsOwn(const Ty* t, Decl* specialization, Decl* 
         out = types.classType(x->decl, Span<const Ty*>{args.data(), uint32_t(args.size())});
         break;
       }
+      case TyKind::Expansion: return types.expansion(self(self, x->inner, depth + 1), x->args);
       default: return x;
     }
     return types.qualified(out, x->isConst, x->isVolatile);
@@ -3679,12 +3678,8 @@ auto GlobalScope::Impl::atLeastAsSpecialized(ClassDecl* a, ClassDecl* b, Decl* p
       return matchPatterns(b, primary, patterns, deduced, depth);
     }
   }
-  // a's last argument a pack expansion around its packs (`V<Box<Us>...>`): its pattern stands for
-  // any number of arguments, so only an expansion of b at the same place matches it (`V<Ts...>`,
-  // `V<Box<Ts>...>`); b's fixed arguments there never do ([temp.deduct.type] 9: a P that is no
-  // expansion against an A that is one fails), so `V<T, Ts...>` and `V<Box<Us>...>` stay unordered.
-  if (size_t at = trailingExpansionAt(a); at && !isPackParam(patterns[at - 1]) && trailingExpansionAt(b) != at)
-    return false;
+  // (An expansion of a's stands for any number of arguments, so only one of b's matches it, `V<Box<Us>...>` against `V<Ts...>`
+  // and `V<Box<Ts>...>`, and none of b's fixed arguments: `V<T, Ts...>` and `V<Box<Us>...>` stay unordered. matchPatterns.)
   std::vector<const Ty*> deduced;
   return matchPatterns(b, primary, patterns, deduced, depth);
 }
@@ -3711,14 +3706,12 @@ auto GlobalScope::Impl::undeducedParams(ClassDecl* c, Decl* primary, int depth) 
       deduced.push_back(pattern->decl);
       continue;
     }
-    if (Node* a = c->name.last().templateArgs[i]; a && a->kind == NodeKind::PackType)
-    {
-      packParamsIn(pattern, deduced); // (`V<Box<Ts>...>`: each element of the expansion deduces its packs)
-      continue;
-    }
     Subst one;
     one.ofSpecialization = true;
-    deduceArgument(pattern, pattern, one, 1);
+    if (Node* a = c->name.last().templateArgs[i]; a && a->kind == NodeKind::PackType)
+      deduceExpansion(pattern, Span<const Ty*>{&pattern, 1}, one, 1); // (`V<Box<Ts>...>`: each element deduces its packs)
+    else
+      deduceArgument(pattern, pattern, one, 1);
     for (const Subst::Pair& q : one.pairs)
       deduced.push_back(q.param);
   }

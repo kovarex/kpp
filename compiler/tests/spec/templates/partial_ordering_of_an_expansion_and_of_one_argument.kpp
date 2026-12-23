@@ -1,0 +1,34 @@
+// spec: a function template or a specialization that takes one argument is more specialized than one that takes any number there, `List<T>` than `List<Ts...>`, and `List<Box<Ts>...>` than `List<Ts...>` ([temp.deduct.partial], [temp.deduct.type] 9)
+// found 2026-12-23: Unreal's Lyra; the call of `f(List<T>)` beside `f(List<Ts...>)` was refused as ambiguous
+template<typename... Ts> struct List { };
+template<typename T> struct Box { };
+
+template<typename... Ts> i32 one(List<Ts...>) { return 0; }
+template<typename T> i32 one(List<T>) { return 1; }
+template<typename T, typename... Ts> i32 rest(List<T, Ts...>) { return 1; }
+template<typename... Ts> i32 rest(List<Ts...>) { return 0; }
+template<typename T, typename U> i32 rest(List<T, U>) { return 2; }
+template<typename... Ts> i32 boxes(List<Ts...>) { return 0; }
+template<typename... Ts> i32 boxes(List<Box<Ts>...>) { return 1; }
+template<typename T> i32 boxes(List<Box<T>>) { return 2; }
+
+template<typename T> struct Kind { static constexpr i32 value = -1; };
+template<typename... Ts> struct Kind<List<Ts...>> { static constexpr i32 value = 0; };
+template<typename... Ts> struct Kind<List<Box<Ts>...>> { static constexpr i32 value = 1; };
+template<typename T> struct Kind<List<T>> { static constexpr i32 value = 2; };
+template<typename T> struct Kind<List<Box<T>>> { static constexpr i32 value = 3; };
+
+template<typename T> constexpr i32 kind = -1;
+template<typename... Ts> constexpr i32 kind<List<Ts...>> = 0;
+template<typename... Ts> constexpr i32 kind<List<Box<Ts>...>> = 1;
+template<typename T, typename... Ts> constexpr i32 kind<List<i8, T, Ts...>> = 2;
+
+i32 main()
+{
+  std::println(one(List<i8>()), " ", one(List<>()), " ", one(List<i8, i8>()));
+  std::println(rest(List<i8>()), " ", rest(List<>()), " ", rest(List<i8, i8>()), " ", rest(List<i8, i8, i8>()));
+  std::println(boxes(List<Box<i8>, Box<i32>>()), " ", boxes(List<Box<i8>>()), " ", boxes(List<i8>()), " ", boxes(List<Box<i8>, i32>()));
+  std::println(+Kind<List<i8, i32>>::value, " ", +Kind<List<Box<i8>, Box<i32>>>::value, " ", +Kind<List<i8>>::value, " ", +Kind<List<Box<i8>>>::value);
+  std::println(i32(kind<List<i32>>), " ", i32(kind<List<Box<i8>, Box<i32>>>), " ", i32(kind<List<i8, i32>>), " ", i32(kind<List<i8, i32, i32>>), " ", i32(kind<List<i8>>));
+  return 0;
+}

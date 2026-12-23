@@ -1,0 +1,43 @@
+// spec: a partial specialization whose argument holds an expansion of a class, `S<List<Box<Ts>...>>`, matches the arguments that deduce the elements of its packs, a class template's and a variable template's ([temp.class.spec.match], [temp.deduct.type] 9)
+// found 2026-12-23: Unreal's Lyra; it was never taken, silently, and neither was a variable template's `v<Box<Ts>...>`
+template<typename... Ts> struct List { };
+template<typename T> struct Box { };
+template<typename A, typename B> struct Both { };
+template<i32 N> struct Num { };
+
+template<typename T> struct Boxed { static constexpr i32 count = -1; };
+template<typename... Ts> struct Boxed<List<Box<Ts>...>> { static constexpr i32 count = i32(sizeof...(Ts)) + 10 * i32(sizeof(List<Ts...>)); };
+
+template<typename T> struct First { using type = void; };
+template<typename T, typename... Ts> struct First<List<Both<T, Ts>...>> { using type = T; };
+
+template<typename T, typename U> struct Beside { static constexpr bool value = false; };
+template<typename... Ts> struct Beside<List<Ts...>, List<Box<Ts>...>> { static constexpr bool value = true; };
+
+template<typename T> struct Summed { static constexpr i32 value = -1; };
+template<i32... Is> struct Summed<List<Num<Is>...>> { static constexpr i32 value = (0 + ... + Is); };
+
+template<typename... Ts> struct Row { static constexpr i32 kind = 0; };
+template<typename T, typename... Ts> struct Row<Both<T, Ts>...> { static constexpr i32 kind = i32(sizeof(T)); };
+template<typename... Ts> struct Row<Box<Ts>...> { static constexpr i32 kind = 100 + (0 + ... + i32(sizeof(Ts))); };
+
+template<typename T> constexpr i32 boxes = -1;
+template<typename... Ts> constexpr i32 boxes<List<Box<Ts>...>> = i32(sizeof...(Ts));
+template<typename... Ts> constexpr i32 row = -1;
+template<typename... Ts> constexpr i32 row<Box<Ts>...> = (0 + ... + i32(sizeof(Ts)));
+template<typename T, typename... Ts> constexpr i32 row<i8, Both<T, Ts>...> = 100 * i32(sizeof(T)) + (0 + ... + i32(sizeof(Ts)));
+
+template<typename T> struct Called { static constexpr i32 count = -1; };
+template<typename R, typename... Ts> struct Called<R (Box<Ts>...)> { static constexpr i32 count = i32(sizeof...(Ts)); };
+
+i32 main()
+{
+  std::println(+Boxed<List<Box<i8>, Box<i32>>>::count, " ", +Boxed<List<Box<i8>>>::count, " ", +Boxed<List<>>::count, " ", +Boxed<List<Box<i8>, i32>>::count);
+  std::println(i32(sizeof(First<List<Both<i16, i8>, Both<i16, i32>>>::type)), " ", std::isSame<First<List<Both<i16, i8>, Both<i8, i32>>>::type, void>);
+  std::println(+Beside<List<i8, i32>, List<Box<i8>, Box<i32>>>::value, " ", +Beside<List<i8, i32>, List<Box<i8>, Box<i8>>>::value);
+  std::println(+Summed<List<Num<4>, Num<50>>>::value, " ", +Summed<List<Num<4>, i8>>::value);
+  std::println(+Row<Both<i16, i8>, Both<i16, i32>>::kind, " ", +Row<Both<i16, i8>, Both<i8, i32>>::kind, " ", +Row<Box<i8>, Box<i32>>::kind, " ", +Row<Box<i8>, i32>::kind);
+  std::println(i32(boxes<List<Box<i8>, Box<i32>>>), " ", i32(boxes<List<i8>>), " ", i32(row<Box<i8>, Box<i32>>), " ", i32(row<Box<i8>, i32>), " ", i32(row<i8, Both<i16, i8>, Both<i16, i32>>), " ", i32(row<i8, Both<i16, i8>, Both<i8, i32>>));
+  std::println(+Called<void(Box<i8>, Box<i32>)>::count, " ", +Called<void(Box<i8>, i32)>::count, " ", +Called<i32()>::count);
+  return 0;
+}

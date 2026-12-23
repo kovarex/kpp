@@ -187,6 +187,9 @@
   // for the parameters deduced, ctx's ([temp.deduct] 8); args are the ones it is matched with. A constant of them that forms
   // and that the compiler cannot evaluate is an error: whether the specialization matches is not known then.
   bool specializationForms(Decl* c, Decl* primary, size_t first, size_t last, Span<const Ty* const> args, const TypeContext& ctx, int depth);
+  // Whether args from `first` on are the elements of a specialization's last written argument, an expansion, converted anew
+  // where ctx binds its packs.
+  bool expansionMatches(PackType* written, Span<const Ty* const> args, size_t first, Decl* primary, const TypeContext& ctx, int depth);
   // The same of alias template u's type, which the parts of named up to `part` name.
   Formed aliasForms(NamedType* named, size_t part, UsingAliasDecl* u, const TypeContext& ctx, int depth, FormingNote* note);
   // The template whose parameters the arguments of t's last part meet, found being what t names (an alias's own name in its

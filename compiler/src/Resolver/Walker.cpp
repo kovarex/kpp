@@ -4390,16 +4390,6 @@ auto GlobalScope::Impl::Walker::checkVariableSpecializationDeducible(VariableDec
   for (size_t i = 0; i < written.size(); ++i)
   {
     Node* a = written[i];
-    if (a && a->kind == NodeKind::PackType)
-    {
-      // (`count<T, Ts...>`: the pack its expansion names, or those its pattern does)
-      if (const Ty* t = impl.convertType(static_cast<PackType*>(a)->pattern, sctx, 1); t && t->isKnown())
-        Impl::isPackParam(t) ? deduced.push_back(t->decl) : Impl::packParamsIn(t, deduced);
-      else
-        return;
-      patterns.push_back(nullptr);
-      continue;
-    }
     Decl* param = primary->templateParams[std::min(i, primary->templateParams.size() - 1)];
     EarlierArguments earlier = EarlierArguments::of(primary->templateParams, Span<const Ty* const>{patterns.data(), uint32_t(patterns.size())});
     const Ty* pattern = impl.templateArgument(a, param, sctx, 0, earlier.get());
@@ -4408,7 +4398,10 @@ auto GlobalScope::Impl::Walker::checkVariableSpecializationDeducible(VariableDec
       continue; // (a value its parameters decide, `v<BoolConstant<isInt<T>>>`: a non-deduced context)
     Subst one;
     one.ofSpecialization = true;
-    impl.deduceArgument(pattern, pattern, one, 1);
+    if (a && a->kind == NodeKind::PackType)
+      impl.deduceExpansion(pattern, Span<const Ty*>{&pattern, 1}, one, 1); // (`count<T, Ts...>`, `count<Box<Ts>...>`)
+    else
+      impl.deduceArgument(pattern, pattern, one, 1);
     for (const Subst::Pair& q : one.pairs)
       deduced.push_back(q.param);
   }

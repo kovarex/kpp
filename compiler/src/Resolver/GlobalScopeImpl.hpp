@@ -676,6 +676,25 @@ namespace resolver_detail
     // never made one; searching them only took time, each base of a Tuple's chain for each pattern of each lookup of
     // TupleElement (OpenTTD's dispatch table: 46 s of checking, 2026-12-01).
     bool ofSpecialization = false;
+
+    // While the pattern of an expansion is substituted (TyKind::Expansion): what the one element of each pack is that the
+    // pattern names (TypeTable::element), beside pairs, which bind the packs whole.
+    const Subst* elements = nullptr;
+    // While the pattern of an expansion is deduced from one argument (deduceExpansion): the packs that it goes over, and those
+    // of the expansions around it. pairs binds their elements, and what names such a pack whole in the pattern deduces nothing.
+    struct Expanding
+    {
+      const std::vector<Decl*>* packs;
+      const Expanding* around;
+    };
+    const Expanding* expanding = nullptr;
+    bool expands(const Decl* pack) const
+    {
+      for (const Expanding* e = expanding; e; e = e->around)
+        if (std::find(e->packs->begin(), e->packs->end(), pack) != e->packs->end())
+          return true;
+      return false;
+    }
   };
   // The arguments of a query about one instantiation, as the resolver binds them.
   inline Subst toSubst(const TemplateArgs& args)

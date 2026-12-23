@@ -1,7 +1,9 @@
 #include "TypeTable.hpp"
+#include <algorithm>
 #include <atomic>
 #include <charconv>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
@@ -348,9 +350,65 @@ const Ty* TypeTable::pack(Span<const Ty*> elements)
   return intern(t);
 }
 
+const Ty* TypeTable::expansion(const Ty* pattern, Span<const Ty*> packs)
+{
+  if (!pattern || !pattern->isKnown())
+    return unknown();
+  // (one order whichever way the pattern names them, so that one expansion is one type)
+  std::vector<const Ty*> sorted(packs.begin(), packs.end());
+  std::sort(sorted.begin(), sorted.end(), [](const Ty* a, const Ty* b)
+  {
+    if (a->decl != b->decl)
+      return a->decl->token != b->decl->token ? a->decl->token < b->decl->token : std::less<Decl*>()(a->decl, b->decl);
+    return std::less<const Ty*>()(a, b);
+  });
+  sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
+  auto whole = [&](auto& self, const Ty* t) -> const Ty*
+  {
+    if (t->kind == TyKind::Param && t->count == 1 && t->args.empty())
+    {
+      const Ty* pack = param(t->decl);
+      return std::find(sorted.begin(), sorted.end(), pack) != sorted.end() ? qualified(pack, t->isConst, t->isVolatile) : nullptr;
+    }
+    const Ty* of = t->inner && (t->isReference() || t->kind == TyKind::Pointer) ? self(self, t->inner) : nullptr;
+    if (!of || t->isReference())
+      return !of ? nullptr : t->kind == TyKind::LRef ? lref(of) : rref(of);
+    return qualified(pointer(of), t->isConst, t->isVolatile);
+  };
+  if (const Ty* alone = whole(whole, pattern))
+    return alone;
+  Ty t{TyKind::Expansion};
+  t.inner = pattern;
+  t.args = Span<const Ty*>{sorted.data(), uint32_t(sorted.size())};
+  return intern(t);
+}
+
+const Ty* TypeTable::boundPack(Decl* param, Span<const Ty*> elements)
+{
+  Ty t{TyKind::Pack};
+  t.args = elements;
+  t.decl = param;
+  return intern(t);
+}
+
+const Ty* TypeTable::element(Decl* pack, Span<const Ty*> args)
+{
+  Ty t{TyKind::Param};
+  t.decl = pack;
+  t.args = args;
+  t.count = 1;
+  return intern(t);
+}
+
 // Type constructors distribute over packs: `const Args&...` with Args = (int, String) is the
-// pack (const int&, const String&).
+// pack (const int&, const String&), and so over an expansion among them.
 #define KPP_DISTRIBUTE(expr) \
+  if (inner && inner->kind == TyKind::Expansion) \
+  { \
+    const Span<const Ty*> packs = inner->args; \
+    const Ty* pattern = inner->inner; \
+    return expansion([&](const Ty* inner) { return expr; }(pattern), packs); \
+  } \
   if (inner && inner->kind == TyKind::Pack) \
   { \
     std::vector<const Ty*> mapped; \
@@ -659,6 +717,18 @@ const Ty* TypeTable::memberPointer(const Ty* member, const Ty* cls)
   // `auto C::*... members` with C = (A, B) and the member types (int, double): the pack
   // (int A::*, double B::*), the two packs in step (a pack and a single type: the single one
   // with each element).
+  // (an expansion among them: of its pattern's)
+  const bool members = member && member->kind == TyKind::Expansion, classes = cls && cls->kind == TyKind::Expansion;
+  if ((members && (!cls || cls->kind != TyKind::Pack)) || (classes && (!member || member->kind != TyKind::Pack)))
+  {
+    std::vector<const Ty*> packs;
+    if (members)
+      packs.insert(packs.end(), member->args.begin(), member->args.end());
+    if (classes)
+      packs.insert(packs.end(), cls->args.begin(), cls->args.end());
+    const Ty* pattern = memberPointer(members ? member->inner : member, classes ? cls->inner : cls);
+    return expansion(pattern, Span<const Ty*>{packs.data(), uint32_t(packs.size())});
+  }
   bool memberPack = member && member->kind == TyKind::Pack, classPack = cls && cls->kind == TyKind::Pack;
   if (memberPack || classPack)
   {
@@ -690,6 +760,8 @@ const Ty* TypeTable::qualified(const Ty* t, bool isConst, bool isVolatile)
       mapped.push_back(qualified(e, isConst, isVolatile));
     return pack(Span<const Ty*>{mapped.data(), uint32_t(mapped.size())});
   }
+  if (t->kind == TyKind::Expansion)
+    return expansion(qualified(t->inner, isConst, isVolatile), t->args);
   if (t->kind == TyKind::Array) // (the elements' qualifiers; an array whose bound is a parameter keeps it: `const T` of T = U[N])
     return t->decl ? dependentArray(qualified(t->inner, isConst, isVolatile), t->decl) : arrayLike(t, qualified(t->inner, isConst, isVolatile));
   if ((t->isConst || !isConst) && (t->isVolatile || !isVolatile))
@@ -907,7 +979,7 @@ namespace
             return true;
         return false;
       }
-      case TyKind::Function: case TyKind::Class: case TyKind::Enum: case TyKind::Pack: case TyKind::Member:
+      case TyKind::Function: case TyKind::Class: case TyKind::Enum: case TyKind::Pack: case TyKind::Expansion: case TyKind::Member:
         if (t->kind == TyKind::Function && t->decl)
           return true; // `noexcept(N)`
         if (t->kind == TyKind::Class && t->decl && t->decl->kind == NodeKind::ClassDecl && declaredInTemplateBody(t->decl))
@@ -1405,6 +1477,7 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
       for (size_t i = 0; i < t->args.size(); ++i)
         s += (i ? ", " : "") + toString(t->args[i], symbols, qualified);
       break;
+    case TyKind::Expansion: s += toString(t->inner, symbols, qualified) + "..."; break;
     case TyKind::Vector:
     {
       // By the intrinsics' name of its lanes (GlobalScope's built-in names: __m128 is 4 floats, __m128d 2 doubles, __m128i

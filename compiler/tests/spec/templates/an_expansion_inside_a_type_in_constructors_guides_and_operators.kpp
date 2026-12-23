@@ -1,0 +1,42 @@
+// spec: `List<Box<Ts>...>` deduces the elements of Ts wherever a template is chosen by its arguments: a constructor, a deduction guide, an operator, a conversion function, a concept's requirement, specializations with a constraint or a detection, a member template's
+// found 2026-12-23: Unreal's Lyra; none of them was taken, silently where another overload or the primary was
+template<typename... Ts> struct List { };
+template<typename U> struct Box { U v{}; };
+template<typename U, typename V> struct Pair { U a{}; V b{}; };
+template<typename... Ts> struct Made { i32 n = i32(sizeof...(Ts)); Made() { } Made(List<Box<Ts>...>) : n(100 + i32(sizeof...(Ts))) { } };
+template<typename... Ts> struct Guided { i32 n; template<typename X> Guided(X) : n(i32(sizeof...(Ts)) * 10 + (std::isSame<List<Ts...>, List<i8, i32>> ? 1 : 0)) { } };
+template<typename... Ts> Guided(List<Box<Ts>...>) -> Guided<Ts...>;
+struct Reader
+{
+  template<typename... Ts> i32 operator<<(List<Box<Ts>...>) const { return i32(sizeof...(Ts)); }
+  template<typename... Ts> i32 operator()(List<Box<Ts>...>*) const { return i32(sizeof...(Ts)) + 50; }
+  i32 operator()(...) const { return -1; }
+};
+struct Source { template<typename... Ts> implicit operator List<Box<Ts>...>() const { return {}; } };
+template<typename T> concept Boxes = requires { []<typename... Us>(List<Box<Us>...>*) { }(static_cast<T*>(nullptr)); };
+template<typename T> struct Of { static constexpr i32 n = 0; };
+template<typename... Ts> requires (sizeof...(Ts) > 1) struct Of<List<Box<Ts>...>> { static constexpr i32 n = 2; };
+template<typename T> struct Of<List<Box<T>>> { static constexpr i32 n = 1; };
+template<typename T, typename = void> struct Has { static constexpr bool v = false; };
+template<typename... Ts> struct Has<List<Box<Ts>...>, std::VoidT<typename Ts::type...>> { static constexpr bool v = true; };
+struct Typed { using type = i32; };
+template<typename T> struct Outer { template<typename... Us> struct Inner { static constexpr i32 n = -1; }; template<typename... Us> struct Inner<Pair<T, Us>...> { static constexpr i32 n = i32(sizeof...(Us)); }; };
+template<typename L, typename M> struct Zip { static constexpr i32 n = -1; };
+template<typename... Ts, typename... Us> struct Zip<List<Box<Ts>...>, List<Pair<Ts, Us>...>> { static constexpr i32 n = (0 + ... + i32(sizeof(Us))); };
+template<typename... Ts> i32 kept(List<Box<Ts>...>, List<Ts...>) { return i32(sizeof...(Ts)); }
+i32 kept(...) { return -1; }
+i32 main()
+{
+  Made made(List<Box<i8>, Box<i32>>{});
+  Guided guided(List<Box<i8>, Box<i32>>{});
+  std::println(made.n, " ", guided.n);
+  Reader r; List<Box<i8>, Box<i32>> l; List<i8> no; List<> none;
+  std::println(r << l, " ", r(&l), " ", r(&no), " ", r(&none));
+  std::println(Boxes<List<Box<i8>>>, " ", Boxes<List<i8>>, " ", Boxes<List<>>);
+  std::println(+Of<List<Box<i8>, Box<i32>>>::n, " ", +Of<List<Box<i8>>>::n, " ", +Of<List<>>::n, " ", +Of<List<i8>>::n);
+  std::println(+Has<List<Box<Typed>, Box<Typed>>>::v, " ", +Has<List<Box<Typed>, Box<i8>>>::v, " ", +Has<List<>>::v);
+  std::println(+Outer<i8>::Inner<Pair<i8, i32>, Pair<i8, i8>>::n, " ", +Outer<i8>::Inner<Pair<i32, i32>>::n, " ", +Outer<i8>::Inner<>::n);
+  std::println(+Zip<List<Box<i8>, Box<i32>>, List<Pair<i8, i64>, Pair<i32, i8>>>::n, " ", +Zip<List<Box<i8>, Box<i32>>, List<Pair<i8, i64>, Pair<i8, i8>>>::n, " ", +Zip<List<Box<i8>>, List<Pair<i8, i64>, Pair<i8, i8>>>::n, " ", +Zip<List<>, List<>>::n);
+  std::println(kept(l, List<i8, i32>()), " ", kept(l, List<i8>()), " ", kept(l, List<i8, i8>()), " ", kept(none, none));
+  return 0;
+}

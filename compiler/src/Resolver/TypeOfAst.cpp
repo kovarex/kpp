@@ -1127,7 +1127,10 @@ auto GlobalScope::Impl::variableConstraintsHold(VariableDecl* v, const Subst& s)
 
 auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std::vector<const Ty*>& args, Subst& out) -> VariableDecl*
 {
-  if (primary->name.empty() || args.empty())
+  // (Without an argument only a pack alone is one: `v<>` of `template<typename... Ts> constexpr i32 v`, which `v<>` and `v<Box<Ts>...>`
+  // specialize. Until 2026-12-23 the primary's value was taken, silently.)
+  auto packAlone = [&] { return primary->templateParams.size() == 1 && primary->templateParams[0]->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(primary->templateParams[0])->isPack; };
+  if (primary->name.empty() || (args.empty() && !packAlone()))
     return primary;
   for (const Ty* a : args)
     if (!a || !a->isKnown() || types.isDependent(a))
@@ -1137,7 +1140,7 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
   // where `template<> constexpr i32 width<f64> = 8;` gives 8, silently).
   std::vector<Decl*> beside;
   forEachDeclarationOf(primary, primary->name.last().symbol, [&](Decl* d) { beside.push_back(d); });
-  struct Match { VariableDecl* v; Subst s; std::vector<const Ty*> patterns; };
+  struct Match { VariableDecl* v; Subst s; std::vector<const Ty*> patterns; bool expansion; };
   std::vector<Match> matches;
   for (Decl* d : beside)
   {
@@ -1147,58 +1150,49 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
     if (v->name.empty() || !v->name.last().hasTemplateArgs)
       continue;
     Span<Node*> written = v->name.last().templateArgs;
-    // A pack of its own expanded last (`template<class T, class U, class... Ts> constexpr int count<T, U, Ts...>` of
-    // `template<class T, class... Ts> constexpr int count`): it takes the arguments from its place on, which a primary
-    // with a pack last gives flat. Until 2026-11-22 none was matched, and the primary's value was taken, silently
-    // (Unreal's TTypeCountInParameterPack_V was 0 for every pack).
-    Decl* restPack = nullptr;
-    if (!written.empty() && written[written.size() - 1] && written[written.size() - 1]->kind == NodeKind::PackType &&
-        isBarePack(static_cast<PackType*>(written[written.size() - 1])->pattern))
-    {
-      uint32_t symbol = static_cast<NamedType*>(static_cast<PackType*>(written[written.size() - 1])->pattern)->name.parts[0].symbol;
-      for (Decl* p : v->templateParams)
-        if (static_cast<TemplateParamDecl*>(p)->isPack && static_cast<TemplateParamDecl*>(p)->name == symbol)
-          restPack = p;
-    }
-    size_t fixed = restPack ? written.size() - 1 : written.size();
-    if (restPack ? args.size() < fixed : args.size() != written.size())
+    // An expansion last (`template<class T, class U, class... Ts> constexpr int count<T, U, Ts...>` of `template<class T,
+    // class... Ts> constexpr int count`, `count<Box<Ts>...>`): it takes the arguments from its place on, which a primary with a
+    // pack last gives flat. Until 2026-11-22 none was matched, and the primary's value was taken, silently (Unreal's
+    // TTypeCountInParameterPack_V was 0 for every pack), and until 2026-12-23 none whose pattern is not the pack alone.
+    const bool expansion = !written.empty() && written[written.size() - 1] && written[written.size() - 1]->kind == NodeKind::PackType;
+    const size_t fixed = expansion ? written.size() - 1 : written.size();
+    if (expansion ? args.size() < fixed : args.size() != written.size())
       continue;
     LocalStack own(v);
     for (Decl* p : v->templateParams)
       own.push(static_cast<TemplateParamDecl*>(p)->name, p);
     TypeContext sctx = contextOf(v, own, nullptr);
-    Match m{v, {}, {}};
+    Match m{v, {}, {}, expansion};
     bool ok = true;
     std::vector<size_t> deferred; // (patterns compared once every parameter is deduced)
-    if (restPack)
-    {
-      std::vector<const Ty*> rest(args.begin() + fixed, args.end());
-      deduceRest(restPack, Span<const Ty*>{rest.data(), uint32_t(rest.size())}, m.s, 0);
-      ok = !m.s.failed;
-    }
     Subst names; // (each parameter as itself: what a written argument names of them)
     for (Decl* p : v->templateParams)
       names.pairs.push_back({p, types.param(p)});
-    for (size_t i = 0; i < args.size() && ok; ++i)
+    for (size_t i = 0; i < written.size() && ok; ++i)
     {
-      if (i >= fixed)
-      {
-        m.patterns.push_back(types.param(restPack)); // (the pack's place, for the ordering below)
-        continue;
-      }
       Decl* param = primary->templateParams.empty() ? nullptr : primary->templateParams[std::min(i, primary->templateParams.size() - 1)];
       EarlierArguments earlier = EarlierArguments::of(primary->templateParams, Span<const Ty* const>{m.patterns.data(), uint32_t(m.patterns.size())});
       const Ty* pattern = templateArgument(written[i], param, sctx, 0, earlier.get());
       m.patterns.push_back(pattern);
-      if ((!pattern || mentionsUnknown(pattern)) && mentionsBound(written[i], names))
+      // A value the parameters decide, which no type of the template's own holds (`VoidT<Size<sizeof(T::field)>>`,
+      // `Num<sizeof(T)>`): compared once they are deduced, as a class's (specializationPatterns), what is beside it deducing
+      // them. Until 2026-12-22 it matched nothing, silently.
+      const bool byValue = (!pattern || mentionsUnknown(pattern)) && mentionsBound(written[i], names);
+      if (byValue)
       {
-        // A value the parameters decide, which no type of the template's own holds (`VoidT<Size<sizeof(T::field)>>`,
-        // `Num<sizeof(T)>`): compared once they are deduced, as a class's (specializationPatterns), what is beside it deducing
-        // them. Until 2026-12-22 it matched nothing, silently.
         deferred.push_back(i);
-        ok = !pattern || !pattern->isKnown() || deducesFrom(pattern, args[i], m.s);
         m.patterns.back() = undecidedAsOwn(pattern ? pattern : types.unknown(), v, primary, i); // (for the ordering below)
       }
+      if (expansion && i == fixed)
+      {
+        std::vector<const Ty*> rest(args.begin() + fixed, args.end());
+        bool undecided = byValue;
+        ok = pattern && pattern->isKnown() ? expansionDeducesFrom(pattern, Span<const Ty*>{rest.data(), uint32_t(rest.size())}, m.s, primary, i, undecided) : byValue;
+        if (undecided && !byValue)
+          deferred.push_back(i);
+      }
+      else if (byValue)
+        ok = !pattern || !pattern->isKnown() || deducesFrom(pattern, args[i], m.s);
       else if (!pattern || !pattern->isKnown())
         ok = false;
       else if (types.isDependent(pattern))
@@ -1231,6 +1225,11 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
     TypeContext dctx{sctx.scope, sctx.locals, &m.s, sctx.tokens, sctx.text};
     for (size_t i : deferred)
     {
+      if (expansion && i == fixed)
+      {
+        ok = ok && expansionMatches(static_cast<PackType*>(written[i]), Span<const Ty* const>{args.data(), uint32_t(args.size())}, i, primary, dctx, 0);
+        continue;
+      }
       Decl* param = primary->templateParams.empty() ? nullptr : primary->templateParams[std::min(i, primary->templateParams.size() - 1)];
       // (the earlier parameters' arguments the use's, which the patterns before matched)
       EarlierArguments earlier = EarlierArguments::of(primary->templateParams, Span<const Ty* const>{args.data(), uint32_t(i)});
@@ -1243,7 +1242,7 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
     // among them of one part was asked for as a type here too, so that one which names a constant, `EnableIf<small<T>>` of a
     // variable template or a concept `small`, matched nothing, silently.)
     if (ok && mayNotForm(writes(v), m.s))
-      ok = specializationForms(v, primary, 0, fixed, Span<const Ty* const>{args.data(), uint32_t(args.size())}, dctx, 0);
+      ok = specializationForms(v, primary, 0, written.size(), Span<const Ty* const>{args.data(), uint32_t(args.size())}, dctx, 0);
     // Its constrained template parameters' constraints and its requires clause, for the arguments deduced, as a class's
     // partial specialization's ([temp.spec.partial.match] 2, matchSpecialization): until 2026-11-10 never checked (the
     // requires clause was dropped), so `template<Integral T> constexpr int v<T> = 1;` matched a double, silently.
@@ -1269,8 +1268,16 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
   auto atLeastAs = [&](const Match& a, const Match& b)
   {
     Subst t;
-    for (size_t i = 0; i < a.patterns.size(); ++i)
+    size_t given = a.patterns.size();
+    if (a.expansion && !b.expansion && given == b.patterns.size() + 1)
+      --given; // (an expansion that nothing of b's corresponds to is ignored, as a class's: atLeastAsSpecialized)
+    const size_t fixed = b.patterns.size() - (b.expansion ? 1 : 0);
+    if (b.expansion ? given < fixed : given != fixed)
+      return false;
+    for (size_t i = 0; i < fixed; ++i)
     {
+      if (standsForAny(a.patterns[i]))
+        return false; // (an expansion against one argument)
       if (!types.isDependent(b.patterns[i]))
       {
         if (b.patterns[i] != a.patterns[i])
@@ -1278,6 +1285,7 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
         continue;
       }
       Subst one;
+      one.ofSpecialization = true;
       deduceArgument(b.patterns[i], a.patterns[i], one, 1);
       if (one.failed)
         return false;
@@ -1294,7 +1302,10 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
       if (const Ty* sub = substitute(b.patterns[i], t); !sameArgument(sub, a.patterns[i]) && settledType(sub) != settledType(a.patterns[i]))
         return false; // (as a class's partial specializations, matchPatterns)
     }
-    return true;
+    bool undecided = false;
+    std::vector<const Ty*> rest(a.patterns.begin() + fixed, a.patterns.begin() + given);
+    return !b.expansion ||
+           (expansionDeducesFrom(b.patterns[fixed], Span<const Ty*>{rest.data(), uint32_t(rest.size())}, t, primary, fixed, undecided) && !undecided);
   };
   // m beats o when it is more specialized, or as specialized either way and more constrained ([temp.func.order] 6.2.2:
   // `template<Integral T> v<T>` and `template<class T> requires Integral<T> && Big<T> v<T>`, the second for a long).
@@ -2933,7 +2944,7 @@ auto GlobalScope::Impl::constructibleFrom(const Ty* t, GlobalScope::Given given,
       }
       return true;
     }
-    case TyKind::Unknown: case TyKind::Param: case TyKind::DependentMember: case TyKind::Auto: case TyKind::Pack: return std::nullopt;
+    case TyKind::Unknown: case TyKind::Param: case TyKind::DependentMember: case TyKind::Auto: case TyKind::Pack: case TyKind::Expansion: return std::nullopt;
     default: return true; // scalars, pointers, enums
   }
   ClassDecl* def = classDefinition(u);
@@ -3494,7 +3505,7 @@ auto GlobalScope::Impl::assignableFromSelf(const Ty* t, bool move, TraitForm for
         return std::nullopt;
       return l->captures.empty() && !l->defaultCapture; // a closure with captures has a deleted assignment
     }
-    case TyKind::Unknown: case TyKind::Param: case TyKind::DependentMember: case TyKind::Auto: case TyKind::Pack: return std::nullopt;
+    case TyKind::Unknown: case TyKind::Param: case TyKind::DependentMember: case TyKind::Auto: case TyKind::Pack: case TyKind::Expansion: return std::nullopt;
     default: return true;
   }
   ClassDecl* def = classDefinition(u);
@@ -3597,7 +3608,7 @@ auto GlobalScope::Impl::trivialSubject(const Ty* t) -> TrivialSubject
       LambdaExpr* l = lambdaOf(u);
       return {nullptr, l && l->captures.empty() && !l->defaultCapture ? std::optional<bool>(true) : std::nullopt};
     }
-    case TyKind::Unknown: case TyKind::Param: case TyKind::DependentMember: case TyKind::Auto: case TyKind::Pack:
+    case TyKind::Unknown: case TyKind::Param: case TyKind::DependentMember: case TyKind::Auto: case TyKind::Pack: case TyKind::Expansion:
       return {nullptr, std::nullopt};
     default: return {nullptr, true}; // scalars, pointers, enums, member pointers
   }
@@ -3713,7 +3724,7 @@ auto GlobalScope::Impl::uniqueObjectRepresentations(const Ty* t, int depth) -> s
     case TyKind::MemberPointer: // (a member function's adjustment is an int beside an eight byte address on Windows: padding)
       return !u->inner || u->inner->kind != TyKind::Function || !msvcAbi || constSizeOf(u, 0) == std::optional<int64_t>(8) ? std::optional<bool>(true) : std::optional<bool>(false);
     case TyKind::Class: break;
-    case TyKind::Lambda: case TyKind::Unknown: case TyKind::Param: case TyKind::DependentMember: case TyKind::Auto: case TyKind::Pack:
+    case TyKind::Lambda: case TyKind::Unknown: case TyKind::Param: case TyKind::DependentMember: case TyKind::Auto: case TyKind::Pack: case TyKind::Expansion:
       return std::nullopt;
     default: return false; // a float (two zeros, many NaNs), a vector, nullptr_t, void, a function
   }

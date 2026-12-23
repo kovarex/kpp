@@ -1,0 +1,42 @@
+// spec: a function's parameter pack `Pair<Us, List<Us...>>... ps`, `Pair<Us, T>... ps`, `Us (*... fs)(Box<Us>)`, `Item<Is, Ts>... is` deduces its packs and what stands beside them from every argument, and is not viable where two disagree
+// found 2026-12-23: Unreal's Lyra; a pack inside another template of the pattern was deduced from no argument
+template<typename... Ts> struct List { };
+template<typename U> struct Box { U v{}; };
+template<typename U, typename V> struct Pair { U a{}; V b{}; };
+template<typename... Us> i32 all(Us... us) { return (0 + ... + i32(us)); }
+template<typename... Us> i32 nested(Pair<Us, List<Us...>>... ps) { return i32(sizeof...(ps)) * 10 + all(ps.a...); }
+i32 nested(...) { return -1; }
+template<typename... Us, typename V> i32 two(V, const Pair<Us, V>&... ps) { return i32(sizeof...(Us)) * 100 + all(ps.a...); }
+template<typename... Us> i32 first(Pair<Us, i8>... ps) { return i32(sizeof...(Us)) * 100 + all(ps.a...); }
+i32 first(...) { return -1; }
+template<typename T, typename... Us> i32 shared(Pair<Us, T>... ps) { return i32(sizeof(T)) * 100 + all(ps.a...); }
+i32 shared(...) { return -1; }
+template<typename T, typename... Us> i32 sharedFirst(Pair<T, Us>*... ps) { return i32(sizeof(T)) * 100 + all(ps->b...); }
+i32 sharedFirst(...) { return -1; }
+template<typename... Us> i32 pointers(Us (*... fs)(Box<Us>)) { return (0 + ... + i32(sizeof(Us))); }
+i32 pointers(...) { return -1; }
+template<typename... Us, typename... Vs> i32 both(List<Us...>, Pair<Us, Vs>... ps) { return i32(sizeof...(Us)) * 100 + all(ps.b...); }
+i32 both(...) { return -1; }
+template<i32... Is> struct Row { };
+template<i32 N, typename T> struct Item { T v{}; };
+template<i32... Is, typename... Ts> i32 items(Row<Is...>, Item<Is, Ts>... is) { return (0 + ... + (Is * i32(is.v))); }
+i32 items(...) { return -1; }
+i8 small(Box<i8>) { return 1; }
+i64 large(Box<i64>) { return 1; }
+i64 other(Box<i8>) { return 1; }
+i32 main()
+{
+  Pair<i8, List<i8, i32>> a; a.a = 1; Pair<i32, List<i8, i32>> b; b.a = 2; Pair<i32, List<i32>> c; c.a = 4;
+  std::println(nested(a, b), " ", nested(c), " ", nested(b, a), " ", nested(a, c), " ", nested());
+  Pair<i8, i16> d; d.a = 5; d.b = 6; Pair<i64, i16> e; e.a = 7; e.b = 8; Pair<i8, i8> f; f.a = 9; f.b = 10;
+  std::println(two(i16(1), d, e), " ", two(i16(1)), " ", first(f, f), " ", first(f, d), " ", shared(d, e), " ", shared(d, f), " ", sharedFirst(&d, &f), " ", sharedFirst(&d, &e));
+  std::println(pointers(&small, &large), " ", pointers(&small, &other), " ", pointers());
+  std::println(both(List<i8, i64>(), d, e), " ", both(List<i64, i8>(), d, e), " ", both(List<i8>(), d, e), " ", both(List<>()));
+  Item<2, i8> i; i.v = 3; Item<5, i32> j; j.v = 4;
+  std::println(items(Row<2, 5>(), i, j), " ", items(Row<5, 2>(), i, j), " ", items(Row<>()));
+  std::println(first<i8>(f, f), " ", first<i8, i8>(f, f));
+  auto lambda = []<typename... Us>(Pair<Us, i8>... ps) { return i32(sizeof...(Us)) * 100 + all(ps.a...); };
+  auto both2 = []<typename... Us>(List<Pair<Us, i8>...>) { return i32(sizeof...(Us)); };
+  std::println(lambda(f, f), " ", lambda(), " ", both2(List<Pair<i8, i8>, Pair<i32, i8>>()), " ", both2(List<>()));
+  return 0;
+}

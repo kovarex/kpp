@@ -167,6 +167,16 @@ public:
   const Ty* lambda(const Ty* result, Span<const Ty*> params, Decl* closure = nullptr, int64_t instance = 0, uint32_t element = 0);
   const Ty* memberPointer(const Ty* member, const Ty* cls); // args[0] = the class (may be a parameter), decl = its declaration
   const Ty* pack(Span<const Ty*> elements);
+  // An expansion in a template's argument list or a function type's parameters whose packs are not all bound, `Box<Ts>...`:
+  // pattern the type of what stands before the dots, in which each pack it expands is one of its elements (element), packs
+  // those packs: param(P), or boundPack(P, ...) of one whose elements are known already, `Both<Ts, Us>...` of an instance's Ts
+  // and a member template's Us. Of the pattern that is an element alone, or a reference or a pointer to one, param(P) and what
+  // is made of it (`Ts...`, `const Ts&...`). Not `Box<Ts...>`, whose argument is the pack whole: until 2026-12-23 the two were
+  // one type, Box<Ts>, so that no `List<Box<Ts>...>` was ever deduced, silently.
+  const Ty* expansion(const Ty* pattern, Span<const Ty*> packs);
+  const Ty* boundPack(Decl* param, Span<const Ty*> elements);
+  // One element of the parameter pack; args a template template parameter's (`Cs<i32>...`).
+  const Ty* element(Decl* pack, Span<const Ty*> args = {});
   const Ty* vectorType(const Ty* element, uint32_t count); // SIMD vector: <count x element>
   // Same type with qualifiers added (references and functions ignore them).
   const Ty* qualified(const Ty* t, bool isConst, bool isVolatile);

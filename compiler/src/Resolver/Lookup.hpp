@@ -656,6 +656,11 @@
   // Deduces parameters from arg, one argument of a specialization matched with the one it writes, into s: false where arg
   // is no such type, or gives a parameter another type than s has.
   bool deducesFrom(const Ty* pattern, const Ty* arg, Subst& s);
+  // As that, of a specialization's last argument that is an expansion: each of the arguments left, from the primary's parameter
+  // `first` on, gives an element of the packs it goes over, and is what the pattern then is. undecided: a constant or a type
+  // among those that the substitution cannot compute, for expansionMatches to compare once every parameter is deduced; given
+  // true, none is compared.
+  bool expansionDeducesFrom(const Ty* pattern, Span<const Ty*> rest, Subst& s, Decl* primary, size_t first, bool& undecided);
 
   // Deduces partial specialisation c's parameters from the arguments: `<T, T, R...>` against
   // <B, B, C> makes T = B and R = {C}, against <C, A, B> it does not match. A pack expansion

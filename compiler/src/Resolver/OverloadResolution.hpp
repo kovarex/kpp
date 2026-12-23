@@ -707,7 +707,7 @@
   // The parameter type of f that a call's argument i binds, for partial ordering: a trailing
   // pack's pattern for each argument it takes (fromPack set); null when there is none, or f has
   // a pack before its last parameter (not ordered here).
-  const Ty* orderingParam(FunctionDecl* f, const Ty* ft, size_t i, bool& fromPack);
+  const Ty* orderingParam(FunctionDecl* f, const Ty* ft, size_t i, const Subst* classSubst, bool& fromPack);
 
   // One step of partial ordering: whether parameter type p of one template deduces from the
   // other's type a at the same argument, within s, the deduction for the whole call so far.

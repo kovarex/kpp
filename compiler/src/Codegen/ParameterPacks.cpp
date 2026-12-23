@@ -250,9 +250,10 @@ auto codegen::Emitter::isParameterPack(Decl* d) -> bool
 
 auto codegen::Emitter::collectPacks(const Ty* t, std::vector<Decl*>& packs, int depth) -> void
 {
-  if (!t || depth > 16)
+  if (!t || depth > 16 || t->kind == TyKind::Expansion) // (`Box<Us>...` inside the type: its own packs)
     return;
-  if (t->kind == TyKind::Param && t->decl && t->decl->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(t->decl)->isPack)
+  if (t->kind == TyKind::Param && !t->count && t->decl && t->decl->kind == NodeKind::TemplateParamDecl &&
+      static_cast<TemplateParamDecl*>(t->decl)->isPack)
   {
     if (std::find(packs.begin(), packs.end(), t->decl) == packs.end())
       packs.push_back(t->decl);

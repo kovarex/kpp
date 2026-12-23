@@ -5504,15 +5504,26 @@ auto GlobalScope::Impl::deductionsAgree(FunctionDecl* f, const Ty* ft, const std
     if (static_cast<ParamDecl*>(f->params[i])->isPack)
     {
       // `Pair<T, Ts>... pairs`, `N<Is>... constants` of a `typename T, T... Is`: T the same from every argument the pack takes.
+      if (i + 1 != f->params.size() || packParamOf(ft->args[i]))
+        break;
       std::vector<Decl*> packs;
       packParamsIn(ft->args[i], packs);
-      for (size_t j = i; j < argTypes.size() && i + 1 == f->params.size() && !packs.empty() && !packParamOf(ft->args[i]); ++j)
+      std::vector<const Ty*> over;
+      const bool elements = packs.empty() && ft->args[i]->kind != TyKind::Expansion; // (of the class's pack: a parameter each)
+      const Ty* element = elements ? nullptr : elementOfParameter(static_cast<ParamDecl*>(f->params[i]), ft->args[i], over);
+      for (const Ty* o : over)
+        if (std::find(packs.begin(), packs.end(), o->decl) == packs.end())
+          packs.push_back(o->decl);
+      const Subst::Expanding expanding{&packs, nullptr};
+      for (size_t j = i; j < argTypes.size() && (!elements || j < ft->args.size()); ++j)
       {
         const Ty* at = argTypes[j];
         if (!at || !at->isKnown() || types.isDependent(at) || mentionsUnknown(at) || at->isBraceList())
           continue;
         Subst one;
-        deduce(ft->args[i], at, one);
+        if (element)
+          one.expanding = &expanding;
+        deduce(elements ? ft->args[j] : element ? element : ft->args[i], at, one);
         for (const Subst::Pair& q : one.pairs)
           if (const Ty* all = deduced.find(q.param); all && q.type && all != q.type && std::find(packs.begin(), packs.end(), q.param) == packs.end())
             return false;
@@ -5580,7 +5591,7 @@ auto GlobalScope::Impl::requiresHolds(FunctionDecl* f, const Subst& deduced) -> 
   return false;
 }
 
-auto GlobalScope::Impl::orderingParam(FunctionDecl* f, const Ty* ft, size_t i, bool& fromPack) -> const Ty*
+auto GlobalScope::Impl::orderingParam(FunctionDecl* f, const Ty* ft, size_t i, const Subst* classSubst, bool& fromPack) -> const Ty*
 {
   fromPack = false;
   size_t n = std::min<size_t>(f->params.size(), ft->args.size());
@@ -5592,7 +5603,11 @@ auto GlobalScope::Impl::orderingParam(FunctionDecl* f, const Ty* ft, size_t i, b
       if (i >= k)
       {
         fromPack = true;
-        return ft->args[k];
+        // (`Two<T, Us>...` as the pattern of one element, which the function's type writes as it does `Two<T, Us...>`)
+        DeclContext dc;
+        declContextFor(f, dc);
+        const Ty* expansion = expandedParameter(static_cast<ParamDecl*>(f->params[k]), TypeContext{dc.scope, &dc.params, classSubst}, 0);
+        return expansion && expansion->kind == TyKind::Expansion ? expansion : ft->args[k];
       }
       break;
     }
@@ -5603,18 +5618,29 @@ auto GlobalScope::Impl::orderingDeduces(const Ty* p, bool pFromPack, const Ty* a
 {
   if (aFromPack && !pFromPack)
     return false;
-  const Ty* pt = types.unqualified(types.stripRef(p));
-  const Ty* at = types.unqualified(types.stripRef(a));
+  std::vector<const Ty*> over, ofArgument;
+  const Ty* element = pFromPack ? elementForm(p, over) : nullptr;
+  const Ty* argument = aFromPack ? elementForm(a, ofArgument) : nullptr;
+  const Ty* pt = types.unqualified(types.stripRef(element ? element : p));
+  const Ty* at = types.unqualified(types.stripRef(argument ? argument : a));
   std::vector<Decl*> packs;
-  if (pFromPack)
+  for (const Ty* t : over)
+    packs.push_back(t->decl);
+  if (pFromPack && !element)
     packParamsIn(pt, packs);
   auto isPack = [&](Decl* d) { return std::find(packs.begin(), packs.end(), d) != packs.end(); };
+  const Subst::Expanding expanding{&packs, nullptr};
   Subst trial;
+  // An argument that is an expansion fits only one that is: `f(List<T>)` is more specialized than `f(List<Ts...>)`
+  // ([temp.deduct.partial] 8, [temp.deduct.type] 9). Until 2026-12-23 the two were ambiguous.
+  trial.ofSpecialization = !aFromPack || argument;
+  if (element)
+    trial.expanding = &expanding;
   for (const Subst::Pair& q : s.pairs)
     if (!isPack(q.param))
       trial.pairs.push_back(q);
   deduce(pt, at, trial, 1);
-  if (substitute(pt, trial) != at)
+  if (trial.failed || substitute(pt, trial) != at)
     return false;
   s.pairs.clear();
   for (const Subst::Pair& q : trial.pairs)
@@ -5639,8 +5665,8 @@ auto GlobalScope::Impl::moreSpecialized(FunctionDecl* a, FunctionDecl* b, size_t
   for (size_t i = 0; i < count; ++i)
   {
     bool aPack = false, bPack = false;
-    const Ty* ta = orderingParam(a, at, i, aPack);
-    const Ty* tb = orderingParam(b, bt, i, bPack);
+    const Ty* ta = orderingParam(a, at, i, classSubst, aPack);
+    const Ty* tb = orderingParam(b, bt, i, classSubst, bPack);
     if (!ta || !tb)
       return false;
     bool aOk = aAtLeast && orderingDeduces(tb, bPack, ta, aPack, fromA);
@@ -5667,7 +5693,7 @@ auto GlobalScope::Impl::moreSpecialized(FunctionDecl* a, FunctionDecl* b, size_t
     bool aPack = false, bPack = false;
     bool aHasPack = !a->params.empty() && static_cast<ParamDecl*>(a->params[a->params.size() - 1])->isPack;
     bool bHasPack = !b->params.empty() && static_cast<ParamDecl*>(b->params[b->params.size() - 1])->isPack;
-    return !aHasPack && bHasPack && !orderingParam(a, at, count, aPack) && orderingParam(b, bt, count, bPack) && bPack;
+    return !aHasPack && bHasPack && !orderingParam(a, at, count, classSubst, aPack) && orderingParam(b, bt, count, classSubst, bPack) && bPack;
   }
   return !bAtLeast;
 }
@@ -5687,6 +5713,8 @@ auto GlobalScope::Impl::namesDeducedParam(const Ty* t, Span<Decl*> params, const
   }
   if (namesDeducedParam(t->inner, params, s, given, depth + 1))
     return true;
+  if (t->kind == TyKind::Expansion)
+    return false; // (its packs, which its pattern may name where no argument deduces them, `List<typename Ts::type...>`)
   for (const Ty* a : t->args)
     if (namesDeducedParam(a, params, s, given, depth + 1))
       return true;
@@ -6561,17 +6589,34 @@ auto GlobalScope::Impl::namesDependentMember(const Ty* t, int depth) -> bool
 
 auto GlobalScope::Impl::classPackArity(Span<Decl*> params, const Ty* ft, size_t& least, size_t& most) -> bool
 {
-  if (!ft || ft->kind != TyKind::Function || ft->variadic)
+  if (!ft || ft->kind != TyKind::Function)
+    return false;
+  // (`Both<Ts, Us>...` of an instance's Ts and the function's own Us: as many as Ts has)
+  auto elementsOfBound = [&](const Ty* t) -> const Ty*
+  {
+    if (t && t->kind == TyKind::Expansion)
+      for (const Ty* p : t->args)
+        if (p->kind == TyKind::Pack && std::none_of(p->args.begin(), p->args.end(), standsForAny))
+          return p;
+    return nullptr;
+  };
+  if (ft->variadic && std::none_of(ft->args.begin(), ft->args.end(), elementsOfBound))
     return false;
   size_t plain = 0, packs = 0; // (the parameters that are no pack, and the packs)
   for (Decl* p : params)
     (static_cast<ParamDecl*>(p)->isPack ? packs : plain) += 1;
   if (packs == 0 || ft->args.size() < plain)
     return false;
+  most = 0;
   for (const Ty* t : ft->args)
-    if (!t || t->kind == TyKind::Pack || packParamOf(t))
+    if (const Ty* bound = elementsOfBound(t))
+      most += bound->args.size();
+    else if (!t || t->kind == TyKind::Pack || standsForAny(t))
       return false; // (an element that is a pack of another template's: as many as that one has)
-  most = ft->args.size();
+    else
+      ++most;
+  if (most < plain)
+    return false;
   // The parameters at the end that have a default may be left out: those after the last pack with elements (an empty pack
   // is no parameter; several packs, some of them empty: those after the last pack, which takes fewer than C++ allows).
   size_t elements = most - plain, defaults = 0;

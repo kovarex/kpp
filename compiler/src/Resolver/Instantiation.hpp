@@ -649,10 +649,17 @@
   static Decl* parameterPackNamed(const Node* n, const LocalStack* locals);
   bool namesElement(Expr* e, const TypeContext& ctx);
 
+  // A function parameter pack's expansion as one in a template's argument list (expansionOf); null of a bare pack's, `Ts...`,
+  // `const Ts&...`, whose pattern's own type is that already.
+  const Ty* expandedParameter(ParamDecl* pd, const TypeContext& ctx, int depth);
   // A function parameter pack's pattern (`const Box<Ts>&... boxes`) under ctx's substitution: a Pack of it typed once per
   // element of the packs it names; null when they are not bound to packs, its pattern is a bare pack, or an element is
   // not known.
   const Ty* expandedPattern(ParamDecl* pd, const TypeContext& ctx, int depth);
+  // The pattern of the parameter pack pd, which a function's type has as pattern, for one element of the packs it goes over,
+  // added to packs (elementForm): an expansion inside it is told from it. Null for a pattern that is a pack itself, `const
+  // Ts&...`.
+  const Ty* elementOfParameter(ParamDecl* pd, const Ty* pattern, std::vector<const Ty*>& packs);
 
   // s as an ElementClosure takes it.
   static std::vector<std::pair<Decl*, const Ty*>> argumentsOf(const Subst& s);
@@ -696,8 +703,8 @@
   // lengths, which expand to nothing.
   std::optional<bool> forEachElement(Type* pattern, const TypeContext& ctx, const std::function<void(const TypeContext&)>& each);
 
-  // Whether t stands for any number of types or constants in a list of them: a pack's parameter, whole, or a reference or a
-  // pointer to it, whose expansion the type itself is.
+  // Whether t stands for any number of types or constants in a list of them: an expansion whose packs are not all bound
+  // (TyKind::Expansion), or a pack's parameter, whole, or a reference or a pointer to it, whose expansion the type itself is.
   static bool standsForAny(const Ty* t);
   // Whether count arguments are as many as a template with these parameters has, defaults included.
   static bool countFits(Span<Decl*> params, size_t count);
@@ -705,6 +712,35 @@
   // of 3): the defaults of the parameters that they leave. enclosing: how many are the template's around it. False where they
   // are too many or too few, and the type does not form.
   bool completeArguments(Decl* def, size_t enclosing, std::vector<const Ty*>& args, int depth);
+  // What one of the types is that such a t stands for, as the pattern of an expansion has it (TypeTable::element); the packs
+  // that it goes over are added to packs. Null of any other type.
+  const Ty* elementForm(const Ty* t, std::vector<const Ty*>& packs);
+  // Whether t names an element of one of packs (null: of any pack) which no expansion in t goes over.
+  bool namesElementOf(const Ty* t, const std::vector<const Ty*>* packs);
+  // A pack with its elements, and one step of an expansion over some: what each of them is in it and, where that stands for any
+  // number of elements, the packs that the step goes over (TypeTable::expansion's).
+  struct PackElements
+  {
+    Decl* pack;
+    std::vector<const Ty*> elements;
+  };
+  struct PackStep
+  {
+    std::vector<const Ty*> elements;
+    std::vector<const Ty*> open;
+  };
+  // The steps of an expansion over packs, one after another ([temp.variadic] 8); none for packs of different lengths. beside:
+  // what the pattern's other names are bound to, whose own elements of other expansions a step's must not be mistaken for.
+  std::optional<std::vector<PackStep>> expansionSteps(const std::vector<PackElements>& packs, const Subst* beside);
+  // The packs that a pattern can name where ctx is and that s does not bind, each added to s as the one element that stands for
+  // all of its own.
+  void addOpenPacks(const TypeContext& ctx, Subst& s);
+  // What the expansion of pattern is in a list of template arguments or of a function type's parameters: the pack of convert's
+  // types for its elements where ctx binds the packs that it names, an Expansion for those that stand for any number of them.
+  const Ty* expansionOf(Type* pattern, const TypeContext& ctx, const std::function<const Ty*(const TypeContext&)>& convert);
+  // Of an Expansion the pattern with its packs whole, as the type of a function's own parameter pack has it (`Box<Ts>` of
+  // `Box<Ts>... boxes`); any other type as it is.
+  const Ty* patternWhole(const Ty* t);
 
   // Whether a written type names something its generic conversion cannot keep for the
   // substitution to fill in later: a decltype, a built-in type trait (`RemoveReference<T>`), a
@@ -740,10 +776,13 @@
   // The pack p deduced as the arguments rest, each of which it must take (deducesArgument): bound to them in out, or out.failed.
   // cls, first: the class template whose arguments they are, from which one on (libraryIndexAs), where it is known.
   void deduceRest(Decl* p, Span<const Ty*> rest, Subst& out, int depth, Decl* cls = nullptr, size_t first = 0);
+  // The last of a list's patterns, one that stands for any number of arguments (standsForAny), deduced from those left: each
+  // gives an element of every pack that the pattern names ([temp.deduct.type] 9). cls, first: as deduceRest's.
+  void deduceExpansion(const Ty* pattern, Span<const Ty*> given, Subst& out, int depth, Decl* cls = nullptr, size_t first = 0);
+  // Whether one of patterns but the last, from one on, is an expansion: such a list deduces nothing ([temp.deduct.type] 9).
+  static bool expandsBeforeLast(Span<const Ty*> patterns, size_t from = 0);
   // Adds to the parameters deduced those that the type of a constant one among them names, which its constant tells.
   void addNamedByConstants(std::vector<Decl*>& deduced, int depth);
-  // The pack a reference or pointer type is to (`Ts&`, `const Ts&`, `Ts*`, `Ts**`), or null.
-  Decl* packUnderReferenceOrPointer(const Ty* t);
 
   // Deduction from a template argument (a specialisation's pattern, an argument of a class
   // template's instance): a parameter takes the argument as it is, a reference type included
@@ -767,7 +806,8 @@
   // The template parameter a parameter pack's type is, under references (`const Args&...` -> Args).
   static Decl* packParamOf(const Ty* t);
 
-  // The template parameter packs a type names anywhere (`auto C::*...`: C and the invented one).
+  // The template parameter packs a type names anywhere (`auto C::*...`: C and the invented one), but for those that an
+  // expansion in it goes over (`Box<Us>...` in `Both<Ts, List<Box<Us>...>>`).
   static void packParamsIn(const Ty* t, std::vector<Decl*>& out, int depth = 0);
   // Whether a pack has a known number of elements: not one with an element that names a pack parameter, such as the class's own
   // `Ts...` in the class template's own code, which stands for all of its elements.
