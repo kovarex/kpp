@@ -1,0 +1,58 @@
+// spec: a class whose base is an instance that an explicit or a partial specialization makes has the specialization's bases and none of the general template's: overloads by reference and by pointer, isBaseOf, isConvertible, a handler of a thrown object, a static_cast, and a member called through a base's name with the constness of the object
+// found by converting Blender: Eigen's `Base::coeffRef(i)`, Base a partial specialization of MapBase, was "ambiguous" between its const and non-const functions
+struct Own { i32 a = 1; i32 get() const { return this.a; } i32 get() { return this.a + 1000; } };
+struct Other { i32 b = 2; i32 give() const { return this.b; } i32 give() { return this.b + 1000; } };
+template<typename T> struct Impl : Own {};
+template<> struct Impl<i32> : Other {};
+template<typename T> struct Impl<T *> : Other { T *kept = nullptr; };
+struct Item : Impl<i32>
+{
+  i32 ask() const { return Other::give() + Other::b * 10; }
+  i32 ask() { return Other::give() + Other::b * 10; }
+};
+struct Plain : Impl<f64>
+{
+  i32 ask() const { return Own::get() + Own::a * 10; }
+  i32 ask() { return Own::get() + Own::a * 10; }
+};
+template<typename T> struct Holder : Impl<T> {};
+struct Far : Holder<i32 *>
+{
+  i32 ask() const { return Other::give() + Other::b * 10; }
+  i32 ask() { return Other::give() + Other::b * 10; }
+};
+
+i32 f(const Own &) { return 1; }
+i32 f(const Other &) { return 2; }
+i32 g(const Own *) { return 1; }
+i32 g(const Other *) { return 2; }
+template<typename T> i32 thrown(const T &value)
+{
+  try { throw T(value); }
+  catch (const Own &o) { return 10 + o.a; }
+  catch (const Other &o) { return 20 + o.b; }
+}
+template<typename T> void all(T &object)
+{
+  const T &c = object;
+  std::println(f(object), " ", g(&object), " ", std::isBaseOf<Own, T>, " ", std::isBaseOf<Other, T>, " ", std::isConvertible<T, Own>, " ", std::isConvertible<T *, Other *>, " ", thrown(object), " ",
+               requires { static_cast<const Own &>(c); }, " ", requires { static_cast<const Other &>(c); });
+}
+i32 main()
+{
+  Item item;
+  Plain plain;
+  Holder<i32> held;
+  Holder<f64> heldPlain;
+  Far far;
+  const Item ci;
+  const Plain cp;
+  const Far cf;
+  all(item);
+  all(plain);
+  all(held);
+  all(heldPlain);
+  all(far);
+  std::println(item.ask(), " ", ci.ask(), " ", plain.ask(), " ", cp.ask(), " ", far.ask(), " ", cf.ask());
+  std::println(static_cast<Other &>(item).b, " ", static_cast<Own &>(plain).a, " ", static_cast<Other *>(&far)->b);
+}

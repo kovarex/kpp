@@ -87,6 +87,11 @@
   // of a function template's local class), and a name of the function's local enumeration, class or constant was the program's
   // of that name where there was one, silently.
   void pushEnclosingLocals(const Decl* d, LocalStack& out);
+  // The enumerators of e before `until`, on out: in a function's body each hides a local of its name around e from its own
+  // definition on ([basic.scope.pdecl] 3). Until 2026-12-23 the local was found first: with `constexpr i32 first = 70;` in the
+  // block around, `enum { first = 1, second = first + 1 };` made second 71, silently (spec
+  // language/enumerator_of_a_functions_enumeration_hides_a_local_around_it).
+  static void pushEnumeratorsBefore(const EnumDecl* e, const Decl* until, LocalStack& out);
   // What the text of d, an alias or a member of a class or an enumeration, is looked up with beside the scope it stands in
   // (lexicalScopeOf): d's file and, in a class that a function's body declares, the template parameters around d and the
   // function's locals (pushEnclosingLocals). Until 2026-12-23 an alias had its file alone: `Own::stride` in an enumerator of a

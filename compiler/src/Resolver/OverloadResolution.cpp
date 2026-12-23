@@ -226,15 +226,21 @@ auto GlobalScope::Impl::isBaseClass(const Ty* base, const Ty* derived) -> bool
   {
     // The scopes link a class template's instances as one: `IsPtr<int> : Constant<bool, false>`
     // derives from no Constant<bool, true>. An instance is a base only as one the bases make
-    // (when they can be told).
+    // (when they can be told). So is any class past a template that has a specialization, `Own` for `Impl<i32>` with
+    // `template<typename T> struct Impl : Own` and `template<> struct Impl<i32> : Other` (until 2026-12-23 an Impl<i32> was
+    // an Own too, and a call of f(const Own&) and f(const Other&) with it ambiguous).
     const Ty* b = types.unqualified(types.stripRef(base));
     const Ty* d = types.unqualified(types.stripRef(derived));
-    if (b->kind != TyKind::Class || b->args.empty() || !b->decl || !b->decl->ownScope || types.isDependent(b) || types.isDependent(d))
+    Scope* cls = classScopeOf(d);
+    if (b->kind != TyKind::Class || !b->decl || !b->decl->ownScope || types.isDependent(b) || types.isDependent(d) ||
+        (b->args.empty() && !replaceableBefore(cls, b->decl->ownScope, 0)))
       return true;
-    if (derivesFromInstance(d, classScopeOf(d), b, 0))
+    if (derivesFromInstance(d, cls, b, 0))
       return true;
-    const Ty* actual = instantiationOfBase(d, classScopeOf(d), b->decl->ownScope, 0);
-    return !actual || !actual->isKnown() || types.isDependent(actual) || mentionsUnknown(actual);
+    const Ty* actual = instantiationOfBase(d, cls, b->decl->ownScope, 0);
+    if (!actual)
+      return !basesTold(d, cls, 0);
+    return b->args.empty() || !actual->isKnown() || types.isDependent(actual) || mentionsUnknown(actual);
   }
   derived = types.unqualified(types.stripRef(derived));
   base = types.unqualified(types.stripRef(base));
@@ -244,11 +250,11 @@ auto GlobalScope::Impl::isBaseClass(const Ty* base, const Ty* derived) -> bool
     return false;
   // An instantiation, or a class whose chain of bases, as the scopes link them (without
   // arguments), loses one (`class UtilitySprite : public UtilitySpriteInstance<Sprite>` with
-  // `template<class T> class UtilitySpriteInstance : public T`): the bases as types.
-  return (!derived->args.empty() || hasUnlinkedBase(classScopeOf(derived))) && derivesFrom(derived, base);
+  // `template<class T> class UtilitySpriteInstance : public T`) or has another where a specialization stands: the bases as types.
+  return (!derived->args.empty() || mayHaveOtherBases(classScopeOf(derived))) && derivesFrom(derived, base);
 }
 
-auto GlobalScope::Impl::hasUnlinkedBase(Scope* cls, int depth) -> bool
+auto GlobalScope::Impl::mayHaveOtherBases(Scope* cls, int depth) -> bool
 {
   if (!cls || depth > maxNestedLevels || cls->baseTypes.empty())
     return false;
@@ -256,9 +262,22 @@ auto GlobalScope::Impl::hasUnlinkedBase(Scope* cls, int depth) -> bool
   if (cls->baseScopes.size() < cls->baseTypes.size())
     return true;
   for (Scope* b : cls->baseScopes)
-    if (hasUnlinkedBase(b, depth + 1))
+    if (replaceableBySpecialisation(b->owner) || mayHaveOtherBases(b, depth + 1))
       return true;
   return false;
+}
+
+auto GlobalScope::Impl::basesTold(const Ty* t, Scope* cls, int depth) -> bool
+{
+  if (!cls || depth > maxNestedLevels)
+    return false;
+  const std::vector<const Ty*> bases = directBaseInstances(t, cls, depth + 1);
+  if (bases.empty())
+    return cls->baseTypes.empty(); // (an expansion of no base, or bases that were not asked for at this depth)
+  return std::all_of(bases.begin(), bases.end(), [&](const Ty* b)
+  {
+    return b && b->isKnown() && !types.isDependent(b) && !mentionsUnknown(b) && (b->kind != TyKind::Class || basesTold(b, classScopeOf(b), depth + 1));
+  });
 }
 
 auto GlobalScope::Impl::isBaseScope(Scope* base, Scope* derived, int depth) -> bool

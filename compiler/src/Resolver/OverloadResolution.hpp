@@ -37,9 +37,13 @@
   // that): an error at each such base of class t, def its definition; instance names a class template's instance.
   void checkFinalBases(const Ty* t, ClassDecl* def, const std::string& instance = {});
 
-  // Whether a class's bases, as its scope and its bases' scopes link them (once, without
-  // arguments), leave one out: a base its arguments decide, or one outside the program.
-  bool hasUnlinkedBase(Scope* cls, int depth = 0);
+  // Whether an instance of class scope cls, or a class that is no template, may have other bases than its scope and its
+  // bases' scopes link (once, without arguments): they leave one out, which its arguments decide or which is outside the
+  // program, or link a class template that has a specialization, whose bases may be others: of `struct Item : Impl<i32>` with
+  // `template<typename T> struct Impl : Own` and `template<> struct Impl<i32> : Other` the scopes link Own.
+  bool mayHaveOtherBases(Scope* cls, int depth = 0);
+  // Whether each base of t, an instance of class scope cls, is a type told, and each base of those.
+  bool basesTold(const Ty* t, Scope* cls, int depth);
 
   // Is `base` a (transitive) base class scope of `derived`?
   bool isBaseScope(Scope* base, Scope* derived, int depth = 0);

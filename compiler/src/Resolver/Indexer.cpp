@@ -922,6 +922,19 @@ auto GlobalScope::Impl::pushEnclosingLocals(const Decl* d, LocalStack& out) -> v
     frame(d); // (d a class of the body itself, whose members a walk of it reaches)
 }
 
+auto GlobalScope::Impl::pushEnumeratorsBefore(const EnumDecl* e, const Decl* until, LocalStack& out) -> void
+{
+  if (!declaredInFunction(e))
+    return;
+  for (Decl* m : e->enumerators)
+  {
+    if (m == until)
+      return;
+    if (m->kind == NodeKind::EnumeratorDecl)
+      out.push(static_cast<EnumeratorDecl*>(m)->name, m);
+  }
+}
+
 auto GlobalScope::Impl::namesAround(Decl* d) -> LocalStack
 {
   LocalStack out(d);

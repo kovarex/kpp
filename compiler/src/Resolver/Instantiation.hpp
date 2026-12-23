@@ -110,6 +110,8 @@
   // (`template<int N> struct M : M<N - 1>`, whose own scope has no base, and M<0> a
   // specialisation: M<1>'s `type` is M<0>'s). Unchanged otherwise.
   void lookupThroughBaseInstances(const Ty* t, uint32_t symbol, Lookup& l, int depth);
+  // Whether a specialisation can stand in class d's place: it has one, or is nested in a class template that has.
+  static bool replaceableBySpecialisation(const Decl* d);
   // Whether a class template on the way from class scope cls to its base `in`, neither of them itself, has a specialisation:
   // for some arguments that is the base instead, with members that hide in's, or without in for a base.
   bool replaceableBefore(Scope* cls, Scope* in, int depth);
