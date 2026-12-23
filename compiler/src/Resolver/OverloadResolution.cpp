@@ -5515,7 +5515,7 @@ auto GlobalScope::Impl::deductionsAgree(FunctionDecl* f, const Ty* ft, const std
       if (const Ty* a = types.stripRef(at); a->kind != TyKind::Pointer && a->kind != TyKind::Array && a->kind != TyKind::Function)
         return false;
     deduce(ft->args[i], at, one);
-    if (one.failed && dependsOn(one.empty() ? ft->args[i] : substitute(ft->args[i], one), f->templateParams))
+    if (one.failed && namesDeducedParam(ft->args[i], f->templateParams, deduced, given))
       return false;
     for (size_t k = from; k < one.pairs.size(); ++k)
       if (const Ty* all = deduced.find(one.pairs[k].param); all && one.pairs[k].type && all != one.pairs[k].type)

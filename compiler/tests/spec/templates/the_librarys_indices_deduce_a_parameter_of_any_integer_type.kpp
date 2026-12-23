@@ -1,0 +1,44 @@
+// spec: docs/stdlib/tuple.md ([temp.deduct.type] 17): the constants of std::IndexSequence and std::InPlaceIndex, i32 in kpp where C++'s are of size_t, deduce a parameter of any integer type, which is then a constant of that type: `template<usize... I> i32 f(std::IndexSequence<I...>)`, as C++ writes it, and `template<i32... I>` both take one, in a call, a partial specialization and a variable template's
+// found 2026-12-23 with the rule that a constant deduces a parameter of its type alone, which refused C++'s form; before that rule I stayed an i32 there, so `pick(I)` called the i32 function and sizeof(I) was 4, silently, and a single constant (InPlaceIndex) resolved to nothing
+template<usize... I> struct Own { static constexpr i32 count = i32(sizeof...(I)); };
+template<usize... I> Own<I...> make(std::IndexSequence<I...>) { return Own<I...>(); }
+i32 takes(Own<0, 1, 2>) { return 3; }
+i32 takes(Own<0, 1>) { return 2; }
+
+i32 pick(i32) { return 4; }
+i32 pick(usize) { return 8; }
+i32 pick(u8) { return 1; }
+template<usize... I> i32 sizes(std::IndexSequence<I...>) { return (0 + ... + (i32(sizeof(I)) * 100 + pick(I))); }
+template<i32... I> i32 ints(std::IndexSequence<I...>) { return (0 + ... + (i32(sizeof(I)) * 100 + pick(I))); }
+template<u8... I> i32 bytes(std::IndexSequence<I...>) { return (0 + ... + (i32(sizeof(I)) * 100 + pick(I))); }
+i32 bytes(...) { return -1; }
+template<usize First, usize... I> i32 first(std::IndexSequence<First, I...>) { return i32(First) * 1000 + pick(First) * 100 + i32(sizeof...(I)); }
+template<usize I> i32 at(std::InPlaceIndex<I>) { return i32(I) * 100 + pick(I); }
+template<i32 I> i32 atInt(std::InPlaceIndex<I>) { return i32(I) * 100 + pick(I); }
+
+template<usize I> i32 counter() { static i32 calls; return ++calls; }
+template<usize... I> i32 counted(std::IndexSequence<I...>) { return (0 + ... + counter<I>()); }
+
+template<typename T> struct Kind { static constexpr i32 value = -1; };
+template<usize... I> struct Kind<std::IndexSequence<I...>> { static constexpr i32 value = (0 + ... + i32(sizeof(I))); Own<I...> own; };
+template<typename T> constexpr i32 kind = -1;
+template<usize I, usize... Is> constexpr i32 kind<std::IndexSequence<I, Is...>> = i32(I) * 100 + (0 + ... + i32(sizeof(Is)));
+
+// (not the constants of a template of the program's own: its parameters say what they are)
+template<i32... Is> struct Ints { };
+template<usize... I> i32 own(Ints<I...>) { return i32(sizeof...(I)); }
+i32 own(...) { return -1; }
+
+i32 main()
+{
+  std::println(takes(make(std::IndexSequence<0, 1, 2>())), " ", takes(make(std::MakeIndexSequence<2>())), " ", make(std::IndexSequenceFor<i8, i16>()).count);
+  std::println(sizes(std::IndexSequence<0, 1>()), " ", ints(std::IndexSequence<0, 1>()), " ", bytes(std::IndexSequence<0, 1>()), " ", bytes(std::IndexSequence<0, 256>()));
+  std::println(sizes(std::IndexSequence<>()), " ", first(std::IndexSequence<7, 8, 9>()));
+  std::println(at(std::InPlaceIndex<2>()), " ", at(std::inPlaceIndex<3>), " ", atInt(std::InPlaceIndex<2>()));
+  std::println(counted(std::IndexSequence<0, 1>()));
+  std::println(counter<0>());
+  std::println(Kind<std::IndexSequence<0, 1>>::value, " ", takes(Kind<std::IndexSequence<0, 1, 2>>().own), " ", Kind<i32>::value);
+  std::println(kind<std::IndexSequence<5, 6, 7>>, " ", kind<i32>);
+  std::println(own(Ints<1, 2>()));
+  return 0;
+}
