@@ -1,0 +1,56 @@
+// spec: the object that a class template argument is has static storage ([temp.param] 8), so a pointer or a reference to it or to a part of it is a constant: a table of pointers, a constexpr member that points into a string given as an argument, a comparison in a static_assert; each template that is given the same value has the same object, another value another one
+// found 2026-12-23: Unreal's Lyra names an event by a string, `Trimmed<"&Thing::onEvent">`, in 105 places; "the constexpr variable text is no constant: a pointer to a temporary in the result, whose lifetime ends with the evaluation"
+template<i32 N> struct Text
+{
+  char chars[N] = {};
+  implicit constexpr Text(const char (&from)[N]) { for (i32 i = 0; i < N; ++i) this.chars[i] = from[i]; }
+  constexpr i32 length() const { return N - 1; }
+  constexpr const char* begin() const { return this.chars; }
+  constexpr const char* end() const { return this.chars + N - 1; }
+};
+constexpr const char* pastColons(const char* s)
+{
+  const char* found = s;
+  for (const char* p = s; *p; ++p)
+    if (p[0] == ':' && p[1] == ':')
+      found = p + 2;
+  return found;
+}
+template<Text Name> struct Trimmed
+{
+  static constexpr const char* text = pastColons(Name.chars);
+  static constexpr i32 length = Name.length() - i32(Trimmed::text - Name.chars);
+};
+template<Text Name> constexpr const char* trimmedName = pastColons(Name.chars);
+
+struct Point { i32 x; i32 y; i32 cells[3]; };
+struct Both { const Point& whole; const i32* part; };
+template<Point P> constexpr const Point* objectOf() { return &P; }
+template<Point P> constexpr const i32& cellOf(i32 i) { return P.cells[i]; }
+constexpr const Point* whereIs(const Point& p) { return &p; }
+constexpr i32 sum(const i32* from, const i32* to) { i32 n = 0; for (; from != to; ++from) n += *from; return n; }
+template<Point P, Point Q> struct Uses
+{
+  static constexpr const i32* table[] = {&P.x, &P.y, P.cells, &P.cells[2], &Q.y};
+  static constexpr const i32& third = P.cells[2];
+  static constexpr Both both{P, &Q.cells[1]};
+  static_assert(&P == objectOf<P>() && &P == whereIs(P) && &P != &Q && &Q == objectOf<Point{3, 4, {5, 6, 8}}>());
+  static_assert(&cellOf<P>(1) == &P.cells[1] && &Uses::third == P.cells + 2 && &P.cells[2] - &P.cells[0] == 2);
+  static_assert(sum(P.cells, P.cells + 3) == 18);
+  static constexpr i32 loops() { i32 n = 0; for (const i32& c : P.cells) n = n * 10 + c + i32(&c == &P.cells[1]) * 100; return n; }
+  static constexpr i32 letters() { auto& cells = P.cells; auto [x, y, z] = cells; const auto& same = P; return x + y + z + i32(&same == &P) * 100; }
+};
+
+i32 main()
+{
+  std::println(Trimmed<"&Thing::onEvent">::text, " ", Trimmed<"&Thing::onEvent">::length, " ", trimmedName<"Outer::Inner::run">, " ", trimmedName<"plain">);
+  i32 vowels = 0;
+  for (char c : Text("onEvent")) vowels += c == 'o' || c == 'e' || c == 'E';
+  std::println(vowels);
+  using Use = Uses<Point{3, 4, {5, 6, 7}}, Point{3, 4, {5, 6, 8}}>;
+  std::println(*Use::table[0], *Use::table[1], *Use::table[2], *Use::table[3], *Use::table[4], " ", Use::third);
+  std::println(Use::both.whole.y, Use::both.part[1], " ", &Use::both.whole == objectOf<Point{3, 4, {5, 6, 7}}>(), " ", Use::table[1] == &Use::both.whole.y);
+  constexpr i32 loops = Use::loops(), letters = Use::letters();
+  std::println(loops, " ", Use::loops(), " ", letters, " ", Use::letters());
+  return 0;
+}

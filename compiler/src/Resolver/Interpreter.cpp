@@ -1535,9 +1535,9 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
   if (const Ty* at = designates && e->ty ? types.unqualified(types.stripRef(e->ty)) : nullptr;
       at && at->kind == TyKind::Array && at->inner && constPure(e) && !constLocal(e, ctx))
     if (std::optional<ConstDesignated> a = constDesignated(e, ctx, depth + 1);
-        a && !a->target.storage && a->target.decl && a->target.decl->kind == NodeKind::VariableDecl && !(a->target.decl->flags & DF_ThreadLocal) &&
-        (constAutomatic(a->target.decl) || !(a->target.decl->parent && a->target.decl->parent->kind == NodeKind::FunctionDecl)) && a->type &&
-        !a->type->isReference()) // (a thread_local's address is no constant, [expr.const] 11)
+        a && a->type && !a->type->isReference() && constNamesVariable(a->target) &&
+        (!a->target.decl || (!(a->target.decl->flags & DF_ThreadLocal) && // (whose address is no constant, [expr.const] 11)
+                             (constAutomatic(a->target.decl) || !(a->target.decl->parent && a->target.decl->parent->kind == NodeKind::FunctionDecl)))))
       if (const Ty* array = types.unqualified(a->type); array->kind == TyKind::Array && array->inner)
       {
         ConstTarget first = a->target;
@@ -3478,8 +3478,8 @@ auto GlobalScope::Impl::constArguments(Span<Expr*> args, const TypeContext& ctx,
       // (a part of one, `std::size(table.rows)`: until 2026-12-22 no constant)
       if (!v && named && (named->kind == NodeKind::MemberExpr || named->kind == NodeKind::IndexExpr))
         if (std::optional<ConstDesignated> part = constDesignated(named, ctx, depth + 1);
-            part && !part->target.storage && part->target.decl && part->target.decl->kind == NodeKind::VariableDecl && part->type &&
-            part->type->isKnown() && !part->type->isReference() && !types.isDependent(part->type))
+            part && constNamesVariable(part->target) && part->type && part->type->isKnown() && !part->type->isReference() &&
+            !types.isDependent(part->type))
           v = ConstValue::unset(part->type);
       if (!v && named && isObjectOfThis(named) && a->ty && a->ty->isKnown() && !types.isDependent(a->ty))
         v = ConstValue::unset(a->ty); // (`use(this)`, where a constant calls the function on an object it does not know)
@@ -6457,8 +6457,8 @@ auto GlobalScope::Impl::constPointeePlace(const ConstValue& p, int depth) -> std
     return std::nullopt;
   if (p.target->storage)
     return constStoragePlace(p, "a use of", depth);
-  return p.target->decl && p.target->decl->kind == NodeKind::VariableDecl && constAddressDereferenceable(p, depth)
-           ? constStaticTargetPlace(*p.target, constPointedType(p, depth), depth) : std::nullopt;
+  return constNamesVariable(*p.target) && constAddressDereferenceable(p, depth) ? constStaticTargetPlace(*p.target, constPointedType(p, depth), depth)
+                                                                               : std::nullopt;
 }
 
 auto GlobalScope::Impl::constOverride(FunctionDecl* f, const Subst* subst, const ConstPlace& at, int depth, bool& unknown) -> std::optional<ConstOverride>
@@ -10471,6 +10471,8 @@ auto GlobalScope::Impl::constTargetType(const ConstTarget& t, int depth) -> cons
     const ConstStorage* found = constStorageOf(t.storage);
     return found ? found->type : nullptr;
   }
+  if (const Ty* given = constArgumentNamed(t))
+    return types.qualified(given->inner, true, false);
   if (!t.decl)
     return nullptr;
   Subst s;
@@ -10559,15 +10561,23 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
       Decl* d = n->resolved;
       if (!d || d->kind == NodeKind::TemplateParamDecl)
         d = throughNamespaceUsing(lookupQualified(n->name, ctx, depth + 1), depth).decl;
-      if (d && d->kind == NodeKind::TemplateParamDecl && ctx.subst)
-        if (const Ty* bound = elementOf(d, ctx.subst->find(d), ctx);
-            bound && bound->kind == TyKind::Value && bound->decl && bound->decl->kind == NodeKind::VariableDecl && bound->inner->isReference())
+      if (d && d->kind == NodeKind::TemplateParamDecl)
+      {
+        const Ty* given = ctx.subst ? elementOf(d, ctx.subst->find(d), ctx) : nullptr;
+        if (given && given->kind == TyKind::Value && given->decl && given->decl->kind == NodeKind::VariableDecl && given->inner && given->inner->isReference())
         {
-          ConstDesignated object{{}, bound->inner->inner}; // `template<const Filter &F>`: the object that F names
-          object.target.decl = bound->decl;
-          object.target.owner = bound->functionInstance();
+          ConstDesignated object{{}, given->inner->inner}; // `template<const Filter &F>`: the object that F names
+          object.target.decl = given->decl;
+          object.target.owner = given->functionInstance();
           return object;
         }
+        if (!given || !given->isObjectValue())
+          return std::nullopt; // (a number, a type, a pointer: no object)
+        ConstDesignated argument;
+        argument.target.owner = given;
+        argument.type = constTargetType(argument.target, depth);
+        return argument;
+      }
       if (!constStaticStorage(d))
       {
         if (!constAutomatic(d))
@@ -10784,8 +10794,7 @@ auto GlobalScope::Impl::constReferredTo(const ConstTarget& reference, const Ty* 
     TypeContext ictx = contextOf(v, params, classParams.empty() ? nullptr : &ofClass, def);
     p = constAddressOf(constInitializerOf(def, classParams.empty() ? nullptr : &ofClass), ictx, depth + 1);
   }
-  const Ty* pt = p && p->isAddress() && p->type && p->target && !p->target->storage && p->target->decl && p->target->decl->kind == NodeKind::VariableDecl
-               ? types.unqualified(p->type) : nullptr;
+  const Ty* pt = p && p->isAddress() && p->type && p->target && constNamesVariable(*p->target) ? types.unqualified(p->type) : nullptr;
   if (!pt || pt->kind != TyKind::Pointer || !pt->inner)
     return std::nullopt; // (a temporary's, a value converted)
   return constDesignatedAs(ConstDesignated{*p->target, pt->inner}, type, depth);
@@ -11186,11 +11195,13 @@ auto GlobalScope::Impl::constReadTarget(const ConstValue& p, int depth) -> std::
     std::optional<ConstPlace> place = constStoragePlace(p, "a read of", depth);
     return place ? standing(constRead(*place)) : std::nullopt;
   }
-  if (!p.isAddress() || !p.target || !p.target->decl || p.target->decl->kind != NodeKind::VariableDecl || !constAddressDereferenceable(p, depth))
+  if (!p.isAddress() || !p.target || !constNamesVariable(*p.target) || !constAddressDereferenceable(p, depth))
     return std::nullopt;
   const ConstTarget& t = *p.target;
   std::optional<ConstValue> v;
-  if (constVariableTemplate(t))
+  if (const Ty* given = constArgumentNamed(t))
+    v = argumentObject(given);
+  else if (constVariableTemplate(t))
   {
     Subst s;
     VariableDecl* source = constVariableInstance(t, s); // a variable template's object: its value for its arguments
@@ -12900,9 +12911,8 @@ auto GlobalScope::Impl::constStaticPlace(Expr* x, const TypeContext& ctx, int de
 
 auto GlobalScope::Impl::constStaticTargetPlace(const ConstTarget& target, const Ty* type, int depth) -> std::optional<ConstPlace>
 {
-  Decl* d = !target.storage ? target.decl : nullptr;
-  if (!d || d->kind != NodeKind::VariableDecl || (d->flags & DF_ThreadLocal) || !type || type->isReference() || depth > maxNestedLevels ||
-      constEvaluating() == 0)
+  Decl* d = !target.storage ? target.decl : nullptr; // (none of a template argument's object)
+  if (!constNamesVariable(target) || (d && (d->flags & DF_ThreadLocal)) || !type || type->isReference() || depth > maxNestedLevels || constEvaluating() == 0)
     return std::nullopt; // (a thread_local's address is no constant, [expr.const] 11)
   ++staticPlaces; // (keptCalls)
   ConstTarget variable = target;
@@ -12922,9 +12932,9 @@ auto GlobalScope::Impl::constStaticTargetPlace(const ConstTarget& target, const 
     std::optional<ConstValue> value = constReadTarget(ConstValue::address(types.pointer(whole), variable), depth + 1);
     if (!value)
       value = constStateless(whole, depth + 1);
-    ConstBinding b{static_cast<VariableDecl*>(d)->name.last().symbol, value ? *value : ConstValue::unset(whole)};
+    ConstBinding b{d ? static_cast<VariableDecl*>(d)->name.last().symbol : 0, value ? *value : ConstValue::unset(whole)};
     b.type = whole;
-    b.writable = !isConstObject(whole) && !(d->flags & DF_Constexpr); // (what a reference to it is typed as; no write reaches it)
+    b.writable = d && !isConstObject(whole) && !(d->flags & DF_Constexpr); // (what a reference to it is typed as; no write reaches it)
     b.decl = d;
     index = statics.bindings.size();
     statics.bindings.push_back(std::move(b));
@@ -14863,7 +14873,7 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
       }
     if (p && p->isAddress() && p->target->storage)
       return constStoragePlace(*p, "a use of", depth);
-    if (p && p->isAddress() && p->target->decl && p->target->decl->kind == NodeKind::VariableDecl)
+    if (p && p->isAddress() && constNamesVariable(*p->target))
     {
       // (its place among the statics, as an element's is, `p[i]` below)
       if (constAddressDereferenceable(*p, depth))
@@ -14909,7 +14919,7 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
         std::optional<ConstValue> q;
         if (p->isAddress() && p->target->storage)
           base = constStoragePlace(*p, "a use of", depth); // `p->m`, p pointing at an object of the evaluation
-        else if (calls && !constPure(m->base) && p->isAddress() && p->target->decl && p->target->decl->kind == NodeKind::VariableDecl && constAddressDereferenceable(*p, depth))
+        else if (calls && !constPure(m->base) && p->isAddress() && constNamesVariable(*p->target) && constAddressDereferenceable(*p, depth))
           base = constStaticTargetPlace(*p->target, constPointedType(*p, depth), depth); // `find(2)->m`: at a variable of static storage
         else if (q = constArrowPointer(m->base, p, ctx, depth, object); q && q->isAddress() && q->target->storage)
           base = constStoragePlace(*q, "a use of", depth); // `at->second`: through the iterator's operator-> (a class one gives: its own in turn)
@@ -15007,7 +15017,7 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
       }
       if (!pure)
         setCallPlaceRan(true); // (evaluated here: never a second time)
-      if (p && p->isAddress() && (p->target->storage || (p->target->decl && p->target->decl->kind == NodeKind::VariableDecl)))
+      if (p && p->isAddress() && (p->target->storage || constNamesVariable(*p->target)))
       {
         if (!x->indexFirst)
           index = constIndexValue(x->args[0], ctx, depth + 1);
@@ -15596,7 +15606,8 @@ auto GlobalScope::Impl::constWrite(const ConstPlace& place, const ConstValue& v)
     // A variable of static storage duration (constStaticPlace): a constant expression changes no object whose lifetime
     // began outside it ([expr.const] 5.16), and its binding is a copy of the variable's value, which the program never sees.
     if (constWhy().empty())
-      constWhy() = "a write to " + std::string(symbols.name(p.binding().symbol)) + ", a variable whose lifetime began outside the evaluation";
+      constWhy() = p.binding().symbol ? "a write to " + std::string(symbols.name(p.binding().symbol)) + ", a variable whose lifetime began outside the evaluation"
+                                      : std::string("a write to the object given as a template argument, which is const");
     return false;
   }
   return constSetPart(p.binding().value, p.path, 0, place.bits ? constFitBits(v, place.type, place.bits) : constCopied(v));
@@ -15677,7 +15688,7 @@ auto GlobalScope::Impl::constPointerArith(P op, const ConstValue& l, const Const
 
 auto GlobalScope::Impl::constStrlen(const ConstValue& p) -> std::optional<ConstValue>
 {
-  if (p.isAddress() && p.target && (p.target->storage || p.target->decl))
+  if (p.isAddress() && p.target && (p.target->storage || constNamesVariable(*p.target)))
   {
     // Along chars of the evaluation's own (a local array, malloc's) or of a variable of static storage (`constexpr char
     // name[] = "abc";`, whose value where a value is wanted is its first char's address, constValueIn) to the terminating
@@ -15864,8 +15875,7 @@ auto GlobalScope::Impl::constReferenceTo(Expr* x, const Ty* reference, bool dire
   if (!at && constCallPlaceRan)
     return std::optional<std::optional<ConstValue>>(std::optional<ConstValue>()); // it ran, and gave nothing: never run twice
   if (!at && constPure(x))
-    if (std::optional<ConstValue> a = constAddressOf(x, ctx, depth + 1);
-        a && a->isAddress() && a->target && a->target->decl && a->target->decl->kind == NodeKind::VariableDecl)
+    if (std::optional<ConstValue> a = constAddressOf(x, ctx, depth + 1); a && a->isAddress() && a->target && constNamesVariable(*a->target))
       return referred(*a->target, a->type ? types.unqualified(a->type)->inner : nullptr); // a global's, or a part of one: read through as the constant it is
   if (constPolymorphic(referent, depth))
     return held(constValue(x, ctx, depth + 1)); // (no copy of the base's part, which would be an object of its own)
@@ -15875,14 +15885,14 @@ auto GlobalScope::Impl::constReferenceTo(Expr* x, const Ty* reference, bool dire
 auto GlobalScope::Impl::constDesignatesConstant(Expr* x, const TypeContext& ctx, int depth) -> bool
 {
   std::optional<ConstDesignated> a = constDesignated(x, ctx, depth);
-  return a && !a->target.storage && a->target.decl && a->target.decl->kind == NodeKind::VariableDecl;
+  return a && constNamesVariable(a->target);
 }
 
 auto GlobalScope::Impl::constStaticReferent(Expr* x, const TypeContext& ctx, int depth) -> std::optional<ConstPlace>
 {
   const Ty* to = ctx.returnType && ctx.returnType->isReference() ? ctx.returnType->inner : nullptr;
   std::optional<ConstDesignated> a = to ? constDesignated(x, ctx, depth) : std::nullopt;
-  if (!a || a->target.storage || !a->target.decl || a->target.decl->kind != NodeKind::VariableDecl || !a->type)
+  if (!a || !constNamesVariable(a->target) || !a->type)
     return std::nullopt;
   std::optional<ConstDesignated> part = constDesignatedAs(*a, to, depth);
   std::optional<ConstPlace> place = part ? constStaticPlace(x, ctx, depth) : std::nullopt; // (none of a bit field: a temporary of its value)
@@ -18382,7 +18392,7 @@ auto GlobalScope::Impl::constRangeFor(RangeForStmt* r, const TypeContext& ctx, s
       pointedType = types.unqualified(b->type)->inner;
     if (b && e && b->isObject() && e->isObject() && b->type && types.unqualified(b->type)->kind == TyKind::Class)
       return constRangeForIterators(r, ctx, env, result, depth, *b, *e, declared, name); // a Deque's, a Map's iterators
-    if (b && e && b->isAddress() && e->isAddress() && (b->target->storage || (b->target->decl && b->target->decl->kind == NodeKind::VariableDecl)))
+    if (b && e && b->isAddress() && e->isAddress() && (b->target->storage || constNamesVariable(*b->target)))
     {
       // Into an array of the evaluation's own (a local Array's), or of a variable of static storage (a Span of
       // `constexpr i32 numbers[]`): the elements there, which a reference loop variable refers to.

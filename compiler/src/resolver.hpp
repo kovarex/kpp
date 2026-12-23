@@ -189,6 +189,20 @@ inline Expr* branchBesideThrow(const ConditionalExpr* c)
 
 inline bool isLvalueExpression(const Expr* e);
 
+// Whether d is a constant template parameter of a class type, t the type its name has: an lvalue of a const object, one for each
+// value ([temp.param] 8, [expr.prim.id.unqual] 3). A number's, an enumeration's or a pointer's is a prvalue. Until 2026-12-23
+// `f(P)` of `template<Point P>` took `f(Point&&)` before `f(const Point&)`, which moved from the argument, silently.
+inline bool isTemplateObject(const Decl* d, const Ty* t)
+{
+  if (!d || d->kind != NodeKind::TemplateParamDecl || static_cast<const TemplateParamDecl*>(d)->isType)
+    return false;
+  if (t && t->kind == TyKind::Pack && !t->args.empty()) // (a pack of them: each element)
+    t = t->args[0];
+  if (t && t->kind == TyKind::Value)
+    t = t->inner;
+  return t && t->kind == TyKind::Class;
+}
+
 // A non-static data member that is no reference, named by `.`: a part of the object before it.
 inline bool isMemberPart(const Expr* e)
 {
@@ -315,7 +329,7 @@ inline bool isLvalueExpression(const Expr* e)
     case NodeKind::NameExpr:
     {
       Decl* d = static_cast<const NameExpr*>(e)->resolved;
-      return d && (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::ParamDecl);
+      return d && (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::ParamDecl || isTemplateObject(d, e->ty));
     }
     case NodeKind::MemberExpr:
     {

@@ -83,6 +83,9 @@
     // What a constant parameter of a reference type is bound to in this instance (`template<const Filter &F>` given `sobel`):
     // the value that holds the object's declaration (Impl::objectArgumentOf); null for any other parameter.
     const Ty* templateParameterReferred(Decl* d);
+    // The object that stands for given, a class object as a template argument (TypeTable::objectValue): one for each value, in
+    // the whole program.
+    std::string templateArgumentObject(const Ty* given, Node* at);
     const Ty* templateParameterClass(Decl* d); // its class (null: no class object)
     bool programAllocationFunctions();
 
