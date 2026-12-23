@@ -674,7 +674,7 @@ auto GlobalScope::Impl::pushLocalUsingEnum(UsingNameDecl* u, Scope* scope, Local
     return;
   for (Decl* en : enumeratorsRead(static_cast<EnumDecl*>(e))) // (what its names find is no lookup that records them)
     if (en->kind == NodeKind::EnumeratorDecl)
-      locals.push(static_cast<EnumeratorDecl*>(en)->name, en);
+      locals.push(static_cast<EnumeratorDecl*>(en)->name, en, u->token);
 }
 
 auto GlobalScope::Impl::elementMarkAround(const Decl* d) -> uint32_t
@@ -700,12 +700,12 @@ auto GlobalScope::Impl::pushVisibleLocalAlias(Decl* d, LocalStack& out) -> void
   else if (d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum && !static_cast<UsingNameDecl*>(d)->name.empty())
   {
     if (Decl* target = localUsingTarget(static_cast<UsingNameDecl*>(d), lexicalScopeOf(d), &out))
-      out.push(static_cast<UsingNameDecl*>(d)->name.last().symbol, target); // `using Graphics::Architecture;`
+      out.push(static_cast<UsingNameDecl*>(d)->name.last().symbol, target, d->token); // `using Graphics::Architecture;`
   }
   else if (d->kind == NodeKind::UsingDirectiveDecl)
   {
     if (Scope* named = namespaceNamed(static_cast<UsingDirectiveDecl*>(d)->name, lexicalScopeOf(d), &out, 0); named && named->owner)
-      out.push(LocalStack::usingDirective, named->owner); // `using namespace Verse;`, as the walk has it
+      out.push(LocalStack::usingDirective, named->owner, d->token); // `using namespace Verse;`, as the walk has it
   }
 }
 

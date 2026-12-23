@@ -5310,21 +5310,22 @@ auto GlobalScope::Impl::substOf(const Decl* d, const TypeContext& ctx, Subst& st
   return outer == d || (outer->parent && outer->parent->kind == NodeKind::FunctionDecl) ? substOf(outer, ctx) : withPacksWhole(ctx, storage);
 }
 
-// Whether text has a name, alone or before `::`, that an item of locals after the one at `at` declares, or may find in a
-// namespace that a using-directive after it names.
-static bool namesOneSince(Node* text, const LocalStack& locals, size_t at)
+// Whether text has a name, alone or before `::`, that an item of locals which `later` picks declares, or may find in the
+// namespace of a using-directive among those.
+template<typename Later>
+static bool namesOne(Node* text, const LocalStack& locals, const Later& later)
 {
   bool found = false;
   auto check = [&](const QualifiedName& name)
   {
     if (name.empty() || name.global || name.typeQualifier)
       return;
-    for (size_t i = locals.items.size(); !found && i-- > at + 1;)
-      found = locals.items[i].symbol == name.parts[0].symbol || locals.items[i].symbol == LocalStack::usingDirective;
+    for (size_t i = locals.items.size(); !found && i-- > 0;)
+      found = (locals.items[i].symbol == name.parts[0].symbol || locals.items[i].symbol == LocalStack::usingDirective) && later(locals.items[i]);
   };
   InlineVector<Node*, 8> rest;
   rest.push_back(text);
-  while (!rest.empty() && !found && at + 1 < locals.items.size())
+  while (!rest.empty() && !found)
   {
     Node* n = rest.back();
     rest.pop_back();
@@ -5359,21 +5360,42 @@ static bool namesOneSince(Node* text, const LocalStack& locals, size_t at)
 
 auto GlobalScope::Impl::whereDeclared(const Decl* d, TypeContext& ctx, std::optional<LocalStack>& room) -> void
 {
-  if (!ctx.locals || ctx.locals->items.empty())
+  const Decl* function = d->parent;
+  while (function && function->kind != NodeKind::FunctionDecl)
+    function = function->parent;
+  if (!function || !ctx.locals || ctx.locals->items.empty())
     return;
   const LocalStack& locals = *ctx.locals;
-  const size_t at = locals.indexOf(d);
-  if (at == SIZE_MAX)
-    return;
+  // By the text, not by the order of the items: some have the function's template parameters last, and the types alone without
+  // the constants, d among them (declContextFor's).
+  auto placeOf = [&](const Decl* x, uint32_t token) { return token != UINT32_MAX ? token : x && x->file == d->file ? x->token : 0; };
+  auto laterThan = [&](uint32_t place) { return place > d->token && (!function->endToken || place < function->endToken); };
+  auto later = [&](const LocalStack::Item& item) { return laterThan(placeOf(item.decl, item.token)); };
   // (in a class of the body that is declared after d, whose members a name finds before what is around the class)
-  const bool inClass = !locals.classFrames.empty() && locals.classFrames.back().floor > at;
+  const bool inClass = !locals.classFrames.empty() && laterThan(placeOf(locals.classFrames.back().classScope->owner, UINT32_MAX));
   Node* type = d->kind == NodeKind::UsingAliasDecl  ? static_cast<const UsingAliasDecl*>(d)->type
                : d->kind == NodeKind::VariableDecl ? static_cast<const VariableDecl*>(d)->type
                                                    : nullptr;
   Node* value = d->kind == NodeKind::VariableDecl ? static_cast<const VariableDecl*>(d)->init : nullptr;
-  if (!inClass && !namesOneSince(type, locals, at) && !namesOneSince(value, locals, at))
+  if (!inClass && !namesOne(type, locals, later) && !namesOne(value, locals, later))
     return;
-  room.emplace(locals.before(at));
+  LocalStack own = locals.withoutLocals();
+  own.listsOf = locals.listsOf;
+  std::vector<size_t> kept; // (how many of the items before each one stay)
+  for (const LocalStack::Item& item : locals.items)
+  {
+    kept.push_back(own.items.size());
+    if (!later(item) && placeOf(item.decl, item.token) != d->token)
+      own.items.push_back(item);
+  }
+  kept.push_back(own.items.size());
+  for (const LocalStack::ClassFrame& frame : locals.classFrames)
+    if (!laterThan(placeOf(frame.classScope->owner, UINT32_MAX)))
+      own.classFrames.push_back({kept[std::min(frame.floor, locals.items.size())], frame.classScope});
+  for (const LocalStack::Pattern& pattern : locals.patterns)
+    if (const size_t around = std::min(pattern.around, locals.items.size()); kept[around] == around) // (else d stands outside of it)
+      own.patterns.push_back({around, pattern.subst});
+  room.emplace(std::move(own));
   ctx.locals = &*room;
   if (inClass)
     ctx.scope = lexicalScopeOf(const_cast<Decl*>(d));

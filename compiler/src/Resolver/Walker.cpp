@@ -20491,8 +20491,7 @@ auto GlobalScope::Impl::Walker::declareLocal(Decl* d) -> void
         else
         {
           checkDeclaredOnce(l.decl, symbol, v->token); // (beside another extern of the variable: one entity)
-          locals.push(symbol, l.decl);
-          locals.items.back().token = v->token;
+          locals.push(symbol, l.decl, v->token);
         }
         // (`extern int x = 5;` in a block, which C++ refuses: until 2026-12-05 its initializer was dropped silently)
         if (v->init)
@@ -20552,7 +20551,7 @@ auto GlobalScope::Impl::Walker::declareLocal(Decl* d) -> void
       break;
     case NodeKind::UsingDirectiveDecl: // `using namespace Helpers;`
       if (Scope* named = namespaceOfDirective(static_cast<UsingDirectiveDecl*>(d)); named && named->owner)
-        locals.push(LocalStack::usingDirective, named->owner);
+        locals.push(LocalStack::usingDirective, named->owner, d->token);
       break;
     case NodeKind::UsingNameDecl:
     {
@@ -20567,7 +20566,7 @@ auto GlobalScope::Impl::Walker::declareLocal(Decl* d) -> void
       if (u->name.empty())
         break;
       if (Decl* target = impl.localUsingTarget(u, scope, &locals))
-        locals.push(u->name.last().symbol, target);
+        locals.push(u->name.last().symbol, target, u->token);
       else
         locals.push(u->name.last().symbol, u); // functions: the overload set it names, through the using-declaration (lookupUnqualified)
       break;

@@ -10,8 +10,9 @@ struct LocalStack
   struct Item
   {
     uint32_t symbol;
-    // Where a block declares the name, when decl is another's: a block's `extern` declaration of a namespace's variable
-    // (Walker::checkDeclaredOnce's message). UINT32_MAX: decl's own token.
+    // Where a block declares the name, when decl is another's: a block's `extern` declaration of a namespace's variable, a
+    // using-declaration, a using-directive (Walker::checkDeclaredOnce's message, Impl::whereDeclared). UINT32_MAX: decl's
+    // own token.
     uint32_t token = UINT32_MAX;
     Decl* decl;
     // The type this walk deduced for a local whose declared type has no initializer to deduce
@@ -77,10 +78,10 @@ struct LocalStack
 
   size_t mark() const { return items.size(); }
   void pop(size_t mark) { items.resize(mark); }
-  void push(uint32_t symbol, Decl* decl)
+  void push(uint32_t symbol, Decl* decl, uint32_t token = UINT32_MAX)
   {
     if (symbol != UINT32_MAX)
-      items.push_back({symbol, UINT32_MAX, decl});
+      items.push_back({symbol, token, decl});
   }
   Decl* find(uint32_t symbol) const
   {
@@ -104,29 +105,6 @@ struct LocalStack
       if (items[i].decl == decl)
         return items[i].constCopies;
     return false;
-  }
-  // Where decl stands among the items, or the declaration it is an instance's copy of (at its token); SIZE_MAX where it does
-  // not. The items before it are those in sight where it is declared.
-  size_t indexOf(const Decl* decl) const
-  {
-    for (size_t i = items.size(); i-- > 0;)
-      if (const Decl* d = items[i].decl; d == decl || (d && d->token == decl->token && d->kind == decl->kind && d->file == decl->file))
-        return i;
-    return SIZE_MAX;
-  }
-  // The names in sight where the item at `index` is declared.
-  LocalStack before(size_t index) const
-  {
-    LocalStack stack = withoutLocals();
-    stack.items.assign(items.begin(), items.begin() + ptrdiff_t(index));
-    for (const ClassFrame& frame : classFrames)
-      if (frame.floor <= index)
-        stack.classFrames.push_back(frame);
-    for (const Pattern& pattern : patterns)
-      if (pattern.around <= index)
-        stack.patterns.push_back(pattern);
-    stack.listsOf = listsOf;
-    return stack;
   }
   // The substitution that decl, named in code walked under s, has its type and its value by: that around the pattern which
   // decl stands outside of, else s. A parameter pack's and a template parameter's is s's, the element the pattern names.
