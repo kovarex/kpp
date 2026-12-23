@@ -2322,7 +2322,7 @@ auto GlobalScope::Impl::constCastValue(Type* type, Expr* operand, const TypeCont
   if (form == CastForm::Reinterpret)
     return constConverted(v, t);
   std::optional<ConstPlace> at = constTemporary(operand, v);
-  return constCastTo(v, t, depth, at ? &*at : nullptr); // (`(u8)token`: its conversion function)
+  return constCastTo(v, t, depth, at ? &*at : nullptr, v ? constObjectOf(operand, *v, at) : nullptr); // (`(u8)token`: its conversion function)
 }
 
 auto GlobalScope::Impl::stackRoomLeft() -> bool

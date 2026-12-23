@@ -5825,7 +5825,9 @@ namespace
       }
       else if (at(P::LBrace))
       {
-        v->init = parseBraceInit();
+        BraceInitExpr* list = parseBraceInit();
+        list->direct = true;
+        v->init = list;
         v->bracedInit = true;
       }
       else if (at(P::LParen))
@@ -10048,7 +10050,7 @@ namespace
           return e->kind == NodeKind::FunctionalCastExpr && toks[e->token].is(P::LParen);
     }
 
-    Expr* parseBraceInit()
+    BraceInitExpr* parseBraceInit()
     {
       uint32_t start = pos;
       BraceInitExpr* b = node<BraceInitExpr>(start);
@@ -11654,7 +11656,9 @@ namespace
             cap.init = parseAssignment();
           else if (at(P::LBrace))
           {
-            cap.init = parseBraceInit();
+            BraceInitExpr* list = parseBraceInit();
+            list->direct = true;
+            cap.init = list;
             braced = true;
           }
           else if (accept(P::LParen))
