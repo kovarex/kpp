@@ -8,8 +8,9 @@
 // (`;` ends one, as does the `}` of a body when a name follows it); a definition that still does not fit is expanded,
 // its head, `{` and `}` on lines of their own and its body's statements a step in; an if's, else's, for's, while's
 // and switch's statement goes on the next line a step in, a block's between braces of its own (a body this pass
-// expands follows the code style wholly); a case label that does not fit with its statement goes on a line of its own,
-// its statement a step in, its block's braces at its column. A list (an enum's constants, a case label's values) or
+// expands has its braces where the code style has them); a case label that does not fit with its statement goes on a
+// line of its own, its statement a step in, its block's braces at its column. A step is the text's own (blockStep):
+// two in the code style, four in much third-party code. A list (an enum's constants, a case label's values) or
 // an operand chain (`1+ 1+ ... 0`) that is still too long is filled to the line's length, broken after its commas or
 // operators, a case label's values lined up after `case `. A line that starts or ends inside a comment or a literal,
 // opens or closes more brackets than it closes or opens, or has nothing to break at stays as it is. Run by
@@ -301,8 +302,8 @@ namespace styleLongLines
     return d;
   }
 
-  bool sequence(const Piece& p, size_t indent, std::vector<std::string>& lines);
-  bool statement(const Piece& u, size_t indent, std::vector<std::string>& lines);
+  bool sequence(const Piece& p, size_t indent, size_t step, std::vector<std::string>& lines);
+  bool statement(const Piece& u, size_t indent, size_t step, std::vector<std::string>& lines);
 
   // A case label, its values filled and lined up after `case ` when they do not fit.
   inline void label(const Piece& l, size_t indent, std::vector<std::string>& lines)
@@ -318,7 +319,7 @@ namespace styleLongLines
   }
 
   // A body, `{ ... }`, at the start of b, its braces at indent and its statements a step in, then what follows it.
-  inline bool block(const Piece& b, size_t indent, std::vector<std::string>& lines)
+  inline bool block(const Piece& b, size_t indent, size_t step, std::vector<std::string>& lines)
   {
     size_t close = matching(b.code, 0);
     if (close == std::string::npos)
@@ -330,7 +331,7 @@ namespace styleLongLines
     else
     {
       lines.push_back(pad + "{");
-      if (!sequence(inner, indent + 2, lines))
+      if (!sequence(inner, indent + step, step, lines))
         return false;
       lines.push_back(pad + "}");
     }
@@ -340,13 +341,13 @@ namespace styleLongLines
     {
       Piece more = trimmed(sub(rest, 1));
       lines.back() += rest.text[0];
-      return more.empty() || sequence(more, indent, lines);
+      return more.empty() || sequence(more, indent, step, lines);
     }
-    return sequence(rest, indent, lines);
+    return sequence(rest, indent, step, lines);
   }
 
   // One statement or definition at indent.
-  inline bool statement(const Piece& u, size_t indent, std::vector<std::string>& lines)
+  inline bool statement(const Piece& u, size_t indent, size_t step, std::vector<std::string>& lines)
   {
     std::string pad(indent, ' ');
     // A block comment before it (a macro's `else /* why */ return ...`): on a line of its own above it.
@@ -356,7 +357,7 @@ namespace styleLongLines
       if (codeStart != std::string::npos)
       {
         lines.push_back(pad + trimmed(sub(u, 0, codeStart)).text);
-        return statement(trimmed(sub(u, codeStart)), indent, lines);
+        return statement(trimmed(sub(u, codeStart)), indent, step, lines);
       }
     }
     bool fits = indent + u.text.size() <= maxLine;
@@ -381,8 +382,8 @@ namespace styleLongLines
       }
       label(l, indent, lines);
       if (rest.code[0] == '{')
-        return block(rest, indent, lines);
-      return sequence(rest, indent + 2, lines);
+        return block(rest, indent, step, lines);
+      return sequence(rest, indent + step, step, lines);
     }
     // if, for, while, switch: the head, then the statement a step in or the block.
     for (std::string_view w : {"if", "for", "while", "switch"})
@@ -404,8 +405,8 @@ namespace styleLongLines
         }
         lines.push_back(pad + trimmed(sub(u, 0, close + 1)).text);
         if (body.code[0] == '{')
-          return block(body, indent, lines);
-        return statement(body, indent + 2, lines);
+          return block(body, indent, step, lines);
+        return statement(body, indent + step, step, lines);
       }
     if (wordAt(u.code, 0, "else"))
     {
@@ -413,15 +414,15 @@ namespace styleLongLines
       if (wordAt(rest.code, 0, "if"))
       {
         size_t first = lines.size();
-        if (!statement(rest, indent, lines))
+        if (!statement(rest, indent, step, lines))
           return false;
         lines[first].insert(indent, "else ");
         return true;
       }
       lines.push_back(pad + "else");
       if (!rest.empty() && rest.code[0] == '{')
-        return block(rest, indent, lines);
-      return rest.empty() || statement(rest, indent + 2, lines);
+        return block(rest, indent, step, lines);
+      return rest.empty() || statement(rest, indent + step, step, lines);
     }
     // A definition with a body: whole when it fits (a one-liner), else expanded.
     if (size_t brace = bodyBrace(u); brace != std::string::npos && !wordAt(u.code, 0, "do") && !wordAt(u.code, 0, "try"))
@@ -434,7 +435,7 @@ namespace styleLongLines
       Piece head = trimmed(sub(u, 0, brace));
       if (!head.empty())
         lines.push_back(pad + head.text);
-      return block(sub(u, brace), indent, lines);
+      return block(sub(u, brace), indent, step, lines);
     }
     if (fits)
     {
@@ -450,13 +451,13 @@ namespace styleLongLines
     return true;
   }
 
-  inline bool sequence(const Piece& p, size_t indent, std::vector<std::string>& lines)
+  inline bool sequence(const Piece& p, size_t indent, size_t step, std::vector<std::string>& lines)
   {
     std::optional<std::vector<Piece>> units = statements(p);
     if (!units)
       return false;
     for (const Piece& u : *units)
-      if (!statement(u, indent, lines))
+      if (!statement(u, indent, step, lines))
         return false;
     return true;
   }
@@ -479,6 +480,33 @@ namespace styleLongLines
       return trimmed(sub(u, colon + 1)).empty();
     return u.code.find_first_of(";(<={}") == std::string::npos;
   }
+
+  // The step most of the text's blocks are indented by, from a line that ends in `{` to the next line with code. By a
+  // smaller one, a macro's `if (failed) return 0;` stands further out than the block's next statement, which then reads
+  // as the if's own (clang's misleading-indentation warning).
+  inline size_t blockStep(const std::vector<std::string>& code, const std::vector<bool>& inside)
+  {
+    std::map<size_t, size_t> blocks;   // by step, how many blocks have it
+    size_t opened = std::string::npos; // the indentation of the last line with code, where that ends in `{`
+    for (size_t i = 0; i < code.size(); ++i)
+    {
+      std::string_view line = styleEmptyLines::trimmed(code[i]);
+      if (inside[i] || line.empty())
+        continue;
+      size_t indent = code[i].find_first_not_of(' ');
+      if (opened != std::string::npos && indent > opened)
+        ++blocks[indent - opened];
+      opened = line.back() == '{' ? indent : std::string::npos;
+    }
+    size_t step = 2, most = 0;
+    for (auto [width, count] : blocks)
+      if (count > most)
+      {
+        step = width;
+        most = count;
+      }
+    return step;
+  }
 }
 
 inline std::string withLongLinesSplit(const std::string& text)
@@ -497,6 +525,7 @@ inline std::string withLongLinesSplit(const std::string& text)
   std::vector<std::string> code;
   std::vector<bool> inside;
   styleEmptyLines::codeOf(lines, code, inside);
+  size_t step = blockStep(code, inside);
   std::vector<std::string> out;
   std::string previous;       // the last line with code before line i, trimmed
   size_t previousIndent = 0;
@@ -508,11 +537,11 @@ inline std::string withLongLinesSplit(const std::string& text)
     size_t indent = line.find_first_not_of(' ');
     bool candidate = length > maxLine && !inside[i] && !(i + 1 < lines.size() && inside[i + 1]) && indent != std::string::npos &&
                      line[indent] != '#' && line.find('\t') == std::string::npos;
-    // A line that starts a statement takes the previous statement's indentation (a step in after a `{` or a case
-    // label) where that is less than its own: the C++ indented a macro's use as it liked (InputAction's named
-    // constructors stood a step too far in, its out-of-class constructors a step in at namespace scope). A continued
-    // line keeps its own, as does one after a braceless body, or one third-party code indents its way (zstd's
-    // `{   U32 n;` blocks).
+    // A line that starts a statement takes the previous statement's indentation (a step in, as the text's blocks have it,
+    // after a `{` or a case label) where that is less than its own: the C++ indented a macro's use as it liked
+    // (InputAction's named constructors stood a step too far in, its out-of-class constructors a step in at namespace
+    // scope). A continued line keeps its own, as does one after a braceless body, or one third-party code indents its way
+    // (zstd's `{   U32 n;` blocks).
     size_t writtenIndent = indent;
     if (candidate && !previous.empty())
     {
@@ -520,7 +549,7 @@ inline std::string withLongLinesSplit(const std::string& text)
       bool label = last == ':' && (previous.compare(0, 5, "case ") == 0 || previous.compare(0, 7, "default") == 0);
       size_t wanted = indent;
       if (label || last == '{')
-        wanted = previousIndent + 2;
+        wanted = previousIndent + step;
       else if (last == ';' || last == '}')
         wanted = previousIndent;
       writtenIndent = std::min(indent, wanted);
@@ -538,7 +567,7 @@ inline std::string withLongLinesSplit(const std::string& text)
     }
     std::vector<std::string> written;
     Piece whole = candidate ? tidied(trimmed(Piece{line.substr(0, length), code[i].substr(0, length)})) : Piece();
-    if (candidate && several(whole) && sequence(whole, writtenIndent, written) && written.size() > 1)
+    if (candidate && several(whole) && sequence(whole, writtenIndent, step, written) && written.size() > 1)
     {
       for (std::string& w : written)
       {

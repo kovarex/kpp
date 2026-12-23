@@ -6,10 +6,10 @@ private typedef struct item_st
 private struct stack_st_ITEM { ITEM *items[4]; int count; };
 private int sk_ITEM_push(struct stack_st_ITEM *sk, ITEM *item)
 {
-  if (sk->count == 4)
-    return 0;
-  sk->items[sk->count++] = item;
-  return sk->count;
+    if (sk->count == 4)
+        return 0;
+    sk->items[sk->count++] = item;
+    return sk->count;
 }
 
 /* This file's own SUM, which other.c defines otherwise: each file's uses are its own (OpenSSL's cipher_aes_wrp.c and
