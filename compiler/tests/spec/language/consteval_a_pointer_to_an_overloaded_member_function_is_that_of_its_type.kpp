@@ -1,0 +1,50 @@
+// spec: in a constant the address of an overloaded member function is the one of the pointer's type, const and `&` included, as at run time ([over.over] 1, 3): a constexpr pointer, a static member, a local, an argument
+// found 2026-12-23 beside clang: a constexpr pointer was the first overload's in a constant, silently, while a call at run time took the right one
+struct Counter
+{
+  constexpr i32 add(i8 value) { return 100 + value; }
+  constexpr i32 add(i16 value) { return 200 + value; }
+  constexpr i32 kind() { return 1; }
+  constexpr i32 kind() const { return 2; }
+  constexpr i32 size(i16 value) const & { return 300 + value; }
+  constexpr i32 size(i16 value) && { return 400 + value; }
+};
+constexpr i32 (Counter::*addByte)(i8) = &Counter::add;
+constexpr i32 (Counter::*addShort)(i16) = &Counter::add;
+constexpr i32 (Counter::*kindOf)() = &Counter::kind;
+constexpr i32 (Counter::*constKindOf)() const = &Counter::kind;
+constexpr i32 (Counter::*sizeOfLvalue)(i16) const & = &Counter::size;
+
+struct Adder
+{
+  static constexpr i32 (Counter::*add)(i16) = &Counter::add;
+  static constexpr i32 run(i16 value)
+  {
+    Counter counter;
+    return (counter.*Adder::add)(value);
+  }
+};
+
+constexpr i32 byte() { Counter counter; return (counter.*addByte)(1); }
+constexpr i32 wide() { Counter counter; return (counter.*addShort)(1); }
+constexpr i32 kinds() { Counter counter; return (counter.*kindOf)() * 10 + (counter.*constKindOf)(); }
+constexpr i32 sizes() { Counter counter; return (counter.*sizeOfLvalue)(3); }
+constexpr i32 local()
+{
+  i32 (Counter::*add)(i16) = &Counter::add;
+  i32 (Counter::*kind)() const = &Counter::kind;
+  Counter counter;
+  return (counter.*add)(1) * 10 + (counter.*kind)();
+}
+constexpr i32 given(i32 (Counter::*add)(i16)) { Counter counter; return (counter.*add)(1); }
+constexpr i32 givenConst(i32 (Counter::*kind)() const) { Counter counter; return (counter.*kind)(); }
+
+i32 main()
+{
+  constexpr i32 a = byte(), b = wide(), c = kinds(), d = sizes(), e = local(), f = given(&Counter::add), g = givenConst(&Counter::kind);
+  std::println(a, " ", b, " ", c, " ", d, " ", e, " ", f, " ", g);
+  std::println(byte(), " ", wide(), " ", kinds(), " ", sizes(), " ", local(), " ", given(&Counter::add), " ", givenConst(&Counter::kind));
+  constexpr i32 h = Adder::run(1);
+  std::println(h, " ", Adder::run(1));
+  return 0;
+}

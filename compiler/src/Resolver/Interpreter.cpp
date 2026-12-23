@@ -897,9 +897,10 @@ auto GlobalScope::Impl::constInitValue(Expr* init, const TypeContext& ctx, int d
   // where such a pointer is made at run time. Until 2026-11-30 the address was no constant (Unreal's TVariant Visit:
   // TWrapper's `static constexpr InvokeFn FuncPtr = &VisitApplyEncoded<EncodedIndex, VariantIndices...>;`, its Func and
   // Variants InvokeFn's parameters').
-  // A reference to a function (`constexpr i32 (&f)(i32) = decode;`) the same: the instance of its type.
+  // A reference to a function (`constexpr i32 (&f)(i32) = decode;`) the same: the instance of its type. A pointer to a member
+  // function too: until 2026-12-23 `constexpr i32 (Q::*f)(i16) = &Q::get;` was the first get's in a constant, silently.
   if (const Ty* d = declared ? types.unqualified(types.stripRef(declared)) : nullptr;
-      d && ((d->kind == TyKind::Pointer && d->inner && d->inner->kind == TyKind::Function) || d->kind == TyKind::Function) && init)
+      d && (((d->kind == TyKind::Pointer || d->kind == TyKind::MemberPointer) && d->inner && d->inner->kind == TyKind::Function) || d->kind == TyKind::Function) && init)
   {
     const Ty* function = d->kind == TyKind::Function ? d : d->inner;
     Expr* x = init->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(init)->args.size() == 1 ? static_cast<BraceInitExpr*>(init)->args[0] : init;
@@ -907,7 +908,7 @@ auto GlobalScope::Impl::constInitValue(Expr* init, const TypeContext& ctx, int d
       x = static_cast<ParenExpr*>(x)->inner;
     auto* u = x && x->kind == NodeKind::UnaryExpr ? static_cast<UnaryExpr*>(x) : nullptr;
     std::optional<P> op = u ? constOperator(u->op, u->isKeyword) : std::nullopt;
-    if (op && *op == P::Amp && !u->postfix && d->kind == TyKind::Pointer)
+    if (op && *op == P::Amp && !u->postfix && d->kind != TyKind::Function)
       return constAddressOf(u->operand, ctx, depth + 1, function);
     auto* named = x && x->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(x) : nullptr;
     if (std::optional<std::optional<ConstValue>> chosen = named ? constOverloadOfType(named, function, ctx, depth) : std::nullopt)
@@ -8854,6 +8855,13 @@ auto GlobalScope::Impl::constFunctionAddress(FunctionDecl* f, const QualifiedNam
   }
   if (!ft || ft->kind != TyKind::Function)
     return std::nullopt;
+  {
+    // (const, `&` and noexcept as this function has them)
+    Subst s = target.owner ? substFor(target.owner) : Subst{};
+    for (const auto& [param, arg] : target.args)
+      s.pairs.push_back({param, arg});
+    ft = namedFunctionType(f, ft, s.empty() ? nullptr : &s);
+  }
   // The instance deduced is the one of want's type, or a noexcept one for a want that is none ([over.over] 1); a
   // parameter call deduction reads otherwise than the type does (`void f(T)` for a `void (*)(int&)`: T = int) is none.
   if (deduced && ft != want && types.withNoexcept(ft, false) != want)
@@ -8886,8 +8894,8 @@ auto GlobalScope::Impl::constOverloadOfType(NameExpr* n, const Ty* want, const T
       continue;
     auto* f = static_cast<FunctionDecl*>(e.decl);
     std::optional<ConstValue> a = constFunctionAddress(f, n->name, ctx, depth + 1, want);
-    const Ty* at = a && a->isAddress() && a->type ? types.unqualified(a->type) : nullptr;
-    const Ty* ft = at && at->kind == TyKind::Pointer && at->inner ? types.unqualified(at->inner) : nullptr;
+    const Ty* at = a && (a->isAddress() || a->isMemberPointer()) && a->type ? types.unqualified(a->type) : nullptr;
+    const Ty* ft = at && (at->kind == TyKind::Pointer || at->kind == TyKind::MemberPointer) && at->inner ? types.unqualified(at->inner) : nullptr;
     if (!ft || (ft != want && types.withNoexcept(ft, false) != want))
       continue;
     Subst s = a->target->owner ? substFor(a->target->owner) : Subst{};
