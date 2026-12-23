@@ -4215,14 +4215,21 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
   // classes and enums the bodies declare before it, outermost first.
   uint32_t element = elementMarkAround(d);
   // (Or in a lambda of a constructor's initializers, whose declarations are the constructor's.)
-  for (size_t i = chain.size(); i-- > 1;)
-    if (chain[i]->kind == NodeKind::FunctionDecl)
+  // What a class of a body declares, d's own when d is one, comes before what the function around it does (as in
+  // pushEnclosingLocals). Until 2026-12-23 after it, silently: in `using Item = f64; struct Kept { using Item = i8; Item item; };`
+  // of a function the member was an f64.
+  bool inBody = false;
+  for (size_t i = chain.size(); i-- > 0;)
+    if (chain[i]->kind == NodeKind::FunctionDecl && i > 0)
     {
+      inBody = true;
       if (Stmt* body = static_cast<FunctionDecl*>(chain[i])->body; body && body->token < d->token)
         collectVisibleLocalAliases(body, d->token, out.params, 0, element);
       else
         collectInitializerLambdaAliases(static_cast<FunctionDecl*>(chain[i]), d->token, out.params, element);
     }
+    else if (inBody && chain[i]->kind == NodeKind::ClassDecl && chain[i]->ownScope && !static_cast<ClassDecl*>(chain[i])->isClosure)
+      out.params.classFrames.push_back({out.params.mark(), chain[i]->ownScope});
 }
 
 auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*/) -> const Ty*
