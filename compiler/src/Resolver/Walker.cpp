@@ -9140,11 +9140,19 @@ auto GlobalScope::Impl::Walker::overloadSetArgument(Expr* a, size_t index, Overl
   Lookup l = lookupHere(n->name);
   if (l.found == Found::Global)
     l = impl.withNamespaceUsings(l, 0);
+  // (each plain function once: until 2026-12-23 `apply(::toupper)` was an overload set, for glibc declares its toupper and
+  // defines it inline, and a template's `F f` deduced nothing)
   size_t functions = 0, templates = 0;
+  FunctionDecl* one = nullptr;
   if (l.overloads)
     for (const Entry& e : *l.overloads)
-      if (e.decl && e.decl->kind == NodeKind::FunctionDecl)
-        ++(e.decl->templateParams.empty() ? functions : templates);
+    {
+      auto* f = e.decl && e.decl->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(e.decl) : nullptr;
+      if (!f || (functions == 1 && f->templateParams.empty() && impl.sameFunction(one, f)))
+        continue;
+      ++(f->templateParams.empty() ? functions : templates);
+      one = f->templateParams.empty() ? f : one;
+    }
   if (functions == 0 && !n->resolved->templateParams.empty() && !n->name.last().hasTemplateArgs)
   {
     // `add(name, &EditorAction::SetCloneTiles)` of a union enum class's creator, a template of a pack: the instance

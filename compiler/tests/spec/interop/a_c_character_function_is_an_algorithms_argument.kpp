@@ -1,0 +1,13 @@
+// spec: a C function of a header that declares it and defines it inline as well (glibc's toupper and tolower) is given to the library's algorithms by its name, as one declared once is (isalpha)
+// found by converting Blender: `std::transform(b, e, b, ::toupper)` of blenlib and OpenColorIO was "a call that did not resolve"
+extern "C" import "ctype.h";
+
+i32 main()
+{
+  std::String text = "Blender 5";
+  std::transform(text.begin(), text.end(), text.begin(), ::toupper);
+  std::println(text);
+  std::transform(text.begin(), text.end(), text.begin(), tolower);
+  std::println(text, " ", std::allOf(text.begin(), text.end(), ::isalpha), " ", std::countIf(text.begin(), text.end(), ::isalpha), " ", std::anyOf(text.begin(), text.end(), &isdigit));
+  return 0;
+}
