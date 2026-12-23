@@ -377,6 +377,7 @@ auto codegen::Emitter::alternativeDestructorHelper(ClassDecl* c, const Ty* t, No
     for (size_t i = 0; i < c->alternatives.size() && !mayThrow; ++i)
       mayThrow = destructionMayThrow(alternativeType(c, t, i, at), at);
     noexceptDestructorHelper = !mayThrow;
+    startBody();
     destroyAlternative(c, t, "%o", at);
     fn += "  ret void\n";
     shared += sharedComdat(name) + "define linkonce_odr void " + name + "(ptr %o) comdat " + (usesEH ? "personality ptr " + personality() + " " : std::string()) +
@@ -511,6 +512,7 @@ auto codegen::Emitter::copyHelper(const Ty* t, bool move, bool assign, Node* at)
   try
   {
     ClassDecl* c = classDef(t->decl, at);
+    startBody();
     if (assign && c->isTypedUnion)
       assignTypedUnion(c, t, "%dst", "%src", move, at);
     else if (assign)

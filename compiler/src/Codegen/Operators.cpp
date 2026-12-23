@@ -777,6 +777,15 @@ auto codegen::Emitter::startBlock(const std::string& name) -> void
   coverRegion = -1; // (--coverage: control may come here from elsewhere, so a new region)
 }
 
+auto codegen::Emitter::startBody() -> void
+{
+  if (!sh.sanitizeAddress)
+    return;
+  std::string body = newLabel("body");
+  emitBranch(body);
+  startBlock(body);
+}
+
 auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
 {
   Expr* callee = c->callee;
