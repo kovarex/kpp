@@ -223,10 +223,14 @@ const Ty* stringLiteralUnit(TypeTable& types, std::string_view text, const std::
 std::optional<StringLiteralUnits> stringLiteralUnits(TypeTable& types, std::string_view text, const std::vector<Token>& tokens, uint32_t first,
                                                      std::string* why)
 {
-  if (why)
-    *why = "it is no string literal the compiler can read";
+  auto unreadable = [&]() -> std::optional<StringLiteralUnits>
+  {
+    if (why && why->empty())
+      *why = "it is no string literal the compiler can read";
+    return std::nullopt;
+  };
   if (first >= tokens.size() || tokens[first].getKind() != TokenKind::String)
-    return std::nullopt; // (another file's tokens: never a wrong string)
+    return unreadable(); // (another file's tokens: never a wrong string)
   StringLiteralUnits units;
   units.unit = stringLiteralUnit(types, text, tokens, first);
   std::string spliced;
@@ -234,7 +238,7 @@ std::optional<StringLiteralUnits> stringLiteralUnits(TypeTable& types, std::stri
   {
     const std::string_view spelled = tokenSpelling(text, tokens[i], spliced);
     if (!(units.unit->bits == 8 ? decodeNarrow(spelled, units.narrow, why) : decodeWide(spelled, units.unit->bits, units.wide, why)))
-      return std::nullopt;
+      return unreadable();
   }
   return units;
 }

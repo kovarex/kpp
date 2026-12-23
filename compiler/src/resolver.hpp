@@ -1243,6 +1243,8 @@ public:
   FunctionDecl* findFreeOperator(uint32_t punctuator, const Ty* lhs, const Ty* rhs, Decl* context);
   // Whether a value of type from (an lvalue as a reference to its type) converts implicitly to to.
   bool converts(const Ty* from, const Ty* to);
+  // The composite pointer type of two pointers ([expr.type] 3), which a comparison and a conditional of them have; null for none.
+  const Ty* compositePointer(const Ty* a, const Ty* b);
   // Whether class t is an aggregate as C++ has it ([dcl.init.aggr] 1): no constructors (inherited ones included), no private
   // or protected data member or base, no virtual base or function. Not known (no definition): nullopt.
   std::optional<bool> aggregateClass(const Ty* t);

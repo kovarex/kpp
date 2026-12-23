@@ -728,6 +728,8 @@ auto codegen::Emitter::compare(P op, Value l, Value r, Node* at) -> Value
         pt = lq;
       else if (impliedPointerConversion(l.ty, rq, at))
         pt = rq;
+      else if (const Ty* composite = global.compositePointer(l.ty, r.ty))
+        pt = composite; // (`int **` and `const int **`: `const int *const *`, neither's)
     }
     l = convert(l, pt, at);
     r = convert(r, pt, at);

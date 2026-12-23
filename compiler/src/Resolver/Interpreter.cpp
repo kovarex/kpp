@@ -14321,7 +14321,13 @@ auto GlobalScope::Impl::constAssign(BinaryExpr* b, const TypeContext& ctx, int d
   {
     // The right operand as overload resolution sees it: an lvalue as `T&` (argumentType), so that
     // `y = x` copies and only `y = move(x)` moves.
-    const Ty* rightType = b->rhs->ty && b->rhs->ty->isKnown() && !types.isDependent(b->rhs->ty) ? b->rhs->ty : constTypeOfValue(*r);
+    // Braces as the walk and the code generator present them, by their elements' types (braceListType): until 2026-12-23
+    // `text = {}` chose no operator= and wrote a new object over the old one.
+    const bool braces = b->rhs->kind == NodeKind::BraceInitExpr;
+    const Ty* list = braces ? braceListType(b->rhs, initializerListDecl(), types) : nullptr;
+    const Ty* rightType = list                                                                             ? list
+                        : b->rhs->ty && b->rhs->ty->isKnown() && !types.isDependent(b->rhs->ty) ? b->rhs->ty
+                                                                                                : constTypeOfValue(*r);
     Subst subst;
     Expr* source = nullptr;
     const uint8_t category = constCategory(b->lhs, source);
@@ -14376,6 +14382,13 @@ auto GlobalScope::Impl::constAssign(BinaryExpr* b, const TypeContext& ctx, int d
       return std::nullopt;
     if (right.place && right.place->changed)
       r = constRead(*right.place); // (the operator takes it by reference: as the left operand's evaluation left it)
+    if (r && braces && !(r->type && types.unqualified(types.stripRef(r->type)) == target))
+    {
+      // `e = {a, b}` of an implicit or defaulted operator=, which takes a temporary of the class that the braces make: until
+      // 2026-12-23 no member's operator= ran, nor the old object's members' destructors.
+      r = constConvertTo(r, target, depth + 1);
+      right = {r ? constMaterialize(*r, target) : std::nullopt, 0};
+    }
     if (!r)
       return std::nullopt;
     if (r->isObject() && r->type && types.unqualified(types.stripRef(r->type)) == target && constAssignRunsCode(target))
