@@ -341,7 +341,7 @@ auto codegen::Emitter::textTemporary(BraceInitExpr* b, Node* at) -> std::string
 
 auto codegen::Emitter::InlineParts::built(const std::string& addr, const Ty* t) -> void
 {
-  if (!e.needsDestruction(t, at))
+  if (t->isReference() || !e.needsDestruction(t, at)) // (a reference member owns nothing, and needsDestruction answers for what it refers to)
     return;
   Object o{addr, t};
   o.unwindOnly = true;

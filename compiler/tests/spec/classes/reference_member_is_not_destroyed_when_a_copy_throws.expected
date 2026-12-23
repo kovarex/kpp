@@ -1,0 +1,12 @@
+copy: threw true, left 0, destroyed 0
+move: threw true, left 0, destroyed 0
+new: threw true, left 0, destroyed 0
+3
+whole: threw false, left 0, destroyed 0
+defaulted copy: threw true, left 0, destroyed 0
+defaulted move: threw true, left 0, destroyed 0
+template: threw true, left 0, destroyed 0
+array: threw true, left 0, destroyed 0
+union copy: threw true, left 0, destroyed 0
+union move: threw true, left 0, destroyed 0
+union alternative: threw true, left 0, destroyed 0
