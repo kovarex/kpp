@@ -31,6 +31,11 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <type_traits>
+#include <functional>
+#include <iterator>
+#include <memory>
+#include <string_view>
+#include <utility>
 #include <vector>
 #include "host.hpp"
 #include "tests.hpp"
