@@ -1,0 +1,103 @@
+// spec: a template given two functions of one name has two instances, each with code, static locals and static members of its own: two overloads, two static member functions, two files' private functions and variables, two enumerations' methods, two functions' local classes ([temp.type] 1, 2)
+// found 2026-12-23 beside clang: the instances had one name in the code, so the second call ran the first one's function, silently
+i32 pick(i8 value) { return 100 + value; }
+i32 pick(i16 value) { return 200 + value; }
+constexpr i32 (*pickByte)(i8) = &pick;
+constexpr i32 (*pickShort)(i16) = &pick;
+
+struct Tool
+{
+  static i32 use(i8 value) { return 300 + value; }
+  static i32 use(i16 value) { return 400 + value; }
+};
+constexpr i32 (*useByte)(i8) = &Tool::use;
+constexpr i32 (*useShort)(i16) = &Tool::use;
+
+enum class Side : i32
+{
+  { Left, Right }
+  static i32 code() { return 1; }
+};
+enum class Turn : i32
+{
+  { Left, Right }
+  static i32 code() { return 2; }
+};
+
+template<auto function>
+i32 callWithOne()
+{
+  static i32 calls = 0;
+  return ++calls * 1000 + function(1);
+}
+
+template<i32 (*function)()>
+i32 call()
+{
+  static i32 calls = 0;
+  return ++calls * 1000 + function();
+}
+
+template<i32* variable>
+struct Counter
+{
+  static inline i32 count = 0;
+  static i32 next() { return ++Counter::count * 1000 + *variable; }
+};
+
+private i32 helper() { return 3; }
+private i32 number = 5;
+i32 otherFile();
+
+i32 firstLocal()
+{
+  struct Local { static i32 code() { return 7; } };
+  return call<&Local::code>();
+}
+
+i32 secondLocal()
+{
+  i32 sum = 0;
+  {
+    struct Local { static i32 code() { return 8; } };
+    sum += call<&Local::code>();
+  }
+  {
+    struct Local { static i32 code() { return 9; } };
+    sum += call<&Local::code>();
+  }
+  return sum;
+}
+
+template<typename T>
+i32 localOfInstance()
+{
+  struct Local { static i32 code() { return i32(sizeof(T)); } };
+  return call<&Local::code>();
+}
+
+i32 main()
+{
+  i32 first = callWithOne<pickByte>();
+  i32 second = callWithOne<pickShort>();
+  std::println(first, " ", second);
+  first = callWithOne<useByte>();
+  second = callWithOne<useShort>();
+  std::println(first, " ", second);
+  first = call<&Side::code>();
+  second = call<&Turn::code>();
+  std::println(first, " ", second);
+  first = call<&helper>();
+  second = Counter<&number>::next();
+  std::println(first, " ", second, " ", otherFile());
+  first = firstLocal();
+  second = secondLocal();
+  std::println(first, " ", second);
+  first = localOfInstance<i8>();
+  second = localOfInstance<i16>();
+  std::println(first, " ", second);
+  first = callWithOne<pickByte>();
+  second = callWithOne<pickShort>();
+  std::println(first, " ", second);
+  return 0;
+}
