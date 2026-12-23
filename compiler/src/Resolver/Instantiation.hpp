@@ -325,9 +325,9 @@
   // `Container<T>` with Container a template template parameter, param: the class that the template ctx binds it to makes of the
   // arguments written in part, the parameter applied to them where ctx binds none.
   const Ty* appliedParameter(Decl* param, const NamePart& part, const TypeContext& ctx, int depth);
-  // A class object's value as a template argument (TypeTable::objectValue) and back: its parts
-  // integers (bool, char, integer, enumeration) and objects of such parts; null (nullopt) for any
-  // other part (a floating value, a pointer, a reference), which no argument holds yet.
+  // A class object's value as a template argument (TypeTable::objectValue) and back: its parts numbers, enumerators,
+  // addresses (addressArgument) and objects of such parts; null (nullopt) for any other part (a reference, a pointer into
+  // an object), which no argument holds yet.
   const Ty* objectArgument(const ConstValue& v, int depth = 0);
   std::optional<ConstValue> argumentObject(const Ty* t, int depth = 0);
 

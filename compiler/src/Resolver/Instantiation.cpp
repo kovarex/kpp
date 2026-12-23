@@ -2128,6 +2128,12 @@ auto GlobalScope::Impl::objectArgument(const ConstValue& v, int depth) -> const 
       parts.push_back(types.valueType(pt, TypeTable::floatBits(p.isFloat() ? p.f : 0.0, pt->bits))); // (by its bits, as a floating argument)
     else if (p.isUnset() && pt && (pt->isIntegral() || pt->kind == TyKind::Enum))
       parts.push_back(types.valueType(pt, 0));
+    // An address or a member pointer as an argument of its own would be, null as 0. (Until 2026-12-23 an object with such a
+    // part was no argument.)
+    else if (pt && (pt->kind == TyKind::Pointer || pt->kind == TyKind::MemberPointer) && (p.isUnset() || (p.kind == ConstValue::Kind::Int && p.i == 0)))
+      parts.push_back(types.valueType(pt, 0));
+    else if (const Ty* address = addressArgument(p); address->isKnown())
+      parts.push_back(address);
     else
       return nullptr;
   }
@@ -2152,6 +2158,8 @@ auto GlobalScope::Impl::argumentObject(const Ty* t, int depth) -> std::optional<
       parts.push_back(ConstValue::floating(TypeTable::floatOfBits(p->value, types.unqualified(p->inner)->bits), p->inner));
     else if (p && p->kind == TyKind::Value && !p->decl)
       parts.push_back(ConstValue::integer(p->value, p->inner));
+    else if (std::optional<ConstValue> address = argumentAddress(p))
+      parts.push_back(*address);
     else
       return std::nullopt;
   }

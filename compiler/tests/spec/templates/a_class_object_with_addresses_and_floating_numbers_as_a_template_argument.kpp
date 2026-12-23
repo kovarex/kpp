@@ -1,0 +1,48 @@
+// spec: a class object given as a template argument may hold addresses of functions, variables and members, null pointers and floating numbers ([temp.param] 7, a structural type's), and two such objects are one argument where all of these are the same ([temp.type] 2)
+// found 2026-12-23: `use<Object{&one, &cell, 1.5f}>()` was an error, "no constant"
+struct Point { i32 x = 1; i32 y = 2; };
+struct Object
+{
+  i32 (*function)();
+  const i32* variable;
+  f32 number;
+  i32 (*maybe)() = nullptr;
+  i32 Point::*member = nullptr;
+};
+constexpr i32 one() { return 11; }
+constexpr i32 two() { return 12; }
+template<typename T>
+constexpr i32 size() { return i32(sizeof(T)); }
+constexpr i32 cell = 22;
+constexpr i32 other = 23;
+constexpr Point point;
+
+template<Object object>
+i32 use()
+{
+  static i32 calls = 0;
+  return ++calls * 100000 + object.function() * 1000 + *object.variable * 10 + i32(object.number * 2) + (object.maybe ? 1 : 0) + (object.member ? point.*object.member : 0);
+}
+template<Object object>
+constexpr i32 computed() { return object.function() * 1000 + *object.variable * 10 + i32(object.number * 2) + (object.maybe ? 1 : 0) + (object.member ? point.*object.member : 0); }
+
+template<Object object>
+struct Special { static constexpr i32 value = 0; };
+template<>
+struct Special<Object{&one, &cell, 1.5f}> { static constexpr i32 value = 1; };
+template<>
+struct Special<Object{&one, &cell, -0.0f}> { static constexpr i32 value = 2; };
+
+template<typename T>
+i32 inside() { return computed<Object{&size<T>, &cell, 0.5f}>(); }
+
+i32 main()
+{
+  std::println(use<Object{&one, &cell, 1.5f}>(), " ", use<Object{&two, &cell, 1.5f}>(), " ", use<Object{&one, &other, 1.5f}>(), " ", use<Object{&one, &cell, 2.5f}>());
+  std::println(use<Object{&one, &cell, 1.5f, &one}>(), " ", use<Object{&one, &cell, 1.5f, nullptr, &Point::y}>(), " ", use<Object{&one, &cell, 1.5f}>());
+  constexpr i32 constant = computed<Object{&one, &cell, 1.5f, &two, &Point::y}>();
+  std::println(constant, " ", computed<Object{&one, &cell, 1.5f, &two, &Point::y}>());
+  std::println(Special<Object{&one, &cell, 1.5f}>::value, " ", Special<Object{&one, &cell, 1.25f}>::value, " ", Special<Object{&one, &cell, -0.0f}>::value, " ", Special<Object{&one, &cell, 0.0f}>::value, " ", Special<Object{&two, &cell, 1.5f}>::value);
+  std::println(inside<i8>(), " ", inside<i64>());
+  return 0;
+}
