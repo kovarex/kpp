@@ -24,9 +24,23 @@ auto GlobalScope::Impl::noteOutOfLineParams(const Decl* d, Scope* cls) -> void
   for (Scope* c = cls; c && c->kind == ScopeKind::Class; c = c->parent)
     classes.insert(classes.begin(), c);
   size_t i = 0;
+  bool renamed = false;
   for (Scope* c : classes)
     for (size_t k = 0; k < c->templateParams.size() && i < d->templateParams.size(); ++k)
+    {
+      renamed = renamed || !cls->headerParams.empty() || static_cast<TemplateParamDecl*>(d->templateParams[i])->name != static_cast<TemplateParamDecl*>(c->templateParams[k])->name;
       outOfLineParamClass[d->templateParams[i++]] = c;
+    }
+  if (renamed)
+    renamedHeaders.insert(d);
+}
+
+auto GlobalScope::Impl::sameNames(Span<Decl*> header, Span<Decl*> params) -> bool
+{
+  for (size_t i = 0; i < header.size() && i < params.size(); ++i)
+    if (static_cast<TemplateParamDecl*>(header[i])->name != static_cast<TemplateParamDecl*>(params[i])->name)
+      return false;
+  return true;
 }
 
 auto GlobalScope::Impl::specializesMemberTemplate(const FunctionDecl* f, const Decl* cls) const -> bool

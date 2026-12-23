@@ -235,6 +235,12 @@
   // instance: the one whose member's explicit specialization the name is in (instanceOfMemberSpecialization), whose bases are
   // all known, as those of the classes around it are.
   bool lookupInClassAround(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withTemplateParams = true, const Ty* instance = nullptr);
+  // The parameter that symbol names in the member class cls by its definition's header (Scope::headerParams): one of the class
+  // template whose scope is `of`, or of any around cls (nullptr). nullptr: none.
+  static Decl* parameterByHeader(const Scope* cls, uint32_t symbol, const Scope* of);
+  // The function's or static data member's definition outside its class template that code is in, with a header of its own
+  // (`template<typename U> i32 Box<U>::size() const {...}`), or nullptr.
+  static const Decl* outsideDefinitionAround(const Decl* code);
   // Whether one of the classes s derives from (but through a base that depends on s's parameters) is an instance whose own
   // bases its arguments decide, `template<typename T> struct Padded : T` or `struct Via : Traits<T>`: the scopes, where a
   // class template has one for all of its instances, do not tell which class that is.

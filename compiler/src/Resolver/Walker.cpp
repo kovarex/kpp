@@ -19761,10 +19761,14 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
   // condition the compiler cannot evaluate yet", and `variable_if_dynamic<Index, Derived::IsVectorAtCompileTime ? 0 :
   // Dynamic>`, 2, "a constant the compiler could not evaluate".
   if (d->kind == NodeKind::ClassDecl && d->templateParams.empty() && !activeSubst)
+  {
     for (Decl* p : Impl::effectiveParams(d))
       if (p && p->kind == NodeKind::TemplateParamDecl &&
           std::none_of(locals.items.begin(), locals.items.end(), [&](const LocalStack::Item& item) { return item.decl == p; }))
         locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
+    if (d->ownScope)
+      Impl::pushHeaderNames(d->ownScope, locals); // (for its bases)
+  }
   switch (d->kind)
   {
     case NodeKind::NamespaceDecl:

@@ -179,11 +179,13 @@ void GlobalScope::indexFile(ParsedFile& file)
 // Whether class c, defined outside the class template it is a member of (qualifier: its name's, as written, found to be
 // the class scope `in`), has the template's header and none of its own: `template<typename Value> class
 // SparseArray<Value>::IndexValue { ... }` (re2's sparse_array.h), whose qualifier gives the header's parameters in order
-// as the template's arguments, each named as the template names its own. Such a class is each instance's member class,
-// as one defined inside the template, its body naming the template's parameters; its header kept, it was a member template
-// of parameters of its own, and `IndexValue` without arguments (the template's `PODArray<IndexValue> dense_;`) a type
-// nothing makes, which only codegen said. A member template's (`template<class T> template<class U> class A<T>::B`: more
-// parameters than the qualifier's arguments) and a specialisation's (`template<> class A<int>::B`) are kept as written.
+// as the template's arguments. Such a class is each instance's member class, as one defined inside the template, its body
+// naming the template's parameters by the header's names (Scope::headerParams; until 2026-12-23 one with other names than
+// the template's, Eigen's MappedSuperNodalMatrix<Scalar, StorageIndex>::InnerIterator of `template <typename Scalar_,
+// typename StorageIndex_>`, was kept as written); its header kept, it was a member template of parameters of its own, and
+// `IndexValue` without arguments (the template's `PODArray<IndexValue> dense_;`) a type nothing makes, which only codegen
+// said. A member template's (`template<class T> template<class U> class A<T>::B`: more parameters than the qualifier's
+// arguments) and a specialisation's (`template<> class A<int>::B`) are kept as written.
 // outer: the template parameters of the class scope's instances (effectiveParams).
 static bool headerIsEnclosingTemplates(const ClassDecl* c, const QualifiedName& qualifier, const Scope* in, Span<Decl*> outer)
 {
@@ -194,6 +196,9 @@ static bool headerIsEnclosingTemplates(const ClassDecl* c, const QualifiedName& 
   for (const NamePart& part : qualifier.parts)
     for (Node* a : part.templateArgs)
     {
+      const bool pack = a && a->kind == NodeKind::PackType; // (`Ts...` of `template<typename... Ts> struct Row<Ts...>::Cell`)
+      if (pack)
+        a = static_cast<PackType*>(a)->pattern;
       const QualifiedName* written = !a                                ? nullptr
                                      : a->kind == NodeKind::NamedType ? &static_cast<NamedType*>(a)->name
                                      : a->kind == NodeKind::NameExpr  ? &static_cast<NameExpr*>(a)->name
@@ -203,8 +208,7 @@ static bool headerIsEnclosingTemplates(const ClassDecl* c, const QualifiedName& 
         return false;
       auto* own = static_cast<const TemplateParamDecl*>(c->templateParams[i]);
       auto* theirs = static_cast<const TemplateParamDecl*>(outer[i]);
-      if (written->parts[0].symbol != own->name || own->name != theirs->name || own->isType != theirs->isType || own->isPack ||
-          theirs->isPack)
+      if (written->parts[0].symbol != own->name || own->isType != theirs->isType || own->isPack != pack || theirs->isPack != pack)
         return false;
       ++i;
     }
@@ -213,7 +217,7 @@ static bool headerIsEnclosingTemplates(const ClassDecl* c, const QualifiedName& 
 
 // Whether class c, defined outside the partial specialization it is a member of (`template <typename A> class
 // Evaluator<Block<A>, Sparse>::Iterator { ... }`), has the specialization's header and none of its own: its parameters, in
-// order, of the same names and kinds (outer: effectiveParams of the specialization). Such a class is each instance's
+// order, of the same kinds (outer: effectiveParams of the specialization). Such a class is each instance's
 // member class, as one written inside the specialization is (headerIsEnclosingTemplates, the primary's).
 static bool headerIsSpecializations(const ClassDecl* c, Span<Decl*> outer)
 {
@@ -226,7 +230,7 @@ static bool headerIsSpecializations(const ClassDecl* c, Span<Decl*> outer)
       return false;
     auto* own = static_cast<const TemplateParamDecl*>(c->templateParams[i]);
     auto* theirs = static_cast<const TemplateParamDecl*>(outer[i]);
-    if (own->name != theirs->name || own->isType != theirs->isType || own->isPack != theirs->isPack)
+    if (own->isType != theirs->isType || own->isPack != theirs->isPack)
       return false;
   }
   return true;
@@ -337,14 +341,21 @@ void GlobalScope::finishIndex()
       // First::Resolver's, a second class's Resolver another), as written inside First.
       Impl::declaredIn(d, l.scope);
       Span<Decl*> outer = l.scope->owner ? Impl::effectiveParams(l.scope->owner) : Span<Decl*>{};
+      Span<Decl*> header;
       if (d->kind == NodeKind::ClassDecl && l.scope->owner &&
           (ofPartial ? headerIsSpecializations(static_cast<ClassDecl*>(d), outer)
                      : headerIsEnclosingTemplates(static_cast<ClassDecl*>(d), qualifier, l.scope, outer)))
       {
+        header = d->templateParams;
         d->templateParams = {};
         d->isTemplate = false;
       }
       impl->indexDecl(d, l.scope);
+      if (d->ownScope && !Impl::sameNames(header, outer))
+      {
+        d->ownScope->headerParams = header;
+        impl->anyHeaderParams = true;
+      }
     }
   }
   // A qualified definition whose scope nothing declares (`template<> struct fmt::formatter<Label> { ... }` without fmt,
@@ -5275,6 +5286,7 @@ void GlobalScope::unindexFunction(FunctionDecl* f)
   ++impl->indexVersion;
   impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
   impl->specializationMembers.erase(f); // (the walk reads it for any declaration: semanticScopeFor)
+  impl->renamedHeaders.erase(f);
   impl->nameWrittenIn.erase(f);
   auto attachedTo = impl->outOfLineScope.find(f);
   if (attachedTo != impl->outOfLineScope.end())
@@ -5317,6 +5329,7 @@ void GlobalScope::unindexMember(VariableDecl* v)
   impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
   for (const Decl* p : v->templateParams)
     impl->outOfLineParamClass.erase(p); // (an out-of-line static member's: noteOutOfLineParams)
+  impl->renamedHeaders.erase(v);
   impl->specializationMembers.erase(v);
   if (v->name.parts.size() == 1)
   {
