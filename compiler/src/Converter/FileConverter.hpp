@@ -4766,6 +4766,9 @@
     // The functions the converted C++ files declare at a namespace's scope, by their qualified name (namespaceFunctions),
     // their declarations: argumentFoundFunction's parameters.
     const std::map<std::string, std::vector<const FunctionDecl*>>* namespaceFunctionDecls = nullptr;
+    // Those that function-like macros declare there (cppNamespaceMacroDeclarations), by their qualified name. The conversion
+    // does not know what they take, so a call that an argument may find one by is left to its arguments (typeKnownFor).
+    const std::set<std::string>* macroNamespaceFunctions = nullptr;
     const std::set<std::string>* libraryTypes = nullptr; // the library's global classes and aliases (libraryTypeNames)
     const ProgramNames* programNames = nullptr; // what the program's types name (convertToKpp)
     const std::set<std::string>* callerLocations = nullptr; // the program's aliases of std::source_location (callerLocationAliases)
@@ -5621,7 +5624,7 @@
             if (!d)
               return !exactIntegerName(named).empty() || (librarys && (librarysAt != SIZE_MAX || !stdNames.count(name)));
             if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl)
-              return true;
+              return !macroFunctionBeside(name, d);
             if (d->kind == NodeKind::UsingAliasDecl)
               t = static_cast<UsingAliasDecl*>(d)->type;
             else if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
@@ -5632,6 +5635,17 @@
           }
           default: return false;
         }
+      return false;
+    }
+    // Whether a macro declares a function of the name in a namespace around class or enumeration d.
+    bool macroFunctionBeside(const std::string& name, Decl* d) const
+    {
+      if (!macroNamespaceFunctions || macroNamespaceFunctions->empty())
+        return false;
+      const std::string qualified = global.qualifiedName(d);
+      for (size_t cut = qualified.rfind("::"); cut != std::string::npos; cut = cut ? qualified.rfind("::", cut - 1) : std::string::npos)
+        if (macroNamespaceFunctions->count(qualified.substr(0, cut + 2) + name))
+          return true;
       return false;
     }
     // Whether the namespace of a type's class or enumeration declares a function of the name.
@@ -5645,6 +5659,8 @@
       Decl* d = t && t->kind == NodeKind::NamedType ? global.throughUsing(static_cast<NamedType*>(t)->resolved) : nullptr;
       if (!d || !namespaceFunctionDecls)
         return false;
+      if (macroFunctionBeside(name, d))
+        return true;
       std::string qualified = global.qualifiedName(d);
       for (size_t cut = qualified.rfind("::"); cut != std::string::npos; cut = cut ? qualified.rfind("::", cut - 1) : std::string::npos)
         if (namespaceFunctionDecls->count(qualified.substr(0, cut + 2) + name))
