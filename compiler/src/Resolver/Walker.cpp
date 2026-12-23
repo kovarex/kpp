@@ -7948,7 +7948,7 @@ auto GlobalScope::Impl::Walker::packParamIn(Node* n, int depth) -> Decl*
       // parameter it names among the locals.
       auto* name = static_cast<NameExpr*>(n);
       Decl* d = name->resolved;
-      if (!d && name->name.parts.size() == 1 && !name->name.parts[0].hasTemplateArgs)
+      if (!d && name->name.alone() && !name->name.parts[0].hasTemplateArgs)
         d = locals.find(name->name.parts[0].symbol);
       return packItself(d);
     }
@@ -16853,10 +16853,13 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
   // (the index-sequence idiom), `sizeof(Ts)...`, as the code generator expands it (typePacksIn). Until 2026-11-22 it was
   // typed once, one argument: `count(get(Is)...)` called count<int> for Is = 1, 2, 3, and the code generator gave it the
   // three, silently 1 for sizeof...(Types) (Unreal's TransformTuple, so UE::Zip's iterators, had a type of one element).
+  // (`decltype(args)::size...`: the pack that the parameter's type names, the parameter among the locals while no walk has
+  // bound the name. Until 2026-12-23 it was found only where the template's own walk had come before the instance's, on
+  // another thread: "'size' is not declared", now and then.)
   std::vector<Decl*> templatePacks;
   if (!pd && whole)
   {
-    impl.packsNamedIn(u->operand, *whole, templatePacks);
+    impl.packsNamedIn(u->operand, *whole, templatePacks, 0, &locals, scope);
     if (!templatePacks.empty())
     {
       pd = templatePacks[0];
@@ -16881,7 +16884,7 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
   if (elementPacks && !elementPacks->empty() && pd->kind == NodeKind::ParamDecl && typedForElement(u->operand))
   {
     std::vector<Decl*> packs;
-    impl.packsNamedIn(static_cast<ParamDecl*>(pd)->type, *activeSubst, packs);
+    impl.packsNamedIn(static_cast<ParamDecl*>(pd)->type, *activeSubst, packs, 0, &locals);
     for (Decl* p : packs)
       if (std::find(elementPacks->begin(), elementPacks->end(), p) != elementPacks->end())
         return nullptr;
@@ -19540,8 +19543,12 @@ auto GlobalScope::Impl::Walker::checkSuperNamesItsBase(const UsingAliasDecl* sup
     else
       chain.push_back(p);
   for (size_t i = chain.size(); i-- > 0;)
+  {
     for (Decl* tp : chain[i]->templateParams)
       params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
+    if (chain[i]->ownScope)
+      Impl::pushHeaderNames(chain[i]->ownScope, params);
+  }
   forEachNode(super->type, [&](Node* n) {
     if (n->kind != NodeKind::NamedType)
       return;

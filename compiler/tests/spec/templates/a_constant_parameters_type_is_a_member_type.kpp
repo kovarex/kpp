@@ -1,0 +1,56 @@
+// spec: a constant template parameter whose type is a member of an earlier parameter or of a class (Seq::value_type V, Traits<T>::Kind K, without typename, C++20's P0634), beside a concept named by its namespace; clang and g++ print the same
+// found by Blender's json.hpp and its integer sequences
+struct Digits
+{
+  using value_type = i32;
+
+  static constexpr i32 count = 3;
+};
+
+template<typename T>
+struct Traits
+{
+  enum class Kind : u8 { Small, Large };
+  using Size = i64;
+};
+
+template<typename Seq, Seq::value_type Remove>
+struct Removed
+{
+  static constexpr i32 value = Seq::count * 100 + Remove;
+};
+
+template<typename Seq, Seq::value_type Remove>
+using RemovedOf = Removed<Seq, Remove>;
+
+template<typename Seq, Seq::value_type Remove>
+constexpr i32 removed() { return Remove * 2; }
+
+template<typename Seq, Seq::value_type Remove>
+constexpr i32 removedValue = Remove * 3;
+
+template<typename T, Traits<T>::Size N>
+i64 sized() { return N + i64(sizeof(T)); }
+
+template<typename T, typename Traits<T>::Kind K>
+struct Of
+{
+  static constexpr bool large = K == Traits<T>::Kind::Large;
+};
+
+template<typename T, i32... Ns>
+struct Outer
+{
+  using Element = T;
+
+  template<Element first>
+  static constexpr i32 plus() { return i32(first) + (Ns + ... + 0); }
+};
+
+i32 main()
+{
+  std::println(Removed<Digits, 5>::value, " ", RemovedOf<Digits, 7>::value, " ", removed<Digits, 5>(), " ", removedValue<Digits, 5>);
+  std::println(sized<i16, 40>(), " ", Of<f32, Traits<f32>::Kind::Large>::large, " ", Of<f32, Traits<f32>::Kind::Small>::large);
+  std::println(Outer<i8, 1, 2, 3>::plus<4>(), " ", Outer<i64>::plus<9>());
+  return 0;
+}

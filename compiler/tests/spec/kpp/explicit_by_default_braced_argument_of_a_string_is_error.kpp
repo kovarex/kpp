@@ -1,0 +1,18 @@
+// spec: a std::String and a std::WString are no containers whose list an argument gives unnamed: the braces of a function argument for one name its type, empty or not (design.md "Explicit by default"), where a declaration and a container's element take them as they are
+// found by a comparison of two conversions of Blender: std::String{} had become {} in 148 calls once both had constructors of a list
+// error: explicit_by_default_braced_argument_of_a_string_is_error.kpp:11: error: the braces of a function argument name their type: write `std::String{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_of_a_string_is_error.kpp:12: error: the braces of a function argument name their type: write `std::WString{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_of_a_string_is_error.kpp:13: error: the braces of a function argument name their type: write `std::String{'a', 'b'}`, not `{'a', 'b'}` (design.md "Explicit by default")
+i32 lengthOf(const std::String &text) { return i32(text.size()); }
+i32 wide(std::WString text) { return i32(text.size()); }
+
+i32 main()
+{
+  i32 a = lengthOf({});
+  i32 b = wide({});
+  i32 c = lengthOf({'a', 'b'});
+  std::String s = {'a', 'b'};
+  std::Vector<std::String> list = {{'p', 'q'}, "r", {}};
+  std::println(a + b + c, s, list.size(), list[0]);
+  return 0;
+}

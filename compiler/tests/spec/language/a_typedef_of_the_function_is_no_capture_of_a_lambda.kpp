@@ -1,0 +1,63 @@
+// spec: a type that a typedef declares, in the function around a lambda or in its class, is no variable: a lambda that names it captures nothing and does not use the object; clang and g++ print the same
+// found by Blender's quadriflow (lemon's graphs: typedef typename GR::Edge Edge;), a lambda that was larger by the type and an object taken for used
+struct Joined
+{
+  f64 length;
+  i32 second;
+
+  constexpr Joined(f64 l, i32 s) : length(l), second(s) {}
+};
+
+struct Graph
+{
+  typedef Joined Edge;
+
+  i32 value = 3;
+
+  static i32 made(i32 given)
+  {
+    auto schedule = [&](i32 f) { return Edge(1.0, f).second + given; };
+    return schedule(4);
+  }
+
+  i32 sized() const
+  {
+    auto schedule = [&](i32 f) { return Edge(1.0, f).second; };
+    auto other = [=](i32 f) { return Edge(1.0, f).second; };
+    return schedule(4) * 100 + i32(sizeof(schedule)) * 10 + i32(sizeof(other)) + this.value;
+  }
+};
+
+i32 none(i32 given)
+{
+  typedef Joined Edge;
+  auto plain = [](i32 f) { return Edge(1.0, f).second; };
+  i32 (*pointer)(i32) = plain;
+  auto copied = [=](i32 f) { return Edge(1.0, f).second; };
+  auto named = [given](i32 f) { return Edge(1.0, f).second + given; };
+  return pointer(4) * 100 + i32(sizeof(copied)) * 10 + i32(sizeof(named)) + named(1);
+}
+
+constexpr i32 atCompileTime(i32 given)
+{
+  typedef Joined Edge;
+  auto copied = [=](i32 f) { return Edge(1.0, f).second + given; };
+  return copied(3);
+}
+
+static_assert(atCompileTime(4) == 7);
+
+template<typename T>
+i32 generic(T given)
+{
+  typedef std::Pair<T, i32> Edge;
+  auto copied = [&](auto f) { return Edge(given, f).second; };
+  return copied(8);
+}
+
+i32 main()
+{
+  std::println(Graph::made(5), " ", Graph().sized());
+  std::println(none(5), " ", generic(1.5), " ", atCompileTime(20));
+  return 0;
+}

@@ -1,0 +1,48 @@
+// spec: GCC's atomic builtins of a bool: __sync_val_compare_and_swap and the others that exchange, load and store it; clang and g++ print the same
+// found by Blender's glog (utilities.cc)
+extern "C" import "stdint.h";
+
+private bool shared = false;
+
+template<typename T>
+T swapped(T *at, T from, T to) { return __sync_val_compare_and_swap(at, from, to); }
+
+i32 main()
+{
+  bool flag = false;
+  bool was = __sync_val_compare_and_swap(&flag, false, true);
+  std::println(was, " ", flag);
+  was = __sync_val_compare_and_swap(&flag, false, true);
+  std::println(was, " ", flag);
+  was = __sync_bool_compare_and_swap(&flag, true, false);
+  std::println(was, " ", flag);
+  was = __sync_bool_compare_and_swap(&flag, true, false);
+  std::println(was, " ", flag);
+  was = __sync_lock_test_and_set(&flag, true);
+  std::println(was, " ", flag);
+  __sync_lock_release(&flag);
+  std::println(flag);
+  __atomic_store_n(&flag, true, __ATOMIC_RELEASE);
+  std::println(__atomic_load_n(&flag, __ATOMIC_ACQUIRE));
+  was = __atomic_exchange_n(&flag, false, __ATOMIC_SEQ_CST);
+  std::println(was, " ", flag);
+  bool expected = true;
+  was = __atomic_compare_exchange_n(&flag, &expected, true, false, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED);
+  std::println(was, " ", flag, " ", expected);
+  was = __atomic_compare_exchange_n(&flag, &expected, true, false, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED);
+  std::println(was, " ", flag, " ", expected);
+  bool other = false, held = false;
+  __atomic_load(&flag, &held, __ATOMIC_ACQUIRE);
+  __atomic_store(&flag, &other, __ATOMIC_RELEASE);
+  std::println(held, " ", flag);
+  other = true;
+  __atomic_exchange(&flag, &other, &held, __ATOMIC_SEQ_CST);
+  std::println(flag, " ", held);
+  other = false;
+  was = __atomic_compare_exchange(&flag, &expected, &other, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+  std::println(was, " ", flag, " ", expected);
+  // (glog's: a bool behind a template's parameter)
+  was = swapped(&shared, false, true);
+  std::println(was, " ", shared, " ", swapped(&shared, true, false), " ", sizeof(shared));
+  return 0;
+}

@@ -1,0 +1,61 @@
+// spec: a member function, a static member and a member template defined outside their class template under other names for its parameters: the template's own name of a parameter is an outer entity's there ([temp.mem.func] 1, [temp.param]), also where two names change places; clang and g++ print the same
+// found by Blender's Eigen (Map<S, N>::InnerIterator), and the program's type T taken for the argument
+struct T
+{
+  i32 v = 7;
+};
+
+template<typename T>
+struct Box
+{
+  T held;
+
+  i32 size() const;
+  i32 outer() const;
+  static i32 count;
+
+  template<typename V>
+  i32 both(V) const;
+};
+
+template<typename U>
+i32 Box<U>::size() const { return i32(sizeof(U)); }
+
+// (T is the program's struct in these: the header calls Box's parameter U)
+template<typename U>
+i32 Box<U>::outer() const
+{
+  T made;
+  return made.v + i32(sizeof(T));
+}
+
+template<typename U>
+i32 Box<U>::count = i32(sizeof(T)) * 10 + i32(sizeof(U));
+
+template<typename U>
+template<typename W>
+i32 Box<U>::both(W) const { return i32(sizeof(T)) * 100 + i32(sizeof(U)) * 10 + i32(sizeof(W)); }
+
+template<typename A, typename B>
+struct Two
+{
+  A a;
+  B b;
+
+  i32 sizes() const;
+};
+
+// (the same names in the other order)
+template<typename B, typename A>
+i32 Two<B, A>::sizes() const { return i32(sizeof(B)) * 10 + i32(sizeof(A)); }
+
+i32 main()
+{
+  Box<f64> box{1.5};
+  std::println(box.size(), " ", box.outer(), " ", Box<f64>::count, " ", box.both(i8(1)));
+  Box<i8> small{1};
+  std::println(small.size(), " ", small.outer(), " ", Box<i8>::count, " ", small.both(i16(1)));
+  Two<i8, f64> two{};
+  std::println(two.sizes());
+  return 0;
+}
