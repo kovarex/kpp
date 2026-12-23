@@ -166,7 +166,7 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached, st
         // Buffer<Update>;`: that instance's member, as `Buffer<Update>::generate` writes it (not
         // a definition of the template's member, which every instance would run).
         TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
-        if (const Ty* written = specializedClassOf(f); written && !written->args.empty())
+        if (const Ty* written = specializedClassOf(f); written && TypeTable::ofInstance(written))
           f->attributes |= ATTR_MemberSpecialization;
       }
       if (tied)

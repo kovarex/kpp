@@ -366,7 +366,7 @@ auto GlobalScope::Impl::isBaseClass(const Ty* base, const Ty* derived) -> bool
   auto told = [&](const Ty* t)
   {
     return !types.isDependent(t) && t->decl &&
-           (!t->args.empty() || (t->decl->templateParams.empty() && (outsideTemplates(t->decl) || instanceSubstOf(t->decl))));
+           (TypeTable::ofInstance(t) || (t->decl->templateParams.empty() && (outsideTemplates(t->decl) || instanceSubstOf(t->decl))));
   };
   const bool inClause = !basesInProgress.empty() && (readingBasesOf(derived) || linkedInClause(derived, cls, in));
   const bool linked = !inClause && isBaseScope(in, cls);
@@ -375,7 +375,7 @@ auto GlobalScope::Impl::isBaseClass(const Ty* base, const Ty* derived) -> bool
     // The scopes link a class template's instances as one: `IsPtr<int> : Constant<bool, false>`
     // derives from no Constant<bool, true>. An instance is a base only as one the bases make
     // (when they can be told).
-    if (base->kind != TyKind::Class || base->args.empty() || !base->decl || !base->decl->ownScope || types.isDependent(base) || types.isDependent(derived))
+    if (base->kind != TyKind::Class || !TypeTable::ofInstance(base) || !base->decl || !base->decl->ownScope || types.isDependent(base) || types.isDependent(derived))
       return true;
     bool leftOut = false;
     if (derivesFromInstance(derived, cls, base, 0, &leftOut))
@@ -387,12 +387,13 @@ auto GlobalScope::Impl::isBaseClass(const Ty* base, const Ty* derived) -> bool
   }
   // (the class itself, or its template where the arguments are not known; another instance of its template may be a base:
   // derivesFrom)
-  if (derived == base || (derived->decl == base->decl && (derived->args.empty() || base->args.empty() || types.isDependent(derived) || types.isDependent(base))))
+  if (derived == base ||
+      (derived->decl == base->decl && (!TypeTable::ofInstance(derived) || !TypeTable::ofInstance(base) || types.isDependent(derived) || types.isDependent(base))))
     return false;
   // An instantiation, or a class whose chain of bases, as the scopes link them (without
   // arguments), loses one (`class UtilitySprite : public UtilitySpriteInstance<Sprite>` with
   // `template<class T> class UtilitySpriteInstance : public T`): the bases as types.
-  return (linked || inClause || !derived->args.empty() || hasUnlinkedBase(cls)) && derivesFrom(derived, base);
+  return (linked || inClause || TypeTable::ofInstance(derived) || hasUnlinkedBase(cls)) && derivesFrom(derived, base);
 }
 
 auto GlobalScope::Impl::hasUnlinkedBase(Scope* cls, int depth, const Scope* in, const Scope* also) -> bool
@@ -2988,7 +2989,7 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
     case TyKind::Enum:
       // (One enum is `a == p` above: `Flag<A>::Enum` is not `Flag<B>::Enum`.) The declaration's,
       // its instance unknown on one side (no arguments).
-      if (a->kind == TyKind::Enum && a->decl == p->decl && (a->args.empty() || p->args.empty()))
+      if (a->kind == TyKind::Enum && a->decl == p->decl && (!TypeTable::ofInstance(a) || !TypeTable::ofInstance(p)))
         return 0;
       break;
     case TyKind::MemberPointer:
