@@ -167,6 +167,18 @@ i32 mixed(const Parts&... parts) { return (0 + ... + parts); }
 
 i32 mixes() { return mixed(Ink(), Dye()); }
 
+struct Weight
+{
+  i32 n = 0;
+
+  implicit operator i32() const { return this.n; }
+};
+
+template<class... Parts>
+i32 weighed(const Parts&... parts) { return (0 + ... + parts); }
+
+i32 weighs() { return weighed(Weight(), Weight()); }
+
 class Keeper
 {
 public:

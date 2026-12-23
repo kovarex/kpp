@@ -3688,6 +3688,13 @@ struct CallGraph
           this->eachOf(pattern, [&] { this->condition(pattern); });
         return;
       }
+      // (the built-in operator of class operands: each is converted to what the fold gives)
+      if (f->call == OperatorCall::Builtin && pattern && P(f->op) != P::Comma && this->usable(f->ty))
+        this->eachOf(pattern, [&]
+        {
+          if (const Ty* e = this->typeOf(pattern); this->usable(e) && this->g.classOf(this->bare(e)))
+            this->takes(this->bare(f->ty), this->g.types.lref(strippedOf(e)), f->token);
+        });
       if (f->call == OperatorCall::Builtin || P(f->op) == P::Comma || !pattern)
         return;
       const bool fromLeft = pattern == f->rhs;

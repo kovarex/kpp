@@ -301,7 +301,7 @@ effects Tray::Tray --depth 0 --sites
 # A write through a reference a function returns by a local of its own, and by an override; a member a constructor takes by
 # reference; a fold's operator for each element.
 effects fillGauge Keeper::bound
-callees mixed
+callees mixed weighed
 # A const object's operator->; what a template's instance holds; a folder's name is no prefix of another's; a cut answer of
 # records ends with a record.
 callees readThrough --depth 2
