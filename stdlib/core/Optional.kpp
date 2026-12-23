@@ -18,8 +18,8 @@ constexpr bool optionalTakesOptional =
   isConstructible<T, Optional<U>&> || isConvertible<Optional<U>&, T> || isConstructible<T, Optional<U>&&> ||
   isConvertible<Optional<U>&&, T> || isConstructible<T, const Optional<U>&> || isConvertible<const Optional<U>&, T> ||
   isConstructible<T, const Optional<U>&&> || isConvertible<const Optional<U>&&, T> ||
-  requires(T& t, Optional<U>& o) { t = o; } || requires(T& t, Optional<U>&& o) { t = move(o); } ||
-  requires(T& t, const Optional<U>& o) { t = o; } || requires(T& t, const Optional<U>&& o) { t = move(o); };
+  requires(T& t, Optional<U>& o) { t = o; } || requires(T& t, Optional<U>&& o) { t = std::move(o); } ||
+  requires(T& t, const Optional<U>& o) { t = o; } || requires(T& t, const Optional<U>&& o) { t = std::move(o); };
 
 // What asks Optional's constructor to build the value in place (std::in_place).
 struct InPlaceTag {};
@@ -84,18 +84,18 @@ struct OptionalCopiedValue
   OptionalCopiedValue(OptionalCopiedValue<T>&& other) noexcept(isNothrowMoveConstructible<T>) : present(other.present)
   {
     if (other.present)
-      ::new (&this.storage.value) T(move(other.storage.value));
+      ::new (&this.storage.value) T(std::move(other.storage.value));
   }
 
   OptionalCopiedValue<T>& operator=(const OptionalCopiedValue<T>& other)
   {
-    optionalAssign<T>(this, other.present, other.storage.value);
+    std::optionalAssign<T>(this, other.present, other.storage.value);
     return this;
   }
 
   OptionalCopiedValue<T>& operator=(OptionalCopiedValue<T>&& other) noexcept(isNothrowMoveConstructible<T> && isNothrowMoveAssignable<T>)
   {
-    optionalAssign<T>(this, other.present, move(other.storage.value));
+    std::optionalAssign<T>(this, other.present, std::move(other.storage.value));
     return this;
   }
 };
@@ -117,7 +117,7 @@ struct OptionalOwnedValue
   OptionalOwnedValue(OptionalOwnedValue<T>&& other) noexcept(isNothrowMoveConstructible<T>) : present(other.present)
   {
     if (other.present)
-      ::new (&this.storage.value) T(move(other.storage.value));
+      ::new (&this.storage.value) T(std::move(other.storage.value));
   }
 
   ~OptionalOwnedValue()
@@ -128,13 +128,13 @@ struct OptionalOwnedValue
 
   OptionalOwnedValue<T>& operator=(const OptionalOwnedValue<T>& other)
   {
-    optionalAssign<T>(this, other.present, other.storage.value);
+    std::optionalAssign<T>(this, other.present, other.storage.value);
     return this;
   }
 
   OptionalOwnedValue<T>& operator=(OptionalOwnedValue<T>&& other) noexcept(isNothrowMoveConstructible<T> && isNothrowMoveAssignable<T>)
   {
-    optionalAssign<T>(this, other.present, move(other.storage.value));
+    std::optionalAssign<T>(this, other.present, std::move(other.storage.value));
     return this;
   }
 };
@@ -151,10 +151,10 @@ void optionalAssign(O& target, bool present, V&& value)
   if (present)
   {
     if (target.present)
-      target.storage.value = forward<V>(value);
+      target.storage.value = std::forward<V>(value);
     else
     {
-      ::new (&target.storage.value) T(forward<V>(value));
+      ::new (&target.storage.value) T(std::forward<V>(value));
       target.present = true;
     }
   }
@@ -182,7 +182,7 @@ struct Optional : OptionalValue<T>
 
   implicit Optional(T&& v)
   {
-    ::new (this.slot()) T(move(v));
+    ::new (this.slot()) T(std::move(v));
     this.present = true;
   }
 
@@ -194,7 +194,7 @@ struct Optional : OptionalValue<T>
     requires(!isSame<RemoveCvRef<U>, T> && !isSame<RemoveCvRef<U>, InPlaceTag> && !isSame<RemoveCvRef<U>, NullOpt> &&
              !IsOptional<RemoveCvRef<U>>::value && isConstructible<T, U>)
   {
-    ::new (this.slot()) T(forward<U>(v));
+    ::new (this.slot()) T(std::forward<U>(v));
     this.present = true;
   }
 
@@ -214,7 +214,7 @@ struct Optional : OptionalValue<T>
   template<typename... Args>
   Optional(InPlaceTag, Args&&... args)
   {
-    ::new (this.slot()) T(forward<Args>(args)...);
+    ::new (this.slot()) T(std::forward<Args>(args)...);
     this.present = true;
   }
 
@@ -247,10 +247,10 @@ struct Optional : OptionalValue<T>
   Optional<T>& operator=(T&& v)
   {
     if (this.present)
-      *this.slot() = move(v);
+      *this.slot() = std::move(v);
     else
     {
-      ::new (this.slot()) T(move(v));
+      ::new (this.slot()) T(std::move(v));
       this.present = true;
     }
     return this;
@@ -263,13 +263,13 @@ struct Optional : OptionalValue<T>
   template<typename U = T>
   Optional<T>& operator=(U&& v)
     requires(!IsOptional<RemoveCvRef<U>>::value && !isSame<RemoveCvRef<U>, T> && !isSame<RemoveCvRef<U>, NullOpt> &&
-             isConstructible<T, U> && requires(T& t, U&& u) { t = forward<U>(u); })
+             isConstructible<T, U> && requires(T& t, U&& u) { t = std::forward<U>(u); })
   {
     if (this.present)
-      *this.slot() = forward<U>(v);
+      *this.slot() = std::forward<U>(v);
     else
     {
-      ::new (this.slot()) T(forward<U>(v));
+      ::new (this.slot()) T(std::forward<U>(v));
       this.present = true;
     }
     return this;
@@ -295,15 +295,15 @@ struct Optional : OptionalValue<T>
 
   template<typename U>
   Optional<T>& operator=(Optional<U>&& other)
-    requires(!isSame<U, T> && isConstructible<T, U> && requires(T& t, U&& u) { t = move(u); } && !optionalTakesOptional<T, U>)
+    requires(!isSame<U, T> && isConstructible<T, U> && requires(T& t, U&& u) { t = std::move(u); } && !optionalTakesOptional<T, U>)
   {
     if (!other.hasValue())
       this.reset();
     else if (this.present)
-      *this.slot() = move(*other.slot());
+      *this.slot() = std::move(*other.slot());
     else
     {
-      ::new (this.slot()) T(move(*other.slot()));
+      ::new (this.slot()) T(std::move(*other.slot()));
       this.present = true;
     }
     return this;
@@ -318,7 +318,7 @@ struct Optional : OptionalValue<T>
   template<typename U>
   strong_ordering operator<=>(const U& v) const requires(!IsOptional<U>::value && !isSame<U, NullOpt>)
   {
-    return this.present ? synthThreeWay(*this.slot(), v) : strong_ordering::less;
+    return this.present ? std::synthThreeWay(*this.slot(), v) : strong_ordering::less;
   }
 
   bool operator==(const Optional<T>& other) const
@@ -341,7 +341,7 @@ struct Optional : OptionalValue<T>
   strong_ordering operator<=>(const Optional<T>& other) const
   {
     if (this.present && other.present)
-      return synthThreeWay(*this.slot(), *other.slot());
+      return std::synthThreeWay(*this.slot(), *other.slot());
     return this.present ? strong_ordering::greater : other.present ? strong_ordering::less : strong_ordering::equal;
   }
 
@@ -382,7 +382,7 @@ struct Optional : OptionalValue<T>
   // The value, or fallback converted to T when empty (std::optional's value_or:
   // TerritoryManager's `territory.value_or(nullptr)`).
   template<typename U>
-  T value_or(U&& fallback) const { return this.present ? *this.slot() : T(forward<U>(fallback)); }
+  T value_or(U&& fallback) const { return this.present ? *this.slot() : T(std::forward<U>(fallback)); }
 
   T valueOr(const T& fallback) const
   {
@@ -397,7 +397,7 @@ struct Optional : OptionalValue<T>
   T& emplace(Args&&... args)
   {
     this.reset();
-    ::new (this.slot()) T(forward<Args>(args)...);
+    ::new (this.slot()) T(std::forward<Args>(args)...);
     this.present = true;
     return *this.slot();
   }
@@ -420,12 +420,12 @@ struct Optional : OptionalValue<T>
       std::swap(*this, *other);
     else if (this.present)
     {
-      other.emplace(move(*this));
+      other.emplace(std::move(*this));
       this.reset();
     }
     else if (other.present)
     {
-      this.emplace(move(*other));
+      this.emplace(std::move(*other));
       other.reset();
     }
   }
@@ -448,10 +448,10 @@ Optional(T) -> Optional<T>;
 
 // An Optional holding value (std::make_optional(value)), decayed as the guide has it.
 template<typename T>
-Optional<Decay<T>> makeOptional(T&& value) { return Optional<Decay<T>>(forward<T>(value)); }
+Optional<Decay<T>> makeOptional(T&& value) { return Optional<Decay<T>>(std::forward<T>(value)); }
 // An Optional<T> holding a T built from the arguments (std::make_optional<T>(args...)).
 template<typename T, typename... Args>
-Optional<T> makeOptional(Args&&... args) { return Optional<T>(inPlace, forward<Args>(args)...); }
+Optional<T> makeOptional(Args&&... args) { return Optional<T>(inPlace, std::forward<Args>(args)...); }
 
 // The generated `E::fromStr(text)` of a kpp enum (design.md 8.4): the value whose str() is text,
 // or none. The compiler lowers E::fromStr to this function.

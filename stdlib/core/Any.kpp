@@ -55,7 +55,7 @@ public:
     requires (!isSame<Decay<T>, Any> && isCopyConstructible<Decay<T>>)
   implicit Any(T&& v)
   {
-    this.emplace<Decay<T>>(forward<T>(v));
+    this.emplace<Decay<T>>(std::forward<T>(v));
   }
 
   ~Any() { this.reset(); }
@@ -69,7 +69,7 @@ public:
 
   Any& operator=(Any&& other) noexcept
   {
-    Any moved(move(other));
+    Any moved(std::move(other));
     this.swap(moved);
     return this;
   }
@@ -78,7 +78,7 @@ public:
     requires (!isSame<Decay<T>, Any> && isCopyConstructible<Decay<T>>)
   Any& operator=(T&& v)
   {
-    Any made(forward<T>(v));
+    Any made(std::forward<T>(v));
     this.swap(made);
     return this;
   }
@@ -89,7 +89,7 @@ public:
   Decay<T>& emplace(Args&&... args)
   {
     this.reset();
-    Decay<T>* made = new Decay<T>(forward<Args>(args)...);
+    Decay<T>* made = new Decay<T>(std::forward<Args>(args)...);
     this.value = made;
     this.operations = &AnyValue<Decay<T>>::operations;
     return *made;
@@ -160,7 +160,7 @@ T anyCast(Any&& a)
   RemoveCvRef<T>* held = const_cast<RemoveCvRef<T>*>(a.holding<RemoveCvRef<T>>());
   if (!held)
     throw BadAnyCast();
-  return static_cast<T>(move(*held));
+  return static_cast<T>(std::move(*held));
 }
 
 // An Any holding a T made from args (std::make_any).
@@ -168,6 +168,6 @@ template<typename T, typename... Args>
 Any makeAny(Args&&... args)
 {
   Any a;
-  a.emplace<T>(forward<Args>(args)...);
+  a.emplace<T>(std::forward<Args>(args)...);
   return a;
 }

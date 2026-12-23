@@ -54,7 +54,7 @@ struct SharedDeleted
   P object;
   D deleter;
 
-  SharedDeleted(P object, D&& deleter) : object(object), deleter(move(deleter)) {}
+  SharedDeleted(P object, D&& deleter) : object(object), deleter(std::move(deleter)) {}
 };
 
 template<typename P, typename D>
@@ -79,7 +79,7 @@ struct EnableSharedFromThisBase
   ~EnableSharedFromThisBase()
   {
     if (this.sharedSelf)
-      sharedReleaseWeak(this.sharedSelf);
+      std::sharedReleaseWeak(this.sharedSelf);
   }
 
   // Called by a SharedPtr that takes ownership of the object: kept unless an owner that still
@@ -90,7 +90,7 @@ struct EnableSharedFromThisBase
       return;
     control->weak.fetchAdd(1);
     if (this.sharedSelf)
-      sharedReleaseWeak(this.sharedSelf);
+      std::sharedReleaseWeak(this.sharedSelf);
     this.sharedSelf = control;
   }
 };
@@ -126,10 +126,10 @@ public:
   // Takes ownership of object, which the last owner gives to deleter in place of deleting it: a null one too, as
   // std::shared_ptr's does.
   template<typename U, typename D> requires (sharedPtrOwns<U, T> && isInvocable<D&, U*&>)
-  SharedPtr(U* object, D deleter) { this.ownDeleted(object, object, move(deleter)); }
+  SharedPtr(U* object, D deleter) { this.ownDeleted(object, object, std::move(deleter)); }
 
   template<typename D> requires (isInvocable<D&, nullptr_t&>)
-  SharedPtr(nullptr_t, D deleter) { this.ownDeleted(nullptr, nullptr, move(deleter)); }
+  SharedPtr(nullptr_t, D deleter) { this.ownDeleted(nullptr, nullptr, std::move(deleter)); }
 
   SharedPtr(const SharedPtr<T>& other) : pointer(other.pointer), control(other.control)
   {
@@ -179,7 +179,7 @@ public:
   implicit SharedPtr(UniquePtr<U, D>&& unique)
   {
     if (U* object = unique.release())
-      this = SharedPtr<T>(object, forward<D>(unique.get_deleter()));
+      this = SharedPtr<T>(object, std::forward<D>(unique.get_deleter()));
   }
 
   // Holds object and shares other's owners (std::shared_ptr's aliasing constructor), which keep alive and in the end
@@ -205,7 +205,7 @@ public:
   static SharedPtr<T> locked(element_type* object, SharedControl* owners)
   {
     SharedPtr<T> result;
-    if (owners != nullptr && sharedTryLock(owners))
+    if (owners != nullptr && std::sharedTryLock(owners))
     {
       result.pointer = object;
       result.control = owners;
@@ -223,7 +223,7 @@ public:
 
   SharedPtr<T>& operator=(SharedPtr<T>&& other) noexcept
   {
-    SharedPtr<T>(move(other)).swap(this);
+    SharedPtr<T>(std::move(other)).swap(this);
     return this;
   }
 
@@ -243,7 +243,7 @@ public:
     if (owners && owners->strong.fetchSub(1) == 1)
     {
       owners->destroy(owners->object);
-      sharedReleaseWeak(owners);
+      std::sharedReleaseWeak(owners);
     }
   }
 
@@ -253,7 +253,7 @@ public:
   void reset(U* newPointer) { SharedPtr<T>(newPointer).swap(this); }
 
   template<typename U, typename D> requires (sharedPtrOwns<U, T> && isInvocable<D&, U*&>)
-  void reset(U* newPointer, D deleter) { SharedPtr<T>(newPointer, move(deleter)).swap(this); }
+  void reset(U* newPointer, D deleter) { SharedPtr<T>(newPointer, std::move(deleter)).swap(this); }
 
   void swap(SharedPtr<T>& other) noexcept
   {
@@ -311,7 +311,7 @@ private:
     try
     {
       owners = UniquePtr<SharedControl>(new SharedControl());
-      owned = new SharedDeleted<P, D>(object, move(deleter));
+      owned = new SharedDeleted<P, D>(object, std::move(deleter));
     }
     catch (...)
     {
@@ -341,7 +341,7 @@ SharedPtr<T> makeShared(Args&&... args)
 {
   void* place = allocateBytes(sizeof(T), alignof(T));
   OwnedBlock block(place, alignof(T)); // given back when T's constructor throws
-  T* object = ::new (place) T(forward<Args>(args)...);
+  T* object = ::new (place) T(std::forward<Args>(args)...);
   block.release();
   SharedPtr<T> made;
   made.own(object, &sharedDestroyMade<T>);
@@ -363,7 +363,7 @@ template<typename T, typename U>
 SharedPtr<T> staticPointerCast(SharedPtr<U>&& p)
 {
   RemoveExtent<T>* object = static_cast<RemoveExtent<T>*>(p.get());
-  return SharedPtr<T>(move(p), object);
+  return SharedPtr<T>(std::move(p), object);
 }
 
 template<typename T, typename U>
@@ -378,7 +378,7 @@ template<typename T, typename U>
 SharedPtr<T> dynamicPointerCast(SharedPtr<U>&& p)
 {
   if (RemoveExtent<T>* object = dynamic_cast<RemoveExtent<T>*>(p.get()))
-    return SharedPtr<T>(move(p), object);
+    return SharedPtr<T>(std::move(p), object);
   return SharedPtr<T>();
 }
 
@@ -389,7 +389,7 @@ template<typename T, typename U>
 SharedPtr<T> constPointerCast(SharedPtr<U>&& p)
 {
   RemoveExtent<T>* object = const_cast<RemoveExtent<T>*>(p.get());
-  return SharedPtr<T>(move(p), object);
+  return SharedPtr<T>(std::move(p), object);
 }
 
 template<typename T, typename U>
@@ -399,7 +399,7 @@ template<typename T, typename U>
 SharedPtr<T> reinterpretPointerCast(SharedPtr<U>&& p)
 {
   RemoveExtent<T>* object = reinterpret_cast<RemoveExtent<T>*>(p.get());
-  return SharedPtr<T>(move(p), object);
+  return SharedPtr<T>(std::move(p), object);
 }
 
 template<typename T>
@@ -449,7 +449,7 @@ public:
 
   WeakPtr<T>& operator=(WeakPtr<T>&& other) noexcept
   {
-    WeakPtr<T>(move(other)).swap(this);
+    WeakPtr<T>(std::move(other)).swap(this);
     return this;
   }
 
@@ -476,7 +476,7 @@ public:
     this.pointer = nullptr;
     this.control = nullptr;
     if (owners)
-      sharedReleaseWeak(owners);
+      std::sharedReleaseWeak(owners);
   }
 
   void reset() { this.release(); }
@@ -542,7 +542,7 @@ platform::SharedLock& sharedPtrLockFor(const void* address) { return sharedPtrLo
 template<typename T>
 SharedPtr<T> atomicLoad(const SharedPtr<T>* p)
 {
-  platform::SharedLock& lock = sharedPtrLockFor(p);
+  platform::SharedLock& lock = std::sharedPtrLockFor(p);
   lock.lockShared();
   SharedPtr<T> copy = *p;
   lock.unlockShared();
@@ -553,7 +553,7 @@ SharedPtr<T> atomicLoad(const SharedPtr<T>* p)
 template<typename T>
 void atomicStore(SharedPtr<T>* p, SharedPtr<T> desired)
 {
-  platform::SharedLock& lock = sharedPtrLockFor(p);
+  platform::SharedLock& lock = std::sharedPtrLockFor(p);
   lock.lock();
   p->swap(desired);
   lock.unlock();
@@ -562,7 +562,7 @@ void atomicStore(SharedPtr<T>* p, SharedPtr<T> desired)
 template<typename T>
 SharedPtr<T> atomicExchange(SharedPtr<T>* p, SharedPtr<T> desired)
 {
-  platform::SharedLock& lock = sharedPtrLockFor(p);
+  platform::SharedLock& lock = std::sharedPtrLockFor(p);
   lock.lock();
   p->swap(desired);
   lock.unlock();
@@ -581,7 +581,7 @@ struct Atomic<SharedPtr<T>>
   using value_type = SharedPtr<T>;
 
   Atomic() {}
-  implicit Atomic(SharedPtr<T> initial) : value(move(initial)) {}
+  implicit Atomic(SharedPtr<T> initial) : value(std::move(initial)) {}
   Atomic(const Atomic<SharedPtr<T>>&) = delete;
   Atomic<SharedPtr<T>>& operator=(const Atomic<SharedPtr<T>>&) = delete;
 
@@ -619,50 +619,50 @@ struct Atomic<SharedPtr<T>>
       this.value.swap(desired);
     else
     {
-      previous = move(expected);
+      previous = std::move(expected);
       expected = this.value;
     }
     this.lock.unlock();
     return same;
   }
 
-  bool compare_exchange_strong(SharedPtr<T>& expected, SharedPtr<T> desired) { return this.compareExchange(expected, move(desired)); }
-  bool compare_exchange_weak(SharedPtr<T>& expected, SharedPtr<T> desired) { return this.compareExchange(expected, move(desired)); }
+  bool compare_exchange_strong(SharedPtr<T>& expected, SharedPtr<T> desired) { return this.compareExchange(expected, std::move(desired)); }
+  bool compare_exchange_weak(SharedPtr<T>& expected, SharedPtr<T> desired) { return this.compareExchange(expected, std::move(desired)); }
 
   // In a memory order: each takes the lock, whatever the order.
   SharedPtr<T> load([[maybe_unused]] MemoryOrder order) const { return this.load(); }
-  void store(SharedPtr<T> desired, [[maybe_unused]] MemoryOrder order) { this.store(move(desired)); }
-  SharedPtr<T> exchange(SharedPtr<T> desired, [[maybe_unused]] MemoryOrder order) { return this.exchange(move(desired)); }
+  void store(SharedPtr<T> desired, [[maybe_unused]] MemoryOrder order) { this.store(std::move(desired)); }
+  SharedPtr<T> exchange(SharedPtr<T> desired, [[maybe_unused]] MemoryOrder order) { return this.exchange(std::move(desired)); }
 
   bool compareExchange(SharedPtr<T>& expected, SharedPtr<T> desired, [[maybe_unused]] MemoryOrder order)
   {
-    return this.compareExchange(expected, move(desired));
+    return this.compareExchange(expected, std::move(desired));
   }
 
   bool compareExchange(SharedPtr<T>& expected, SharedPtr<T> desired, [[maybe_unused]] MemoryOrder success,
                        [[maybe_unused]] MemoryOrder failure)
   {
-    return this.compareExchange(expected, move(desired));
+    return this.compareExchange(expected, std::move(desired));
   }
 
   bool compare_exchange_strong(SharedPtr<T>& expected, SharedPtr<T> desired, MemoryOrder order)
   {
-    return this.compareExchange(expected, move(desired), order);
+    return this.compareExchange(expected, std::move(desired), order);
   }
 
   bool compare_exchange_strong(SharedPtr<T>& expected, SharedPtr<T> desired, MemoryOrder success, MemoryOrder failure)
   {
-    return this.compareExchange(expected, move(desired), success, failure);
+    return this.compareExchange(expected, std::move(desired), success, failure);
   }
 
   bool compare_exchange_weak(SharedPtr<T>& expected, SharedPtr<T> desired, MemoryOrder order)
   {
-    return this.compareExchange(expected, move(desired), order);
+    return this.compareExchange(expected, std::move(desired), order);
   }
 
   bool compare_exchange_weak(SharedPtr<T>& expected, SharedPtr<T> desired, MemoryOrder success, MemoryOrder failure)
   {
-    return this.compareExchange(expected, move(desired), success, failure);
+    return this.compareExchange(expected, std::move(desired), success, failure);
   }
 
   bool is_lock_free() const { return false; }
@@ -671,7 +671,7 @@ struct Atomic<SharedPtr<T>>
 
   Atomic<SharedPtr<T>>& operator=(SharedPtr<T> desired)
   {
-    this.store(move(desired));
+    this.store(std::move(desired));
     return this;
   }
 };

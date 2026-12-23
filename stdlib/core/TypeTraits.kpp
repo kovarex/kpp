@@ -193,7 +193,7 @@ constexpr bool convertsWithoutThrowing()
   else if constexpr (isVoid<To>)
     return true;
   else
-    return noexcept(takeNoexcept<To>(declval<From>()));
+    return noexcept(std::takeNoexcept<To>(declval<From>()));
 }
 
 template<typename From, typename To>
@@ -207,7 +207,7 @@ template<typename T, typename From>
 constexpr bool bindsWithoutThrowing()
 {
   if constexpr (isConvertible<From, T>)
-    return noexcept(takeNoexcept<T>(declval<From>())); // (a temporary that the reference is bound to is constructed)
+    return noexcept(std::takeNoexcept<T>(declval<From>())); // (a temporary that the reference is bound to is constructed)
   else
     return noexcept(static_cast<T>(declval<From>()));
 }

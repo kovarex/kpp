@@ -59,7 +59,7 @@ struct SharedState
       LockGuard<Mutex> guard(this.mutex);
       if (!this.deferred)
         return;
-      run = move(this.deferred);
+      run = std::move(this.deferred);
       this.deferred = nullptr;
     }
     run();
@@ -76,7 +76,7 @@ struct SharedState
   void set(T&& v)
   {
     LockGuard<Mutex> guard(this.mutex);
-    this.value = move(v);
+    this.value = std::move(v);
     this.ready = true;
     this.cv.notifyAll();
   }
@@ -153,7 +153,7 @@ struct SharedState<void>
       LockGuard<Mutex> guard(this.mutex);
       if (!this.deferred)
         return;
-      run = move(this.deferred);
+      run = std::move(this.deferred);
       this.deferred = nullptr;
     }
     run();
@@ -207,14 +207,14 @@ class Future
 
 public:
   Future() {}
-  Future(SharedPtr<SharedState<T>> state) : state(move(state)) {}
+  Future(SharedPtr<SharedState<T>> state) : state(std::move(state)) {}
   Future(const Future<T>&) = delete;
-  Future(Future<T>&& other) noexcept : state(move(other.state)) {}
+  Future(Future<T>&& other) noexcept : state(std::move(other.state)) {}
   Future<T>& operator=(const Future<T>&) = delete;
 
   Future<T>& operator=(Future<T>&& other) noexcept
   {
-    this.state = move(other.state);
+    this.state = std::move(other.state);
     return this;
   }
 
@@ -224,8 +224,8 @@ public:
   // asserts that once it has waited for its worker).
   T get()
   {
-    SharedPtr<SharedState<T>> held = move(this.state);
-    return move(held->get());
+    SharedPtr<SharedState<T>> held = std::move(this.state);
+    return std::move(held->get());
   }
 
   void wait() const { this.state->wait(); }
@@ -246,14 +246,14 @@ class Future<void>
 
 public:
   Future() {}
-  Future(SharedPtr<SharedState<void>> state) : state(move(state)) {}
+  Future(SharedPtr<SharedState<void>> state) : state(std::move(state)) {}
   Future(const Future<void>&) = delete;
-  Future(Future<void>&& other) noexcept : state(move(other.state)) {}
+  Future(Future<void>&& other) noexcept : state(std::move(other.state)) {}
   Future<void>& operator=(const Future<void>&) = delete;
 
   Future<void>& operator=(Future<void>&& other) noexcept
   {
-    this.state = move(other.state);
+    this.state = std::move(other.state);
     return this;
   }
 
@@ -261,7 +261,7 @@ public:
 
   void get()
   {
-    SharedPtr<SharedState<void>> held = move(this.state); // released, as Future<T>::get does
+    SharedPtr<SharedState<void>> held = std::move(this.state); // released, as Future<T>::get does
     held->get();
   }
 
@@ -279,7 +279,7 @@ class SharedFuture
 
 public:
   SharedFuture() {}
-  implicit SharedFuture(Future<T>&& f) noexcept : state(move(f.state)) {}
+  implicit SharedFuture(Future<T>&& f) noexcept : state(std::move(f.state)) {}
   SharedFuture(const SharedFuture<T>& other) : state(other.state) {}
 
   bool valid() const { return (bool)this.state; }
@@ -297,7 +297,7 @@ class Promise
 public:
   Promise() : state(makeShared<SharedState<T>>()) {}
   Promise(const Promise<T>&) = delete;
-  Promise(Promise<T>&& other) noexcept : state(move(other.state)) {}
+  Promise(Promise<T>&& other) noexcept : state(std::move(other.state)) {}
   Promise<T>& operator=(const Promise<T>&) = delete;
 
   // A Promise that set nothing leaves its Future ready with a broken promise, never waiting forever.
@@ -311,7 +311,7 @@ public:
   {
     if (this.state)
       this.state->abandon();
-    this.state = move(other.state);
+    this.state = std::move(other.state);
     return this;
   }
 
@@ -319,9 +319,9 @@ public:
   Future<T> getFuture() { return Future<T>(this.state); }
 
   void set_value(const T& value) { this.state->set(value); }
-  void set_value(T&& value) { this.state->set(move(value)); }
+  void set_value(T&& value) { this.state->set(std::move(value)); }
   void setValue(const T& value) { this.state->set(value); }
-  void setValue(T&& value) { this.state->set(move(value)); }
+  void setValue(T&& value) { this.state->set(std::move(value)); }
 
   void set_exception(ExceptionPtr e) { this.state->setException(e); }
 };
@@ -334,7 +334,7 @@ class Promise<void>
 public:
   Promise() : state(makeShared<SharedState<void>>()) {}
   Promise(const Promise<void>&) = delete;
-  Promise(Promise<void>&& other) noexcept : state(move(other.state)) {}
+  Promise(Promise<void>&& other) noexcept : state(std::move(other.state)) {}
   Promise<void>& operator=(const Promise<void>&) = delete;
 
   ~Promise()
@@ -347,7 +347,7 @@ public:
   {
     if (this.state)
       this.state->abandon();
-    this.state = move(other.state);
+    this.state = std::move(other.state);
     return this;
   }
 
@@ -395,18 +395,18 @@ class PackagedTask<R(Args...)>
 public:
   PackagedTask() noexcept {}
   template<typename F> requires (!isSame<RemoveCvRef<F>, PackagedTask<R(Args...)>>)
-  PackagedTask(F&& callable) : callable(forward<F>(callable)), state(makeShared<SharedState<R>>()) {}
+  PackagedTask(F&& callable) : callable(std::forward<F>(callable)), state(makeShared<SharedState<R>>()) {}
   PackagedTask(const PackagedTask<R(Args...)>&) = delete;
   PackagedTask(PackagedTask<R(Args...)>&& other) noexcept
-    : callable(move(other.callable)), state(move(other.state)), called(other.called), retrieved(other.retrieved)
+    : callable(std::move(other.callable)), state(std::move(other.state)), called(other.called), retrieved(other.retrieved)
   {}
   PackagedTask<R(Args...)>& operator=(const PackagedTask<R(Args...)>&) = delete;
 
   PackagedTask<R(Args...)>& operator=(PackagedTask<R(Args...)>&& other) noexcept
   {
     this.abandon();
-    this.callable = move(other.callable);
-    this.state = move(other.state);
+    this.callable = std::move(other.callable);
+    this.state = std::move(other.state);
     this.called = other.called;
     this.retrieved = other.retrieved;
     return this;
@@ -435,7 +435,7 @@ public:
     if (this.called)
       throw FutureError(FutureErrc::promiseAlreadySatisfied);
     this.called = true;
-    runInto<R>(this.state.get(), [&this, &args...]() -> R { return this.callable(forward<Args>(args)...); });
+    std::runInto<R>(this.state.get(), [&this, &args...]() -> R { return this.callable(std::forward<Args>(args)...); });
   }
 
   // The same callable again, for a new Future.
@@ -473,16 +473,16 @@ auto async(Launch policy, F callable) -> Future<decltype(callable())>
   // The callable is moved along, never copied: it may hold what cannot be copied
   // (ThreadedChunkedZipPackageWriteStream's `[buffer = move(buffer)]`).
   if (policy == Launch::deferred)
-    state->deferred = [raw, callable = move(callable)]() mutable { runInto<R>(raw, move(callable)); };
+    state->deferred = [raw, callable = std::move(callable)]() mutable { std::runInto<R>(raw, std::move(callable)); };
   else
-    state->worker = Thread([raw, callable = move(callable)]() mutable { runInto<R>(raw, move(callable)); }); // (joined by the state)
+    state->worker = Thread([raw, callable = std::move(callable)]() mutable { std::runInto<R>(raw, std::move(callable)); }); // (joined by the state)
   return Future<R>(state);
 }
 
 template<typename F>
 auto async(F callable) -> Future<decltype(callable())>
 {
-  return async(Launch::async, move(callable));
+  return std::async(Launch::async, std::move(callable));
 }
 
 // Free-standing atomic operations, each the member's of an Atomic (what std::atomic_load, atomic_fetch_or ... convert to,

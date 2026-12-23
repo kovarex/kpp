@@ -45,7 +45,7 @@ namespace platform
   // Blocks the calling thread for at least d's milliseconds, rounded up (Windows' timer may wake it
   // early, so callers check their clock and sleep again).
   template<typename Rep, typename Period>
-  void sleepFor(const Duration<Rep, Period>& d) { win32::Sleep(waitMilliseconds(d)); }
+  void sleepFor(const Duration<Rep, Period>& d) { win32::Sleep(std::waitMilliseconds(d)); }
 
   // Lets another thread run.
   void yield() { win32::SwitchToThread(); }
@@ -136,7 +136,7 @@ namespace platform
     template<typename Rep, typename Period>
     bool waitFor(Lock& lock, const Duration<Rep, Period>& d)
     {
-      return win32::SleepConditionVariableSRW(win32::conditionVariable(&this.condition), win32::srwLock(&lock.srw), waitMilliseconds(d), 0) != 0;
+      return win32::SleepConditionVariableSRW(win32::conditionVariable(&this.condition), win32::srwLock(&lock.srw), std::waitMilliseconds(d), 0) != 0;
     }
   };
 

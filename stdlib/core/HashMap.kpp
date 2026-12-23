@@ -264,14 +264,14 @@ public:
     {
       entry = (E*)allocateBytes(sizeof(E), alignof(E));
       OwnedBlock block(entry, alignof(E)); // freed when the entry's constructor throws
-      ::new (entry) E(forward<Args>(args)...);
+      ::new (entry) E(std::forward<Args>(args)...);
       block.release();
       ((E**)this.slots)[slot] = entry;
     }
     else
     {
       entry = (E*)this.slots + slot;
-      ::new (entry) E(forward<Args>(args)...);
+      ::new (entry) E(std::forward<Args>(args)...);
     }
     if (this.tags[slot] == hashSlotEmpty)
       ++this.used;
@@ -295,7 +295,7 @@ public:
       E* entry = (E*)allocateBytes(sizeof(E), alignof(E));
       OwnedBlock block(entry, alignof(E));
       BuiltObjects built(destroyObjects<E>);
-      built.add(::new (entry) E(forward<Args>(args)...));
+      built.add(::new (entry) E(std::forward<Args>(args)...));
       usize hash = this.hashKey(KeyOf::of(*entry));
       ContainerSize slot = this.place(KeyOf::of(*entry), hash, found);
       if (slot == hashNoSlot)
@@ -317,7 +317,7 @@ public:
     }
     else
     {
-      E entry(forward<Args>(args)...);
+      E entry(std::forward<Args>(args)...);
       usize hash = this.hashKey(KeyOf::of(entry));
       ContainerSize slot = this.place(KeyOf::of(entry), hash, found);
       if (slot == hashNoSlot)
@@ -327,7 +327,7 @@ public:
       }
       placed = !found;
       if (!found)
-        this.emplaceAt(slot, hash, move(entry));
+        this.emplaceAt(slot, hash, std::move(entry));
       return slot;
     }
   }
@@ -380,7 +380,7 @@ public:
       }
       else
       {
-        this.emplaceAt(slot, hash, move(*other.entryAt(i)));
+        this.emplaceAt(slot, hash, std::move(*other.entryAt(i)));
         other.eraseAt(i);
       }
     }
@@ -401,9 +401,9 @@ public:
 
   void swap(HashTable<E, K, KeyOf, Hasher, KeyEqual, stable>& other) noexcept(isNothrowCopyConstructible<Hasher> && isNothrowCopyConstructible<KeyEqual> && isNothrowCopyAssignable<Hasher> && isNothrowCopyAssignable<KeyEqual>)
   {
-    HashTable<E, K, KeyOf, Hasher, KeyEqual, stable> held(move(other));
-    other = move(this);
-    this = move(held);
+    HashTable<E, K, KeyOf, Hasher, KeyEqual, stable> held(std::move(other));
+    other = std::move(this);
+    this = std::move(held);
   }
 
   // Twice the size, unless deleted slots made up the load: then the same size, cleared. The slots
@@ -468,7 +468,7 @@ public:
       }
     if (this.tags)
     {
-      freeArray(this.tags);
+      std::freeArray(this.tags);
       freeBytes(this.slots, HashTable::slotAlignment());
     }
     this.tags = nullptr;
@@ -521,11 +521,11 @@ private:
         if constexpr (stable)
           ((E**)this.slots)[j] = entry;
         else
-          relocate((E*)this.slots + j, entry, 1);
+          std::relocate((E*)this.slots + j, entry, 1);
       }
     if (oldTags)
     {
-      freeArray(oldTags);
+      std::freeArray(oldTags);
       freeBytes(oldSlots, HashTable::slotAlignment());
     }
   }
@@ -704,7 +704,7 @@ public:
     {
       Pair<K, V> copy(entry);
       this.table.grow();
-      return this.insert(move(copy));
+      return this.insert(std::move(copy));
     }
     if (!found)
       this.table.emplaceAt(slot, hash, entry);
@@ -719,10 +719,10 @@ public:
     if (slot == hashNoSlot)
     {
       this.table.grow();
-      return this.insert(move(entry));
+      return this.insert(std::move(entry));
     }
     if (!found)
-      this.table.emplaceAt(slot, hash, move(entry));
+      this.table.emplaceAt(slot, hash, std::move(entry));
     return Pair<HashIterator<Pair<K, V>, stable>, bool>(this.table.iteratorAt(slot), !found);
   }
 
@@ -731,7 +731,7 @@ public:
   Pair<HashIterator<Pair<K, V>, stable>, bool> emplace(Args&&... args)
   {
     bool placed;
-    ContainerSize slot = this.table.emplaceEntry(placed, forward<Args>(args)...);
+    ContainerSize slot = this.table.emplaceEntry(placed, std::forward<Args>(args)...);
     return Pair<HashIterator<Pair<K, V>, stable>, bool>(this.table.iteratorAt(slot), placed);
   }
 
@@ -751,13 +751,13 @@ public:
       if constexpr (stable)
       {
         this.table.grow();
-        return this.emplace(forward<KArg>(key), forward<VArg>(value));
+        return this.emplace(std::forward<KArg>(key), std::forward<VArg>(value));
       }
       else
-        return this.insert(Pair<K, V>(forward<KArg>(key), forward<VArg>(value)));
+        return this.insert(Pair<K, V>(std::forward<KArg>(key), std::forward<VArg>(value)));
     }
     if (!found)
-      this.table.emplaceAt(slot, hash, forward<KArg>(key), forward<VArg>(value));
+      this.table.emplaceAt(slot, hash, std::forward<KArg>(key), std::forward<VArg>(value));
     return Pair<HashIterator<Pair<K, V>, stable>, bool>(this.table.iteratorAt(slot), !found);
   }
 
@@ -775,11 +775,11 @@ public:
       K copy(key);
       this.table.grow();
       slot = this.table.place(copy, hash, found);
-      this.table.emplaceAt(slot, hash, inPlaceSecond, move(copy), forward<Args>(args)...);
+      this.table.emplaceAt(slot, hash, inPlaceSecond, std::move(copy), std::forward<Args>(args)...);
       return Pair<HashIterator<Pair<K, V>, stable>, bool>(this.table.iteratorAt(slot), true);
     }
     if (!found)
-      this.table.emplaceAt(slot, hash, inPlaceSecond, key, forward<Args>(args)...);
+      this.table.emplaceAt(slot, hash, inPlaceSecond, key, std::forward<Args>(args)...);
     return Pair<HashIterator<Pair<K, V>, stable>, bool>(this.table.iteratorAt(slot), !found);
   }
 
@@ -797,7 +797,7 @@ public:
       slot = this.table.place(key, hash, found);
     }
     if (!found)
-      this.table.emplaceAt(slot, hash, inPlaceSecond, move(key), forward<Args>(args)...);
+      this.table.emplaceAt(slot, hash, inPlaceSecond, std::move(key), std::forward<Args>(args)...);
     return Pair<HashIterator<Pair<K, V>, stable>, bool>(this.table.iteratorAt(slot), !found);
   }
 
@@ -805,13 +805,13 @@ public:
   template<typename... Args>
   iterator try_emplace([[maybe_unused]] const_iterator hint, const K& key, Args&&... args)
   {
-    return this.try_emplace(key, forward<Args>(args)...).first;
+    return this.try_emplace(key, std::forward<Args>(args)...).first;
   }
 
   template<typename KK, typename... Args> requires (isSame<KK, K>)
   iterator try_emplace([[maybe_unused]] const_iterator hint, KK&& key, Args&&... args)
   {
-    return this.try_emplace(move(key), forward<Args>(args)...).first;
+    return this.try_emplace(std::move(key), std::forward<Args>(args)...).first;
   }
 
   // Inserts, or assigns value to the existing entry.
@@ -847,10 +847,10 @@ public:
 
   // Inserts as insert(entry) does; the hint is accepted for compatibility and not needed.
   iterator insert([[maybe_unused]] const_iterator hint, const Pair<K, V>& entry) { return this.insert(entry).first; }
-  iterator insert([[maybe_unused]] const_iterator hint, Pair<K, V>&& entry) { return this.insert(move(entry)).first; }
+  iterator insert([[maybe_unused]] const_iterator hint, Pair<K, V>&& entry) { return this.insert(std::move(entry)).first; }
 
   template<typename... Args>
-  iterator emplace_hint([[maybe_unused]] const_iterator hint, Args&&... args) { return this.emplace(forward<Args>(args)...).first; }
+  iterator emplace_hint([[maybe_unused]] const_iterator hint, Args&&... args) { return this.emplace(std::forward<Args>(args)...).first; }
 
   // Inserts copies of the entries of [first, last).
   template<typename It>
@@ -970,7 +970,7 @@ public:
     {
       T copy(value);
       this.table.grow();
-      return this.insert(move(copy));
+      return this.insert(std::move(copy));
     }
     if (!found)
       this.table.emplaceAt(slot, hash, value);
@@ -985,10 +985,10 @@ public:
     if (slot == hashNoSlot)
     {
       this.table.grow();
-      return this.insert(move(value));
+      return this.insert(std::move(value));
     }
     if (!found)
-      this.table.emplaceAt(slot, hash, move(value));
+      this.table.emplaceAt(slot, hash, std::move(value));
     return Pair<HashIterator<T, stable>, bool>(this.table.iteratorAt(slot), !found);
   }
 
@@ -997,7 +997,7 @@ public:
   Pair<iterator, bool> emplace(Args&&... args)
   {
     bool placed;
-    ContainerSize slot = this.table.emplaceEntry(placed, forward<Args>(args)...);
+    ContainerSize slot = this.table.emplaceEntry(placed, std::forward<Args>(args)...);
     return Pair<iterator, bool>(this.table.iteratorAt(slot), placed);
   }
 
@@ -1020,9 +1020,9 @@ public:
   }
 
   iterator insert([[maybe_unused]] const_iterator hint, const T& value) { return this.insert(value).first; }
-  iterator insert([[maybe_unused]] const_iterator hint, T&& value) { return this.insert(move(value)).first; }
+  iterator insert([[maybe_unused]] const_iterator hint, T&& value) { return this.insert(std::move(value)).first; }
   template<typename... Args>
-  iterator emplace_hint([[maybe_unused]] const_iterator hint, Args&&... args) { return this.emplace(forward<Args>(args)...).first; }
+  iterator emplace_hint([[maybe_unused]] const_iterator hint, Args&&... args) { return this.emplace(std::forward<Args>(args)...).first; }
 
   template<typename It>
   void insert(It first, It last)

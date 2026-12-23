@@ -130,11 +130,11 @@ public:
   implicit UniquePtr(nullptr_t) noexcept requires (isClass<D> && isDefaultConstructible<D>) : deleter() {}
   UniquePtr(T* object) noexcept requires (isClass<D> && isDefaultConstructible<D>) : held(object), deleter() {}
   UniquePtr(T* object, const D& deleter) noexcept requires (!isReference<D>) : held(object), deleter(deleter) {}
-  UniquePtr(T* object, D&& deleter) noexcept : held(object), deleter(forward<D>(deleter)) {}
+  UniquePtr(T* object, D&& deleter) noexcept : held(object), deleter(std::forward<D>(deleter)) {}
   UniquePtr(const UniquePtr<T, D>& other) = delete;
-  UniquePtr(UniquePtr<T, D>&& other) noexcept : held(other.release()), deleter(forward<D>(other.deleter)) {}
+  UniquePtr(UniquePtr<T, D>&& other) noexcept : held(other.release()), deleter(std::forward<D>(other.deleter)) {}
   template<typename U, typename E> requires (isConvertible<U*, T*> && isConvertible<E, D> && !(isSame<U, T> && isSame<E, D>))
-  implicit UniquePtr(UniquePtr<U, E>&& other) noexcept : held(other.release()), deleter(forward<E>(other.get_deleter())) {}
+  implicit UniquePtr(UniquePtr<U, E>&& other) noexcept : held(other.release()), deleter(std::forward<E>(other.get_deleter())) {}
 
   ~UniquePtr()
   {
@@ -155,7 +155,7 @@ public:
     if (&this != &other)
     {
       this.reset(other.release());
-      this.deleter = forward<D>(other.deleter);
+      this.deleter = std::forward<D>(other.deleter);
     }
     return this;
   }
@@ -164,7 +164,7 @@ public:
   UniquePtr<T, D>& operator=(UniquePtr<U, E>&& other) noexcept
   {
     this.reset(other.release());
-    this.deleter = forward<E>(other.get_deleter());
+    this.deleter = std::forward<E>(other.get_deleter());
     return this;
   }
 
@@ -207,4 +207,4 @@ public:
 };
 
 template<typename T, typename... Args>
-UniquePtr<T> makeUnique(Args&&... args) { return UniquePtr<T>(new T(forward<Args>(args)...)); }
+UniquePtr<T> makeUnique(Args&&... args) { return UniquePtr<T>(new T(std::forward<Args>(args)...)); }

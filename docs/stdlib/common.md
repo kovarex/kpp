@@ -74,6 +74,11 @@ old one, then destroys the old one. No other operation is used to move elements:
 operators are only used where a page says so. A type that keeps its own address in itself, or has
 handed it out, can fix that in its move constructor.
 
+The library's own code calls the library's functions: a program's function named like one of them (`move`, `forward`,
+`find`) in the namespace of its elements is never called in its place. What the library does look for in that
+namespace is what a program gives for its own types: `swap(a, b)`, `hashOf(value)`, `begin(range)` and `end(range)`,
+and any other that a page says it calls.
+
 Ordered containers and sorting compare with a **comparator**: a function object `comp` with
 `comp(a, b)` meaning "a is less than b". It is `Less<T>` unless given, which is `a < b`
 (`operator<`). It must be a strict weak ordering: irreflexive, transitive, and with

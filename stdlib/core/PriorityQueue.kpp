@@ -42,14 +42,14 @@ public:
 
   void push(T&& value)
   {
-    this.heap.push_back(move(value));
+    this.heap.push_back(std::move(value));
     this.siftUp(this.heap.size() - 1);
   }
 
   template<typename... Args>
   void emplace(Args&&... args)
   {
-    this.heap.emplace_back(forward<Args>(args)...);
+    this.heap.emplace_back(std::forward<Args>(args)...);
     this.siftUp(this.heap.size() - 1);
   }
 

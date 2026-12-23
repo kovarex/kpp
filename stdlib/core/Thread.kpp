@@ -75,7 +75,7 @@ struct ThreadArguments
 {
   ThreadArguments() {}
   template<typename F, typename... Taken>
-  void invokeWith(F& function, Taken&&... taken) { std::invoke(move(function), forward<Taken>(taken)...); }
+  void invokeWith(F& function, Taken&&... taken) { std::invoke(std::move(function), std::forward<Taken>(taken)...); }
 };
 
 template<typename T, typename... Rest>
@@ -83,9 +83,9 @@ struct ThreadArguments<T, Rest...>
 {
   T value;
   ThreadArguments<Rest...> rest;
-  ThreadArguments(T value, Rest... rest) : value(move(value)), rest(move(rest)...) {}
+  ThreadArguments(T value, Rest... rest) : value(std::move(value)), rest(std::move(rest)...) {}
   template<typename F, typename... Taken>
-  void invokeWith(F& function, Taken&&... taken) { this.rest.invokeWith(function, forward<Taken>(taken)..., move(this.value)); }
+  void invokeWith(F& function, Taken&&... taken) { this.rest.invokeWith(function, std::forward<Taken>(taken)..., std::move(this.value)); }
 };
 
 // What a new thread runs, on the heap: the function and its arguments, called once on the thread,
@@ -95,7 +95,7 @@ struct ThreadCall
 {
   F function;
   ThreadArguments<Args...> arguments;
-  ThreadCall(F function, Args... arguments) : function(move(function)), arguments(move(arguments)...) {}
+  ThreadCall(F function, Args... arguments) : function(std::move(function)), arguments(std::move(arguments)...) {}
 
   // (noexcept: an exception leaving the thread's function ends the program through the terminate
   // handler, from the search, as C++'s std::thread does)
@@ -138,7 +138,7 @@ public:
   template<typename F, typename... Args>
   Thread(F function, Args... arguments)
   {
-    ThreadCall<F, Args...>* call = new ThreadCall<F, Args...>(move(function), move(arguments)...);
+    ThreadCall<F, Args...>* call = new ThreadCall<F, Args...>(std::move(function), std::move(arguments)...);
     unsigned long id = 0;
     this.handle = platform::startThread(&ThreadCall<F, Args...>::start, call, &id);
     if (!this.handle)
@@ -427,7 +427,7 @@ public:
   ScopedLock(M&... mutexes)
   {
     this.take(mutexes...);
-    lockWithoutDeadlock(this.held, sizeof...(M));
+    std::lockWithoutDeadlock(this.held, sizeof...(M));
   }
 
   ScopedLock(AdoptLock, M&... mutexes) { this.take(mutexes...); }
@@ -444,7 +444,7 @@ private:
   void take(M&... mutexes)
   {
     ContainerSize i = 0;
-    ((this.held[i++] = scopedLockMutexOf(mutexes)), ...);
+    ((this.held[i++] = std::scopedLockMutexOf(mutexes)), ...);
   }
 };
 
@@ -495,12 +495,12 @@ void callOnce(OnceFlag& flag, F&& f, Args&&... args)
   LockGuard<Mutex> guard(flag.mutex);
   if (flag.done.load() != 0)
     return;
-  std::invoke(forward<F>(f), forward<Args>(args)...);
+  std::invoke(std::forward<F>(f), std::forward<Args>(args)...);
   flag.done.store(1);
 }
 
 template<typename F, typename... Args>
-void call_once(OnceFlag& flag, F&& f, Args&&... args) { callOnce(flag, forward<F>(f), forward<Args>(args)...); }
+void call_once(OnceFlag& flag, F&& f, Args&&... args) { std::callOnce(flag, std::forward<F>(f), std::forward<Args>(args)...); }
 
 // A movable owner of a mutex's lock (std::unique_lock): it may own the lock or not, and unlocks
 // at its end only what it owns. lock() and unlock() throw SystemError: operation_not_permitted
@@ -756,17 +756,17 @@ public:
   template<typename Rep, typename Period, typename Predicate>
   bool waitFor(UniqueLock<Mutex>& lock, const Duration<Rep, Period>& d, Predicate ready)
   {
-    return this.waitUntil(lock, SteadyClock::now() + d, move(ready));
+    return this.waitUntil(lock, SteadyClock::now() + d, std::move(ready));
   }
 
   template<typename Clock, typename Dur>
   CvStatus wait_until(UniqueLock<Mutex>& lock, const TimePoint<Clock, Dur>& t) { return this.waitUntil(lock, t); }
   template<typename Clock, typename Dur, typename Predicate>
-  bool wait_until(UniqueLock<Mutex>& lock, const TimePoint<Clock, Dur>& t, Predicate ready) { return this.waitUntil(lock, t, move(ready)); }
+  bool wait_until(UniqueLock<Mutex>& lock, const TimePoint<Clock, Dur>& t, Predicate ready) { return this.waitUntil(lock, t, std::move(ready)); }
   template<typename Rep, typename Period>
   CvStatus wait_for(UniqueLock<Mutex>& lock, const Duration<Rep, Period>& d) { return this.waitFor(lock, d); }
   template<typename Rep, typename Period, typename Predicate>
-  bool wait_for(UniqueLock<Mutex>& lock, const Duration<Rep, Period>& d, Predicate ready) { return this.waitFor(lock, d, move(ready)); }
+  bool wait_for(UniqueLock<Mutex>& lock, const Duration<Rep, Period>& d, Predicate ready) { return this.waitFor(lock, d, std::move(ready)); }
 };
 
 // ConditionVariable for a lock of any class with lock() and unlock() (std::condition_variable_any): a UniqueLock or a
@@ -848,17 +848,17 @@ public:
   template<typename L, typename Rep, typename Period, typename Predicate>
   bool waitFor(L& lock, const Duration<Rep, Period>& d, Predicate ready)
   {
-    return this.waitUntil(lock, SteadyClock::now() + d, move(ready));
+    return this.waitUntil(lock, SteadyClock::now() + d, std::move(ready));
   }
 
   template<typename L, typename Clock, typename Dur>
   CvStatus wait_until(L& lock, const TimePoint<Clock, Dur>& t) { return this.waitUntil(lock, t); }
   template<typename L, typename Clock, typename Dur, typename Predicate>
-  bool wait_until(L& lock, const TimePoint<Clock, Dur>& t, Predicate ready) { return this.waitUntil(lock, t, move(ready)); }
+  bool wait_until(L& lock, const TimePoint<Clock, Dur>& t, Predicate ready) { return this.waitUntil(lock, t, std::move(ready)); }
   template<typename L, typename Rep, typename Period>
   CvStatus wait_for(L& lock, const Duration<Rep, Period>& d) { return this.waitFor(lock, d); }
   template<typename L, typename Rep, typename Period, typename Predicate>
-  bool wait_for(L& lock, const Duration<Rep, Period>& d, Predicate ready) { return this.waitFor(lock, d, move(ready)); }
+  bool wait_for(L& lock, const Duration<Rep, Period>& d, Predicate ready) { return this.waitFor(lock, d, std::move(ready)); }
 };
 
 // How an atomic operation orders the memory accesses around it (std::memory_order), with C++'s values. An order
@@ -1269,7 +1269,7 @@ struct Atomic
   // wakes under it, so a store and notify between the check and the sleep cannot be missed.
   void wait(T old) const
   {
-    AtomicWaitSlot& slot = atomicWaitSlot(&this);
+    AtomicWaitSlot& slot = std::atomicWaitSlot(&this);
     Word oldWord = Atomic::wordOf(old);
     slot.lock.lock();
     while (Atomic::wordOf(this.load()) == oldWord)
@@ -1279,10 +1279,10 @@ struct Atomic
 
   // Wakes the waiters on this Atomic. notifyOne wakes all of the slot's waiters too (each checks
   // its own value again and sleeps on), which C++'s "at least one" allows.
-  void notifyOne() { atomicNotify(&this); }
-  void notifyAll() { atomicNotify(&this); }
-  void notify_one() { atomicNotify(&this); }
-  void notify_all() { atomicNotify(&this); }
+  void notifyOne() { std::atomicNotify(&this); }
+  void notifyAll() { std::atomicNotify(&this); }
+  void notify_one() { std::atomicNotify(&this); }
+  void notify_all() { std::atomicNotify(&this); }
 
   // The same on a volatile Atomic, as std::atomic has each member (`volatile std::atomic<sig_atomic_t>` written
   // by a signal handler): each operation is atomic already, so volatile changes nothing it does.
@@ -1354,10 +1354,10 @@ struct Atomic
   bool operator==(T other) const volatile { return this.self().load() == other; }
   void wait(T old) const volatile { this.self().wait(old); }
   void wait(T old, [[maybe_unused]] MemoryOrder order) const volatile { this.self().wait(old); }
-  void notifyOne() volatile { atomicNotify(&this.self()); }
-  void notifyAll() volatile { atomicNotify(&this.self()); }
-  void notify_one() volatile { atomicNotify(&this.self()); }
-  void notify_all() volatile { atomicNotify(&this.self()); }
+  void notifyOne() volatile { std::atomicNotify(&this.self()); }
+  void notifyAll() volatile { std::atomicNotify(&this.self()); }
+  void notify_one() volatile { std::atomicNotify(&this.self()); }
+  void notify_all() volatile { std::atomicNotify(&this.self()); }
 };
 
 // A flag that is set and tested in one step (std::atomic_flag), clear when it is made: `AtomicFlag flag = {};` is
@@ -1562,7 +1562,7 @@ AtomicWaitSlot& atomicWaitSlot(const void* address) { return atomicWaitSlots[((u
 
 void atomicNotify(const void* address)
 {
-  AtomicWaitSlot& slot = atomicWaitSlot(address);
+  AtomicWaitSlot& slot = std::atomicWaitSlot(address);
   slot.lock.lock();
   slot.condition.notifyAll();
   slot.lock.unlock();

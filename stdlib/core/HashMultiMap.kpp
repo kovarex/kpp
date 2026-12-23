@@ -114,14 +114,14 @@ public:
   HashMultiMap(const HashMultiMap<K, V, Hasher, KeyEqual>& other) = default;
   // The moved-from map is empty.
   HashMultiMap(HashMultiMap<K, V, Hasher, KeyEqual>&& other) noexcept(isNothrowCopyConstructible<Hasher> && isNothrowCopyConstructible<KeyEqual>)
-    : groups(move(other.groups)), length(other.length) { other.length = 0; }
+    : groups(std::move(other.groups)), length(other.length) { other.length = 0; }
   HashMultiMap<K, V, Hasher, KeyEqual>& operator=(const HashMultiMap<K, V, Hasher, KeyEqual>& other) = default;
 
   HashMultiMap<K, V, Hasher, KeyEqual>& operator=(HashMultiMap<K, V, Hasher, KeyEqual>&& other) noexcept(isNothrowCopyAssignable<Hasher> && isNothrowCopyAssignable<KeyEqual>)
   {
     if (&this != &other)
     {
-      this.groups = move(other.groups);
+      this.groups = std::move(other.groups);
       this.length = other.length;
       other.length = 0;
     }
@@ -180,7 +180,7 @@ public:
 
   // Inserts the entry after the others of its key; returns its position.
   iterator insert(const Pair<K, V>& entry) { return this.emplace(entry); }
-  iterator insert(Pair<K, V>&& entry) { return this.emplace(move(entry)); }
+  iterator insert(Pair<K, V>&& entry) { return this.emplace(std::move(entry)); }
 
   // The entry built from the arguments in its node, then placed after the others of its key, as
   // std's emplace builds its node first: neither copied nor moved.
@@ -188,7 +188,7 @@ public:
   iterator emplace(Args&&... args)
   {
     List<Pair<K, V>> built; // (destroys the entry when placing it throws: nothing else changed)
-    built.emplace_back(forward<Args>(args)...);
+    built.emplace_back(std::forward<Args>(args)...);
     Pair<HashIterator<Pair<K, List<Pair<K, V>>>, true>, bool> group = this.groups.try_emplace(built.front().first);
     List<Pair<K, V>>& entries = group.first->second;
     entries.splice(entries.end(), built);
@@ -198,9 +198,9 @@ public:
 
   // Inserts as insert(entry) does; the hint is accepted for compatibility and not needed.
   iterator insert([[maybe_unused]] const_iterator hint, const Pair<K, V>& entry) { return this.emplace(entry); }
-  iterator insert([[maybe_unused]] const_iterator hint, Pair<K, V>&& entry) { return this.emplace(move(entry)); }
+  iterator insert([[maybe_unused]] const_iterator hint, Pair<K, V>&& entry) { return this.emplace(std::move(entry)); }
   template<typename... Args>
-  iterator emplace_hint([[maybe_unused]] const_iterator hint, Args&&... args) { return this.emplace(forward<Args>(args)...); }
+  iterator emplace_hint([[maybe_unused]] const_iterator hint, Args&&... args) { return this.emplace(std::forward<Args>(args)...); }
 
   // Inserts copies of the entries of [first, last).
   template<typename It>
@@ -298,7 +298,7 @@ bool operator==(const HashMultiMap<K, V, Hasher, KeyEqual>& a, const HashMultiMa
   {
     auto mine = a.equal_range(at->first);
     auto theirs = b.equal_range(at->first);
-    if (!isPermutation(mine.first, mine.second, theirs.first, theirs.second))
+    if (!std::isPermutation(mine.first, mine.second, theirs.first, theirs.second))
       return false;
     at = mine.second;
   }
@@ -338,14 +338,14 @@ public:
   HashMultiSet(const HashMultiSet<T, Hasher, KeyEqual>& other) = default;
   // The moved-from set is empty.
   HashMultiSet(HashMultiSet<T, Hasher, KeyEqual>&& other) noexcept(isNothrowCopyConstructible<Hasher> && isNothrowCopyConstructible<KeyEqual>)
-    : groups(move(other.groups)), length(other.length) { other.length = 0; }
+    : groups(std::move(other.groups)), length(other.length) { other.length = 0; }
   HashMultiSet<T, Hasher, KeyEqual>& operator=(const HashMultiSet<T, Hasher, KeyEqual>& other) = default;
 
   HashMultiSet<T, Hasher, KeyEqual>& operator=(HashMultiSet<T, Hasher, KeyEqual>&& other) noexcept(isNothrowCopyAssignable<Hasher> && isNothrowCopyAssignable<KeyEqual>)
   {
     if (&this != &other)
     {
-      this.groups = move(other.groups);
+      this.groups = std::move(other.groups);
       this.length = other.length;
       other.length = 0;
     }
@@ -391,14 +391,14 @@ public:
 
   // Inserts the value after those equal to it; returns its position.
   iterator insert(const T& value) { return this.emplace(value); }
-  iterator insert(T&& value) { return this.emplace(move(value)); }
+  iterator insert(T&& value) { return this.emplace(std::move(value)); }
 
   // The value built from the arguments in its node, then placed after those equal to it.
   template<typename... Args>
   iterator emplace(Args&&... args)
   {
     List<T> built; // (destroys the value when placing it throws: nothing else changed)
-    built.emplace_back(forward<Args>(args)...);
+    built.emplace_back(std::forward<Args>(args)...);
     Pair<HashIterator<Pair<T, List<T>>, true>, bool> group = this.groups.try_emplace(built.front());
     List<T>& values = group.first->second;
     values.splice(values.end(), built);
@@ -407,9 +407,9 @@ public:
   }
 
   iterator insert([[maybe_unused]] const_iterator hint, const T& value) { return this.emplace(value); }
-  iterator insert([[maybe_unused]] const_iterator hint, T&& value) { return this.emplace(move(value)); }
+  iterator insert([[maybe_unused]] const_iterator hint, T&& value) { return this.emplace(std::move(value)); }
   template<typename... Args>
-  iterator emplace_hint([[maybe_unused]] const_iterator hint, Args&&... args) { return this.emplace(forward<Args>(args)...); }
+  iterator emplace_hint([[maybe_unused]] const_iterator hint, Args&&... args) { return this.emplace(std::forward<Args>(args)...); }
 
   template<typename It>
   void insert(It first, It last)
@@ -505,7 +505,7 @@ bool operator==(const HashMultiSet<T, Hasher, KeyEqual>& a, const HashMultiSet<T
   {
     auto mine = a.equal_range(*at);
     auto theirs = b.equal_range(*at);
-    if (!isPermutation(mine.first, mine.second, theirs.first, theirs.second))
+    if (!std::isPermutation(mine.first, mine.second, theirs.first, theirs.second))
       return false;
     at = mine.second;
   }

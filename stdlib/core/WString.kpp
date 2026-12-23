@@ -83,7 +83,7 @@ public:
   WString& operator=(const wchar_t* text)
   {
     WString copy(text); // text may point into this WString
-    this = move(copy);
+    this = std::move(copy);
     return this;
   }
 

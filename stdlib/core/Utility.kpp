@@ -46,7 +46,7 @@ void relocate(T* destination, T* source, i64 count)
     {
       for (i64 i = 0; i < count; ++i)
       {
-        ::new (destination + i) T(move(source[i]));
+        ::new (destination + i) T(std::move(source[i]));
         source[i].~T();
       }
       return;
@@ -57,7 +57,7 @@ void relocate(T* destination, T* source, i64 count)
   }
   for (i64 i = 0; i < count; ++i)
   {
-    ::new (destination + i) T(move(source[i]));
+    ::new (destination + i) T(std::move(source[i]));
     source[i].~T();
   }
 }
@@ -71,7 +71,7 @@ void relocateBackward(T* destination, T* source, i64 count)
     {
       for (i64 i = count; i-- > 0;)
       {
-        ::new (destination + i) T(move(source[i]));
+        ::new (destination + i) T(std::move(source[i]));
         source[i].~T();
       }
       return;
@@ -82,7 +82,7 @@ void relocateBackward(T* destination, T* source, i64 count)
   }
   for (i64 i = count; i-- > 0;)
   {
-    ::new (destination + i) T(move(source[i]));
+    ::new (destination + i) T(std::move(source[i]));
     source[i].~T();
   }
 }
@@ -166,12 +166,12 @@ template<typename T>
 void relocateApart(T* destination, T* source, i64 count)
 {
   if constexpr (isNothrowMoveConstructible<T>)
-    relocate(destination, source, count);
+    std::relocate(destination, source, count);
   else
   {
     BuiltObjects built(destroyObjects<T>);
     for (i64 i = 0; i < count; ++i)
-      built.add(::new (destination + i) T(move(source[i])));
+      built.add(::new (destination + i) T(std::move(source[i])));
     built.keep();
     for (i64 i = 0; i < count; ++i)
       source[i].~T();
@@ -186,9 +186,9 @@ template<typename T>
 void relocateIfNoexcept(T* destination, T* source, i64 count)
 {
   if constexpr (isNothrowMoveConstructible<T>)
-    relocate(destination, source, count);
+    std::relocate(destination, source, count);
   else if constexpr (!isCopyConstructible<T>)
-    relocateApart(destination, source, count);
+    std::relocateApart(destination, source, count);
   else if constexpr (isNothrowCopyConstructible<T>)
   {
     // (nothing throws: one pass, and no guard to instantiate)
@@ -213,9 +213,9 @@ void relocateIfNoexcept(T* destination, T* source, i64 count)
 template<typename T> requires isMoveConstructible<T> && isMoveAssignable<T>
 void swap(T& a, T& b) noexcept(isNothrowMoveConstructible<T> && isNothrowMoveAssignable<T>)
 {
-  T tmp = move(a);
-  a = move(b);
-  b = move(tmp);
+  T tmp = std::move(a);
+  a = std::move(b);
+  b = std::move(tmp);
 }
 
 // Stores newValue and returns what was there; noexcept when T's move construction and the assignment from
@@ -224,8 +224,8 @@ void swap(T& a, T& b) noexcept(isNothrowMoveConstructible<T> && isNothrowMoveAss
 template<typename T, typename U = T>
 T exchange(T& slot, U&& newValue) noexcept(isNothrowMoveConstructible<T> && noexcept(declval<T&>() = declval<U>()))
 {
-  T old = move(slot);
-  slot = forward<U>(newValue);
+  T old = std::move(slot);
+  slot = std::forward<U>(newValue);
   return old;
 }
 
@@ -279,9 +279,9 @@ struct Pair
   // makeUnique<T>()) works. (Plain overloads rather than a template, which would also claim to
   // build a Pair from any two arguments in constructibility checks.)
   // (With a reference member these forms are the one above: a Pair<int&, int&> has that one.)
-  Pair(A&& first, B&& second) requires(!isReference<A> && !isReference<B>) : first(move(first)), second(move(second)) {}
-  Pair(const A& first, B&& second) requires(!isReference<B>) : first(first), second(move(second)) {}
-  Pair(A&& first, const B& second) requires(!isReference<A>) : first(move(first)), second(second) {}
+  Pair(A&& first, B&& second) requires(!isReference<A> && !isReference<B>) : first(std::move(first)), second(std::move(second)) {}
+  Pair(const A& first, B&& second) requires(!isReference<B>) : first(first), second(std::move(second)) {}
+  Pair(A&& first, const B& second) requires(!isReference<A>) : first(std::move(first)), second(second) {}
 
   // From two values the members are constructed from, as std::pair's converting constructor:
   // explicit when one of them converts to its member only explicitly
@@ -290,7 +290,7 @@ struct Pair
   template<typename U1, typename U2>
   implicit(isConvertible<U1, A> && isConvertible<U2, B>) Pair(U1&& first, U2&& second)
     requires(isConstructible<A, U1> && isConstructible<B, U2>)
-    : first(forward<U1>(first)), second(forward<U2>(second))
+    : first(std::forward<U1>(first)), second(std::forward<U2>(second))
   {
   }
 
@@ -308,7 +308,7 @@ struct Pair
   template<typename U1, typename U2>
   implicit(isConvertible<U1, A> && isConvertible<U2, B>) Pair(Pair<U1, U2>&& other)
     requires(isConstructible<A, U1> && isConstructible<B, U2>)
-    : first(forward<U1>(other.first)), second(forward<U2>(other.second))
+    : first(std::forward<U1>(other.first)), second(std::forward<U2>(other.second))
   {
   }
 
@@ -317,7 +317,7 @@ struct Pair
   // try_emplace, so that their values need not be movable (std::pair's piecewise constructor with
   // the key alone in the first tuple).
   template<typename U1, typename... Args>
-  Pair(InPlaceSecond, U1&& first, Args&&... args) : first(forward<U1>(first)), second(forward<Args>(args)...) {}
+  Pair(InPlaceSecond, U1&& first, Args&&... args) : first(std::forward<U1>(first)), second(std::forward<Args>(args)...) {}
 
   // Each member constructed from the elements of its tuple, in place (std::pair's piecewise
   // constructor): `emplace_back(piecewiseConstruct, Tuple{entity}, Tuple{target})`, or with
@@ -330,7 +330,7 @@ struct Pair
 
   template<typename... Args1, typename... Args2, i32... I1, i32... I2>
   Pair(Tuple<Args1...>& firstArgs, Tuple<Args2...>& secondArgs, IndexSequence<I1...>, IndexSequence<I2...>)
-    : first(get<I1>(move(firstArgs))...), second(get<I2>(move(secondArgs))...)
+    : first(std::get<I1>(std::move(firstArgs))...), second(std::get<I2>(std::move(secondArgs))...)
   {
   }
 
@@ -347,8 +347,8 @@ struct Pair
   template<typename U1, typename U2>
   Pair<A, B>& operator=(Pair<U1, U2>&& other)
   {
-    this.first = forward<U1>(other.first);
-    this.second = forward<U2>(other.second);
+    this.first = std::forward<U1>(other.first);
+    this.second = std::forward<U2>(other.second);
     return this;
   }
 
@@ -378,8 +378,8 @@ bool operator<(const Pair<A, B>& a, const Pair<A, B>& b)
 template<typename A, typename B>
 strong_ordering operator<=>(const Pair<A, B>& a, const Pair<A, B>& b)
 {
-  strong_ordering byFirst = synthThreeWay(a.first, b.first);
-  return byFirst != 0 ? byFirst : synthThreeWay(a.second, b.second);
+  strong_ordering byFirst = std::synthThreeWay(a.first, b.first);
+  return byFirst != 0 ? byFirst : std::synthThreeWay(a.second, b.second);
 }
 
 // Deduction (std::pair's guide): each value as a by-value argument, so `Pair{"name", 3}` holds a
@@ -401,7 +401,7 @@ using UnwrapRefDecay = typename UnwrapReference<Decay<T>>::Type;
 template<typename A, typename B>
 Pair<UnwrapRefDecay<A>, UnwrapRefDecay<B>> makePair(A&& first, B&& second)
 {
-  return Pair<UnwrapRefDecay<A>, UnwrapRefDecay<B>>(forward<A>(first), forward<B>(second));
+  return Pair<UnwrapRefDecay<A>, UnwrapRefDecay<B>>(std::forward<A>(first), std::forward<B>(second));
 }
 
 // The result of a three-way comparison `a <=> b` (what std::strong_ordering, weak_ordering and

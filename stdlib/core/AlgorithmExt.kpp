@@ -71,7 +71,7 @@ template<typename InIt, typename OutIt>
 OutIt move(InIt first, InIt last, OutIt out)
 {
   for (; first != last; ++first, ++out)
-    *out = move(*first);
+    *out = std::move(*first);
   return out;
 }
 
@@ -79,7 +79,7 @@ template<typename It1, typename It2>
 It2 moveBackward(It1 first, It1 last, It2 outLast)
 {
   while (first != last)
-    *--outLast = move(*--last);
+    *--outLast = std::move(*--last);
   return outLast;
 }
 
@@ -142,11 +142,11 @@ It isSortedUntil(It first, It last, F less)
 }
 
 template<typename It>
-It isSortedUntil(It first, It last) { return isSortedUntil(first, last, Less<>()); }
+It isSortedUntil(It first, It last) { return std::isSortedUntil(first, last, Less<>()); }
 template<typename It, typename F>
-bool isSorted(It first, It last, F less) { return isSortedUntil(first, last, less) == last; }
+bool isSorted(It first, It last, F less) { return std::isSortedUntil(first, last, less) == last; }
 template<typename It>
-bool isSorted(It first, It last) { return isSortedUntil(first, last, Less<>()) == last; }
+bool isSorted(It first, It last) { return std::isSortedUntil(first, last, Less<>()) == last; }
 
 // Whether the first range comes before the second in dictionary order (by < or less).
 template<typename It1, typename It2, typename F>
@@ -165,7 +165,7 @@ bool lexicographicalCompare(It1 first1, It1 last1, It2 first2, It2 last2, F less
 template<typename It1, typename It2>
 bool lexicographicalCompare(It1 first1, It1 last1, It2 first2, It2 last2)
 {
-  return lexicographicalCompare(first1, last1, first2, last2, Less<>());
+  return std::lexicographicalCompare(first1, last1, first2, last2, Less<>());
 }
 
 // [first1, last1) against [first2, last2) element by element (std::lexicographical_compare_three_way):
@@ -176,7 +176,7 @@ strong_ordering lexicographicalCompareThreeWay(It1 first1, It1 last1, It2 first2
 {
   for (; first1 != last1 && first2 != last2; ++first1, ++first2)
   {
-    strong_ordering order = synthThreeWay(*first1, *first2);
+    strong_ordering order = std::synthThreeWay(*first1, *first2);
     if (order != 0)
       return order;
   }
@@ -191,7 +191,7 @@ OutIt merge(It1 first1, It1 last1, It2 first2, It2 last2, OutIt out, F less)
   for (; first1 != last1; ++out)
   {
     if (first2 == last2)
-      return copy(first1, last1, out);
+      return std::copy(first1, last1, out);
     if (less(*first2, *first1))
     {
       *out = *first2;
@@ -203,11 +203,11 @@ OutIt merge(It1 first1, It1 last1, It2 first2, It2 last2, OutIt out, F less)
       ++first1;
     }
   }
-  return copy(first2, last2, out);
+  return std::copy(first2, last2, out);
 }
 
 template<typename It1, typename It2, typename OutIt>
-OutIt merge(It1 first1, It1 last1, It2 first2, It2 last2, OutIt out) { return merge(first1, last1, first2, last2, out, Less<>()); }
+OutIt merge(It1 first1, It1 last1, It2 first2, It2 last2, OutIt out) { return std::merge(first1, last1, first2, last2, out, Less<>()); }
 
 // Rearranges a bidirectional range into the next greater permutation in dictionary order (by < or
 // less) and returns true, or into the first one (sorted) and returns false.
@@ -230,19 +230,19 @@ bool nextPermutation(It first, It last, F less)
       {
       }
       swap(*i, *j);
-      reverse(ii, last);
+      std::reverse(ii, last);
       return true;
     }
     if (i == first)
     {
-      reverse(first, last);
+      std::reverse(first, last);
       return false;
     }
   }
 }
 
 template<typename It>
-bool nextPermutation(It first, It last) { return nextPermutation(first, last, Less<>()); }
+bool nextPermutation(It first, It last) { return std::nextPermutation(first, last, Less<>()); }
 
 // Puts into *nth the element a sort would put there, with nothing greater before it and nothing
 // less after it (random access iterators). Introselect: quicksort's partitioning (Algorithm.kpp)
@@ -260,24 +260,24 @@ void nthElement(It first, It nth, It last, F less)
   {
     if (depthLimit-- == 0)
     {
-      heapSort(first, last, less);
+      std::heapSort(first, last, less);
       return;
     }
-    moveMedianToFirst(first, first + 1, first + (last - first) / 2, last - 1, less);
-    It cut = partitionAroundFirst(first, last, less);
+    std::moveMedianToFirst(first, first + 1, first + (last - first) / 2, last - 1, less);
+    It cut = std::partitionAroundFirst(first, last, less);
     if (cut <= nth)
       first = cut;
     else
       last = cut;
   }
-  insertionSort(first, last, less);
+  std::insertionSort(first, last, less);
 }
 
 template<typename It>
 void nthElement(It first, It nth, It last)
 {
   Less<> less;
-  nthElement(first, nth, last, less);
+  std::nthElement(first, nth, last, less);
 }
 
 // Rotates [first, last) so that middle becomes the first element; returns where first's element
@@ -292,9 +292,9 @@ It rotate(It first, It middle, It last)
   if constexpr (isBidirectionalIterator<It>)
   {
     i64 moved = std::distance(middle, last);
-    reverse(first, middle);
-    reverse(middle, last);
-    reverse(first, last);
+    std::reverse(first, middle);
+    std::reverse(middle, last);
+    std::reverse(first, last);
     return std::next(first, moved);
   }
   else
@@ -332,7 +332,7 @@ OutIt setDifference(It1 first1, It1 last1, It2 first2, It2 last2, OutIt out, F l
   while (first1 != last1)
   {
     if (first2 == last2)
-      return copy(first1, last1, out);
+      return std::copy(first1, last1, out);
     if (less(*first1, *first2))
     {
       *out = *first1;
@@ -350,7 +350,7 @@ OutIt setDifference(It1 first1, It1 last1, It2 first2, It2 last2, OutIt out, F l
 }
 
 template<typename It1, typename It2, typename OutIt>
-OutIt setDifference(It1 first1, It1 last1, It2 first2, It2 last2, OutIt out) { return setDifference(first1, last1, first2, last2, out, Less<>()); }
+OutIt setDifference(It1 first1, It1 last1, It2 first2, It2 last2, OutIt out) { return std::setDifference(first1, last1, first2, last2, out, Less<>()); }
 
 // The elements of the first sorted range that are also in the second, written to out.
 template<typename It1, typename It2, typename OutIt, typename F>
@@ -375,7 +375,7 @@ OutIt setIntersection(It1 first1, It1 last1, It2 first2, It2 last2, OutIt out, F
 }
 
 template<typename It1, typename It2, typename OutIt>
-OutIt setIntersection(It1 first1, It1 last1, It2 first2, It2 last2, OutIt out) { return setIntersection(first1, last1, first2, last2, out, Less<>()); }
+OutIt setIntersection(It1 first1, It1 last1, It2 first2, It2 last2, OutIt out) { return std::setIntersection(first1, last1, first2, last2, out, Less<>()); }
 
 // --- Uninitialized storage (std's specialized memory algorithms) ---
 //
@@ -384,7 +384,7 @@ OutIt setIntersection(It1 first1, It1 last1, It2 first2, It2 last2, OutIt out) {
 
 // Builds a T at p from args (T(args...)); returns p.
 template<typename T, typename... Args>
-T* constructAt(T* p, Args&&... args) { return ::new (p) T(forward<Args>(args)...); }
+T* constructAt(T* p, Args&&... args) { return ::new (p) T(std::forward<Args>(args)...); }
 
 template<typename T>
 void destroyAt(T* p) { p->~T(); }
@@ -393,14 +393,14 @@ template<typename It>
 void destroy(It first, It last)
 {
   for (; first != last; ++first)
-    destroyAt(&*first);
+    std::destroyAt(&*first);
 }
 
 template<typename It, typename Size>
 It destroyN(It first, Size n)
 {
   for (; n > 0; --n, ++first)
-    destroyAt(&*first);
+    std::destroyAt(&*first);
   return first;
 }
 
@@ -415,11 +415,11 @@ void uninitializedDefaultConstruct(It first, It last)
   try
   {
     for (; built != last; ++built)
-      defaultConstructAt(&*built);
+      std::defaultConstructAt(&*built);
   }
   catch (...)
   {
-    destroy(first, built);
+    std::destroy(first, built);
     throw;
   }
 }
@@ -431,11 +431,11 @@ It uninitializedDefaultConstructN(It first, Size n)
   try
   {
     for (; n > 0; --n, ++built)
-      defaultConstructAt(&*built);
+      std::defaultConstructAt(&*built);
   }
   catch (...)
   {
-    destroy(first, built);
+    std::destroy(first, built);
     throw;
   }
   return built;
@@ -448,11 +448,11 @@ void uninitializedValueConstruct(It first, It last)
   try
   {
     for (; built != last; ++built)
-      constructAt(&*built);
+      std::constructAt(&*built);
   }
   catch (...)
   {
-    destroy(first, built);
+    std::destroy(first, built);
     throw;
   }
 }
@@ -464,11 +464,11 @@ It uninitializedValueConstructN(It first, Size n)
   try
   {
     for (; n > 0; --n, ++built)
-      constructAt(&*built);
+      std::constructAt(&*built);
   }
   catch (...)
   {
-    destroy(first, built);
+    std::destroy(first, built);
     throw;
   }
   return built;
@@ -482,11 +482,11 @@ OutIt uninitializedCopy(InIt first, InIt last, OutIt dest)
   try
   {
     for (; first != last; ++first, ++built)
-      constructAt(&*built, *first);
+      std::constructAt(&*built, *first);
   }
   catch (...)
   {
-    destroy(dest, built);
+    std::destroy(dest, built);
     throw;
   }
   return built;
@@ -499,11 +499,11 @@ OutIt uninitializedCopyN(InIt first, Size n, OutIt dest)
   try
   {
     for (; n > 0; --n, ++first, ++built)
-      constructAt(&*built, *first);
+      std::constructAt(&*built, *first);
   }
   catch (...)
   {
-    destroy(dest, built);
+    std::destroy(dest, built);
     throw;
   }
   return built;
@@ -518,11 +518,11 @@ OutIt uninitializedMove(InIt first, InIt last, OutIt dest)
   try
   {
     for (; first != last; ++first, ++built)
-      constructAt(&*built, move(*first));
+      std::constructAt(&*built, std::move(*first));
   }
   catch (...)
   {
-    destroy(dest, built);
+    std::destroy(dest, built);
     throw;
   }
   return built;
@@ -536,11 +536,11 @@ Pair<InIt, OutIt> uninitializedMoveN(InIt first, Size n, OutIt dest)
   try
   {
     for (; n > 0; --n, ++first, ++built)
-      constructAt(&*built, move(*first));
+      std::constructAt(&*built, std::move(*first));
   }
   catch (...)
   {
-    destroy(dest, built);
+    std::destroy(dest, built);
     throw;
   }
   return Pair<InIt, OutIt>(first, built);
@@ -554,11 +554,11 @@ void uninitializedFill(It first, It last, const T& value)
   try
   {
     for (; built != last; ++built)
-      constructAt(&*built, value);
+      std::constructAt(&*built, value);
   }
   catch (...)
   {
-    destroy(first, built);
+    std::destroy(first, built);
     throw;
   }
 }
@@ -570,11 +570,11 @@ It uninitializedFillN(It first, Size n, const T& value)
   try
   {
     for (; n > 0; --n, ++built)
-      constructAt(&*built, value);
+      std::constructAt(&*built, value);
   }
   catch (...)
   {
-    destroy(first, built);
+    std::destroy(first, built);
     throw;
   }
   return built;
@@ -592,7 +592,7 @@ It shiftLeft(It first, It last, i64 n)
     if (from == last)
       return first;
   for (; from != last; ++first, ++from)
-    *first = move(*from);
+    *first = std::move(*from);
   return first;
 }
 
@@ -608,7 +608,7 @@ It shiftRight(It first, It last, i64 n)
   for (i64 i = 0; i < n; ++i, --from)
     if (from == first)
       return last;
-  return moveBackward(first, from, last);
+  return std::moveBackward(first, from, last);
 }
 
 // The reverse of it (std::make_reverse_iterator).
@@ -622,13 +622,13 @@ ReverseIterator<It> makeReverseIterator(It it) { return ReverseIterator<It>(it);
 template<typename It, typename F>
 It partition(It first, It last, F predicate)
 {
-  first = findIfNot(first, last, predicate);
+  first = std::findIfNot(first, last, predicate);
   if (first == last)
     return first;
   for (It it = std::next(first); it != last; ++it)
     if (predicate(*it))
     {
-      iterSwap(first, it);
+      std::iterSwap(first, it);
       ++first;
     }
   return first;
@@ -639,24 +639,24 @@ template<typename It, typename F>
 It stablePartition(It first, It last, F predicate)
 {
   using T = typename IteratorTraits<It>::value_type;
-  first = findIfNot(first, last, predicate); // what comes before stays, no element moved onto itself
+  first = std::findIfNot(first, last, predicate); // what comes before stays, no element moved onto itself
   if (first == last)
     return first;
   Vector<T> rejected;
-  rejected.push_back(move(*first));
+  rejected.push_back(std::move(*first));
   It out = first;
   for (It it = std::next(first); it != last; ++it)
     if (predicate(*it))
     {
-      *out = move(*it);
+      *out = std::move(*it);
       ++out;
     }
     else
-      rejected.push_back(move(*it));
+      rejected.push_back(std::move(*it));
   It result = out;
   for (T& value : rejected)
   {
-    *out = move(value);
+    *out = std::move(value);
     ++out;
   }
   return result;
@@ -666,8 +666,8 @@ It stablePartition(It first, It last, F predicate)
 template<typename It, typename F>
 bool isPartitioned(It first, It last, F predicate)
 {
-  first = findIfNot(first, last, predicate);
-  return noneOf(first, last, predicate);
+  first = std::findIfNot(first, last, predicate);
+  return std::noneOf(first, last, predicate);
 }
 
 // The first element of a partitioned range for which predicate is false (a binary search).
@@ -715,16 +715,16 @@ template<typename It, typename F>
 void heapSiftUp(It first, i64 hole, F& less)
 {
   using T = typename IteratorTraits<It>::value_type;
-  T value = move(first[hole]);
+  T value = std::move(first[hole]);
   while (hole > 0)
   {
     i64 parent = (hole - 1) / 2;
     if (!less(first[parent], value))
       break;
-    first[hole] = move(first[parent]);
+    first[hole] = std::move(first[parent]);
     hole = parent;
   }
-  first[hole] = move(value);
+  first[hole] = std::move(value);
 }
 
 template<typename It, typename F>
@@ -732,13 +732,13 @@ void makeHeap(It first, It last, F less)
 {
   i64 count = last - first;
   for (i64 i = count / 2; i-- > 0;)
-    heapSiftDown(first, i, count, less);
+    std::heapSiftDown(first, i, count, less);
 }
 
 template<typename It>
 void makeHeap(It first, It last)
 {
-  makeHeap(first, last, Less<>());
+  std::makeHeap(first, last, Less<>());
 }
 
 // The element at last - 1 added to the heap [first, last - 1).
@@ -746,13 +746,13 @@ template<typename It, typename F>
 void pushHeap(It first, It last, F less)
 {
   if (last - first > 1)
-    heapSiftUp(first, last - first - 1, less);
+    std::heapSiftUp(first, last - first - 1, less);
 }
 
 template<typename It>
 void pushHeap(It first, It last)
 {
-  pushHeap(first, last, Less<>());
+  std::pushHeap(first, last, Less<>());
 }
 
 // The greatest element moved to last - 1, the rest a heap again.
@@ -762,14 +762,14 @@ void popHeap(It first, It last, F less)
   i64 count = last - first;
   if (count < 2)
     return;
-  iterSwap(first, first + (count - 1));
-  heapSiftDown(first, 0, count - 1, less);
+  std::iterSwap(first, first + (count - 1));
+  std::heapSiftDown(first, 0, count - 1, less);
 }
 
 template<typename It>
 void popHeap(It first, It last)
 {
-  popHeap(first, last, Less<>());
+  std::popHeap(first, last, Less<>());
 }
 
 // A heap sorted ascending.
@@ -777,13 +777,13 @@ template<typename It, typename F>
 void sortHeap(It first, It last, F less)
 {
   for (; last - first > 1; --last)
-    popHeap(first, last, less);
+    std::popHeap(first, last, less);
 }
 
 template<typename It>
 void sortHeap(It first, It last)
 {
-  sortHeap(first, last, Less<>());
+  std::sortHeap(first, last, Less<>());
 }
 
 // The end of the longest prefix that is a heap.
@@ -800,19 +800,19 @@ It isHeapUntil(It first, It last, F less)
 template<typename It>
 It isHeapUntil(It first, It last)
 {
-  return isHeapUntil(first, last, Less<>());
+  return std::isHeapUntil(first, last, Less<>());
 }
 
 template<typename It, typename F>
 bool isHeap(It first, It last, F less)
 {
-  return isHeapUntil(first, last, less) == last;
+  return std::isHeapUntil(first, last, less) == last;
 }
 
 template<typename It>
 bool isHeap(It first, It last)
 {
-  return isHeapUntil(first, last, Less<>()) == last;
+  return std::isHeapUntil(first, last, Less<>()) == last;
 }
 
 // --- Partial sorts ---
@@ -821,21 +821,21 @@ bool isHeap(It first, It last)
 template<typename It, typename F>
 void partialSort(It first, It middle, It last, F less)
 {
-  makeHeap(first, middle, less);
+  std::makeHeap(first, middle, less);
   i64 count = middle - first;
   for (It it = middle; it != last; ++it)
     if (less(*it, *first))
     {
-      iterSwap(it, first);
-      heapSiftDown(first, 0, count, less);
+      std::iterSwap(it, first);
+      std::heapSiftDown(first, 0, count, less);
     }
-  sortHeap(first, middle, less);
+  std::sortHeap(first, middle, less);
 }
 
 template<typename It>
 void partialSort(It first, It middle, It last)
 {
-  partialSort(first, middle, last, Less<>());
+  std::partialSort(first, middle, last, Less<>());
 }
 
 // The least elements of [first, last), sorted, copied into [outFirst, outLast) (as many as fit);
@@ -846,22 +846,22 @@ OutIt partialSortCopy(InIt first, InIt last, OutIt outFirst, OutIt outLast, F le
   OutIt out = outFirst;
   for (; first != last && out != outLast; ++first, ++out)
     *out = *first;
-  makeHeap(outFirst, out, less);
+  std::makeHeap(outFirst, out, less);
   i64 count = out - outFirst;
   for (; first != last; ++first)
     if (count > 0 && less(*first, *outFirst))
     {
       *outFirst = *first;
-      heapSiftDown(outFirst, 0, count, less);
+      std::heapSiftDown(outFirst, 0, count, less);
     }
-  sortHeap(outFirst, out, less);
+  std::sortHeap(outFirst, out, less);
   return out;
 }
 
 template<typename InIt, typename OutIt>
 OutIt partialSortCopy(InIt first, InIt last, OutIt outFirst, OutIt outLast)
 {
-  return partialSortCopy(first, last, outFirst, outLast, Less<>());
+  return std::partialSortCopy(first, last, outFirst, outLast, Less<>());
 }
 
 // --- Sorted ranges: union, symmetric difference, includes, inplaceMerge ---
@@ -874,7 +874,7 @@ OutIt setUnion(It1 first1, It1 last1, It2 first2, It2 last2, OutIt out, F less)
   for (; first1 != last1; ++out)
   {
     if (first2 == last2)
-      return copy(first1, last1, out);
+      return std::copy(first1, last1, out);
     if (less(*first2, *first1))
     {
       *out = *first2;
@@ -888,13 +888,13 @@ OutIt setUnion(It1 first1, It1 last1, It2 first2, It2 last2, OutIt out, F less)
       ++first1;
     }
   }
-  return copy(first2, last2, out);
+  return std::copy(first2, last2, out);
 }
 
 template<typename It1, typename It2, typename OutIt>
 OutIt setUnion(It1 first1, It1 last1, It2 first2, It2 last2, OutIt out)
 {
-  return setUnion(first1, last1, first2, last2, out, Less<>());
+  return std::setUnion(first1, last1, first2, last2, out, Less<>());
 }
 
 // The elements of either sorted range that are not in the other (std::set_symmetric_difference).
@@ -904,7 +904,7 @@ OutIt setSymmetricDifference(It1 first1, It1 last1, It2 first2, It2 last2, OutIt
   while (first1 != last1)
   {
     if (first2 == last2)
-      return copy(first1, last1, out);
+      return std::copy(first1, last1, out);
     if (less(*first1, *first2))
     {
       *out = *first1;
@@ -923,13 +923,13 @@ OutIt setSymmetricDifference(It1 first1, It1 last1, It2 first2, It2 last2, OutIt
       ++first2;
     }
   }
-  return copy(first2, last2, out);
+  return std::copy(first2, last2, out);
 }
 
 template<typename It1, typename It2, typename OutIt>
 OutIt setSymmetricDifference(It1 first1, It1 last1, It2 first2, It2 last2, OutIt out)
 {
-  return setSymmetricDifference(first1, last1, first2, last2, out, Less<>());
+  return std::setSymmetricDifference(first1, last1, first2, last2, out, Less<>());
 }
 
 // Whether the second sorted range is a subsequence of the first (as many of each element).
@@ -949,7 +949,7 @@ bool includes(It1 first1, It1 last1, It2 first2, It2 last2, F less)
 template<typename It1, typename It2>
 bool includes(It1 first1, It1 last1, It2 first2, It2 last2)
 {
-  return includes(first1, last1, first2, last2, Less<>());
+  return std::includes(first1, last1, first2, last2, Less<>());
 }
 
 // The sorted ranges [first, middle) and [middle, last) merged in place, stable (through a buffer of
@@ -960,7 +960,7 @@ void inplaceMerge(It first, It middle, It last, F less)
   using T = typename IteratorTraits<It>::value_type;
   Vector<T> left;
   for (It it = first; it != middle; ++it)
-    left.push_back(move(*it));
+    left.push_back(std::move(*it));
   T* a = left.begin();
   T* aEnd = left.end();
   It b = middle;
@@ -969,12 +969,12 @@ void inplaceMerge(It first, It middle, It last, F less)
   {
     if (b != last && less(*b, *a))
     {
-      *out = move(*b);
+      *out = std::move(*b);
       ++b;
     }
     else
     {
-      *out = move(*a);
+      *out = std::move(*a);
       ++a;
     }
     ++out;
@@ -984,7 +984,7 @@ void inplaceMerge(It first, It middle, It last, F less)
 template<typename It>
 void inplaceMerge(It first, It middle, It last)
 {
-  inplaceMerge(first, middle, last, Less<>());
+  std::inplaceMerge(first, middle, last, Less<>());
 }
 
 // --- Searches ---
@@ -1012,7 +1012,7 @@ It1 search(It1 first1, It1 last1, It2 first2, It2 last2, F same)
 template<typename It1, typename It2>
 It1 search(It1 first1, It1 last1, It2 first2, It2 last2)
 {
-  return search(first1, last1, first2, last2, EqualTo<>());
+  return std::search(first1, last1, first2, last2, EqualTo<>());
 }
 
 // The last place [first2, last2) occurs in [first1, last1); last1 for an empty needle or none.
@@ -1024,7 +1024,7 @@ It1 findEnd(It1 first1, It1 last1, It2 first2, It2 last2, F same)
   It1 result = last1;
   for (;;)
   {
-    It1 at = search(first1, last1, first2, last2, same);
+    It1 at = std::search(first1, last1, first2, last2, same);
     if (at == last1)
       return result;
     result = at;
@@ -1035,7 +1035,7 @@ It1 findEnd(It1 first1, It1 last1, It2 first2, It2 last2, F same)
 template<typename It1, typename It2>
 It1 findEnd(It1 first1, It1 last1, It2 first2, It2 last2)
 {
-  return findEnd(first1, last1, first2, last2, EqualTo<>());
+  return std::findEnd(first1, last1, first2, last2, EqualTo<>());
 }
 
 // The first run of count elements equal to value; first for a count of 0 or less, last when none.
@@ -1066,7 +1066,7 @@ It searchN(It first, It last, i64 count, const V& value, F same)
 template<typename It, typename V>
 It searchN(It first, It last, i64 count, const V& value)
 {
-  return searchN(first, last, count, value, EqualTo<>());
+  return std::searchN(first, last, count, value, EqualTo<>());
 }
 
 // The first element of [first1, last1) equal to any of [first2, last2), or last1.
@@ -1083,7 +1083,7 @@ It1 findFirstOf(It1 first1, It1 last1, It2 first2, It2 last2, F same)
 template<typename It1, typename It2>
 It1 findFirstOf(It1 first1, It1 last1, It2 first2, It2 last2)
 {
-  return findFirstOf(first1, last1, first2, last2, EqualTo<>());
+  return std::findFirstOf(first1, last1, first2, last2, EqualTo<>());
 }
 
 // The first positions where the two ranges differ (or either ends).
@@ -1101,7 +1101,7 @@ Pair<It1, It2> mismatch(It1 first1, It1 last1, It2 first2, It2 last2, F same)
 template<typename It1, typename It2>
 Pair<It1, It2> mismatch(It1 first1, It1 last1, It2 first2, It2 last2)
 {
-  return mismatch(first1, last1, first2, last2, EqualTo<>());
+  return std::mismatch(first1, last1, first2, last2, EqualTo<>());
 }
 
 template<typename It1, typename It2, typename F>
@@ -1118,7 +1118,7 @@ Pair<It1, It2> mismatch(It1 first1, It1 last1, It2 first2, F same)
 template<typename It1, typename It2>
 Pair<It1, It2> mismatch(It1 first1, It1 last1, It2 first2)
 {
-  return mismatch(first1, last1, first2, EqualTo<>());
+  return std::mismatch(first1, last1, first2, EqualTo<>());
 }
 
 // Whether the second range holds the same elements as the first in some order (O(n^2) compares).
@@ -1130,9 +1130,9 @@ bool isPermutation(It1 first1, It1 last1, It2 first2, It2 last2, F same)
   for (It1 it = first1; it != last1; ++it)
   {
     auto sameAsIt = [&](const auto& x) { return same(*it, x); };
-    if (findIf(first1, it, sameAsIt) != it)
+    if (std::findIf(first1, it, sameAsIt) != it)
       continue; // counted at its first occurrence
-    if (countIf(first1, last1, sameAsIt) != countIf(first2, last2, sameAsIt))
+    if (std::countIf(first1, last1, sameAsIt) != std::countIf(first2, last2, sameAsIt))
       return false;
   }
   return true;
@@ -1141,19 +1141,19 @@ bool isPermutation(It1 first1, It1 last1, It2 first2, It2 last2, F same)
 template<typename It1, typename It2>
 bool isPermutation(It1 first1, It1 last1, It2 first2, It2 last2)
 {
-  return isPermutation(first1, last1, first2, last2, EqualTo<>());
+  return std::isPermutation(first1, last1, first2, last2, EqualTo<>());
 }
 
 template<typename It1, typename It2, typename F>
 bool isPermutation(It1 first1, It1 last1, It2 first2, F same)
 {
-  return isPermutation(first1, last1, first2, std::next(first2, std::distance(first1, last1)), same);
+  return std::isPermutation(first1, last1, first2, std::next(first2, std::distance(first1, last1)), same);
 }
 
 template<typename It1, typename It2>
 bool isPermutation(It1 first1, It1 last1, It2 first2)
 {
-  return isPermutation(first1, last1, first2, EqualTo<>());
+  return std::isPermutation(first1, last1, first2, EqualTo<>());
 }
 
 // --- Copying forms ---
@@ -1220,7 +1220,7 @@ OutIt uniqueCopy(InIt first, InIt last, OutIt out, F same)
 template<typename InIt, typename OutIt>
 OutIt uniqueCopy(InIt first, InIt last, OutIt out)
 {
-  return uniqueCopy(first, last, out, EqualTo<>());
+  return std::uniqueCopy(first, last, out, EqualTo<>());
 }
 
 template<typename It, typename OutIt>
@@ -1239,7 +1239,7 @@ OutIt reverseCopy(It first, It last, OutIt out)
 template<typename It, typename OutIt>
 OutIt rotateCopy(It first, It middle, It last, OutIt out)
 {
-  return copy(first, middle, copy(middle, last, out));
+  return std::copy(first, middle, std::copy(middle, last, out));
 }
 
 // The elements of [first1, last1) exchanged with as many from first2; returns the end of the second.
@@ -1247,7 +1247,7 @@ template<typename It1, typename It2>
 It2 swapRanges(It1 first1, It1 last1, It2 first2)
 {
   for (; first1 != last1; ++first1, ++first2)
-    iterSwap(first1, first2);
+    std::iterSwap(first1, first2);
   return first2;
 }
 
@@ -1267,13 +1267,13 @@ It forEachN(It first, i64 count, F f)
 template<typename It, typename F>
 bool prevPermutation(It first, It last, F less)
 {
-  return nextPermutation(first, last, [&](const auto& a, const auto& b) { return less(b, a); });
+  return std::nextPermutation(first, last, [&](const auto& a, const auto& b) { return less(b, a); });
 }
 
 template<typename It>
 bool prevPermutation(It first, It last)
 {
-  return prevPermutation(first, last, Less<>());
+  return std::prevPermutation(first, last, Less<>());
 }
 
 // The first least and the last greatest element, as std::minmax_element: taken two at a time, at
@@ -1324,7 +1324,7 @@ Pair<It, It> minmaxElement(It first, It last, F less)
 template<typename It>
 Pair<It, It> minmaxElement(It first, It last)
 {
-  return minmaxElement(first, last, Less<>());
+  return std::minmaxElement(first, last, Less<>());
 }
 
 // (a, b) ordered: (b, a) when b is less than a, as std::minmax (references to the arguments).
@@ -1337,19 +1337,19 @@ Pair<const T&, const T&> minmax(const T& a, const T& b, F less)
 template<typename T>
 Pair<const T&, const T&> minmax(const T& a, const T& b)
 {
-  return minmax(a, b, Less<>());
+  return std::minmax(a, b, Less<>());
 }
 
 // The first least and the last greatest of a brace list, as copies.
 template<typename T, typename F>
 Pair<T, T> minmax(InitializerList<T> values, F less)
 {
-  Pair<const T*, const T*> found = minmaxElement(values.begin(), values.end(), less);
+  Pair<const T*, const T*> found = std::minmaxElement(values.begin(), values.end(), less);
   return Pair<T, T>(*found.first, *found.second);
 }
 
 template<typename T>
 Pair<T, T> minmax(InitializerList<T> values)
 {
-  return minmax(values, Less<>());
+  return std::minmax(values, Less<>());
 }

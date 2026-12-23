@@ -130,7 +130,7 @@ bool anyOf(It first, It last, F predicate)
 }
 
 template<typename It, typename F>
-bool noneOf(It first, It last, F predicate) { return !anyOf(first, last, predicate); }
+bool noneOf(It first, It last, F predicate) { return !std::anyOf(first, last, predicate); }
 
 // Calls f(x) for every x in order; returns f.
 template<typename It, typename F>
@@ -217,7 +217,7 @@ template<typename It, typename T>
 T accumulate(It first, It last, T init)
 {
   for (; first != last; ++first)
-    init = move(init) + *first;
+    init = std::move(init) + *first;
   return init;
 }
 
@@ -225,7 +225,7 @@ template<typename It, typename T, typename F>
 T accumulate(It first, It last, T init, F op)
 {
   for (; first != last; ++first)
-    init = op(move(init), *first);
+    init = op(std::move(init), *first);
   return init;
 }
 
@@ -236,19 +236,19 @@ T accumulate(It first, It last, T init, F op)
 template<typename It>
 RemoveCvRef<decltype(*declval<It>())> reduce(It first, It last)
 {
-  return accumulate(first, last, RemoveCvRef<decltype(*declval<It>())>());
+  return std::accumulate(first, last, RemoveCvRef<decltype(*declval<It>())>());
 }
 
 template<typename It, typename T>
 T reduce(It first, It last, T init)
 {
-  return accumulate(first, last, move(init));
+  return std::accumulate(first, last, std::move(init));
 }
 
 template<typename It, typename T, typename F>
 T reduce(It first, It last, T init, F op)
 {
-  return accumulate(first, last, move(init), op);
+  return std::accumulate(first, last, std::move(init), op);
 }
 
 // init with the products of the two ranges' elements added (std::inner_product), or with
@@ -257,7 +257,7 @@ template<typename It1, typename It2, typename T>
 T innerProduct(It1 first1, It1 last1, It2 first2, T init)
 {
   for (; first1 != last1; ++first1, ++first2)
-    init = move(init) + *first1 * *first2;
+    init = std::move(init) + *first1 * *first2;
   return init;
 }
 
@@ -265,7 +265,7 @@ template<typename It1, typename It2, typename T, typename Sum, typename Product>
 T innerProduct(It1 first1, It1 last1, It2 first2, T init, Sum sum, Product product)
 {
   for (; first1 != last1; ++first1, ++first2)
-    init = sum(move(init), product(*first1, *first2));
+    init = sum(std::move(init), product(*first1, *first2));
   return init;
 }
 
@@ -274,14 +274,14 @@ T innerProduct(It1 first1, It1 last1, It2 first2, T init, Sum sum, Product produ
 template<typename It1, typename It2, typename T>
 T transformReduce(It1 first1, It1 last1, It2 first2, T init)
 {
-  return innerProduct(first1, last1, first2, move(init));
+  return std::innerProduct(first1, last1, first2, std::move(init));
 }
 
 template<typename It1, typename It2, typename T, typename Reduce, typename Transform>
 requires (!isInvocable<Transform&, decltype(*declval<It1>())>)
 T transformReduce(It1 first1, It1 last1, It2 first2, T init, Reduce reduce, Transform transform)
 {
-  return innerProduct(first1, last1, first2, move(init), reduce, transform);
+  return std::innerProduct(first1, last1, first2, std::move(init), reduce, transform);
 }
 
 template<typename It, typename T, typename Reduce, typename Transform>
@@ -289,7 +289,7 @@ requires isInvocable<Transform&, decltype(*declval<It>())>
 T transformReduce(It first, It last, T init, Reduce reduce, Transform transform)
 {
   for (; first != last; ++first)
-    init = reduce(move(init), transform(*first));
+    init = reduce(std::move(init), transform(*first));
   return init;
 }
 
@@ -297,7 +297,7 @@ T transformReduce(It first, It last, T init, Reduce reduce, Transform transform)
 template<typename It, typename OutIt>
 OutIt partialSum(It first, It last, OutIt out)
 {
-  return partialSum(first, last, out, [](const auto& a, const auto& b) { return a + b; });
+  return std::partialSum(first, last, out, [](const auto& a, const auto& b) { return a + b; });
 }
 
 template<typename It, typename OutIt, typename F>
@@ -309,7 +309,7 @@ OutIt partialSum(It first, It last, OutIt out, F op)
   *out = sum;
   for (++first, ++out; first != last; ++first, ++out)
   {
-    sum = op(move(sum), *first);
+    sum = op(std::move(sum), *first);
     *out = sum;
   }
   return out;
@@ -320,7 +320,7 @@ OutIt partialSum(It first, It last, OutIt out, F op)
 template<typename It, typename OutIt>
 OutIt adjacentDifference(It first, It last, OutIt out)
 {
-  return adjacentDifference(first, last, out, [](const auto& a, const auto& b) { return a - b; });
+  return std::adjacentDifference(first, last, out, [](const auto& a, const auto& b) { return a - b; });
 }
 
 template<typename It, typename OutIt, typename F>
@@ -333,8 +333,8 @@ OutIt adjacentDifference(It first, It last, OutIt out, F op)
   for (++first, ++out; first != last; ++first, ++out)
   {
     RemoveCvRef<decltype(*declval<It>())> value = *first;
-    *out = op(value, move(previous));
-    previous = move(value);
+    *out = op(value, std::move(previous));
+    previous = std::move(value);
   }
   return out;
 }
@@ -343,13 +343,13 @@ OutIt adjacentDifference(It first, It last, OutIt out, F op)
 template<typename It, typename OutIt>
 OutIt inclusiveScan(It first, It last, OutIt out)
 {
-  return partialSum(first, last, out);
+  return std::partialSum(first, last, out);
 }
 
 template<typename It, typename OutIt, typename F>
 OutIt inclusiveScan(It first, It last, OutIt out, F op)
 {
-  return partialSum(first, last, out, op);
+  return std::partialSum(first, last, out, op);
 }
 
 template<typename It, typename OutIt, typename F, typename T>
@@ -357,7 +357,7 @@ OutIt inclusiveScan(It first, It last, OutIt out, F op, T init)
 {
   for (; first != last; ++first, ++out)
   {
-    init = op(move(init), *first);
+    init = op(std::move(init), *first);
     *out = init;
   }
   return out;
@@ -368,7 +368,7 @@ OutIt inclusiveScan(It first, It last, OutIt out, F op, T init)
 template<typename It, typename OutIt, typename T>
 OutIt exclusiveScan(It first, It last, OutIt out, T init)
 {
-  return exclusiveScan(first, last, out, move(init), [](const auto& a, const auto& b) { return a + b; });
+  return std::exclusiveScan(first, last, out, std::move(init), [](const auto& a, const auto& b) { return a + b; });
 }
 
 template<typename It, typename OutIt, typename T, typename F>
@@ -377,8 +377,8 @@ OutIt exclusiveScan(It first, It last, OutIt out, T init, F op)
   for (; first != last; ++first, ++out)
   {
     T next = op(init, *first);
-    *out = move(init);
-    init = move(next);
+    *out = std::move(init);
+    init = std::move(next);
   }
   return out;
 }
@@ -393,7 +393,7 @@ OutIt transformInclusiveScan(It first, It last, OutIt out, F op, Transform trans
   *out = sum;
   for (++first, ++out; first != last; ++first, ++out)
   {
-    sum = op(move(sum), transform(*first));
+    sum = op(std::move(sum), transform(*first));
     *out = sum;
   }
   return out;
@@ -404,7 +404,7 @@ OutIt transformInclusiveScan(It first, It last, OutIt out, F op, Transform trans
 {
   for (; first != last; ++first, ++out)
   {
-    init = op(move(init), transform(*first));
+    init = op(std::move(init), transform(*first));
     *out = init;
   }
   return out;
@@ -416,8 +416,8 @@ OutIt transformExclusiveScan(It first, It last, OutIt out, T init, F op, Transfo
   for (; first != last; ++first, ++out)
   {
     T next = op(init, transform(*first));
-    *out = move(init);
-    init = move(next);
+    *out = std::move(init);
+    init = std::move(next);
   }
   return out;
 }
@@ -486,14 +486,14 @@ void replaceIf(It first, It last, F predicate, const V& newValue)
 template<typename It, typename V>
 It remove(It first, It last, const V& value)
 {
-  first = find(first, last, value);
+  first = std::find(first, last, value);
   if (first == last)
     return first;
   It out = first;
   for (++first; first != last; ++first)
     if (!(*first == value))
     {
-      *out = move(*first);
+      *out = std::move(*first);
       ++out;
     }
   return out;
@@ -503,14 +503,14 @@ It remove(It first, It last, const V& value)
 template<typename It, typename F>
 It removeIf(It first, It last, F predicate)
 {
-  first = findIf(first, last, predicate);
+  first = std::findIf(first, last, predicate);
   if (first == last)
     return first;
   It out = first;
   for (++first; first != last; ++first)
     if (!predicate(*first))
     {
-      *out = move(*first);
+      *out = std::move(*first);
       ++out;
     }
   return out;
@@ -535,7 +535,7 @@ usize eraseIf(Container& container, F predicate)
   else if constexpr (requires { container.removeIf(predicate); })
     container.removeIf(predicate);
   else
-    container.erase(removeIf(container.begin(), container.end(), predicate), container.end());
+    container.erase(std::removeIf(container.begin(), container.end(), predicate), container.end());
   return before - container.size();
 }
 
@@ -544,7 +544,7 @@ usize eraseIf(Container& container, F predicate)
 template<typename Container, typename U> requires (!requires { typename Container::key_type; })
 usize erase(Container& container, const U& value)
 {
-  return eraseIf(container, [&](const auto& element) { return element == value; });
+  return std::eraseIf(container, [&](const auto& element) { return element == value; });
 }
 
 // Keeps the first of every run of equal neighbours (equal by == or by same(a, b)), moved to the
@@ -560,7 +560,7 @@ It unique(It first, It last)
     {
       ++out;
       if (out != first)
-        *out = move(*first);
+        *out = std::move(*first);
     }
   return ++out;
 }
@@ -576,7 +576,7 @@ It unique(It first, It last, F same)
     {
       ++out;
       if (out != first)
-        *out = move(*first);
+        *out = std::move(*first);
     }
   return ++out;
 }
@@ -622,7 +622,7 @@ It lowerBound(It first, It last, const V& value, F less)
 template<typename It, typename V>
 It lowerBound(It first, It last, const V& value)
 {
-  return lowerBound(first, last, value, Less<>());
+  return std::lowerBound(first, last, value, Less<>());
 }
 
 // The first position whose element is greater than value.
@@ -649,29 +649,29 @@ It upperBound(It first, It last, const V& value, F less)
 template<typename It, typename V>
 It upperBound(It first, It last, const V& value)
 {
-  return upperBound(first, last, value, Less<>());
+  return std::upperBound(first, last, value, Less<>());
 }
 
 // Whether an element equivalent to value is there.
 template<typename It, typename V, typename F>
 bool binarySearch(It first, It last, const V& value, F less)
 {
-  first = lowerBound(first, last, value, less);
+  first = std::lowerBound(first, last, value, less);
   return first != last && !less(value, *first);
 }
 
 template<typename It, typename V>
-bool binarySearch(It first, It last, const V& value) { return binarySearch(first, last, value, Less<>()); }
+bool binarySearch(It first, It last, const V& value) { return std::binarySearch(first, last, value, Less<>()); }
 
 // The range of the elements equivalent to value: (lowerBound, upperBound).
 template<typename It, typename V, typename F>
 Pair<It, It> equalRange(It first, It last, const V& value, F less)
 {
-  return Pair<It, It>(lowerBound(first, last, value, less), upperBound(first, last, value, less));
+  return Pair<It, It>(std::lowerBound(first, last, value, less), std::upperBound(first, last, value, less));
 }
 
 template<typename It, typename V>
-Pair<It, It> equalRange(It first, It last, const V& value) { return equalRange(first, last, value, Less<>()); }
+Pair<It, It> equalRange(It first, It last, const V& value) { return std::equalRange(first, last, value, Less<>()); }
 
 // --- Sorting (random access iterators) ---
 
@@ -687,15 +687,15 @@ void sort(It first, It last, F less)
   i32 depthLimit = 0;
   for (i64 k = count; k > 1; k >>= 1)
     depthLimit += 2;
-  introSortLoop(first, last, depthLimit, less);
-  insertionSort(first, last, less);
+  std::introSortLoop(first, last, depthLimit, less);
+  std::insertionSort(first, last, less);
 }
 
 // Sorts [first, last) by operator<.
 template<typename It>
 void sort(It first, It last)
 {
-  sort(first, last, Less<>());
+  std::sort(first, last, Less<>());
 }
 
 // Quicksorts until every range is at most 16 elements long, each element already in its range.
@@ -706,13 +706,13 @@ void introSortLoop(It first, It last, i32 depthLimit, F& less)
   {
     if (depthLimit == 0)
     {
-      heapSort(first, last, less);
+      std::heapSort(first, last, less);
       return;
     }
     --depthLimit;
-    moveMedianToFirst(first, first + 1, first + (last - first) / 2, last - 1, less);
-    It cut = partitionAroundFirst(first, last, less);
-    introSortLoop(cut, last, depthLimit, less);
+    std::moveMedianToFirst(first, first + 1, first + (last - first) / 2, last - 1, less);
+    It cut = std::partitionAroundFirst(first, last, less);
+    std::introSortLoop(cut, last, depthLimit, less);
     last = cut;
   }
 }
@@ -770,14 +770,14 @@ void insertionSort(It first, It last, F& less)
   {
     if (!less(*next, *(next - 1)))
       continue;
-    T value = move(*next);
+    T value = std::move(*next);
     It hole = next;
     do
     {
-      *hole = move(*(hole - 1));
+      *hole = std::move(*(hole - 1));
       --hole;
     } while (hole > first && less(value, *(hole - 1)));
-    *hole = move(value);
+    *hole = std::move(value);
   }
 }
 
@@ -786,11 +786,11 @@ void heapSort(It first, It last, F& less)
 {
   i64 count = last - first;
   for (i64 i = count / 2; i-- > 0;)
-    heapSiftDown(first, i, count, less);
+    std::heapSiftDown(first, i, count, less);
   for (i64 end = count - 1; end > 0; --end)
   {
     swap(first[0], first[end]);
-    heapSiftDown(first, 0, end, less);
+    std::heapSiftDown(first, 0, end, less);
   }
 }
 
@@ -799,7 +799,7 @@ template<typename It, typename F>
 void heapSiftDown(It first, i64 hole, i64 count, F& less)
 {
   using T = typename IteratorTraits<It>::value_type;
-  T value = move(first[hole]);
+  T value = std::move(first[hole]);
   while (true)
   {
     i64 child = 2 * hole + 1;
@@ -809,10 +809,10 @@ void heapSiftDown(It first, i64 hole, i64 count, F& less)
       ++child;
     if (!less(value, first[child]))
       break;
-    first[hole] = move(first[child]);
+    first[hole] = std::move(first[child]);
     hole = child;
   }
-  first[hole] = move(value);
+  first[hole] = std::move(value);
 }
 
 // Sorts keeping equivalent elements in their order: insertion-sorted runs of 32, then merged in
@@ -827,12 +827,12 @@ void stableSort(It first, It last, F less)
     Vector<T> items;
     items.reserve(checkedSize(last - first, "vector too long"));
     for (It it = first; it != last; ++it)
-      items.push_back(move(*it));
-    stableSort(items.begin(), items.end(), less);
+      items.push_back(std::move(*it));
+    std::stableSort(items.begin(), items.end(), less);
     It out = first;
     for (T& item : items)
     {
-      *out = move(item);
+      *out = std::move(item);
       ++out;
     }
   }
@@ -841,7 +841,7 @@ void stableSort(It first, It last, F less)
     i64 count = last - first;
     const i64 run = 32;
     for (i64 start = 0; start < count; start += run)
-      insertionSort(first + start, first + (start + run < count ? start + run : count), less);
+      std::insertionSort(first + start, first + (start + run < count ? start + run : count), less);
     if (count <= run)
       return;
     T* buffer = allocateArray<T>(count);
@@ -853,22 +853,22 @@ void stableSort(It first, It last, F less)
       {
         i64 middle = start + width < count ? start + width : count;
         i64 end = start + 2 * width < count ? start + 2 * width : count;
-        mergeRelocating(from + start, from + middle, from + end, to + start, less);
+        std::mergeRelocating(from + start, from + middle, from + end, to + start, less);
       }
       T* swapped = from;
       from = to;
       to = swapped;
     }
     if (from != first)
-      relocate(first, from, count);
-    freeArray(buffer);
+      std::relocate(first, from, count);
+    std::freeArray(buffer);
   }
 }
 
 template<typename It>
 void stableSort(It first, It last)
 {
-  stableSort(first, last, Less<>());
+  std::stableSort(first, last, Less<>());
 }
 
 // Moves the sorted [a, middle) and [middle, end) into the unconstructed out, merged; on ties the
@@ -880,12 +880,12 @@ void mergeRelocating(T* a, T* middle, T* end, T* out, F& less)
   while (a < middle && b < end)
   {
     if (less(*b, *a))
-      relocate(out++, b++, 1);
+      std::relocate(out++, b++, 1);
     else
-      relocate(out++, a++, 1);
+      std::relocate(out++, a++, 1);
   }
-  relocate(out, a, middle - a);
-  relocate(out + (middle - a), b, end - b);
+  std::relocate(out, a, middle - a);
+  std::relocate(out + (middle - a), b, end - b);
 }
 
 // --- Reverse iterators ---
@@ -1012,7 +1012,7 @@ struct Identity
   using is_transparent = void;
 
   template<typename T>
-  constexpr T&& operator()(T&& value) const noexcept { return forward<T>(value); }
+  constexpr T&& operator()(T&& value) const noexcept { return std::forward<T>(value); }
 };
 
 // Comparator objects (std::less, std::greater, std::equal_to, std::not_equal_to): `Less<T>` compares two T with <,
@@ -1120,7 +1120,7 @@ struct Plus<void>
 {
   using is_transparent = void;
   template<typename A, typename B>
-  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) + forward<B>(b); }
+  decltype(auto) operator()(A&& a, B&& b) const { return std::forward<A>(a) + std::forward<B>(b); }
 };
 
 template<typename T = void>
@@ -1134,7 +1134,7 @@ struct Minus<void>
 {
   using is_transparent = void;
   template<typename A, typename B>
-  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) - forward<B>(b); }
+  decltype(auto) operator()(A&& a, B&& b) const { return std::forward<A>(a) - std::forward<B>(b); }
 };
 
 template<typename T = void>
@@ -1148,7 +1148,7 @@ struct Multiplies<void>
 {
   using is_transparent = void;
   template<typename A, typename B>
-  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) * forward<B>(b); }
+  decltype(auto) operator()(A&& a, B&& b) const { return std::forward<A>(a) * std::forward<B>(b); }
 };
 
 template<typename T = void>
@@ -1162,7 +1162,7 @@ struct Divides<void>
 {
   using is_transparent = void;
   template<typename A, typename B>
-  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) / forward<B>(b); }
+  decltype(auto) operator()(A&& a, B&& b) const { return std::forward<A>(a) / std::forward<B>(b); }
 };
 
 template<typename T = void>
@@ -1176,7 +1176,7 @@ struct Modulus<void>
 {
   using is_transparent = void;
   template<typename A, typename B>
-  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) % forward<B>(b); }
+  decltype(auto) operator()(A&& a, B&& b) const { return std::forward<A>(a) % std::forward<B>(b); }
 };
 
 template<typename T = void>
@@ -1190,7 +1190,7 @@ struct Negate<void>
 {
   using is_transparent = void;
   template<typename A>
-  decltype(auto) operator()(A&& a) const { return -forward<A>(a); }
+  decltype(auto) operator()(A&& a) const { return -std::forward<A>(a); }
 };
 
 template<typename T = void>
@@ -1204,7 +1204,7 @@ struct LogicalAnd<void>
 {
   using is_transparent = void;
   template<typename A, typename B>
-  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) && forward<B>(b); }
+  decltype(auto) operator()(A&& a, B&& b) const { return std::forward<A>(a) && std::forward<B>(b); }
 };
 
 template<typename T = void>
@@ -1218,7 +1218,7 @@ struct LogicalOr<void>
 {
   using is_transparent = void;
   template<typename A, typename B>
-  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) || forward<B>(b); }
+  decltype(auto) operator()(A&& a, B&& b) const { return std::forward<A>(a) || std::forward<B>(b); }
 };
 
 template<typename T = void>
@@ -1232,7 +1232,7 @@ struct LogicalNot<void>
 {
   using is_transparent = void;
   template<typename A>
-  decltype(auto) operator()(A&& a) const { return !forward<A>(a); }
+  decltype(auto) operator()(A&& a) const { return !std::forward<A>(a); }
 };
 
 template<typename T = void>
@@ -1246,7 +1246,7 @@ struct BitAnd<void>
 {
   using is_transparent = void;
   template<typename A, typename B>
-  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) & forward<B>(b); }
+  decltype(auto) operator()(A&& a, B&& b) const { return std::forward<A>(a) & std::forward<B>(b); }
 };
 
 template<typename T = void>
@@ -1260,7 +1260,7 @@ struct BitOr<void>
 {
   using is_transparent = void;
   template<typename A, typename B>
-  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) | forward<B>(b); }
+  decltype(auto) operator()(A&& a, B&& b) const { return std::forward<A>(a) | std::forward<B>(b); }
 };
 
 template<typename T = void>
@@ -1274,7 +1274,7 @@ struct BitXor<void>
 {
   using is_transparent = void;
   template<typename A, typename B>
-  decltype(auto) operator()(A&& a, B&& b) const { return forward<A>(a) ^ forward<B>(b); }
+  decltype(auto) operator()(A&& a, B&& b) const { return std::forward<A>(a) ^ std::forward<B>(b); }
 };
 
 template<typename T = void>

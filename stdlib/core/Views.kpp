@@ -465,7 +465,7 @@ public:
   TakeIterator(It position, i64 left) : position(position), left(left) {}
 
   decltype(auto) operator*() const { return *this.position; }
-  auto operator->() const { return toAddress(this.position); }
+  auto operator->() const { return std::toAddress(this.position); }
 
   TakeIterator<It>& operator++()
   {
@@ -634,7 +634,7 @@ public:
   }
 
   decltype(auto) operator*() const { return *this.position; }
-  auto operator->() const { return toAddress(this.position); }
+  auto operator->() const { return std::toAddress(this.position); }
 
   FilterIterator<It, F>& operator++()
   {

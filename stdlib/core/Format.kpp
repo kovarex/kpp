@@ -206,7 +206,7 @@ String& operator<<(String& out, Text text)
 String operator<<(String&& out, Text text)
 {
   text.appendTo(out);
-  return move(out);
+  return std::move(out);
 }
 
 // a + b, one side a String or a StringView: a new String of both texts.
