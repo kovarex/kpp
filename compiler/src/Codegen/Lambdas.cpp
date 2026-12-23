@@ -524,7 +524,11 @@ auto codegen::Emitter::layOutClosuresIn(Node* n) -> void
       for (Expr* a : static_cast<IndexExpr*>(n)->args)
         layOutClosuresIn(a);
       return;
-    case NodeKind::UnaryExpr: layOutClosuresIn(static_cast<UnaryExpr*>(n)->operand); return;
+    case NodeKind::UnaryExpr:
+      // (an expansion of a pack without elements makes none: `g([&args] { return args; }...)`)
+      if (auto* u = static_cast<UnaryExpr*>(n); !isPackExpansion(u) || packElementCount(u->operand, u) > 0)
+        layOutClosuresIn(u->operand);
+      return;
     case NodeKind::BinaryExpr:
       layOutClosuresIn(static_cast<BinaryExpr*>(n)->lhs);
       layOutClosuresIn(static_cast<BinaryExpr*>(n)->rhs);

@@ -1,0 +1,32 @@
+// spec: an expansion whose pattern is a lambda with captures makes no closure where the pack has no elements: as the arguments of a call, in a fold, in a brace list, in a constructor's initializer, and beside such an expansion that has elements.
+// found 2026-12-23 beside Unreal's TStaticArray: "the closure of ... could not be laid out", for the instance with the empty pack.
+template<typename... Fs> constexpr i32 count(Fs...) { return i32(sizeof...(Fs)); }
+template<typename... Fs> constexpr i32 total(Fs... fs) { return (0 + ... + fs()); }
+template<typename... Ts> i32 calls(Ts... ts) { return total([&ts] { return i32(ts); }...) * 10 + count([ts] { return i32(ts); }...); }
+template<typename... Ts> i32 copies(Ts... ts) { i32 n = 2; return total([=] { return i32(ts) * n; }...) + total([v = ts] { return i32(v); }...); }
+template<typename... Ts> i32 folds(Ts... ts) { return (0 + ... + [&] { return i32(ts) * 3; }()); }
+template<typename... Ts> i32 lists(Ts... ts)
+{
+  const i32 cells[] = {1, [&ts] { return i32(ts); }()...};
+  return i32(sizeof(cells) / sizeof(i32));
+}
+template<typename... Ts> struct Row
+{
+  i32 base = 5;
+  i32 sum;
+  Row(Ts... ts) : sum(total([&ts, &this] { return i32(ts) + this.base; }...)) { }
+};
+template<typename... As> struct Outer
+{
+  template<typename... Bs> static i32 both(As... as, Bs... bs) { return total([&as] { return i32(as); }...) * 100 + total([&bs] { return i32(bs); }...); }
+};
+i32 main()
+{
+  std::println(calls(), " ", calls(1, i8(2)));
+  std::println(copies(), " ", copies(1, i8(2)));
+  std::println(folds(), " ", folds(1, i8(2)));
+  std::println(lists(), " ", lists(1, i8(2)));
+  std::println(Row<>().sum, " ", Row<i32, i8>(1, 2).sum);
+  std::println(Outer<>::both(), " ", Outer<>::both(1, 2.0), " ", Outer<i32>::both(3), " ", Outer<i32, i8>::both(3, i8(4), 5.0));
+  return 0;
+}
