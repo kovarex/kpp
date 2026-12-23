@@ -1135,15 +1135,16 @@ static NameKeyMap<std::string> definedNames(const Shared& sh)
 
 // The functions made on demand that no text of the program reaches. One is made when code that is emitted names it for the
 // first time (Emitter::claimInstantiation, Shared::requested: a function template's instance, a member function of a class
-// template's instance, a defaulted function, a local class's member function, a C header's inline function), so a build from
-// scratch has none: each of its is named by a text that is no such function's own (a program function's definition or its
-// lambdas', a global's constructor, a helper, a module's own declarations or the shared ones, the startup list), or by the texts
-// of one that is reached (its definition, its lambdas', its static locals'). A compile server's build has one once an edit took
-// its last naming away (the edited function called it, and calls it no more): rebuildLLVM drops those, with what only they
-// named, as a build from scratch never makes them (until 2026-11-25 they stayed, the program right and its code not a build
-// from scratch's: kpp/server_instance_member_function_no_longer_called). moduleTexts: the modules' own declarations read as
-// finished (a build from scratch); a kept session's, read after it emitted, are its kept entries, the new ones and the owned
-// entries. Sorted by name.
+// template's instance, a defaulted function, a local class's member function, a C header's inline function) or takes a lambda's
+// function (its thunk, Shared::thunkClosures; the call operator of one written outside any function, Shared::ownCallOperators),
+// so a build from scratch has none: each of its is named by a text that is no such function's own (a program function's
+// definition or its lambdas', a global's constructor, a helper, a module's own declarations or the shared ones, the startup
+// list), or by the texts of one that is reached (its definition, its lambdas', its static locals'). A compile server's build has
+// one once an edit took its last naming away (the edited function called it, and calls it no more): rebuildLLVM drops those,
+// with what only they named, as a build from scratch never makes them (until 2026-11-25 they stayed, the program right and its
+// code not a build from scratch's: kpp/server_instance_member_function_no_longer_called). moduleTexts: the modules' own
+// declarations read as finished (a build from scratch); a kept session's, read after it emitted, are its kept entries, the new
+// ones and the owned entries. Sorted by name.
 // asked (a kept session's): polymorphic classes laid out whose layout a dropped text used. Whether a text still uses each is
 // asked with the rest, and those no text does are given in unusedAsked. A class's vtables name their functions whatever uses
 // the class (below); an asked one's only when a text of no function made on demand, or a reached one's, uses its layout (a
@@ -1167,7 +1168,8 @@ static std::vector<std::string> unreachedOnDemand(Shared& sh, unsigned threads, 
   {
     for (unsigned k; (k = nextMade++) < sh.moduleCount;)
       for (const Shared::Definition& d : sh.definitions[k])
-        if (!d.name.empty() && d.name == d.owner && sh.requested.contains(d.name))
+        if (!d.name.empty() && d.name == d.owner &&
+            (sh.requested.contains(d.name) || sh.thunkClosures.count(d.name) || (d.closure && sh.ownCallOperators.count(d.closure))))
           madeIn[k].push_back({&d.name, NameHash::hash(d.name.data(), d.name.size())});
   };
   onThreads(workers, findMade);
@@ -4854,6 +4856,21 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // And the global constants made on demand that they name, a static member of a class template's instance or a variable
   // template's object: asked about as those are (globalsUnchecked, below).
   std::set<std::string, std::less<>> lostGlobals;
+  std::optional<NameKeyMap<const Ty*>> ownOperatorNames; // (those operators' closures by the operators' names, once one is asked for)
+  auto ownOperatorOf = [&](std::string_view name) -> const Ty*
+  {
+    if (sh.ownCallOperators.empty() || name.find("operator()") == std::string_view::npos)
+      return nullptr;
+    if (!ownOperatorNames)
+    {
+      ownOperatorNames.emplace();
+      for (const auto& [closure, instance] : sh.ownCallOperators)
+        if (auto info = sh.closures.find(closure); info != sh.closures.end())
+          ownOperatorNames->emplace(info->second.functionName, closure);
+    }
+    auto it = ownOperatorNames->find(name);
+    return it == ownOperatorNames->end() ? nullptr : it->second;
+  };
   auto noteLost = [&](std::string_view name, const std::string& own)
   {
     if (name == own || sh.programFunctions.count(name))
@@ -4862,6 +4879,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     {
       if (!lost.count(name))
         lost.insert(std::string(name));
+      // (the operator of an instance's lambda that a constant held: that constant alone may have asked for the instance)
+      if (auto writer = sh.constantOperators.find(name); writer != sh.constantOperators.end())
+        lost.insert(writer->second);
     }
     else if (name.starts_with("@\"") && (sh.instanceGlobals.count(name) || sh.variableObjects.find(name) != sh.variableObjects.end()))
       lostGlobals.insert(std::string(name));
@@ -4894,6 +4914,21 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         sh.thunkClosures.erase(name);
       }
   }
+  // So does one that no text reaches any more, and the call operator of a lambda written outside any function (the rebuild before
+  // this one, unreachedOnDemand), which a constant that is no more alone held. What an instance's lambda gave a constant is
+  // forgotten with the instance. Until 2026-12-23 they stayed, with the instance that wrote the lambda (--verify-incremental:
+  // "what it wrote differs"; spec kpp/server_constant_with_the_function_of_an_instances_lambda).
+  for (const std::string& name : unreached)
+  {
+    sh.thunkClosures.erase(name);
+    if (const Ty* closure = ownOperatorOf(name))
+    {
+      sh.ownCallOperators.erase(closure);
+      ownOperatorNames.reset();
+    }
+  }
+  if (!unreachedNames.empty())
+    erase_if(sh.constantOperators, [&](const auto& held) { return unreachedNames.count(held.second) != 0; });
   // So do the functions that build and destroy a static member of a class template's instance made for such a closure, for a
   // class an edit took out or for an instance the resolver took out (a build with errors leaves that one to the first without:
   // Shared::globalsUnchecked), and those that alone still named their member (the rebuild before this one: startupsUnnamed):
@@ -6171,7 +6206,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     NameKeySet candidates;
     if (unreached.empty() || droppedBeyond)
       for (const std::string& name : lost)
-        if (sh.definedIn.count(name) && sh.requested.contains(name))
+        if (sh.definedIn.count(name) && (sh.requested.contains(name) || sh.thunkClosures.count(name) || ownOperatorOf(name)))
           candidates.insert(name);
     // (the layouts an earlier build left with the question)
     lostLayouts.insert(sh.layoutsUnchecked.begin(), sh.layoutsUnchecked.end());

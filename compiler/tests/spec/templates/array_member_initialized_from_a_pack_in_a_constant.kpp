@@ -29,14 +29,14 @@ static_assert(none.v[0] == 0 && none.w[1] == 2 && none.rows[0].b == 0);
 // a class template's own pack, one parameter for each index (abseil's Layout: its sizes, some of them in the type)
 template<i32> using Always = usize;
 template<typename Static, typename Given> class Layout;
-template<usize... Fixed, i32... Given>
-class Layout<std::Tuple<std::IntegralConstant<usize, Fixed>...>, std::IndexSequence<Given...>>
+template<typename... Fixed, i32... Given>
+class Layout<std::Tuple<Fixed...>, std::IndexSequence<Given...>>
 {
 public:
   constexpr Layout(Always<Given>... sizes) : size{sizes...} {}
   constexpr usize total() const
   {
-    usize sum = (Fixed + ... + 0);
+    usize sum = (Fixed::value + ... + 0);
     for (usize s : this.size)
       sum += s;
     return sum;

@@ -686,8 +686,8 @@ namespace codegen
     std::unordered_map<const Ty*, std::vector<std::pair<Decl*, const Ty*>>> ownCallOperators;
     NameKeySet lambdaInstances;     // call operators of generic lambdas emitted so far, by IR name
     // A lambda's function-pointer thunk (Emitter::lambdaThunk), by its IR name -> the (unqualified) closure whose call operator it
-    // calls. Its own owner, made once by the first use that converts the closure, it goes with an old closure's operator
-    // (rebuildLLVM: the thunks of old closures).
+    // calls. Its own owner, made once by the first use that converts the closure, it goes with an old closure's operator, or
+    // once no text reaches it (rebuildLLVM: the thunks of old closures; unreachedOnDemand).
     NameKeyMap<const Ty*> thunkClosures;
     // The call operators of lambdas written in a template's instance whose function a constant holds, by IR name: the instance
     // that emits each (Emitter::useClosureMaker), which a text that names the operator uses (unreachedOnDemand).
