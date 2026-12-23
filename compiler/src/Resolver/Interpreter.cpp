@@ -18789,7 +18789,8 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
       // is wanted is its first element's address, constValueIn, into which no names bind)
       const Ty* want = types.unqualified(type->inner);
       const Ty* have = types.unqualified(types.stripRef(init->ty));
-      if (have == want || (have->kind == TyKind::Array && (unqualifiedDeep(have) == unqualifiedDeep(want) || containsAuto(want))) ||
+      // (`auto& x = FIRST;`, whose type is the walk's: until 2026-12-23 no constant, and `const auto& x` a copy of FIRST)
+      if (have == want || want->kind == TyKind::Auto || (have->kind == TyKind::Array && (unqualifiedDeep(have) == unqualifiedDeep(want) || containsAuto(want))) ||
           constPartPath(have, want, depth + 1))
         at = constStaticPlace(init, ctx, depth + 1);
     }
