@@ -623,6 +623,18 @@ auto codegen::Emitter::calleeArgs(FunctionDecl* f, const Ty* classTy, CallExpr* 
           argTypes.push_back(a ? argumentType(a, a->ty, types) : nullptr);
       }
       global.deduceArgs(f, argTypes, args);
+      // (`total<Ts::count...>()` with elements that are no constants the checker knows: none that the arguments give. Until
+      // 2026-12-22 the pack was deduced empty, so that total was called without any, silently)
+      for (size_t i = 0; i < f->templateParams.size(); ++i)
+      {
+        const Ty* ta = deduced[i];
+        if (!ta || ta->kind != TyKind::Pack || !isUnresolved(ta))
+          continue;
+        auto now = std::find_if(args.pairs.begin(), args.pairs.end(), [&](const auto& p) { return p.first == f->templateParams[i]; });
+        if (now == args.pairs.end() || !now->second || now->second->kind != TyKind::Pack || now->second->args.size() < ta->args.size() || isUnresolved(now->second))
+          unsupported(at, "a call to " + writtenName(f) + " whose template arguments for " + sym(static_cast<TemplateParamDecl*>(f->templateParams[i])->name) +
+                              " are not known (" + types.toString(ta, &symbols) + ")");
+      }
     }
   }
   return args;
