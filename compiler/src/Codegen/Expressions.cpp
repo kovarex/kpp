@@ -733,8 +733,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         {
           if (std::optional<Value> value = variableTemplateConstant(e, t))
             return *value;
-          // (a class object's or an array's address is its value)
-          if (const Ty* object = withCurrentArgs(types.unqualified(types.stripRef(e->ty))); object && (isClass(object) || object->kind == TyKind::Array))
+          // (a class object's, a closure's or an array's address is its value)
+          if (const Ty* object = withCurrentArgs(types.unqualified(types.stripRef(e->ty))); object && (isAggregate(object) || object->kind == TyKind::Array))
             return load(variableTemplateObject(n, static_cast<VariableDecl*>(d), e), object, e);
         }
         else if (t && t->isConst && (t->kind == TyKind::Int || t->kind == TyKind::Enum || t->kind == TyKind::Char || t->kind == TyKind::Bool))

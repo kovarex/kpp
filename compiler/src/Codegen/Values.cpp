@@ -1310,8 +1310,10 @@ auto codegen::Emitter::variableInstanceGlobal(VariableDecl* v, const VariableIns
   // initializer, its value the evaluator's: a class object too (`template<i32 N> constexpr Point diagonal{N, N * 2};`, Unreal's
   // `template <uint32 Index> inline constexpr TGetElementByIndex<Index> GetElementByIndex;`), until 2026-12-01 "a variable
   // template whose value is not a constant", and an array or a class object of a template that is not const (blenlib's
-  // `template<typename T> inline AnyTypeInfo info_for_inline = {...};`, a table of functions for each T), until 2026-12-22.
-  const bool parts = isClass(t) || t->kind == TyKind::Array;
+  // `template<typename T> inline AnyTypeInfo info_for_inline = {...};`, a table of functions for each T), until 2026-12-22, as a
+  // closure was (`template<typename T> constexpr auto size = [] { return sizeof(T); };`), whose call operator no function's code
+  // makes: made here, under the arguments of the instance.
+  const bool parts = isAggregate(t) || t->kind == TyKind::Array;
   // (`template<typename T> Counter counters[2];` of a class with a constructor: until 2026-12-23 left zero, silently)
   const bool initialized = of.source->init || isClass(t) || needsConstruction(t, at);
   Restore<bool> vptrRestore(constantHasVptr);
@@ -1330,7 +1332,7 @@ auto codegen::Emitter::variableInstanceGlobal(VariableDecl* v, const VariableIns
   if (scalar)
     text = scalar->text;
   else if (parts && c && c->isObject())
-    text = constantText(*c, t, at);
+    text = isLambda(t) ? closureConstant(*c, t, at) : constantText(*c, t, at);
   else if (holdsObject && !initialized)
     text = zeroImage(t, at);
   // A constexpr one needs its constant, as a constexpr global does (globalForOnce), and so does a const number that its class
@@ -1352,6 +1354,13 @@ auto codegen::Emitter::variableInstanceGlobal(VariableDecl* v, const VariableIns
     alignment = variableAlignment(of.source, t, of.source, at);
   }
   const bool destroyed = holdsObject && needsDestruction(t, at);
+  if (LambdaExpr* l = text ? lambdaOf(t) : nullptr; l && l->templateParams.empty() && !lambdaWriter(l) && l->ownFunction)
+  {
+    Restore ownRestore(emittingShared);
+    emittingShared = false; // (its literals are its module's)
+    if (!emitOwnCallOperator(t, global.argumentsOfClosure(t).pairs, at))
+      unsupported(at, "a variable template whose value is the closure of a lambda in the pattern of an expansion (" + writtenName(v) + ")");
+  }
   if (text && !(threadLocal && destroyed))
   {
     if (define(t, isConst && !destroyed && !hasMutableMember(t, at), *text, alignment, scalar ? scalar->ty : c ? t : nullptr) && destroyed)
@@ -1448,8 +1457,8 @@ auto codegen::Emitter::variableObjectLine(const Shared::VariableObject& o, const
   Restore sharedRestore(emittingShared); // (its literals' definitions, as the object's own)
   emittingShared = true;
   std::optional<std::string> text;
-  if (isClass(o.type) || o.type->kind == TyKind::Array)
-    text = value && value->isObject() ? constantText(*value, o.type, at) : std::nullopt;
+  if (isAggregate(o.type) || o.type->kind == TyKind::Array)
+    text = !value || !value->isObject() ? std::nullopt : isLambda(o.type) ? closureConstant(*value, o.type, at) : constantText(*value, o.type, at);
   else if (std::optional<Value> scalar = scalarConstantOf(value, o.valueType, at))
     text = scalar->text;
   return text ? o.before + *text + o.after : std::string();

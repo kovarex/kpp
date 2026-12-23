@@ -1,0 +1,58 @@
+// spec: a lambda written in a template outside of a function's statements is a constant of each instance, whose parameters its body names: as a static member's or a variable template's value that is called or passed on, in a member's default initializer, a member initializer, a default argument, a default template argument, a base class, an array bound, an enumerator's value, an alias and a requires clause.
+// found 2026-12-22 in Unreal's TStaticArray and RelayTrace: `static constexpr auto f = [] { return sizeof(T); };` was "a closure initialised from another lambda's closure", and a constant that passes such a lambda to a function "cannot be evaluated".
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename T> struct Of { static constexpr i32 count = i32(sizeof(T)) * 3; };
+template<typename T> constexpr i32 of() { return i32(sizeof(T)) + 7; }
+template<typename F> constexpr i32 run(F f) { return i32(f()); }
+template<typename F, typename A> constexpr i32 run(F f, A a) { return i32(f(a)); }
+template<typename F> constexpr i32 refer(const F& f) { return i32(f()); }
+
+template<typename T, typename... Ts> struct Held
+{
+  static constexpr auto size = [] { return i32(sizeof(T)); };
+  static constexpr auto weighed = [](T v) { return i32(sizeof(v)) * 100 + i32(v); };
+  static constexpr auto counted = [] { return i32(sizeof...(Ts)) * 1000 + (0 + ... + i32(sizeof(Ts))); };
+  static constexpr auto kept = [n = i32(sizeof(T))] { return n * 10 + Of<T>::count; };
+  static constexpr i32 called = Held::size() + Held::weighed(T(2)) + Held::counted() + Held::kept();
+  static constexpr i32 passed = run(Held::size) + run(Held::weighed, T(2)) + run(Held::counted) + refer(Held::kept);
+  static constexpr i32 method() { return Held::size() + run(Held::counted); }
+};
+template<typename T> constexpr auto sizeOf = [] { return i32(sizeof(T)); };
+template<typename T> constexpr auto plus = [n = i32(sizeof(T))](T v) { T w = v; return n + i32(w) * i32(sizeof(w)); };
+template<typename T> constexpr i32 sum = run([] { return [] { return i32(sizeof(T)); }() + of<T>(); });
+template<typename T> struct Placed : Num<run([] { return i32(sizeof(T)) + 1; })>
+{
+  enum Row : i32 { First = run([] { return i32(sizeof(T)) + 2; }), Second };
+  using Alias = Num<run([] { return of<T>(); })>;
+  i32 cells[run([] { return i32(sizeof(T)) + 3; })];
+  i32 field = run([] { return i32(sizeof(T)) + 4; });
+  i32 made;
+  constexpr Placed() : cells{}, made(run([] { return i32(sizeof(T)) + 5; })) { }
+  static constexpr i32 given(i32 v = run([] { return i32(sizeof(T)) + 6; })) { return v; }
+  template<i32 N = [] { return i32(sizeof(T)) + 7; }()> static constexpr i32 defaulted() { return N; }
+};
+template<typename T> requires (run([] { return i32(sizeof(T)); }) > 2) constexpr i32 wide() { return 1; }
+template<typename T> requires (run([] { return i32(sizeof(T)); }) <= 2) constexpr i32 wide() { return 2; }
+template<typename T> constexpr auto make() { return [] { return i32(sizeof(T)); }; }
+
+template<typename T> void show()
+{
+  constexpr i32 constants[] = {
+    Held<T, i8, f64>::called, Held<T, i8, f64>::passed, Held<T>::method(), sizeOf<T>(), run(sizeOf<T>), plus<T>(T(3)), run(plus<T>, T(3)), sum<T>, Placed<T>::value, Placed<T>::First,
+    Placed<T>::Second, Placed<T>::Alias::value, i32(sizeof(Placed<T>::cells) / sizeof(i32)), Placed<T>().field, Placed<T>().made, Placed<T>::given(), Placed<T>::defaulted(), wide<T>(),
+    make<T>()(), run(make<T>())};
+  const i32 atRunTime[] = {
+    Held<T, i8, f64>::called, Held<T, i8, f64>::passed, Held<T>::method(), sizeOf<T>(), run(sizeOf<T>), plus<T>(T(3)), run(plus<T>, T(3)), sum<T>, Placed<T>::value, Placed<T>::First,
+    Placed<T>::Second, Placed<T>::Alias::value, i32(sizeof(Placed<T>::cells) / sizeof(i32)), Placed<T>().field, Placed<T>().made, Placed<T>::given(), Placed<T>::defaulted(), wide<T>(),
+    make<T>()(), run(make<T>())};
+  for (i32 i = 0; i < 20; ++i)
+    std::print(constants[i], constants[i] == atRunTime[i] ? " " : " differs at run time ");
+  std::println("");
+}
+i32 main()
+{
+  show<i8>();
+  show<i32>();
+  show<f64>();
+  return 0;
+}
