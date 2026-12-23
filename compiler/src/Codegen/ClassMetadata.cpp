@@ -4361,6 +4361,9 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
     literal = static_cast<ParenExpr*>(literal)->inner;
   if (literal && literal->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(literal)->args.size() == 1)
     literal = static_cast<BraceInitExpr*>(literal)->args[0];
+  else if (literal && literal->kind == NodeKind::FunctionalCastExpr && t->kind == TyKind::Array && !static_cast<FunctionalCastExpr*>(literal)->braced &&
+           static_cast<FunctionalCastExpr*>(literal)->args.size() == 1)
+    literal = static_cast<FunctionalCastExpr*>(literal)->args[0]; // (`char text[16]("edit me")`, until 2026-12-23 an error)
   if (isStringFor(t, literal))
   {
     auto* l = static_cast<LiteralExpr*>(literal);
