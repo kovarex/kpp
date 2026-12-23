@@ -227,7 +227,8 @@ namespace
     std::string text;
     std::u8string u8 = fs::absolute(path, ec).lexically_normal().generic_u8string();
     text.assign(u8.begin(), u8.end());
-    std::string out = "file:///";
+    // (/home/x has the third slash itself, //server/share its host's two; C:/x has none)
+    std::string out = text.starts_with("//") ? "file:" : text.starts_with('/') ? "file://" : "file:///";
     if (text.size() >= 2 && text[1] == ':' && driveStyle == DriveStyle::Plain)
     {
       out += char(toupper((unsigned char)text[0]));
