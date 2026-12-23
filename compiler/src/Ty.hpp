@@ -62,8 +62,10 @@ struct Ty
   bool isNoexcept() const { return kind == TyKind::Function && (count & 2); }    // TypeTable::function's noexcept
   uint8_t memberQualifiers() const { return kind == TyKind::Function ? uint8_t(count >> 2) : uint8_t(0); } // TypeTable::function's
   bool isObjectValue() const { return kind == TyKind::Value && count == 1; }     // TypeTable::objectValue
-  // A function as an argument (TypeTable::functionValue): the class template's instance whose static member it is, or null.
-  const Ty* functionInstance() const { return kind == TyKind::Value && count == 2 && !args.empty() ? args[0] : nullptr; }
+  // A function as an argument (TypeTable::functionValue): the class template's instance whose static member it is, or null;
+  // and the arguments of the function template whose instance it is, a Pack of one for each parameter, or null.
+  const Ty* functionInstance() const { return kind == TyKind::Value && (count == 2 || count == 4) ? args[0] : nullptr; }
+  const Ty* functionArguments() const { return kind == TyKind::Value && (count == 3 || count == 4) ? args[args.size() - 1] : nullptr; }
   bool isZeroBound() const { return kind == TyKind::Array && value == 1; } // `T[0]` (TypeTable::array's zeroBound)
   // An array whose bound is not known: `T[]` (not `T[0]`, nor `T[N]` with N a parameter).
   bool isUnboundedArray() const { return kind == TyKind::Array && count == 0 && value == 0 && !decl; }

@@ -1,0 +1,33 @@
+// spec: a function template given for a constant parameter without the arguments that make an instance of it, and one of which no instance has the parameter's type, is an error at the argument that says so ([temp.arg.nontype] 3, [over.over] 1); in C++ the call or the class does not form either
+// found 2026-12-23, with instances of function templates as constant arguments
+// error: a_function_template_that_names_no_instance_as_a_constant_argument_is_error.kpp:26: error: the argument for F of Any is a constant the compiler could not evaluate (give is a function template, and the arguments written name no instance of it)
+// error: a_function_template_that_names_no_instance_as_a_constant_argument_is_error.kpp:27: error: the argument for F of OfTwo is a constant the compiler could not evaluate (no function give has the type int32(int8, int8))
+// error: a_function_template_that_names_no_instance_as_a_constant_argument_is_error.kpp:28: error: the argument for F of Any is a constant the compiler could not evaluate (pair is a function template, and the arguments written name no instance of it)
+// error: a_function_template_that_names_no_instance_as_a_constant_argument_is_error.kpp:29: error: the argument for F of Any is a constant the compiler could not evaluate (number is a function template, and the arguments written name no instance of it)
+// error: a_function_template_that_names_no_instance_as_a_constant_argument_is_error.kpp:30: error: the argument for F of Any is a constant the compiler could not evaluate (of is a function template, and the arguments written name no instance of it)
+// error: a_function_template_that_names_no_instance_as_a_constant_argument_is_error.kpp:31: error: the argument for F of anyValue is a constant the compiler could not evaluate (give is a function template, and the arguments written name no instance of it)
+template<typename T>
+i32 give(T) { return i32(sizeof(T)); }
+template<typename T, typename U>
+i32 pair() { return i32(sizeof(T) + sizeof(U)); }
+template<i32 count>
+i32 number() { return count; }
+struct Q { template<typename T> i32 of() { return i32(sizeof(T)); } };
+
+template<auto F>
+struct Any { static i32 value() { return 1; } };
+template<i32 (*F)(i8, i8)>
+struct OfTwo { static i32 value() { return 1; } };
+template<auto F>
+constexpr i32 anyValue = 1;
+
+i32 main()
+{
+  std::println(Any<&give>::value());
+  std::println(OfTwo<&give>::value());
+  std::println(Any<&pair<i8>>::value());
+  std::println(Any<&number<i8>>::value());
+  std::println(Any<&Q::of>::value());
+  std::println(anyValue<&give>);
+  return 0;
+}

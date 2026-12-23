@@ -635,16 +635,16 @@ double TypeTable::floatOfBits(int64_t raw, uint8_t bits)
   return d;
 }
 
-const Ty* TypeTable::functionValue(const Ty* of, Decl* function, const Ty* instance)
+const Ty* TypeTable::functionValue(const Ty* of, Decl* function, const Ty* instance, const Ty* arguments)
 {
   Ty t{TyKind::Value};
   t.inner = of;
   t.decl = function;
-  const Ty* args[1] = {instance};
-  if (instance)
+  const Ty* args[2] = {instance ? instance : arguments, arguments};
+  if (instance || arguments)
   {
-    t.args = Span<const Ty*>{args, 1};
-    t.count = 2;
+    t.args = Span<const Ty*>{args, instance && arguments ? 2u : 1u};
+    t.count = !arguments ? 2 : !instance ? 3 : 4; // (Ty::functionInstance, Ty::functionArguments)
   }
   return intern(t);
 }
@@ -964,7 +964,8 @@ namespace
       case TyKind::Pointer: case TyKind::LRef: case TyKind::RRef:
         return dependent(t->inner, bound);
       case TyKind::Value:
-        return dependent(t->inner, bound) || (t->functionInstance() && dependent(t->functionInstance(), bound));
+        return dependent(t->inner, bound) || (t->functionInstance() && dependent(t->functionInstance(), bound)) ||
+               (t->functionArguments() && dependent(t->functionArguments(), bound));
       case TyKind::MemberPointer:
         return dependent(t->inner, bound) || (!t->args.empty() && dependent(t->args[0], bound));
       case TyKind::Lambda:
@@ -1438,6 +1439,17 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
             else if (p->kind == NodeKind::ClassDecl || p->kind == NodeKind::EnumDecl)
               path = ownName(p) + (qualified ? specialisationOf(p) : std::string()) + "::" + path;
         s += (t->inner && t->inner->isReference() ? "" : "&") + path; // (an object for a reference parameter: its name)
+        if (const Ty* arguments = t->functionArguments()) // `&size<int8>`: an instance of a function template
+        {
+          s += "<";
+          for (size_t i = 0; i < arguments->args.size(); ++i)
+          {
+            // (a pack before the last parameter in brackets, as a class's below)
+            const bool bracket = arguments->args[i]->kind == TyKind::Pack && i + 1 < arguments->args.size();
+            s += (i ? ", " : "") + std::string(bracket ? "[" : "") + toString(arguments->args[i], symbols, qualified) + (bracket ? "]" : "");
+          }
+          s += ">";
+        }
         // (a member of a class template's instance: the declaration is every instance's)
         if (t->inner && t->inner->kind == TyKind::MemberPointer && !t->inner->args.empty() && t->inner->args[0] && !t->inner->args[0]->args.empty())
           s += whole ? std::string() : " of " + toString(t->inner->args[0], symbols, qualified);

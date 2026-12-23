@@ -577,37 +577,32 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         if (std::string object = templateParameterObject(d, e); !object.empty())
           return {object, templateParameterClass(d)};
         if (const Ty* object = templateParameterReferred(d))
-          return load(globalAddress(static_cast<VariableDecl*>(object->decl), e, object->functionInstance()), object->inner, e);
+          return load(argumentVariable(object, e), object->inner, e);
         // (Until 2026-12-23 an element of a pack of them was "a template parameter whose value is not known here".)
         const Ty* bound = argumentInEffect(d);
-        if (bound && bound->kind == TyKind::Value && bound->decl && bound->decl->kind == NodeKind::FunctionDecl && bound->inner &&
-            types.unqualified(types.stripRef(bound->inner))->kind == TyKind::MemberPointer)
+        // (the own arguments of a function or a variable template that the argument is an instance of, `&size<i8>`)
+        auto ownArguments = [&](TemplateArgs& args)
         {
-          // `template<int (A::*M)()>` given &A::f: what `&A::f` is here, a thunk for a virtual one.
-          {
-            auto lock = sharedLock();
-            sh.functionArguments.insert(bound->decl);
-          }
-          NameExpr name{};
-          name.kind = NodeKind::NameExpr;
-          name.token = e->token;
-          name.resolved = bound->decl;
-          UnaryExpr address{};
-          address.kind = NodeKind::UnaryExpr;
-          address.token = e->token;
-          address.op = uint32_t(P::Amp);
-          address.operand = &name;
-          address.ty = types.unqualified(types.stripRef(bound->inner));
-          return unary(&address);
-        }
+          if (const Ty* arguments = bound->functionArguments())
+            for (size_t i = 0; i < arguments->args.size() && i < bound->decl->templateParams.size(); ++i)
+              args.pairs.push_back({bound->decl->templateParams[i], arguments->args[i]});
+        };
         if (bound && bound->kind == TyKind::Value && bound->decl && bound->decl->kind == NodeKind::FunctionDecl)
         {
           auto* f = static_cast<FunctionDecl*>(bound->decl);
-          refuseCAddress(f, e);
           {
             auto lock = sharedLock();
             sh.functionArguments.insert(f);
           }
+          // `template<int (A::*M)()>` given &A::f: what `&A::f` is here, a thunk for a virtual one.
+          if (const Ty* mp = bound->inner ? types.unqualified(types.stripRef(bound->inner)) : nullptr; mp && mp->kind == TyKind::MemberPointer)
+          {
+            const Ty* cls = mp->args.empty() ? nullptr : withCurrentArgs(mp->args[0]);
+            if (!cls || !isClass(cls))
+              unsupported(e, "a member function given as a template argument whose class is not known");
+            return memberFunctionPointer(f, cls, mp, e, ownArguments);
+          }
+          refuseCAddress(f, e);
           // A static member function of a class template: the instance's the argument holds (TypeTable::functionValue),
           // the class that declares it.
           TemplateArgs fargs;
@@ -619,13 +614,15 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
               unsupported(e, "a static member function given as a template argument whose class's instance is not known");
             fargs = global.classArgsOf(classTy);
           }
+          ownArguments(fargs);
           return {useFunction(f, fargs, classTy, e), bound->inner};
         }
         // `template<int* P>` given &g: the variable's address (until 2026-11-08 "a template parameter whose value is
-        // not known here", in the class's members and in a function template, deduced or not).
+        // not known here", in the class's members and in a function template, deduced or not); an instance's, `&Table<i8>::rows`,
+        // `&sizes<i8>` (until 2026-12-23 no argument).
         if (bound && bound->kind == TyKind::Value && bound->decl && bound->decl->kind == NodeKind::VariableDecl && bound->inner &&
             types.unqualified(bound->inner)->kind == TyKind::Pointer)
-          return {globalAddress(static_cast<VariableDecl*>(bound->decl), e, bound->functionInstance()), types.unqualified(bound->inner)};
+          return {argumentVariable(bound, e), types.unqualified(bound->inner)};
         if (bound && bound->kind == TyKind::Value && bound->decl && bound->decl->kind == NodeKind::VariableDecl && bound->inner &&
             types.unqualified(types.stripRef(bound->inner))->kind == TyKind::MemberPointer)
         {
@@ -1962,6 +1959,23 @@ auto codegen::Emitter::templateParameterReferred(Decl* d) -> const Ty*
            : nullptr;
 }
 
+auto codegen::Emitter::argumentVariable(const Ty* given, Node* at) -> std::string
+{
+  auto* v = static_cast<VariableDecl*>(given->decl);
+  const Ty* arguments = given->functionArguments();
+  if (!arguments)
+    return globalAddress(v, at, given->functionInstance());
+  ConstTarget target; // `&kept<i8>`: a variable template's instance
+  target.decl = v;
+  target.owner = given->functionInstance();
+  for (size_t i = 0; i < arguments->args.size() && i < v->templateParams.size(); ++i)
+    target.args.push_back({v->templateParams[i], arguments->args[i]});
+  std::optional<std::string> address = addressConstant(target, at);
+  if (!address)
+    unsupported(at, "the address of a variable template's instance given as a template argument");
+  return *address;
+}
+
 auto codegen::Emitter::templateParameterClass(Decl* d) -> const Ty*
 {
   const Ty* bound = argumentInEffect(d);
@@ -2567,6 +2581,52 @@ auto codegen::Emitter::arrayDelete(const std::string& p, const Ty* t, Node* at, 
   startBlock(endL);
 }
 
+auto codegen::Emitter::memberFunctionPointer(FunctionDecl* f, const Ty* cls, const Ty* mp, Node* at, const std::function<void(TemplateArgs&)>& own) -> Value
+{
+  // `&Calc::mul`: the function itself; a call through it passes the object first. A virtual
+  // function, or one of a base at another place in the object, goes through a thunk that
+  // calls the object's override, or moves `this` to that base.
+  const Ty* key = canonicalClass(cls, at);
+  const Ty* owner = key;
+  if (Decl* ownerDecl = global.owningClass(f); ownerDecl && ownerDecl->kind == NodeKind::ClassDecl && classDef(ownerDecl, at) != classDef(key->decl, at))
+    if (const Ty* base = baseInstantiation(key, ownerDecl, at))
+      owner = base;
+  std::vector<std::pair<std::string, uint32_t>> path;
+  if (owner != key)
+    basePath(key, owner, path, at);
+  bool moved = false;
+  for (auto& [structName, index] : path)
+    moved = moved || index != 0;
+  int slot = f->templateParams.empty() ? slotOf(owner, f, at) : -1;
+  // `&Bindable::debugChildren<Binder<T>>`: a member template's instance, its own
+  // arguments with its class's.
+  auto instance = [&]() -> std::string
+  {
+    TemplateArgs fargs = global.classArgsOf(owner);
+    if (!f->templateParams.empty())
+      own(fargs);
+    return useFunction(f, fargs, owner, at);
+  };
+  if (!f->templateParams.empty() && moved)
+    unsupported(at, "the address of a member function template of a base at another place in the object");
+  if (hasBaseAtOffset(key, at))
+  {
+    // The multiple model: the function as its own class's (a virtual one through that class's
+    // thunk reading the object's vtable), `this` moved to that class by the adjustment.
+    const std::string function = slot >= 0 ? memberFunctionThunk(owner, owner, {}, f, slot, at) : instance();
+    std::optional<uint64_t> offset = owner == key ? std::optional<uint64_t>(0) : baseOffsetIn(key, owner, at);
+    if (!offset)
+      unsupported(at, "a pointer to a member function of " + types.toString(owner, &symbols) + " as one of " + types.toString(key, &symbols));
+    // (typed as key's: `&T::luaIndex` in LuaBinder<T> was typed with its declaring template's own
+    // parameters, whose representation is not known)
+    const Ty* typed = types.isDependent(mp) ? types.memberPointer(withCurrentArgs(mp->inner), key) : mp;
+    return {memberFunctionValue(function, std::to_string(*offset)), typed};
+  }
+  if (slot < 0 && !moved)
+    return {instance(), mp};
+  return {memberFunctionThunk(key, owner, path, f, slot, at), mp};
+}
+
 auto codegen::Emitter::unary(UnaryExpr* u) -> Value
 {
   if (u->isKeyword)
@@ -2622,58 +2682,8 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     }
     if (d && d->kind == NodeKind::FunctionDecl && cls && isClass(cls))
     {
-      // `&Calc::mul`: the function itself; a call through it passes the object first. A virtual
-      // function, or one of a base at another place in the object, goes through a thunk that
-      // calls the object's override, or moves `this` to that base.
       auto* f = static_cast<FunctionDecl*>(d);
-      const Ty* key = canonicalClass(cls, u);
-      const Ty* owner = key;
-      if (Decl* ownerDecl = global.owningClass(f); ownerDecl && ownerDecl->kind == NodeKind::ClassDecl && classDef(ownerDecl, u) != classDef(key->decl, u))
-        if (const Ty* base = baseInstantiation(key, ownerDecl, u))
-          owner = base;
-      std::vector<std::pair<std::string, uint32_t>> path;
-      if (owner != key)
-        basePath(key, owner, path, u);
-      bool moved = false;
-      for (auto& [structName, index] : path)
-        moved = moved || index != 0;
-      int slot = f->templateParams.empty() ? slotOf(owner, f, u) : -1;
-      if (hasBaseAtOffset(key, u))
-      {
-        // The multiple model: the function as its own class's (a virtual one through that class's
-        // thunk reading the object's vtable), `this` moved to that class by the adjustment.
-        if (!f->templateParams.empty() && moved)
-          unsupported(u, "the address of a member function template of a base at another place in the object");
-        std::string function;
-        if (slot >= 0)
-          function = memberFunctionThunk(owner, owner, {}, f, slot, u);
-        else
-        {
-          TemplateArgs fargs = global.classArgsOf(owner);
-          if (!f->templateParams.empty())
-            addressedTemplateArgs(f, n, u, fargs);
-          function = useFunction(f, fargs, owner, u);
-        }
-        std::optional<uint64_t> offset = owner == key ? std::optional<uint64_t>(0) : baseOffsetIn(key, owner, u);
-        if (!offset)
-          unsupported(u, "a pointer to a member function of " + types.toString(owner, &symbols) + " as one of " + types.toString(key, &symbols));
-        // (typed as key's: `&T::luaIndex` in LuaBinder<T> was typed with its declaring template's own
-        // parameters, whose representation is not known)
-        const Ty* typed = types.isDependent(mp) ? types.memberPointer(withCurrentArgs(mp->inner), key) : mp;
-        return {memberFunctionValue(function, std::to_string(*offset)), typed};
-      }
-      if (slot < 0 && !moved)
-      {
-        // `&Bindable::debugChildren<Binder<T>>`: a member template's instance, its own
-        // arguments with its class's.
-        TemplateArgs fargs = global.classArgsOf(owner);
-        if (!f->templateParams.empty())
-          addressedTemplateArgs(f, n, u, fargs);
-        return {useFunction(f, fargs, owner, u), mp};
-      }
-      if (!f->templateParams.empty())
-        unsupported(u, "the address of a member function template of a base at another place in the object");
-      return {memberFunctionThunk(key, owner, path, f, slot, u), mp};
+      return memberFunctionPointer(f, cls, mp, u, [&](TemplateArgs& fargs) { addressedTemplateArgs(f, n, u, fargs); });
     }
     if (!d || d->kind != NodeKind::VariableDecl || !cls || !isClass(cls))
       unsupported(u, "a pointer to a member that is neither a field nor a function");

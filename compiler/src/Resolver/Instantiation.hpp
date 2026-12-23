@@ -284,6 +284,17 @@
   const Ty* functionArgument(const Lookup& l, Decl* param, int depth, const Subst* earlier = nullptr, const LocalStack* names = nullptr,
                              const Ty* instance = nullptr);
   const Ty* staticMemberInstance(const Lookup& l, const QualifiedName& written, const TypeContext& ctx, int depth);
+  // The same of a name that names function templates (`&size<i8>`, `&Holder<i8>::of<i16>`, `&pick` of plain functions and
+  // templates): the instance that the parameter's type chooses ([over.over]); where the argument decides that type (`auto F`,
+  // `R (*F)(Args...)`), the only one that the name gives.
+  static bool namesFunctionTemplate(const Lookup& l, const QualifiedName& written);
+  const Ty* functionInstanceArgument(const Lookup& l, const QualifiedName& written, Decl* param, const TypeContext& ctx, int depth, const Subst* earlier,
+                                     const LocalStack* names);
+  // The argument that the address or the member pointer v is: its declaration with the class's instance and the template's own
+  // arguments that v names; unknown for one that no argument holds yet (a part of a variable, an object of the evaluation).
+  const Ty* addressArgument(const ConstValue& v);
+  // And back: the address, or the member pointer, that such an argument is.
+  std::optional<ConstValue> argumentAddress(const Ty* t);
 
   const Ty* templateArgument(Node* arg, Decl* param, const TypeContext& ctx, int depth, const Subst* earlier = nullptr);
   // The argument of a constant parameter of a reference type, `sobel` for `template<const Filter &F>`: the object itself

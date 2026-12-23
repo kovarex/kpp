@@ -1,0 +1,30 @@
+// spec: a call whose constant argument is a function template that names no instance, or none of the parameter's type, is an error ([temp.arg.nontype] 3, [over.over] 1), one of the code generator until the checker says it
+// found 2026-12-23, with instances of function templates as constant arguments
+// error: a_call_with_a_function_template_that_names_no_instance_is_error.kpp:21: error: codegen does not support emitting the function template any without its argument F yet (in a())
+// error: a_call_with_a_function_template_that_names_no_instance_is_error.kpp:22: error: codegen does not support emitting the function template ofTwo without its argument F yet (in b())
+// error: a_call_with_a_function_template_that_names_no_instance_is_error.kpp:23: error: codegen does not support emitting the function template any without its argument F yet (in c())
+// error: a_call_with_a_function_template_that_names_no_instance_is_error.kpp:24: error: codegen does not support emitting the function template member without its argument M yet (in d())
+// error: a_call_with_a_function_template_that_names_no_instance_is_error.kpp:25: error: codegen does not support emitting the function template any without its argument F yet (in e())
+template<typename T>
+i32 give(T) { return i32(sizeof(T)); }
+template<typename T, typename U>
+i32 pair() { return i32(sizeof(T) + sizeof(U)); }
+struct Q { template<typename T> i32 of() { return i32(sizeof(T)); } };
+
+template<auto F>
+i32 any() { return 1; }
+template<i32 (*F)(i8, i8)>
+i32 ofTwo() { return F(1, 2); }
+template<i32 (Q::*M)()>
+i32 member() { Q q; return (q.*M)(); }
+
+i32 a() { return any<&give>(); }
+i32 b() { return ofTwo<&give>(); }
+i32 c() { return any<&pair<i8>>(); }
+i32 d() { return member<&Q::of>(); }
+i32 e() { return any<give>(); }
+i32 main()
+{
+  std::println(a(), b(), c(), d(), e());
+  return 0;
+}

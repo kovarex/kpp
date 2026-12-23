@@ -1,0 +1,187 @@
+// spec: a compile server's builds follow edits of function templates whose instances are given as template arguments, `call<&size<i8>>()`, and of which instances are given: a function's, a constant's, a member's, a variable's
+// found 2026-12-23, with these arguments
+//--- step: the program
+i32 main()
+{
+  std::println(call<&size<i8>>(), " ", Table<&length<i16>>::value, " ", Table<&length<i16>>().function(), " ", onQ<&Q::of<i8>>(), " ", next<&kept<i16>>());
+  return 0;
+}
+// expect: 10 2 2 51 9
+//--- file: sizes.kpp
+template<typename T>
+i32 size() { return i32(sizeof(T)); }
+template<typename T>
+constexpr i32 length() { return i32(sizeof(T)); }
+struct Q
+{
+  i32 more = 5;
+  template<typename T>
+  i32 of() { return this.more * 10 + i32(sizeof(T)); }
+};
+template<typename T>
+i32 kept = i32(sizeof(T)) + 6;
+//--- file: calls.kpp
+template<i32 (*F)()>
+i32 call() { return F() * 10; }
+template<auto F>
+struct Table
+{
+  i32 (*function)() = F;
+  static constexpr i32 value = F();
+};
+template<i32 (Q::*M)()>
+i32 onQ()
+{
+  Q q;
+  return (q.*M)();
+}
+template<i32* cell>
+i32 next() { return ++*cell; }
+//--- step: the functions edited
+i32 main()
+{
+  std::println(call<&size<i8>>(), " ", Table<&length<i16>>::value, " ", Table<&length<i16>>().function(), " ", onQ<&Q::of<i8>>(), " ", next<&kept<i16>>());
+  return 0;
+}
+// expect: 1010 202 202 51 9
+//--- file: sizes.kpp
+template<typename T>
+i32 size() { return i32(sizeof(T)) + 100; }
+template<typename T>
+constexpr i32 length() { return i32(sizeof(T)) + 200; }
+struct Q
+{
+  i32 more = 5;
+  template<typename T>
+  i32 of() { return this.more * 10 + i32(sizeof(T)); }
+};
+template<typename T>
+i32 kept = i32(sizeof(T)) + 6;
+//--- file: calls.kpp
+template<i32 (*F)()>
+i32 call() { return F() * 10; }
+template<auto F>
+struct Table
+{
+  i32 (*function)() = F;
+  static constexpr i32 value = F();
+};
+template<i32 (Q::*M)()>
+i32 onQ()
+{
+  Q q;
+  return (q.*M)();
+}
+template<i32* cell>
+i32 next() { return ++*cell; }
+//--- step: other instances named
+i32 main()
+{
+  std::println(call<&size<i32>>(), " ", Table<&length<i64>>::value, " ", Table<&length<i64>>().function(), " ", onQ<&Q::of<i32>>(), " ", next<&kept<i64>>());
+  return 0;
+}
+// expect: 1040 208 208 54 15
+//--- file: sizes.kpp
+template<typename T>
+i32 size() { return i32(sizeof(T)) + 100; }
+template<typename T>
+constexpr i32 length() { return i32(sizeof(T)) + 200; }
+struct Q
+{
+  i32 more = 5;
+  template<typename T>
+  i32 of() { return this.more * 10 + i32(sizeof(T)); }
+};
+template<typename T>
+i32 kept = i32(sizeof(T)) + 6;
+//--- file: calls.kpp
+template<i32 (*F)()>
+i32 call() { return F() * 10; }
+template<auto F>
+struct Table
+{
+  i32 (*function)() = F;
+  static constexpr i32 value = F();
+};
+template<i32 (Q::*M)()>
+i32 onQ()
+{
+  Q q;
+  return (q.*M)();
+}
+template<i32* cell>
+i32 next() { return ++*cell; }
+//--- step: one of the first ones again
+i32 main()
+{
+  std::println(call<&size<i8>>(), " ", Table<&length<i64>>::value, " ", Table<&length<i64>>().function(), " ", onQ<&Q::of<i8>>(), " ", next<&kept<i64>>());
+  return 0;
+}
+// expect: 1010 208 208 51 15
+//--- file: sizes.kpp
+template<typename T>
+i32 size() { return i32(sizeof(T)) + 100; }
+template<typename T>
+constexpr i32 length() { return i32(sizeof(T)) + 200; }
+struct Q
+{
+  i32 more = 5;
+  template<typename T>
+  i32 of() { return this.more * 10 + i32(sizeof(T)); }
+};
+template<typename T>
+i32 kept = i32(sizeof(T)) + 6;
+//--- file: calls.kpp
+template<i32 (*F)()>
+i32 call() { return F() * 10; }
+template<auto F>
+struct Table
+{
+  i32 (*function)() = F;
+  static constexpr i32 value = F();
+};
+template<i32 (Q::*M)()>
+i32 onQ()
+{
+  Q q;
+  return (q.*M)();
+}
+template<i32* cell>
+i32 next() { return ++*cell; }
+//--- step: the first program again
+i32 main()
+{
+  std::println(call<&size<i8>>(), " ", Table<&length<i16>>::value, " ", Table<&length<i16>>().function(), " ", onQ<&Q::of<i8>>(), " ", next<&kept<i16>>());
+  return 0;
+}
+// expect: 10 2 2 51 9
+//--- file: sizes.kpp
+template<typename T>
+i32 size() { return i32(sizeof(T)); }
+template<typename T>
+constexpr i32 length() { return i32(sizeof(T)); }
+struct Q
+{
+  i32 more = 5;
+  template<typename T>
+  i32 of() { return this.more * 10 + i32(sizeof(T)); }
+};
+template<typename T>
+i32 kept = i32(sizeof(T)) + 6;
+//--- file: calls.kpp
+template<i32 (*F)()>
+i32 call() { return F() * 10; }
+template<auto F>
+struct Table
+{
+  i32 (*function)() = F;
+  static constexpr i32 value = F();
+};
+template<i32 (Q::*M)()>
+i32 onQ()
+{
+  Q q;
+  return (q.*M)();
+}
+template<i32* cell>
+i32 next() { return ++*cell; }

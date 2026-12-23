@@ -1455,8 +1455,6 @@ auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth
   if (best == matching.size())
     return types.unknown();
   FunctionDecl* f = matching[best].function;
-  if (!f->templateParams.empty()) // (`&size<i8>`: which instance, the value does not hold. Until 2026-12-23 `&size<i16>` was the same argument, silently.)
-    return types.unknown();
   // `&Pool::finish` for `void (Type::*Fn)()` where the parameter's type names no class (Type's argument not known here,
   // or not given: a caller converting this argument alone): the pointer is to a member of the function's own (the
   // earlier argument, as C++ converts none to another class here). Until 2026-11-30 of <unknown>, so that
@@ -1467,6 +1465,80 @@ auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth
     return cls && cls->isKnown() && !types.isDependent(cls) ? types.functionValue(types.memberPointer(wanted, cls), f) : types.unknown();
   }
   return types.functionValue(pt->kind == TyKind::MemberPointer ? pt : types.pointer(wanted), f, pt->kind == TyKind::MemberPointer ? nullptr : instance);
+}
+
+auto GlobalScope::Impl::namesFunctionTemplate(const Lookup& l, const QualifiedName& written) -> bool
+{
+  if (!l.decl || l.decl->kind != NodeKind::FunctionDecl)
+    return false;
+  return written.last().hasTemplateArgs || !l.decl->templateParams.empty() ||
+         (l.overloads && std::any_of(l.overloads->begin(), l.overloads->end(),
+                                     [](const Entry& e) { return e.decl && e.decl->kind == NodeKind::FunctionDecl && !e.decl->templateParams.empty(); }));
+}
+
+auto GlobalScope::Impl::addressArgument(const ConstValue& v) -> const Ty*
+{
+  if ((!v.isAddress() && !v.isMemberPointer()) || !v.type || !v.target->decl || v.target->storage || !v.target->path.empty())
+    return types.unknown();
+  std::vector<const Ty*> own;
+  for (Decl* p : v.target->args.empty() ? Span<Decl*>{} : v.target->decl->templateParams)
+    for (const auto& [param, arg] : v.target->args)
+      if (param == p)
+        own.push_back(arg);
+  // (a member pointer's type holds the class)
+  return types.functionValue(types.unqualified(v.type), v.target->decl, v.isMemberPointer() ? nullptr : v.target->owner,
+                             own.empty() ? nullptr : types.pack(Span<const Ty*>{own.data(), uint32_t(own.size())}));
+}
+
+auto GlobalScope::Impl::functionInstanceArgument(const Lookup& l, const QualifiedName& written, Decl* param, const TypeContext& ctx, int depth, const Subst* earlier,
+                                                 const LocalStack* names) -> const Ty*
+{
+  auto* p = param && param->kind == NodeKind::TemplateParamDecl ? static_cast<TemplateParamDecl*>(param) : nullptr;
+  if (!p || p->isType || !p->valueType)
+    return types.unknown();
+  const Ty* pt = types.unqualified(constantParamType(param, earlier, names, depth));
+  if (!pt || (pt->isKnown() && pt->kind != TyKind::Auto && pt->kind != TyKind::Pointer && pt->kind != TyKind::MemberPointer && !pt->isReference()))
+    return types.unknown(); // (a number, a class: no function's address is one)
+  const Ty* wanted = pt->kind == TyKind::Auto || !pt->isKnown() ? nullptr : pt->inner;
+  if (wanted && (types.isDependent(wanted) || mentionsUnknown(wanted) || containsAuto(wanted)))
+    wanted = nullptr; // (`R (*F)(Args...)`: the argument decides it)
+  if (wanted && wanted->kind != TyKind::Function)
+    return types.unknown();
+  const Ty* ofClass = pt->kind == TyKind::MemberPointer && !pt->args.empty() && pt->args[0] && pt->args[0]->isKnown() && !types.isDependent(pt->args[0])
+                        ? types.unqualified(pt->args[0]) : nullptr;
+  std::vector<FunctionOfTarget> matching;
+  std::vector<ConstValue> addresses;
+  auto consider = [&](Decl* d)
+  {
+    auto* f = d && d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
+    if (!f || (f->templateParams.empty() && written.last().hasTemplateArgs) || (!wanted && !f->templateParams.empty() && !written.last().hasTemplateArgs))
+      return; // (`&pick<>` names no plain function; `&pick` for an `auto F` no template's instance, [temp.deduct.call] 6)
+    std::optional<ConstValue> a = constFunctionAddress(f, written, ctx, depth + 1, wanted);
+    const Ty* at = a && a->type ? types.unqualified(a->type) : nullptr;
+    if (!at || !at->inner || (pt->isKnown() && pt->kind != TyKind::Auto && (at->kind == TyKind::MemberPointer) != (pt->kind == TyKind::MemberPointer)) ||
+        (ofClass && a->target->owner != ofClass) || (wanted && at->inner != wanted && !losesNoexcept(at->inner, wanted)))
+      return;
+    if (wanted)
+      a->type = at->kind == TyKind::MemberPointer ? types.memberPointer(wanted, at->args[0]) : types.pointer(wanted);
+    Subst s = a->target->owner ? substFor(a->target->owner) : Subst{};
+    for (const auto& [param, arg] : a->target->args)
+      s.pairs.push_back({param, arg});
+    matching.push_back({f, std::move(s)});
+    addresses.push_back(std::move(*a));
+  };
+  if (l.overloads)
+    for (const Entry& e : *l.overloads)
+      consider(e.decl);
+  else
+    consider(l.decl);
+  bool several = !wanted && matching.size() > 1; // (and no type to choose by)
+  const size_t best = several ? matching.size() : chooseForTarget(matching, wanted ? wanted->args.size() : 0, nullptr, several);
+  if (best < matching.size())
+    return addressArgument(addresses[best]);
+  if (const std::string name = debugName(written.last().symbol); constWhy().empty())
+    constWhy() = several ? "several functions " + name + " fit" : wanted ? "no function " + name + " has the type " + types.toString(wanted, &symbols)
+                                                                : name + " is a function template, and the arguments written name no instance of it";
+  return types.unknown();
 }
 
 auto GlobalScope::Impl::staticMemberInstance(const Lookup& l, const QualifiedName& written, const TypeContext& ctx, int depth) -> const Ty*
@@ -1573,14 +1645,16 @@ auto GlobalScope::Impl::objectArgumentOf(Node* arg, const Ty* reference, const T
   if (!address || !address->isAddress() || !address->type || address->type->kind != TyKind::Pointer)
     return types.unknown();
   const ConstTarget& t = *address->target;
-  if (!t.decl || t.decl->kind != NodeKind::VariableDecl || !t.path.empty() || !t.args.empty())
-    return types.unknown(); // (a part of a variable, or a variable template's object: no argument it can hold yet)
+  if (!t.decl || t.decl->kind != NodeKind::VariableDecl || !t.path.empty())
+    return types.unknown(); // (a part of a variable: no argument it can hold yet)
   const Ty* object = address->type->inner;
   if (types.unqualified(of)->kind == TyKind::Auto)
     of = types.qualified(object, of->isConst, of->isVolatile);
   else if (!of->isKnown() || types.isDependent(of) || mentionsUnknown(of) || !pointerArgumentFits(types.pointer(object), types.pointer(of)))
     return types.unknown();
-  return types.functionValue(types.lref(of), t.decl, t.owner);
+  ConstValue given = *address;
+  given.type = types.lref(of);
+  return addressArgument(given);
 }
 
 auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeContext& ctx, int depth, const Subst* earlier) -> const Ty*
@@ -1659,7 +1733,8 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
       l = named;
     std::vector<Entry> throughUsings;
     if (Lookup f = l.decl ? namedThroughUsings(an, l, ctx, depth + 1, throughUsings) : l; f.decl && f.decl->kind == NodeKind::FunctionDecl)
-      return functionArgument(f, param, depth, earlier, earlierNames, staticMemberInstance(f, an, ctx, depth + 1)); // `BinaryOperation<Add, Functions::add>`
+      return namesFunctionTemplate(f, an) ? functionInstanceArgument(f, an, param, ctx, depth, earlier, earlierNames)
+                                          : functionArgument(f, param, depth, earlier, earlierNames, staticMemberInstance(f, an, ctx, depth + 1)); // `BinaryOperation<Add, Functions::add>`
     bool constant = l.decl && ((l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef)) || l.decl->kind == NodeKind::EnumeratorDecl ||
                                (l.decl->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(l.decl)->isType));
     if (constant && l.decl->kind == NodeKind::TemplateParamDecl && ctx.subst)
@@ -1809,6 +1884,8 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
       const Ty* declaring = constInstanceOf(l.decl, written, ctx, depth + 1);
       return declaring && declaring->kind == TyKind::Class && declaring->isKnown() && !types.isDependent(declaring) ? declaring : instance;
     };
+    if (const QualifiedName& written = static_cast<NameExpr*>(static_cast<UnaryExpr*>(arg)->operand)->name; namesFunctionTemplate(l, written))
+      return functionInstanceArgument(l, written, param, ctx, depth, earlier, earlierNames);
     if (l.decl && l.decl->kind == NodeKind::FunctionDecl && !(l.decl->flags & DF_Static))
       if (const Ty* instance = instanceNamed())
       {
@@ -1826,7 +1903,7 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
         std::vector<Decl*> candidates;
         if (l.overloads)
           for (const Entry& e : *l.overloads)
-            if (e.decl && e.decl->kind == NodeKind::FunctionDecl && e.decl->templateParams.empty())
+            if (e.decl && e.decl->kind == NodeKind::FunctionDecl)
               candidates.push_back(e.decl);
         if (candidates.empty())
           candidates.push_back(l.decl);
@@ -1842,9 +1919,7 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
           }
         bool several = false;
         const size_t best = chooseForTarget(matching, wanted ? wanted->args.size() : 0, nullptr, several);
-        if (best == matching.size() || !matching[best].function->templateParams.empty()) // (`&Holder<i8>::of<i16>`: which instance, the value does not hold)
-          return types.unknown();
-        return types.functionValue(types.memberPointer(typed[best], instance), matching[best].function);
+        return best < matching.size() ? types.functionValue(types.memberPointer(typed[best], instance), matching[best].function) : types.unknown();
       }
     if (l.decl && l.decl->kind == NodeKind::FunctionDecl)
       return functionArgument(l, param, depth, earlier, earlierNames,
@@ -1939,23 +2014,22 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
       return types.unknown(); // (a floating value for an integer parameter: no converted constant expression gives it)
     return types.valueType(u, TypeTable::floatBits(v->f, u->bits));
   }
-  if (v->isAddress())
+  if (v->isAddress() || v->isMemberPointer())
   {
-    // `Holder<&table>`, a function pointer a constant holds: the declaration's address, as an
-    // argument naming the function makes it (functionArgument), a static member of a class template's
-    // instance with that instance; a part of a variable is no argument it can hold yet.
-    const ConstTarget& t = *v->target;
-    if (!t.path.empty() || (t.owner && !(t.decl && t.decl->kind == NodeKind::VariableDecl && (t.decl->flags & DF_Static))) || !t.args.empty() || !v->type)
+    // `Holder<&table>`, a function pointer or a member pointer that a constant holds: the declaration's address, as an
+    // argument naming the function makes it (functionArgument), of the parameter's type where that one is known.
+    if (!v->type)
       return types.unknown();
-    const Ty* of = types.unqualified(v->type);
-    if (paramClass && paramClass->kind == TyKind::Pointer && !types.isDependent(paramClass) && !mentionsUnknown(paramClass) && !containsAuto(paramClass) &&
-        of->kind == TyKind::Pointer)
+    if (paramClass && (paramClass->kind == TyKind::Pointer || paramClass->kind == TyKind::MemberPointer) && !types.isDependent(paramClass) &&
+        !mentionsUnknown(paramClass) && !containsAuto(paramClass))
     {
-      if (!pointerArgumentFits(of, paramClass))
+      if (!pointerArgumentFits(types.unqualified(v->type), paramClass))
         return types.unknown(); // (an `int*` for a `Data (*)()`: a conversion no argument has)
-      of = paramClass; // (until 2026-12-23 the constant's own: for an `i32 (*)()` one that is noexcept was another argument, silently)
+      v->type = paramClass; // (until 2026-12-23 the constant's own: for an `i32 (*)()` one that is noexcept was another argument, silently)
     }
-    return types.functionValue(of, t.decl, t.owner);
+    else if (paramClass && paramClass->isKnown() && paramClass->kind != TyKind::Auto && paramClass->kind != TyKind::Pointer && paramClass->kind != TyKind::MemberPointer)
+      return types.unknown(); // (a number: no address is one)
+    return addressArgument(*v);
   }
   if (v->kind != ConstValue::Kind::Int)
     return types.unknown(); // an object, a pointer into an array the evaluation made: never a number
@@ -2074,6 +2148,35 @@ auto GlobalScope::Impl::argumentObject(const Ty* t, int depth) -> std::optional<
       return std::nullopt;
   }
   return ConstValue::object(t->inner, std::move(parts));
+}
+
+auto GlobalScope::Impl::argumentAddress(const Ty* t) -> std::optional<ConstValue>
+{
+  if (!t || t->kind != TyKind::Value || !t->decl)
+    return std::nullopt;
+  const Ty* pt = t->inner ? types.unqualified(t->inner) : nullptr;
+  ConstTarget target;
+  target.decl = t->decl;
+  if (const Ty* arguments = t->functionArguments()) // (`&size<i8>`: the function template's own)
+    for (size_t i = 0; i < arguments->args.size() && i < t->decl->templateParams.size(); ++i)
+      target.args.push_back({t->decl->templateParams[i], arguments->args[i]});
+  if (pt && pt->kind == TyKind::MemberPointer && (t->decl->kind == NodeKind::VariableDecl || t->decl->kind == NodeKind::FunctionDecl) && !pt->args.empty())
+  {
+    // `template<int Pos::*Field>` given &Pos::x: the member pointer, as `&Pos::x` makes it; `template<auto m>` given
+    // &Obj::a, a member function's (until 2026-11-23 no constant: `static_assert(first != second)` of two of them
+    // was "a condition the compiler cannot evaluate yet").
+    target.owner = pt->args[0];
+    return ConstValue::address(pt, std::move(target), ConstValue::Kind::MemberPointer);
+  }
+  // (one of a class template's members, whose instance the argument does not record, is no constant)
+  target.owner = t->functionInstance();
+  if (!target.owner && t->decl->parent && t->decl->parent->kind == NodeKind::ClassDecl && !effectiveParams(t->decl->parent).empty())
+    return std::nullopt;
+  if (pt && pt->isReference() && t->decl->kind == NodeKind::VariableDecl)
+    return ConstValue::address(types.pointer(pt->inner), std::move(target)); // (`template<const Filter &F>`: where the object is)
+  if (!pt || pt->kind != TyKind::Pointer)
+    return std::nullopt;
+  return ConstValue::address(pt, std::move(target));
 }
 
 auto GlobalScope::Impl::functionSymbolId() -> uint32_t
@@ -8548,8 +8651,9 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
       return types.member(substitute(t->inner, s, depth), t->decl, t->args.empty() ? nullptr : substitute(t->args[0], s, depth));
     case TyKind::Value:
       // A class template's static member function as an argument (`&Holder::show of Holder<T>`): of the instance bound now.
-      if (const Ty* instance = t->functionInstance())
-        return types.functionValue(substitute(t->inner, s, depth), t->decl, substitute(instance, s, depth));
+      if (const Ty *instance = t->functionInstance(), *arguments = t->functionArguments(); instance || arguments)
+        return types.functionValue(substitute(t->inner, s, depth), t->decl, instance ? substitute(instance, s, depth) : nullptr,
+                                   arguments ? substitute(arguments, s, depth) : nullptr);
       return t;
     case TyKind::Enum:
     {

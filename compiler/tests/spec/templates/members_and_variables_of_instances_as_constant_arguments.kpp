@@ -1,0 +1,92 @@
+// spec: a member of a class template's instance, of a member template's or of both, and a variable of one, is a constant template argument ([temp.arg.nontype] 2), another one for each instance ([temp.type] 1): a function called on an object, a static function, a variable
+// found 2026-12-23: Unreal's Lyra; `run<&Holder<i8>::of<i16>>(holder)` and `next<&kept<i8>>()` were errors, and all instances of `Q::size` were one argument, silently
+struct Q
+{
+  i32 more = 7;
+  template<typename T>
+  i32 size() { return i32(sizeof(T)) + this.more; }
+  template<typename T>
+  constexpr i32 plus() const { return i32(sizeof(T)) + this.more; }
+  template<typename T>
+  static i32 own() { return i32(sizeof(T)); }
+};
+
+template<typename T>
+struct Holder
+{
+  i32 field = 3;
+  static inline i32 cell = i32(sizeof(T));
+  template<typename U>
+  i32 of() const { return i32(sizeof(T)) * 100 + i32(sizeof(U)) * 10 + this.field; }
+  template<typename U>
+  static i32 own() { return i32(sizeof(T)) * 10 + i32(sizeof(U)); }
+  template<typename U>
+  struct Inner
+  {
+    i32 plain() { return i32(sizeof(T)) * 10 + i32(sizeof(U)); }
+    template<typename V>
+    static i32 all() { return i32(sizeof(T)) * 100 + i32(sizeof(U)) * 10 + i32(sizeof(V)); }
+  };
+};
+
+class Base
+{
+public:
+  i32 base = 1;
+  template<typename T>
+  i32 of() { return this.base * 100 + i32(sizeof(T)); }
+  virtual i32 kind() { return 5; }
+  virtual ~Base() = default;
+};
+class Derived : public Base
+{
+public:
+  i32 kind() override { return 6; }
+};
+
+template<typename T>
+i32 kept = i32(sizeof(T));
+
+template<i32 (Q::*M)()>
+i32 callQ() { Q q; return (q.*M)(); }
+template<typename C, i32 (C::*M)()>
+i32 callOf() { C c; return (c.*M)(); }
+template<auto M, typename C>
+constexpr i32 run(C c) { return (c.*M)(); }
+template<auto M, typename C>
+i32 runOn(C& c) { return (c.*M)(); }
+template<i32 (*F)()>
+i32 call() { return F(); }
+template<i32* cell>
+i32 next() { return ++*cell; }
+
+template<auto M>
+struct Special { static constexpr i32 value = 0; };
+template<>
+struct Special<&Q::size<i8>> { static constexpr i32 value = 1; };
+template<>
+struct Special<&Holder<i8>::of<i16>> { static constexpr i32 value = 2; };
+template<>
+struct Special<&kept<i8>> { static constexpr i32 value = 3; };
+
+template<typename T>
+i32 inside() { return callQ<&Q::size<T>>() * 1000 + next<&Holder<T>::cell>(); }
+
+i32 main()
+{
+  std::println(callQ<&Q::size<i8>>(), " ", callQ<&Q::size<i16>>(), " ", call<&Q::own<i8>>(), " ", call<&Q::own<i16>>());
+  std::println(callOf<Q, &Q::size<i32>>(), " ", callOf<Holder<i8>::Inner<i16>, &Holder<i8>::Inner<i16>::plain>());
+  constexpr i32 constant = run<&Q::plus<i8>>(Q());
+  constexpr i32 other = run<&Q::plus<i16>>(Q());
+  std::println(constant, " ", run<&Q::plus<i8>>(Q()), " ", other, " ", run<&Q::plus<i16>>(Q()));
+  std::println(run<&Holder<i8>::of<i16>>(Holder<i8>()), " ", run<&Holder<i16>::of<i8>>(Holder<i16>()), " ", run<&Holder<i16>::of<i64>>(Holder<i16>()));
+  std::println(call<&Holder<i8>::own<i16>>(), " ", call<&Holder<i16>::own<i16>>(), " ", call<&Holder<i8>::Inner<i16>::all<i32>>(), " ", call<&Holder<i16>::Inner<i8>::all<i32>>());
+  std::println(next<&Holder<i8>::cell>(), " ", next<&Holder<i16>::cell>(), " ", next<&Holder<i8>::cell>(), " ", Holder<i8>::cell);
+  std::println(next<&kept<i8>>(), " ", next<&kept<i16>>(), " ", next<&kept<i8>>(), " ", kept<i8>);
+  std::println(inside<i8>(), " ", inside<i64>());
+  Base base;
+  Derived derived;
+  std::println(runOn<&Base::of<i8>>(base), " ", runOn<&Derived::of<i16>>(derived), " ", runOn<&Base::kind>(derived), " ", runOn<&Derived::kind>(derived), " ", runOn<&Base::kind>(base));
+  std::println(Special<&Q::size<i8>>::value, " ", Special<&Q::size<i16>>::value, " ", Special<&Holder<i8>::of<i16>>::value, " ", Special<&Holder<i8>::of<i8>>::value, " ", Special<&Holder<i16>::of<i16>>::value, " ", Special<&kept<i8>>::value, " ", Special<&kept<i16>>::value);
+  return 0;
+}

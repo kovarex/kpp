@@ -16,6 +16,9 @@
     // class's): those written, then those the type the checker gave the address deduces, a
     // trailing pack the rest. All of them, or the address is unsupported.
     void addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr* e, TemplateArgs& fargs);
+    // `&Calc::mul`, a pointer of type mp to the member function f of cls or of a base of it. own binds the arguments of a
+    // member template, given those of its class.
+    Value memberFunctionPointer(FunctionDecl* f, const Ty* cls, const Ty* mp, Node* at, const std::function<void(TemplateArgs&)>& own);
 
     // Value of a call result for use as an rvalue (reference results are loaded).
     Value callRvalue(Value v, Node* at);
@@ -83,6 +86,9 @@
     // What a constant parameter of a reference type is bound to in this instance (`template<const Filter &F>` given `sobel`):
     // the value that holds the object's declaration (Impl::objectArgumentOf); null for any other parameter.
     const Ty* templateParameterReferred(Decl* d);
+    // The address of the variable that a template argument names: `&table`, `&Holder<i8>::cell`, `&kept<i8>`, or an object given
+    // for a parameter of a reference type.
+    std::string argumentVariable(const Ty* given, Node* at);
     // The object that stands for given, a class object as a template argument (TypeTable::objectValue): one for each value, in
     // the whole program.
     std::string templateArgumentObject(const Ty* given, Node* at);

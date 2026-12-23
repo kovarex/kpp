@@ -1,0 +1,84 @@
+// spec: an instance of a function template is a constant template argument ([temp.arg.nontype] 2): `call<&size<i8>>()` and `call<size<i8>>()` give the function size<i8>, another argument than size<i16> ([temp.type] 1), for a parameter of its type, a reference, an `auto` and one whose type an earlier argument is; a function template named without its arguments is the instance of the parameter's type ([over.over])
+// found 2026-12-23: Unreal's Lyra; a specialization for `&size<i8>` was taken for `&size<i16>`, silently, and a call through such a parameter was an error or stopped the compiler
+template<typename T>
+i32 size() { return i32(sizeof(T)); }
+template<typename T>
+constexpr i32 tens() { return i32(sizeof(T)) * 10; }
+
+template<i32 (*F)()>
+i32 call()
+{
+  static i32 calls = 0;
+  return ++calls * 100 + F();
+}
+template<auto F>
+constexpr i32 any() { return F() + 1; }
+template<i32 (&F)()>
+i32 byReference() { return F(); }
+template<auto* F>
+i32 byPointer() { return F(); }
+
+template<typename T, T F>
+struct Typed { static i32 value() { return F(); } };
+template<typename T, i32 (*F)() = &size<T>>
+struct Defaulted { static i32 value() { return F(); } };
+template<typename T>
+using Sized = Typed<i32 (*)(), &size<T>>;
+template<i32 (*F)()>
+struct Held { i32 (*function)() = F; };
+
+template<typename T>
+i32 inside() { return call<&size<T>>(); }
+
+template<auto F>
+struct Tag { };
+template<auto F>
+i32 deduced(Tag<F>) { return F(); }
+template<auto F>
+i32 both(Tag<F>, Tag<F>) { return 1; }
+struct Else { template<typename T> implicit Else(T) { } };
+i32 both(Else, Else) { return 0; }
+
+template<auto F>
+struct Special { static constexpr i32 value = 0; };
+template<>
+struct Special<&size<i8>> { static constexpr i32 value = 1; };
+template<>
+struct Special<&size<i16>> { static constexpr i32 value = 2; };
+template<auto F>
+constexpr i32 special() { return 0; }
+template<>
+constexpr i32 special<&tens<i8>>() { return 1; }
+
+constexpr i32 (*held)() = &tens<i8>;
+
+template<typename T>
+i32 pick(T) { return i32(sizeof(T)); }
+template<typename T>
+i32 pick(T*) { return 100 + i32(sizeof(T)); }
+i32 pick(i64) { return 50; }
+template<i32 (*F)(i8)>
+i32 ofNumber() { return F(1); }
+template<i32 (*F)(i16*)>
+i32 ofPointer() { return F(nullptr); }
+template<i32 (*F)(i64)>
+i32 ofLong() { return F(1); }
+
+i32 main()
+{
+  std::println(call<&size<i8>>(), " ", call<&size<i16>>(), " ", call<size<i8>>(), " ", call<size<i16>>());
+  std::println(any<&size<i8>>(), " ", any<size<i16>>(), " ", byReference<size<i8>>(), " ", byReference<size<i16>>(), " ", byPointer<&size<i32>>());
+  std::println(Typed<i32 (*)(), &size<i8>>::value(), " ", Typed<i32 (*)(), size<i16>>::value());
+  std::println(Defaulted<i8>::value(), " ", Defaulted<i16>::value(), " ", Defaulted<i8, &size<i64>>::value(), " ", Sized<i32>::value());
+  std::println(Held<&size<i8>>().function(), " ", Held<&size<i16>>().function());
+  std::println(inside<i8>(), " ", inside<i64>(), " ", deduced(Tag<&size<i8>>()), " ", deduced(Tag<&size<i16>>()));
+  std::println(std::isSame<Tag<&size<i8>>, Tag<size<i8>>>, " ", std::isSame<Tag<&size<i8>>, Tag<&size<i16>>>, " ", std::isSame<Tag<held>, Tag<&tens<i8>>>, " ", std::isSame<Tag<held>, Tag<&tens<i16>>>);
+  std::println(both(Tag<&size<i8>>(), Tag<&size<i8>>()), " ", both(Tag<&size<i8>>(), Tag<&size<i16>>()));
+  std::println(Special<&size<i8>>::value, " ", Special<&size<i16>>::value, " ", Special<&size<i32>>::value, " ", special<&tens<i8>>(), " ", special<&tens<i16>>());
+  constexpr i32 constant = any<&tens<i8>>();
+  constexpr i32 other = any<&tens<i16>>();
+  constexpr i32 twice = any<&any<&any<&tens<i8>>>>();
+  std::println(constant, " ", any<&tens<i8>>(), " ", other, " ", any<&tens<i16>>(), " ", twice, " ", any<&any<&any<&tens<i8>>>>());
+  std::println(ofNumber<&pick>(), " ", ofPointer<&pick>(), " ", ofLong<&pick>(), " ", ofLong<&pick<i64>>(), " ", ofNumber<pick>(), " ", ofPointer<pick<i16>>());
+  return 0;
+}
