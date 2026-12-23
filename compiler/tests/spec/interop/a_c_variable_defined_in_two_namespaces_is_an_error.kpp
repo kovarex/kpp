@@ -1,0 +1,15 @@
+// spec: a second definition of a C variable is an error wherever it stands: two namespaces' variables of C linkage and one name are one variable ([dcl.link] 6)
+// found beside Blender's `sequencer_context_dir` (2026-12-23): LLVM refused the module, "redefinition of comdat '$twice'"
+// error: a_c_variable_defined_in_two_namespaces_is_an_error.kpp:11: error: the C variable twice is defined twice (first at line 6)
+namespace one
+{
+  extern "C" i32 twice = 1;
+  extern "C" const i32 limit = 8; // (one constant written alike in both: one constant)
+}
+namespace two
+{
+  extern "C" i32 twice = 2;
+  extern "C" const i32 limit = 8;
+}
+
+i32 main() { return one::twice + two::limit - one::limit; }

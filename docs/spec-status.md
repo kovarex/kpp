@@ -4165,6 +4165,8 @@ runs the command above, which builds nothing, and commits the file with it.
 | Snippet | Construct | Status | Factorio | Note |
 |---|---|---|---|---|
 | `interop/a_c_character_function_is_an_algorithms_argument.kpp` | a C function of a header that declares it and defines it inline as well (glibc's toupper and tolower) is given to the library's algorithms by its name, as one declared once is (isalpha) | pass |  |  |
+| `interop/a_c_variable_defined_in_two_namespaces_is_an_error.kpp` | a second definition of a C variable is an error wherever it stands: two namespaces' variables of C linkage and one name are one variable ([dcl.link] 6) | pass |  |  |
+| `interop/a_c_variable_is_one_whatever_namespaces_declare_it.kpp` | a variable of C linkage is one variable whatever namespaces declare it ([dcl.link] 6), its definition in one of them everyone's | pass |  |  |
 | `interop/a_constant_that_asks_whether_a_weak_declaration_is_null_is_an_error.kpp` | whether the address of a weak declaration is null is the link's to say: no constant expression asks it, as in C++; a weak definition's address is never null | pass |  |  |
 | `interop/a_function_type_written_in_extern_c_is_cs.kpp` | a function type that is written inside extern "C" is C's ([dcl.link] 5): a typedef's, an alias's, a member's and a parameter's pointer, in a block and after the words alone; one that takes or returns a class by value is called as C's functions are, and takes them | pass |  |  |
 | `interop/a_kpp_function_given_to_a_pointer_written_in_extern_c_is_an_error.kpp` | a function pointer type written inside extern "C" that takes or returns a class by value takes no function that is not C's: the call would pass the class as the function does not take it | pass |  |  |

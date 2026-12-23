@@ -615,6 +615,7 @@ void GlobalScope::finishIndex()
     impl->sortEntries(own, seen);
   for (auto& [audience, own] : impl->audienceScopes)
     impl->sortEntries(own, seen);
+  impl->linkCVariables();
   impl->collectTemplateParamNames(&impl->root);
   // A file's private names are in its own scope, which no entry of the global scope reaches: their templates' parameters
   // too (until 2026-11-30 `private template<i32 N>` kept N a constrained type parameter, so `times<5>(2)` had no candidate,
@@ -5756,6 +5757,7 @@ bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
   }
   impl->sortAdded(names, attached); // in declaration order, as finishIndex leaves them
   impl->cFunctions.clear();
+  impl->cVariables.clear();
   impl->forgetMergedOverloads();
   return whole;
 }

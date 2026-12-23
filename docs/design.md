@@ -412,7 +412,7 @@ re2, a vendor's SDK) gets a thin C interface or a port.
 - **C linkage is the entity's.** A function or a variable of a namespace that is declared `extern "C"` and declared or
   defined again without it is C's all the same ([dcl.link] 5): after `extern "C" const char* names[];`, `const char*
   names[] = {"a"};` defines C's `names`, the variable that C code and another namespace's `extern "C"` declaration of
-  the name mean.
+  the name mean. A second definition of it, in another namespace too, is an error.
 - **`#pragma pack`** in an imported header lays its structs and unions out as the C compiler does, every form of
   MSVC's and clang's (`pack(n)`, `pack()`, `push`, `pop`, labels, `show`, `_Pragma`): the import gives each definition
   under a packing `__kpp_pack(n)` after `struct` (applyPragmaPack), and a member's alignment is at most n. A required
