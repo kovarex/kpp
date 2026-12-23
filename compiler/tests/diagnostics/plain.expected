@@ -1,6 +1,7 @@
 tests\diagnostics\diagnostics.kpp:10: error: 'Project' is not declared
-tests\diagnostics\diagnostics.kpp:13: error: a pointer (const char*) does not convert to int32 without a cast (in main())
+tests\diagnostics\diagnostics.kpp:13: error: a pointer (const char*) does not convert to int32 without a cast: a pointer converts to bool and to other pointers only
 tests\diagnostics\diagnostics.kpp:18: error: 'undefinedCall' is not declared
 tests\diagnostics\diagnostics.kpp:19: error: 'missingValue' is not declared
+tests\diagnostics\diagnostics.kpp:21: error: codegen does not support MSVC's __asm statement yet (in gapOfCodegen())
 tests\diagnostics\diagnostics.kpp:3: error: static assertion failed: "one is not two"
 tests\diagnostics\diagnostics.kpp:6: error: 'undefinedThing' is not declared
