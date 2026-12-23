@@ -1622,6 +1622,401 @@ static std::vector<std::string> unreachedOnDemand(Shared& sh, unsigned threads, 
   return unreached;
 }
 
+// The same asked from the other end, by a kept session's build that took a naming away from a few functions made on demand
+// (candidates, each defined) or a use from a few layouts (asked, as above; spelled: every type that leads to one of them): who
+// names them, who names those, until a text of no function made on demand does. What none leads to is unreached, and what its
+// own texts name is asked about next. Every other function made on demand is reached, as each build drops what it leaves
+// unreached. Each step is a pass on the threads over the names of every definition, with the few looked for, and most calls
+// taken out need one or two: the function is still called by one of the program's, or by a template's instance that one of the
+// program's calls. (Until 2026-12-30 what reaches what was worked out over all of the game's 170,000 instead: 0.036 s in half
+// of its small edits.) False where it takes many steps or functions, which is no faster. ownOperator(name): whether it is the call
+// operator of a lambda written in no function (Shared::ownCallOperators).
+template<typename F>
+static bool unreachedFrom(Shared& sh, unsigned threads, const NameKeySet& candidates, const std::vector<const Ty*>& asked,
+                          const std::unordered_map<const Ty*, const StructInfo*>& spelled, F&& ownOperator, std::vector<std::string>& unreached,
+                          std::vector<const Ty*>& unusedAsked)
+{
+  auto onDemand = [&](const std::string& name)
+  { return !sh.programOwned(name) && sh.definedIn.count(name) && (sh.requested.contains(name) || sh.thunkClosures.count(name) || ownOperator(name)); };
+  constexpr uint32_t none = UINT32_MAX;
+  constexpr size_t mostSteps = 16, mostNodes = 4096;
+  struct Namer
+  {
+    const std::string* function;
+    bool linked = false; // (among the nodes, with this one in its names)
+  };
+  struct Node
+  {
+    std::string name; // a function's; empty: a layout's
+    const Ty* layout = nullptr;
+    const StructInfo* info = nullptr;
+    std::vector<const Shared::Definition*> definitions; // what its emission wrote: its own, its lambdas'
+    std::vector<const Shared::OwnedEntry*> statics;
+    std::vector<Namer> namers;                          // the functions whose texts name it
+    std::vector<uint32_t> names;                        // the nodes that its texts name, as far as they were asked about
+    bool made = false;                                  // it has a definition of its own (else its texts are no function's made on demand)
+    bool queued = false;                                // (it is asked about in the next step)
+    bool asked = false, askedOthers = false;            // who names it: the functions' texts, then the others
+    bool reached = false;
+  };
+  std::vector<Node> nodes;
+  NameKeyMap<uint32_t> numbers;
+  std::unordered_map<const StructInfo*, uint32_t> layoutNumbers;
+  std::vector<uint32_t> now, work;
+  auto ask = [&](uint32_t n)
+  {
+    if (!nodes[n].asked && !nodes[n].reached && !std::exchange(nodes[n].queued, true))
+      now.push_back(n);
+  };
+  auto functionNode = [&](const std::string& name)
+  {
+    const uint32_t n = uint32_t(nodes.size());
+    numbers.emplace(name, n);
+    nodes.push_back({name});
+    ask(n);
+    return n;
+  };
+  for (const std::string& name : candidates)
+    functionNode(name);
+  for (const Ty* key : asked)
+    if (auto it = sh.structs.find(key); it != sh.structs.end() && !it->second.vtableText.empty() && layoutNumbers.emplace(&it->second, uint32_t(nodes.size())).second)
+    {
+      nodes.push_back({std::string(), key, &it->second});
+      ask(uint32_t(nodes.size() - 1));
+    }
+  auto reach = [&](uint32_t n)
+  {
+    work.push_back(n);
+    while (!work.empty())
+    {
+      Node& node = nodes[work.back()];
+      work.pop_back();
+      if (!std::exchange(node.reached, true))
+        work.insert(work.end(), node.names.begin(), node.names.end());
+    }
+  };
+  auto link = [&](uint32_t by, uint32_t named)
+  {
+    if (nodes[by].reached)
+      reach(named);
+    else if (by != named)
+      nodes[by].names.push_back(named);
+  };
+  // The names of some nodes, each found by its length first: most names of a text are of another one, and are not read. (A layout's are
+  // its tables': the lines `@name = ...` of their text.)
+  struct Index
+  {
+    NameViewKeyMap<uint32_t> names;
+    uint64_t lengths[64] = {};
+    void add(std::string_view name, uint32_t node)
+    {
+      names.emplace(name, node);
+      const size_t length = std::min<size_t>(name.size(), 4095);
+      lengths[length / 64] |= uint64_t(1) << (length % 64);
+    }
+    bool wants(size_t length) const { return length = std::min<size_t>(length, 4095), (lengths[length / 64] >> (length % 64) & 1) != 0; }
+    uint32_t find(std::string_view name) const
+    {
+      if (!wants(name.size()))
+        return none;
+      auto it = names.find(name);
+      return it == names.end() ? none : it->second;
+    }
+  };
+  // (a text that names the call operator which a constant holds uses the instance that makes it, Shared::constantOperators)
+  auto addTo = [&](Index& index, uint32_t n)
+  {
+    if (!nodes[n].layout)
+    {
+      index.add(nodes[n].name, n);
+      for (const auto& [name, writer] : sh.constantOperators)
+        if (writer == nodes[n].name)
+          index.add(name, n);
+      return;
+    }
+    const std::string_view text = nodes[n].info->vtableText;
+    for (size_t from = 0; from < text.size();)
+    {
+      size_t end = text.find('\n', from);
+      end = end == std::string_view::npos ? text.size() : end + 1;
+      const std::string_view line = text.substr(from, end - from);
+      if (size_t is = line.find(" = "); line.starts_with("@") && is != std::string_view::npos)
+        index.add(line.substr(0, is), n);
+      from = end;
+    }
+  };
+  // (a text read line by line: a `declare` line names what it declares, no use of it)
+  auto scan = [](std::string_view text, auto&& name)
+  {
+    for (size_t from = 0; from < text.size();)
+    {
+      size_t end = text.find('\n', from);
+      end = end == std::string_view::npos ? text.size() : end + 1;
+      const std::string_view line = text.substr(from, end - from);
+      if (!line.starts_with("declare "))
+        irNamesIn(line, [&](size_t at, size_t length) { name(line.substr(at, length)); });
+      from = end;
+    }
+  };
+  const unsigned workers = std::max(1u, std::min(threads, sh.moduleCount));
+  // One step: the functions whose texts name one of these, or use one's layout, and each one's own texts.
+  auto askFunctions = [&](const std::vector<uint32_t>& these)
+  {
+    struct Found
+    {
+      std::vector<std::pair<uint32_t, const std::string*>> namers;
+      std::vector<std::pair<uint32_t, const Shared::Definition*>> definitions;
+      std::vector<std::pair<uint32_t, const Shared::OwnedEntry*>> statics;
+    };
+    Index index;
+    std::unordered_map<const Ty*, uint32_t> layouts;
+    uint64_t layoutBits = 0;
+    for (uint32_t n : these)
+    {
+      nodes[n].asked = true;
+      addTo(index, n);
+      if (nodes[n].layout)
+        for (const auto& [type, info] : spelled)
+          if (info == nodes[n].info)
+          {
+            layouts.emplace(type, n);
+            layoutBits |= Shared::listBit(type);
+          }
+    }
+    std::vector<Found> found(workers);
+    std::atomic<unsigned> nextModule{0};
+    auto pass = [&](unsigned t)
+    {
+      Found& into = found[t];
+      for (unsigned k; (k = nextModule++) < sh.moduleCount;)
+      {
+        for (const Shared::Definition& d : sh.definitions[k])
+        {
+          const uint32_t own = index.find(d.owner);
+          if (own != none)
+            into.definitions.push_back({own, &d});
+          for (auto [at, length] : d.names)
+            if (index.wants(length))
+              if (uint32_t named = index.find(std::string_view(d.text).substr(at, length)); named != none && named != own)
+                into.namers.push_back({named, &d.owner});
+          if (d.layoutBits & layoutBits)
+            for (const Ty* used : d.layouts)
+              if (auto it = layouts.find(used); it != layouts.end())
+                into.namers.push_back({it->second, &d.owner});
+        }
+        for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
+        {
+          const uint32_t own = index.find(o.owner);
+          if (own != none)
+            into.statics.push_back({own, &o});
+          scan(o.text, [&](std::string_view name)
+          {
+            if (uint32_t named = index.find(name); named != none && named != own)
+              into.namers.push_back({named, &o.owner});
+          });
+        }
+      }
+    };
+    onThreads(workers, pass);
+    for (const Found& f : found)
+    {
+      for (auto [n, definition] : f.definitions)
+      {
+        nodes[n].definitions.push_back(definition);
+        nodes[n].made = nodes[n].made || definition->name == definition->owner;
+      }
+      for (auto [n, entry] : f.statics)
+        nodes[n].statics.push_back(entry);
+      for (auto [n, function] : f.namers)
+        if (nodes[n].namers.empty() || nodes[n].namers.back().function != function)
+          nodes[n].namers.push_back({function});
+    }
+    for (uint32_t n : these)
+      if (!nodes[n].layout && !nodes[n].made)
+        reach(n);
+  };
+  // The texts of no function made on demand, as unreachedOnDemand reads them.
+  auto askOthers = [&](const std::vector<uint32_t>& these)
+  {
+    Index index;
+    bool layouts = false;
+    for (uint32_t n : these)
+    {
+      nodes[n].askedOthers = true;
+      addTo(index, n);
+      layouts = layouts || nodes[n].layout;
+    }
+    std::vector<std::string_view> texts;
+    auto addText = [&](std::string_view text)
+    {
+      constexpr size_t piece = size_t(1) << 18;
+      while (text.size() > piece)
+      {
+        size_t end = text.find('\n', piece);
+        if (end == std::string_view::npos)
+          break;
+        texts.push_back(text.substr(0, end + 1));
+        text.remove_prefix(end + 1);
+      }
+      if (!text.empty())
+        texts.push_back(text);
+    };
+    addText(sh.shared.text);
+    eachKeptDeclarations(sh, addText);
+    for (const SharedText* text : {&sh.shared, &sh.decls})
+      for (const std::string& entry : text->entries)
+        addText(entry);
+    // (named, and the asked layout that names it: its tables, or a class that has one, are no use by the program)
+    std::vector<std::vector<std::pair<uint32_t, uint32_t>>> found(workers);
+    auto held = [&](std::vector<std::pair<uint32_t, uint32_t>>& into, uint32_t holder, const Ty* field)
+    {
+      while (field && field->kind == TyKind::Array)
+        field = field->inner;
+      if (auto it = field ? spelled.find(field) : spelled.end(); it != spelled.end())
+        if (auto known = layoutNumbers.find(it->second); known != layoutNumbers.end() && known->second != holder)
+          into.push_back({known->second, holder});
+    };
+    // (an asked layout's tables in a module's own declarations are the layout's text)
+    auto tablesOfAsked = [&](const std::string& entry)
+    {
+      return std::any_of(layoutNumbers.begin(), layoutNumbers.end(), [&](const auto& layout) { return layout.first->vtableText == entry; });
+    };
+    const size_t buckets = sh.structs.bucket_count(), parts = buckets / 1024 + 1;
+    std::atomic<unsigned> nextModule{0};
+    std::atomic<size_t> nextText{0}, nextPart{0};
+    auto pass = [&](unsigned t)
+    {
+      std::vector<std::pair<uint32_t, uint32_t>>& into = found[t];
+      auto read = [&](std::string_view text, uint32_t holder)
+      {
+        scan(text, [&](std::string_view name)
+        {
+          if (uint32_t named = index.find(name); named != none && named != holder)
+            into.push_back({named, holder});
+        });
+      };
+      for (size_t i; (i = nextText++) < texts.size();)
+        read(texts[i], none);
+      for (unsigned k; (k = nextModule++) < sh.moduleCount;)
+        for (const std::vector<std::string>* entries : {&sh.keptModuleEntries[k], &sh.moduleDecls[k].entries})
+          for (const std::string& entry : *entries)
+            if (!tablesOfAsked(entry))
+              read(entry, none);
+      for (size_t part; (part = nextPart++) < parts;)
+        for (size_t b = buckets * part / parts; b < buckets * (part + 1) / parts; ++b)
+          for (auto it = sh.structs.cbegin(b); it != sh.structs.cend(b); ++it)
+          {
+            const StructInfo& info = it->second;
+            auto self = layoutNumbers.find(&info);
+            const uint32_t holder = self == layoutNumbers.end() ? none : self->second;
+            read(info.vtableText, holder);
+            if (layouts)
+              for (const std::vector<const Ty*>* fields : {&info.fieldTypes, &info.memberTypes})
+                for (const Ty* field : *fields)
+                  held(into, holder, field);
+          }
+    };
+    onThreads(workers, pass);
+    for (const Shared::Startup& s : sh.startups)
+      if (uint32_t named = index.find(s.function); named != none)
+        found[0].push_back({named, none});
+    if (layouts)
+    {
+      for (const auto& [type, closure] : sh.closures)
+        for (const Ty* field : closure.fieldTypes)
+          held(found[0], none, field);
+      for (const auto& [name, constant] : sh.constantGlobals)
+        for (const Ty* measured : constant.layouts)
+          held(found[0], none, measured);
+    }
+    for (const auto& pairs : found)
+      for (auto [named, holder] : pairs)
+        if (holder == none)
+          reach(named);
+        else
+          link(holder, named);
+  };
+  for (size_t step = 0; !now.empty(); ++step)
+  {
+    if (step == mostSteps || nodes.size() > mostNodes)
+      return false;
+    askFunctions(std::exchange(now, {}));
+    // A text of the program names it, or some that are asked about next: at first a few of those that name it, as nearly every
+    // function is reached and one is enough.
+    for (uint32_t n = 0, count = uint32_t(nodes.size()); n < count; ++n)
+    {
+      size_t few = step < 3 ? 4 : SIZE_MAX;
+      for (size_t i = 0; !nodes[n].reached && nodes[n].asked && i < nodes[n].namers.size(); ++i)
+      {
+        const std::string& function = *nodes[n].namers[i].function;
+        if (nodes[n].namers[i].linked)
+          continue;
+        auto known = numbers.find(function);
+        if (known == numbers.end() && !onDemand(function))
+          reach(n);
+        else if (known != numbers.end() || few)
+        {
+          few -= known == numbers.end();
+          nodes[n].namers[i].linked = true;
+          const uint32_t by = known == numbers.end() ? functionNode(function) : known->second;
+          link(by, n);
+          ask(by);
+        }
+      }
+    }
+    // (not one that names only functions that are reached meanwhile)
+    std::erase_if(now, [&](uint32_t n)
+    {
+      if (std::any_of(nodes[n].names.begin(), nodes[n].names.end(), [&](uint32_t named) { return !nodes[named].reached; }))
+        return false;
+      nodes[n].queued = false;
+      return true;
+    });
+    if (!now.empty())
+      continue;
+    std::vector<uint32_t> left;
+    for (uint32_t n = 0; n < nodes.size(); ++n)
+      if (nodes[n].asked && !nodes[n].reached && !nodes[n].askedOthers)
+        left.push_back(n);
+    if (!left.empty())
+      askOthers(left);
+    // Those left are unreached, and what they name lost a naming too.
+    for (uint32_t n : left)
+      if (!nodes[n].reached)
+      {
+        auto named = [&](std::string_view view)
+        {
+          std::string name(view);
+          if (auto writer = sh.constantOperators.find(name); writer != sh.constantOperators.end())
+            name = writer->second;
+          if (auto known = numbers.find(name); known != numbers.end())
+            ask(known->second);
+          else if (onDemand(name))
+            functionNode(name);
+        };
+        const std::vector<const Shared::Definition*> definitions = nodes[n].definitions;
+        const std::vector<const Shared::OwnedEntry*> statics = nodes[n].statics;
+        for (const Shared::Definition* d : definitions)
+          for (auto [at, length] : d->names)
+            named(std::string_view(d->text).substr(at, length));
+        for (const Shared::OwnedEntry* o : statics)
+          scan(o->text, named);
+        if (nodes[n].layout)
+          scan(nodes[n].info->vtableText, named);
+      }
+  }
+  for (const Node& node : nodes)
+    if (node.askedOthers && !node.reached)
+    {
+      if (node.layout)
+        unusedAsked.push_back(node.layout);
+      else
+        unreached.push_back(node.name);
+    }
+  std::sort(unreached.begin(), unreached.end());
+  return true;
+}
+
 // The function an entry of the shared definitions defines, when that is all it holds (its comdat
 // line, then one linkonce_odr definition: a destructor helper `@kpp.dtor.<class>`, a runtime
 // function such as `@kpp_throw`), with its header; an empty name for any other entry.
@@ -7563,58 +7958,41 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     if (ask && !failing && assembleModules)
     {
       auto asked = std::chrono::steady_clock::now();
-      // First the usual case of a call taken out, its function still called from elsewhere: a candidate that a program
-      // function's text names (its definition's, its lambdas') is reached, whatever else names it; so is a class whose
-      // layout such a text uses. One pass over those texts' names with the few candidates, on the threads: 0.005 s on the
-      // game (80,270 of its 265,404 definitions), against 0.039 s for what reaches what, which only what is left asks.
-      if (!open && (!candidates.empty() || !lostLayouts.empty()))
-      {
-        std::vector<const std::string*> list;
-        NameViewKeyMap<uint32_t> index;
-        size_t shortest = SIZE_MAX, longest = 0;
-        for (const std::string& name : candidates)
-        {
-          index.emplace(name, uint32_t(list.size()));
-          list.push_back(&name);
-          shortest = std::min(shortest, name.size());
-          longest = std::max(longest, name.size());
-        }
-        std::unordered_map<const Ty*, uint32_t> layoutIndex;
-        for (const Ty* t : lostLayouts)
-          layoutIndex.emplace(t, uint32_t(layoutIndex.size()));
-        const unsigned workers = std::max(1u, std::min(session.threads, sh.moduleCount));
-        std::vector<std::vector<char>> namedBy(workers, std::vector<char>(list.size(), 0)), usedBy(workers, std::vector<char>(layoutIndex.size(), 0));
-        std::atomic<unsigned> nextModule{0};
-        auto byProgram = [&](unsigned t)
-        {
-          for (unsigned k; (k = nextModule++) < sh.moduleCount;)
-            for (const Shared::Definition& d : sh.definitions[k])
-              if (sh.programOwned(d.owner))
-              {
-                for (auto [at, length] : d.names)
-                  if (length >= shortest && length <= longest)
-                    if (auto it = index.find(std::string_view(d.text).substr(at, length)); it != index.end())
-                      namedBy[t][it->second] = 1;
-                if (!layoutIndex.empty())
-                  for (const Ty* used : d.layouts)
-                    if (auto it = layoutIndex.find(used); it != layoutIndex.end())
-                      usedBy[t][it->second] = 1;
-              }
-        };
-        onThreads(workers, byProgram);
-        std::vector<std::string> reached;
-        for (size_t i = 0; i < list.size(); ++i)
-          if (std::any_of(namedBy.begin(), namedBy.end(), [&](const std::vector<char>& by) { return by[i] != 0; }))
-            reached.push_back(*list[i]);
-        for (const std::string& name : reached)
-          candidates.erase(name);
-        for (auto& [type, i] : layoutIndex)
-          if (std::any_of(usedBy.begin(), usedBy.end(), [&](const std::vector<char>& by) { return by[i] != 0; }))
-            lostLayouts.erase(type);
-      }
       std::vector<const Ty*> unusedLayouts;
-      if (open || !candidates.empty() || !lostLayouts.empty())
-        unreachedNow = unreachedOnDemand(sh, session.threads, false, std::vector<const Ty*>(lostLayouts.begin(), lostLayouts.end()), &unusedLayouts);
+      const std::vector<const Ty*> layoutsAsked(lostLayouts.begin(), lostLayouts.end());
+      bool answered = false;
+      if (!open)
+      {
+        std::unordered_map<const Ty*, const StructInfo*> spelled;
+        for (const Ty* t : layoutsAsked)
+          spelled.emplace(t, &sh.structs.find(t)->second);
+        if (!spelled.empty())
+        {
+          std::unordered_set<const StructInfo*> infos;
+          for (const auto& [t, info] : spelled)
+            infos.insert(info);
+          for (auto* entry : entriesWhere(sh.structsByType, [&](auto& entry) { return infos.count(entry.second) != 0; }))
+            spelled.emplace(entry->first, entry->second);
+        }
+        std::vector<std::string> gone;
+        answered = unreachedFrom(sh, session.threads, candidates, layoutsAsked, spelled, [&](const std::string& name) { return ownOperatorOf(name) != nullptr; }, gone,
+                                 unusedLayouts);
+        if (answered)
+          unreachedNow = std::move(gone);
+        else
+          unusedLayouts.clear();
+        if (answered && sh.checkBarrier) // (the specification's runs: what every text gives)
+        {
+          std::vector<const Ty*> unusedInAll;
+          const std::vector<std::string> inAll = unreachedOnDemand(sh, session.threads, false, layoutsAsked, &unusedInAll);
+          if (inAll != unreachedNow || std::set<const Ty*>(unusedInAll.begin(), unusedInAll.end()) != std::set<const Ty*>(unusedLayouts.begin(), unusedLayouts.end()))
+            out.errors.push_back("codegen: of the functions made on demand no text reaches " + std::to_string(inAll.size()) + " (" + (inAll.empty() ? "" : inAll.front()) + "), and " +
+                                 std::to_string(unreachedNow.size()) + " (" + (unreachedNow.empty() ? "" : unreachedNow.front()) + ") by who names them; of the layouts " +
+                                 std::to_string(unusedInAll.size()) + " and " + std::to_string(unusedLayouts.size()));
+        }
+      }
+      if (!answered)
+        unreachedNow = unreachedOnDemand(sh, session.threads, false, layoutsAsked, &unusedLayouts);
       out.unreachedAsked = std::chrono::duration<double>(std::chrono::steady_clock::now() - asked).count();
       // A polymorphic class instance that no text uses any more: its member functions are among the unreached ones, which go in the
       // next rebuild, and its layout goes there with its destructor helper, once none of their texts uses it (unusedBefore, below);
