@@ -1,0 +1,202 @@
+// spec: an object of a variable template that is built at the program's start, or by each thread, goes with its last use in a compile server's build, with the functions that build and destroy it, and so does one of zeros; each comes back with the next use, as in a build from scratch
+// steps: incremental
+//--- step: the program
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T> Entry entry = Entry(i32(sizeof(T)));
+template<typename T> thread_local Entry mine = Entry(i32(sizeof(T)) * 10);
+template<typename T> i32 zero;
+
+template<typename T> i32 ask() { return entry<T>.value; }
+template<typename T> i32 askMine() { return mine<T>.value; }
+template<typename T> i32 other()
+{
+  i32 a = 0;
+  for (i32 k = 0; k < 3; ++k)
+    a += i32(sizeof(T));
+  return a;
+}
+
+i32 main()
+{
+  std::println(other<i64>());
+  std::println(ask<i64>());
+  std::println(askMine<i64>());
+  std::println("zero ", zero<i64>);
+  return 0;
+}
+// expect: made 8
+// expect: 24
+// expect: 8
+// expect: made 80
+// expect: 80
+// expect: zero 0
+// expect: gone 80
+// expect: gone 8
+//--- step: the thread's last use gone
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T> Entry entry = Entry(i32(sizeof(T)));
+template<typename T> thread_local Entry mine = Entry(i32(sizeof(T)) * 10);
+template<typename T> i32 zero;
+
+template<typename T> i32 ask() { return entry<T>.value; }
+template<typename T> i32 askMine() { return mine<T>.value; }
+template<typename T> i32 other()
+{
+  i32 a = 0;
+  for (i32 k = 0; k < 3; ++k)
+    a += i32(sizeof(T));
+  return a;
+}
+
+i32 main()
+{
+  std::println(other<i64>());
+  std::println(ask<i64>());
+  std::println("zero ", zero<i64>);
+  return 0;
+}
+// expect: made 8
+// expect: 24
+// expect: 8
+// expect: zero 0
+// expect: gone 8
+//--- step: every last use gone
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T> Entry entry = Entry(i32(sizeof(T)));
+template<typename T> thread_local Entry mine = Entry(i32(sizeof(T)) * 10);
+template<typename T> i32 zero;
+
+template<typename T> i32 ask() { return entry<T>.value; }
+template<typename T> i32 askMine() { return mine<T>.value; }
+template<typename T> i32 other()
+{
+  i32 a = 0;
+  for (i32 k = 0; k < 3; ++k)
+    a += i32(sizeof(T));
+  return a;
+}
+
+i32 main()
+{
+  std::println(other<i64>());
+  return 0;
+}
+// expect: 24
+//--- step: a line added
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T> Entry entry = Entry(i32(sizeof(T)));
+template<typename T> thread_local Entry mine = Entry(i32(sizeof(T)) * 10);
+template<typename T> i32 zero;
+
+template<typename T> i32 ask() { return entry<T>.value; }
+template<typename T> i32 askMine() { return mine<T>.value; }
+template<typename T> i32 other()
+{
+  i32 a = 0;
+  for (i32 k = 0; k < 3; ++k)
+    a += i32(sizeof(T));
+  return a;
+}
+
+i32 main()
+{
+  std::println(other<i64>());
+  std::println("end");
+  return 0;
+}
+// expect: 24
+// expect: end
+//--- step: used again
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T> Entry entry = Entry(i32(sizeof(T)));
+template<typename T> thread_local Entry mine = Entry(i32(sizeof(T)) * 10);
+template<typename T> i32 zero;
+
+template<typename T> i32 ask() { return entry<T>.value; }
+template<typename T> i32 askMine() { return mine<T>.value; }
+template<typename T> i32 other()
+{
+  i32 a = 0;
+  for (i32 k = 0; k < 3; ++k)
+    a += i32(sizeof(T));
+  return a;
+}
+
+i32 main()
+{
+  std::println(other<i64>());
+  std::println(ask<i64>());
+  std::println(askMine<i64>());
+  std::println("zero ", zero<i64>);
+  return 0;
+}
+// expect: made 8
+// expect: 24
+// expect: 8
+// expect: made 80
+// expect: 80
+// expect: zero 0
+// expect: gone 80
+// expect: gone 8
+//--- step: the program's own object alone
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T> Entry entry = Entry(i32(sizeof(T)));
+template<typename T> thread_local Entry mine = Entry(i32(sizeof(T)) * 10);
+template<typename T> i32 zero;
+
+template<typename T> i32 ask() { return entry<T>.value; }
+template<typename T> i32 askMine() { return mine<T>.value; }
+template<typename T> i32 other()
+{
+  i32 a = 0;
+  for (i32 k = 0; k < 3; ++k)
+    a += i32(sizeof(T));
+  return a;
+}
+
+i32 main()
+{
+  std::println(other<i64>());
+  std::println(askMine<i64>());
+  return 0;
+}
+// expect: 24
+// expect: made 80
+// expect: 80
+// expect: gone 80

@@ -1400,8 +1400,10 @@ auto codegen::Emitter::considerStartupGlobal(VariableDecl* v, std::vector<Variab
 {
   if (specializesVariableTemplate(v))
   {
-    if (v->init && !(v->flags & (DF_Constexpr | DF_ThreadLocal)) && !(v->file && v->file->isImported) && !global.isTemplateContext(v))
-      out.push_back(v); // (`template <> i32 counter<i64> = first();`: refused where it is no constant, emitStartupGlobal)
+    // (`template <> i32 counter<i64> = first();`: built whether anything names it or not, emitStartupGlobal; a class's member
+    // without an initializer declares, [temp.expl.spec] 14)
+    if ((v->init || !global.owningClass(v)) && !(v->flags & (DF_Constexpr | DF_ThreadLocal)) && !(v->file && v->file->isImported) && !global.isTemplateContext(v))
+      out.push_back(v);
     return;
   }
   VariableDecl* def = variableDefinition(v);
@@ -1473,7 +1475,7 @@ auto codegen::Emitter::emitStartupGlobal(VariableDecl* v, const Ty* classTy) -> 
   try
   {
     if (specializesVariableTemplate(v))
-      requireConstantSpecialization(v);
+      buildSpecialization(v);
     else
       globalFor(v, v, classTy);
   }
@@ -1484,15 +1486,29 @@ auto codegen::Emitter::emitStartupGlobal(VariableDecl* v, const Ty* classTy) -> 
   currentFile = nullptr;
 }
 
-auto codegen::Emitter::requireConstantSpecialization(VariableDecl* v) -> void
+auto codegen::Emitter::buildSpecialization(VariableDecl* v) -> void
 {
   const Ty* t = global.typeOfDecl(v);
-  if (!t || !t->isKnown() || (v->init->kind == NodeKind::LiteralExpr && !isClass(types.stripRef(t))) || (t->isReference() && v->init->kind == NodeKind::NameExpr))
+  if (!t || !t->isKnown() || (v->init && v->init->kind == NodeKind::LiteralExpr && !isClass(types.stripRef(t))) || (!v->init && !needsConstruction(t, v) && !needsDestruction(t, v)))
     return;
-  PreEvaluated value;
-  preEvaluateGlobal(v, v, nullptr, value);
-  if (!value.scalar && !value.data)
-    unsupported(v, "a variable template built at startup (" + writtenName(v) + ")");
+  if (t->isReference() || !needsDestruction(t, v))
+  {
+    PreEvaluated value;
+    preEvaluateGlobal(v, v, nullptr, value);
+    if (value.scalar || value.data)
+      return; // (constant data that nothing destroys: made where something names it)
+  }
+  VariableDecl* primary = global.specializedVariableTemplate(v);
+  if (!primary)
+    unsupported(v, "the specialization " + writtenName(v) + " of a variable template it does not find (internal)");
+  NameExpr written{};
+  written.kind = NodeKind::NameExpr;
+  written.token = v->token;
+  written.name = v->name;
+  ConstContextScope context(*this, v);
+  const VariableInstance of = variableInstance(primary, variableTemplateArgs(&written, primary, nullptr, v), nullptr);
+  if (of.source == v)
+    variableInstanceGlobal(primary, of, types.unqualified(types.stripRef(t)), v);
 }
 
 auto codegen::Emitter::collectFunctions(Span<Decl*> decls, std::vector<FunctionDecl*>& out) -> void

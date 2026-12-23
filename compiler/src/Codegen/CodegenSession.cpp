@@ -3202,21 +3202,27 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
 // type, an object of numbers alone (pureData: its text made from the value), a null or a string literal for a pointer. An
 // object naming other globals, functions or strings is not asked for (its text is made under the shared lock, claiming what it
 // names), nor is a thread_local, an object built first for its vtable pointers, a member of a class template's instance, or
-// constant data's destruction alone (GlobalBuild::ExitOnly).
+// constant data's destruction alone (GlobalBuild::ExitOnly). A variable template's object is one where its value has any.
 static bool constantNow(Emitter& e, const Shared::GlobalInit& g)
 {
   if (g.perThread || g.build == Shared::GlobalBuild::ExitOnly || g.startupAt || !g.t || g.t->isReference())
     return false;
   VariableDecl* v = g.v;
-  if (e.global.isTemplateContext(v))
+  const bool instance = !g.args.empty(); // (a variable template's object)
+  if (!instance && e.global.isTemplateContext(v))
     return false;
-  if (Decl* owner = e.global.owningClass(v); owner && (!owner->templateParams.empty() || e.global.isTemplateContext(owner)))
+  if (Decl* owner = e.global.owningClass(v); !instance && owner && (!owner->templateParams.empty() || e.global.isTemplateContext(owner)))
     return false;
   Emitter::PreEvaluated pre;
+  bool constant = false;
   size_t errorsBefore = e.errors.size(), inlinedBefore = e.inlinedNow.size(), hiddenBefore = e.hiddenErrors;
   try
   {
-    e.preEvaluateGlobal(v, g.at, nullptr, pre);
+    bool layoutFailed = false;
+    if (instance)
+      constant = e.global.variableTemplateValueFor(v, g.args, e.foldHooks(g.at, layoutFailed)).has_value();
+    else
+      e.preEvaluateGlobal(v, g.at, nullptr, pre);
   }
   catch (Emitter::Unsupported&)
   {
@@ -3226,6 +3232,8 @@ static bool constantNow(Emitter& e, const Shared::GlobalInit& g)
   e.hiddenErrors = hiddenBefore;
   if (e.inlinedNow.size() > inlinedBefore)
     e.inlinedNow.resize(inlinedBefore);
+  if (instance)
+    return constant;
   const Ty* st = e.types.stripRef(g.t);
   if (pre.folded && pre.scalar &&
       (((st->kind == TyKind::Int || st->kind == TyKind::Char || st->kind == TyKind::Enum) && !pre.scalar->isFloat()) || st->kind == TyKind::Float ||
@@ -3670,13 +3678,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   std::vector<const Decl*> changedConstants;
   for (const Decl* g : changedGlobals)
   {
-    // (a variable template's values, which the code took from the resolver: each looked up again below, valuesChanged)
-    if (g->kind == NodeKind::VariableDecl && !g->templateParams.empty())
-      continue;
     auto it = sh.globalInitsOf.find(g);
     if (it == sh.globalInitsOf.end())
     {
-      changedConstants.push_back(g);
+      // (not a variable template's values, which the code took from the resolver: each looked up again below, valuesChanged)
+      if (g->kind != NodeKind::VariableDecl || g->templateParams.empty())
+        changedConstants.push_back(g);
       continue;
     }
     for (const std::string& fnName : it->second)
@@ -4938,9 +4945,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   {
     const bool instancesGo = !goneInstances.empty() && !e.global.hasCheckerErrors();
     auto goes = [&](const Ty* t) { return oldClosure(t) || madeOfGoneClass(t) || (instancesGo && madeOfGoneInstance(t)); };
+    // (a variable template's object: by the types its name holds)
+    auto objectGoes = [&](const std::string& name)
+    {
+      auto object = sh.variableObjects.find(name);
+      return object != sh.variableObjects.end() && std::any_of(object->second.named.begin(), object->second.named.end(), goes);
+    };
     std::vector<std::string> old;
     for (const auto& [function, g] : sh.globalInits)
-      if ((g.classTy && goes(g.classTy)) || (!unreachedNames.empty() && unreachedNames.count(function)))
+      if ((g.classTy && goes(g.classTy)) || objectGoes(g.name) || (!unreachedNames.empty() && unreachedNames.count(function)))
         old.push_back(function);
     for (const std::string& function : old)
     {
@@ -5525,7 +5538,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (gone(member.second) && !builtAtStartup(name))
         goneGlobals.push_back(name);
     for (const auto& [name, object] : sh.variableObjects)
-      if (std::any_of(object.named.begin(), object.named.end(), [&](const Ty* t) { return gone(t); }))
+      if (std::any_of(object.named.begin(), object.named.end(), [&](const Ty* t) { return gone(t); }) && !builtAtStartup(name))
         goneGlobals.push_back(name);
     // (and a static member of a class that a replaced body declares: `struct Sizes { static constexpr i32 all[] = {1, 2}; };`)
     std::vector<const Decl*> goneMembers;
@@ -5815,18 +5828,21 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         // initializer alone puts the new one in the kept declaration (BodyGraft), and the record holds the one it was emitted
         // with. Until 2026-12-13 that one was emitted again: `i32 g = pick() + 10;` kept building `pick()`, silently
         // (kpp/server_global_built_at_startup_takes_its_edited_initializer).
-        TemplateArgs classArgs;
+        TemplateArgs args; // (a variable template's object's as they are: its class's among them)
         VariableDecl* def = g.definition ? g.definition : em.variableDefinition(g.v, g.classTy);
-        if (g.classTy)
-          classArgs = em.global.definitionArgs(def, em.global.classArgsOf(g.classTy));
-        Expr* init = g.classTy ? em.global.instanceInitializer(def, classArgs) : def->init;
-        const Ty* declared = g.classTy ? em.global.typeOfDeclIn(g.v, classArgs) : em.global.typeOfDecl(g.v);
+        const bool instance = g.classTy || !g.args.empty();
+        if (!g.args.empty())
+          args.pairs = g.args;
+        else if (g.classTy)
+          args = em.global.definitionArgs(def, em.global.classArgsOf(g.classTy));
+        Expr* init = instance ? em.global.instanceInitializer(def, args) : def->init;
+        const Ty* declared = instance ? em.global.typeOfDeclIn(g.v, args) : em.global.typeOfDecl(g.v);
         if (declared != g.t)
         {
           out.declined = "the global " + g.name + " is built at startup, and its type is another now";
           return out;
         }
-        Emitter::ArgsScope argsScope(em, g.classTy ? &classArgs : nullptr);
+        Emitter::ArgsScope argsScope(em, instance ? &args : nullptr);
         Restore<const Ty*> classRestore(em.currentClassTy);
         em.currentClassTy = g.classTy;
         try
@@ -6159,7 +6175,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           return sh.literalShard(name).shared.count(name) != 0;
         auto member = sh.instanceGlobalMembers.find(name);
         if (member == sh.instanceGlobalMembers.end())
-          return sh.variableObjects.find(name) != sh.variableObjects.end();
+        {
+          // (an explicit specialization that is built at startup is, whether anything names it or not: buildSpecialization)
+          auto object = sh.variableObjects.find(name);
+          return object != sh.variableObjects.end() &&
+                 !(Emitter::specializesVariableTemplate(object->second.source) && !(object->second.source->flags & (DF_Constexpr | DF_ThreadLocal)) &&
+                   builtAtStartup(name));
+        }
         const VariableDecl* definition = e.variableDefinition(member->second.first, member->second.second);
         return !(definition && (definition->flags & DF_Specialization)) && !sh.instanceStartupPlaces.count(name);
       };
@@ -6553,6 +6575,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     };
     for (const auto& [name, o] : sh.variableObjects)
     {
+      if (!o.valueType)
+        continue; // (zero, or built at startup or by each thread: globalInits)
       auto taken = valuesChanged.find(o.key);
       if (!o.key.empty() && taken == valuesChanged.end())
         continue;
@@ -6857,6 +6881,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       for (auto& [name, member] : sh.instanceGlobalMembers)
         if (VariableDecl* def = e.variableDefinition(member.first, member.second))
           held(e.global.typeOfDeclIn(member.first, e.global.definitionArgs(def, e.global.classArgsOf(member.second))));
+    if (!unusedLayouts.empty())
+      for (const auto& [name, object] : sh.variableObjects)
+        held(object.type);
     // (a class whose layout a constant global's evaluation measured, its size or a member's offset (Shared::ConstantGlobal::
     // layouts): a build from scratch lays it out to evaluate the global, which a function emitted again does not do again, the
     // global defined; until 2026-12-12 it went with the function that had evaluated it, and the next edit of its layout left the

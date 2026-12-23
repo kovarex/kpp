@@ -726,28 +726,17 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       if (d && d->kind == NodeKind::VariableDecl && !locals.count(d))
       {
         const Ty* t = types.stripRef(declType(d));
-        std::string why;
+        // A variable template's value where it is a constant, else its object, read as one (variableTemplateObject: an error where
+        // it has to be a constant).
         if (!d->templateParams.empty())
         {
-          GlobalScope::clearConstantReason();
           if (std::optional<Value> value = variableTemplateConstant(e, t))
             return *value;
-          why = GlobalScope::constantReason();
-        }
-        if (!d->templateParams.empty() && variableInstance(n, static_cast<VariableDecl*>(d), e).isConst) // (another is an object, read as one: variableTemplateObject)
-        {
-          // (a class object or an array: its constant object, whose address is its value)
+          // (a class object's or an array's address is its value)
           if (const Ty* object = withCurrentArgs(types.unqualified(types.stripRef(e->ty))); object && (isClass(object) || object->kind == TyKind::Array))
             return load(variableTemplateObject(n, static_cast<VariableDecl*>(d), e), object, e);
-          if (getenv("KPP_DEBUG_VT"))
-            fprintf(stderr, "DEBUG vt file=%s ctx=%s args=%d constContext=%s\n", currentFile ? currentFile->path.c_str() : "null",
-                    typingContext() ? nodeKindName(typingContext()->kind) : "null", currentArgs ? int(currentArgs->pairs.size()) : -1,
-                    constContext ? nodeKindName(constContext->kind) : "null");
-          if (!why.empty())
-            fail(e, "a variable template whose value is not a constant (" + writtenName(d) + "): " + why);
-          unsupported(e, "a variable template whose value is not a constant");
         }
-        if (t && t->isConst && (t->kind == TyKind::Int || t->kind == TyKind::Enum || t->kind == TyKind::Char || t->kind == TyKind::Bool))
+        else if (t && t->isConst && (t->kind == TyKind::Int || t->kind == TyKind::Enum || t->kind == TyKind::Char || t->kind == TyKind::Bool))
           if (auto c = evalConst(e))
             return {t->kind == TyKind::Bool ? (*c ? "true" : "false") : std::to_string(*c), types.unqualified(t)};
       }

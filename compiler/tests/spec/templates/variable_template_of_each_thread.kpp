@@ -1,0 +1,46 @@
+// spec: a thread_local variable template is one object for each thread and arguments, from a constant or built at the thread's first use of it, and destroyed when the thread ends
+// found writing templates/variable_template_built_at_startup: until 2026-12-23 it was one object for all threads, silently: the other thread's `plain<i32>` was 101 here, not 6
+extern "C" import "stdlib.h";
+
+i32 start()
+{
+  static i32 n = 0;
+  return n += 10;
+}
+
+struct Item
+{
+  Item(i32 value) : value(value + start()) { }
+  ~Item() { std::println("gone ", this.value % 10); }
+
+  i32 value;
+};
+
+// thread_local ones: one object for each thread
+template<typename T> thread_local i32 plain = 5;
+template<typename T> thread_local i32 begun = start();
+template<typename T> thread_local Item item{3};
+
+template<typename T> void work()
+{
+  (plain<T>) += 1;
+  (begun<T>) += 1;
+  item<T>.value += 100;
+}
+
+i32 main()
+{
+  plain<i32> = 100;
+  begun<i32> = 200;
+  i32 here = 0, there = 0, other = 0;
+  std::Thread thread([&]
+  {
+    work<i32>();
+    there = plain<i32>;
+    other = (begun<i32>) % 10;
+  });
+  thread.join();
+  here = plain<i32>;
+  std::println(here, " ", there, " ", other, " ", begun<i32>, " ", 100 < item<i32>.value);
+  std::println(&plain<i32> == &plain<i32>, " ", &plain<i32> != &plain<i64>);
+}

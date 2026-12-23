@@ -1,0 +1,100 @@
+// spec: an explicit specialization of a variable template that is built at the program's start is, whether the program names it or not, in a compile server's builds as in one from scratch
+//--- step: the program
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T> Entry entry = Entry(i32(sizeof(T)));
+template<> Entry entry<i8> = Entry(70);
+
+i32 main()
+{
+  std::println("end");
+  return 0;
+}
+// expect: made 70
+// expect: end
+// expect: gone 70
+//--- step: it is named
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T> Entry entry = Entry(i32(sizeof(T)));
+template<> Entry entry<i8> = Entry(70);
+
+i32 main()
+{
+  std::println(entry<i8>.value);
+  std::println("end");
+  return 0;
+}
+// expect: made 70
+// expect: 70
+// expect: end
+// expect: gone 70
+//--- step: it is named no more
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T> Entry entry = Entry(i32(sizeof(T)));
+template<> Entry entry<i8> = Entry(70);
+
+i32 main()
+{
+  std::println("end");
+  return 0;
+}
+// expect: made 70
+// expect: end
+// expect: gone 70
+//--- step: its initializer edited
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T> Entry entry = Entry(i32(sizeof(T)));
+template<> Entry entry<i8> = Entry(71);
+
+i32 main()
+{
+  std::println("end");
+  return 0;
+}
+// expect: made 71
+// expect: end
+// expect: gone 71
+//--- step: named again
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T> Entry entry = Entry(i32(sizeof(T)));
+template<> Entry entry<i8> = Entry(71);
+
+i32 main()
+{
+  std::println(entry<i8>.value);
+  std::println("end");
+  return 0;
+}
+// expect: made 71
+// expect: 71
+// expect: end
+// expect: gone 71

@@ -189,11 +189,29 @@
     // A variable template's object for the arguments of its use n (`&hasBegin<Vector<int>>`, a
     // reference bound to it): a global per argument list, holding the value the evaluator computes for them. Never one global
     // named by the template alone: that would be every instance's, its initializer evaluated without the arguments
-    // (`hasBegin<Vector<int>>` read false). One whose value is no constant is refused: none is built at startup. One that is a
-    // reference has no object, but the address of what it refers to, or the temporary that it keeps.
+    // (`hasBegin<Vector<int>>` read false). One whose value is no constant is built at startup, as any other global, and a
+    // thread_local one by each thread at its first use there. One that is a reference has no object, but the address of what it
+    // refers to, or the temporary that it keeps.
     std::string variableTemplateObject(NameExpr* n, VariableDecl* v, Node* at);
     // The same of the instance of, whose object is of type t.
     std::string variableInstanceObject(VariableDecl* v, const VariableInstance& of, const Ty* t, Node* at);
+    // The global that instance is, defined by its first use.
+    struct VariableGlobal
+    {
+      std::string name;
+      bool own = true;      // its own, not what a reference with a constant address refers to
+      bool pointer = false; // a reference bound at startup: the global holds the address
+    };
+    VariableGlobal variableInstanceGlobal(VariableDecl* v, const VariableInstance& of, const Ty* t, Node* at);
+    std::string shownArguments(const TemplateArgs& args); // for messages: `int32, const char*`
+    // Those whose definitions are under way here, the innermost last: one that its own value or initializer names (a node that
+    // points at itself) is its name.
+    struct InstanceDefining
+    {
+      std::pair<Decl*, const Ty*> key; // (globalCache's: the variable template, a pack of the types that its name holds)
+      bool pointer = false;
+    };
+    std::vector<InstanceDefining> instancesDefining;
     std::optional<Value> variableTemplateConstant(Expr* e, const Ty* t);
     // A variable template's value as the scalar constant of type vt it is (null: of the type the evaluator gave the value),
     // written at.

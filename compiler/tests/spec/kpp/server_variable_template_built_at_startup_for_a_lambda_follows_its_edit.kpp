@@ -1,0 +1,80 @@
+// spec: an object of a variable template that is built at the program's start for a lambda's type follows the edits of the lambda in a compile server's build: the old lambda's object goes with the function that builds it, and the new one's is built
+// steps: incremental
+//--- step: the program
+i32 calls = 0;
+
+template<typename F> i32 answer(F f)
+{
+  ++calls;
+  return f(2);
+}
+
+template<typename F> i32 asked = answer(F());
+
+template<typename F> i32 ask(F) { return asked<F>; }
+
+i32 main()
+{
+  std::println(ask([](i32 x) { return x * 10; }), " ", calls);
+  return 0;
+}
+// expect: 20 1
+//--- step: the lambda edited
+i32 calls = 0;
+
+template<typename F> i32 answer(F f)
+{
+  ++calls;
+  return f(2);
+}
+
+template<typename F> i32 asked = answer(F());
+
+template<typename F> i32 ask(F) { return asked<F>; }
+
+i32 main()
+{
+  std::println(ask([](i32 x) { return x * 11; }), " ", calls);
+  return 0;
+}
+// expect: 22 1
+//--- step: and again
+i32 calls = 0;
+
+template<typename F> i32 answer(F f)
+{
+  ++calls;
+  return f(2);
+}
+
+template<typename F> i32 asked = answer(F());
+
+template<typename F> i32 ask(F) { return asked<F>; }
+
+i32 main()
+{
+  std::println(ask([](i32 x) { return x + 1; }), " ", calls);
+  return 0;
+}
+// expect: 3 1
+//--- step: a line added
+i32 calls = 0;
+
+template<typename F> i32 answer(F f)
+{
+  ++calls;
+  return f(2);
+}
+
+template<typename F> i32 asked = answer(F());
+
+template<typename F> i32 ask(F) { return asked<F>; }
+
+i32 main()
+{
+  std::println(ask([](i32 x) { return x + 1; }), " ", calls);
+  std::println("end");
+  return 0;
+}
+// expect: 3 1
+// expect: end

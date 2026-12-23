@@ -970,6 +970,8 @@ public:
   // them (`force_memcpy_save<T, VoidT<T::force_memcpy_save>>` needs T to have the member). Null
   // when no match is more specialised than all the others (ambiguous, an error in C++).
   VariableDecl* variableTemplateFor(VariableDecl* primary, const TemplateArgs& args, const Ty* owner, TemplateArgs& sourceArgs);
+  // The variable template that v, an explicit specialization, specializes, or null.
+  VariableDecl* specializedVariableTemplate(VariableDecl* v);
   // Whether requires-expression r, written in owner (a variable template's initializer:
   // `hasBegin<T> = requires (T& t) { t.begin(); }`), holds for args: its requirements probed for
   // them, not the value its last typing left on the shared node. nullopt when it cannot be told.
