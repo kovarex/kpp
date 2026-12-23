@@ -2281,8 +2281,7 @@ auto GlobalScope::Impl::checkConstexprVariable(VariableDecl* v, const Ty* t, con
         [&]() -> std::optional<ConstValue>
         {
           std::optional<ConstDesignated> a = constDesignated(v->init, ctx, 1);
-          if (!a || a->target.storage || !a->target.decl || a->target.decl->kind != NodeKind::VariableDecl || (a->target.decl->flags & DF_ThreadLocal) ||
-              !a->type || a->type->isReference())
+          if (!a || !constNamesVariable(a->target) || (a->target.decl && (a->target.decl->flags & DF_ThreadLocal)) || !a->type || a->type->isReference())
             return std::nullopt;
           return ConstValue::address(types.pointer(a->type), a->target);
         },
