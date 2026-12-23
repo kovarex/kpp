@@ -14,6 +14,9 @@
   // (overrideKey) is key: what a member function marked `override` must override (C++
   // [class.virtual]). Null when a base is not known.
   std::optional<bool> overridesVirtual(const Ty* t, const std::string& key, int depth = 0);
+  // Whether member function f is virtual in class t: by its own words (saysVirtual), or, where `override(condition)` is all that
+  // it says, by overriding a virtual function there.
+  bool virtualIn(FunctionDecl* f, const Ty* t);
   // Every virtual function of a base of class t (directly or deeper) whose override key is key, into out, each base's member
   // list read as it is (no unit's read: a compile server's edit asks, outside any walk); false when a base is not known.
   bool collectOverridden(const Ty* t, const std::string& key, std::vector<FunctionDecl*>& out, int depth = 0);
@@ -38,6 +41,9 @@
   // No class derives from one said `final`, nor from one whose destructor is (its own, written or not, would override
   // that): an error at each such base of class t, def its definition.
   void checkFinalBases(const Ty* t, ClassDecl* def, const ClassReport& report);
+  // An error where the condition of f's `override(condition)` is no constant in class t, or says otherwise than overrides, which
+  // tells whether f overrides a virtual function there; instance names a class template's instance.
+  void checkOverrideCondition(FunctionDecl* f, const Ty* t, bool overrides, const ClassReport& report, const std::string& instance = {});
   // What the bases of class t, def its definition, make wrong in it: a final base (checkFinalBases), a member that overrides a
   // final function, one that returns other than the function it overrides (overrideResultError), one that says `override` and
   // overrides none or overrides and does not say so (design.md 23b). For a class that is or is in a template's instance: a

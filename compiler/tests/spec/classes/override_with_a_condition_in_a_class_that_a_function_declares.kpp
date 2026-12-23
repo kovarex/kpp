@@ -1,0 +1,71 @@
+// spec: `override(condition)` (design.md 23b) in a class that a function declares is asked for each instance of what is around the class: of a function template, of a lambda in one, and for each element of a `for constexpr`
+// found 2026-12-25, written with `override(condition)`
+class Shown
+{
+public:
+  virtual i32 shown() const { return 1; }
+};
+class Plain
+{
+};
+template<typename T> i32 shown(const T& t)
+{
+  if constexpr (std::isBaseOf<Shown, T>)
+  {
+    const Shown& base = t;
+    return base.shown();
+  }
+  else
+    return t.shown() + 100;
+}
+
+// (a class that a function template declares, one in a lambda of it, one in a loop over types)
+template<typename T> i32 declared()
+{
+  class Own : public T
+  {
+  public:
+    i32 shown() const override(std::isBaseOf<Shown, T>) { return 2; }
+  };
+  return shown(Own());
+}
+template<typename T> i32 inLambda()
+{
+  auto of = [](i32 n)
+  {
+    class Own : public T
+    {
+    public:
+      i32 value;
+      Own(i32 v) : value(v) {}
+      virtual i32 shown() const override(std::isBaseOf<Shown, T>) { return this.value; }
+    };
+    return shown(Own(n));
+  };
+  return of(3);
+}
+i32 inLoop()
+{
+  i32 all = 0;
+  for constexpr (typename T : types<Shown, Plain>)
+  {
+    class Own : public T
+    {
+    public:
+      i32 shown() const override(std::isBaseOf<Shown, T>) { return 4; }
+    };
+    all = all * 1000 + shown(Own());
+  }
+  return all;
+}
+template<i32 N> struct Num
+{
+  static constexpr i32 value = N;
+};
+i32 main()
+{
+  std::println("declared ", declared<Shown>(), " ", declared<Plain>(), " ", Num<declared<Shown>()>::value, " ", Num<declared<Plain>()>::value);
+  std::println("in a lambda ", inLambda<Shown>(), " ", inLambda<Plain>(), " ", Num<inLambda<Shown>()>::value, " ", Num<inLambda<Plain>()>::value);
+  std::println("in a loop ", inLoop());
+  return 0;
+}
