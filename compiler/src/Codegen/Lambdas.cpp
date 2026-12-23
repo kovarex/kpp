@@ -1246,6 +1246,7 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
           locals[l->params[i]] = local;
       }
     }
+    startBody();
     namedReturn = builtInResult(global.namedReturnVariable(l->body, currentReturn, nullptr, currentArgs), l);
     // (named by the function it is written in, around any lambdas and local classes it is in, never by the function
     // whose emission asked for its body first: a generic lambda at namespace scope was "a lambda in" whichever of its

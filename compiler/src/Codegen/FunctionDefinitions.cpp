@@ -1162,6 +1162,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
           locals[pd] = local;
       }
     }
+    startBody();
     forgetTestCall(f);
     if ((f->flags & DF_Default) && !f->body)
     {

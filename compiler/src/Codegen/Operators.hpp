@@ -150,6 +150,12 @@
 
     void startBlock(const std::string& name);
 
+    // What follows is a function's body, its parameters stored: with --sanitize address a block of its own. LLVM's pass takes
+    // each store of a parameter among those the entry block starts with for the parameter's own and moves it to the function's
+    // start (findStoresToUninstrumentedArgAllocas), ahead of what the body gave the same slot before: clang's code stores a
+    // parameter it loaded from its slot, kpp's the parameter itself.
+    void startBody();
+
     // Call expression. sret: where to construct a class result (empty: a temporary).
     Value callValue(CallExpr* c, const std::string& sret);
 

@@ -123,9 +123,14 @@ internal sealed class GoToDeclaration : IOleCommandTarget
             return;
         }
 
-        int toLine = (int)start["line"]!;
-        int toColumn = (int)start["character"]!;
-        string file = PathOf(uri);
+        await OpenAsync(PathOf(uri), (int)start["line"]!, (int)start["character"]!, "kpp: Go To Declaration");
+    }
+
+    /// <summary>
+    /// Opens the file with the caret at the line and column (from 0). A failure is on the status bar, after what.
+    /// </summary>
+    internal static async System.Threading.Tasks.Task OpenAsync(string file, int line, int column, string what)
+    {
         await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
         try
         {
@@ -133,16 +138,16 @@ internal sealed class GoToDeclaration : IOleCommandTarget
             frame?.Show();
             if (targetView is null)
             {
-                await StatusAsync($"kpp: Go To Declaration: {file} did not open in a text editor.");
+                await StatusAsync($"{what}: {file} did not open in a text editor.");
                 return;
             }
 
-            targetView.SetCaretPos(toLine, toColumn);
-            targetView.CenterLines(toLine, 1);
+            targetView.SetCaretPos(line, column);
+            targetView.CenterLines(line, 1);
         }
         catch (Exception e)
         {
-            await StatusAsync($"kpp: Go To Declaration could not open {file}: {e.Message}");
+            await StatusAsync($"{what} could not open {file}: {e.Message}");
         }
     }
 

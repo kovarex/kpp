@@ -1423,6 +1423,8 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
               constructFromInitializer(addr, ft, *init, at);
             else if (enumConstructs(ft, init->args))
               constructEnum(addr, ft, init->args, at); // a kpp enum's constructor (kovarex, 2026-11-11)
+            else if (ft->kind == TyKind::Array)
+              initializeArrayMember(addr, ft, *init, at);
             else if (init->args.empty())
               storeZero(ft, addr, at); // `: raw()`: value-initialized
             else if (init->args.size() == 1)
@@ -1505,15 +1507,10 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
         constructEnum(fieldAddr, ft, init->args, at); // `made(a, 1)`, `made()`: a kpp enum's constructor (kovarex, 2026-11-11)
       else if (isLambda(ft) && init->args.size() == 1)
         withSingleElement(init->args[0], at, [&](Expr* one) { initializeFrom(fieldAddr, ft, one, at); }); // `f(f)`: the closure's bytes, not its address
+      else if (ft->kind == TyKind::Array)
+        initializeArrayMember(fieldAddr, ft, *init, at);
       else if (size_t values = expandedCount(init->args, at); values == 0)
         storeZero(ft, fieldAddr, at); // `value()`, `value(forward<Args>(args)...)` with Args empty: value-initialized
-      else if (ft->kind == TyKind::Array)
-      {
-        // `v{m...}`, and `values(4, 5)` (C++20: each value one element, the checker refused another),
-        // the rest value-initialized.
-        storeZero(ft, fieldAddr, at); // (what the values leave out)
-        initializeArrayElements(fieldAddr, ft, init->args, at);
-      }
       else if (ft->kind == TyKind::Vector && init->braced)
         store(vectorFromList(init->args, ft, at), fieldAddr, ft, at); // `v{x}`: the lanes, the rest zero
       else if (values == 1)
@@ -1688,6 +1685,8 @@ auto codegen::Emitter::initializeAnonymous(const std::string& addr, const Ty* t,
     constructFromInitializer(addr, mt, *init, at);
   else if (enumConstructs(mt, init->args))
     constructEnum(addr, mt, init->args, at); // a kpp enum's constructor (kovarex, 2026-11-11)
+  else if (mt->kind == TyKind::Array)
+    initializeArrayMember(addr, mt, *init, at);
   else if (size_t values = expandedCount(init->args, at); values == 0)
     storeZero(mt, addr, at);
   else if (values == 1)
@@ -2560,6 +2559,13 @@ auto codegen::Emitter::aggregateMemberType(const Ty* t, const StructInfo& info, 
   return info.isUnion ? unionMemberType(t, d, at) : info.fieldTypes[fieldIndexOf(info, d)];
 }
 
+// Whether value is a string literal and t an array of characters, which it initializes whole ([dcl.init.string] 1).
+static bool isStringFor(const Ty* t, const Expr* value)
+{
+  return t->kind == TyKind::Array && t->inner && (t->inner->kind == TyKind::Char || t->inner->kind == TyKind::Int) && value &&
+         value->kind == NodeKind::LiteralExpr && static_cast<const LiteralExpr*>(value)->literalKind == TokenKind::String;
+}
+
 auto codegen::Emitter::initializesWhole(const Ty* et, Expr* value, Node* at) -> bool
 {
   if (!value || !et || et->isReference() || value->kind == NodeKind::BraceInitExpr)
@@ -2577,10 +2583,7 @@ auto codegen::Emitter::initializesWhole(const Ty* et, Expr* value, Node* at) -> 
     // string literal (typed as a pointer to its characters); a string literal for an array of
     // pointers is its first element's (`Array<const char*, 3> a = {"a", "b", "c"}`): as the
     // checker's bracesElided has it.
-    const Ty* element = et->inner ? types.unqualified(et->inner) : nullptr;
-    bool characters = element && (element->kind == TyKind::Char || element->kind == TyKind::Int);
-    bool literal = inner->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(inner)->literalKind == TokenKind::String;
-    if (et->count == 0 || (characters && literal) || !vt)
+    if (et->count == 0 || isStringFor(et, inner) || !vt)
       return true;
     return vt->kind == TyKind::Array && vt == et;
   }
@@ -2692,6 +2695,20 @@ auto codegen::Emitter::initializeArrayElements(const std::string& addr, const Ty
     partOf(rest, addr);
     constructArray(rest, types.array(et, t->count - e), at);
   }
+}
+
+auto codegen::Emitter::initializeArrayMember(const std::string& addr, const Ty* t, const FunctionDecl::CtorInit& init, Node* at) -> void
+{
+  if (init.args.size() == 1 && isStringFor(t, init.args[0]))
+  {
+    // (until 2026-12-23 of a union's member alone: a class's was "a conversion from const char* to char")
+    initializeFrom(addr, t, init.args[0], at);
+    return;
+  }
+  // (until 2026-12-23 `cells{}`, `cells()` and an expansion over an empty pack left every element zero, silently: no
+  // constructor of a class's elements ran, and no default member initializer)
+  storeZero(t, addr, at);
+  initializeArrayElements(addr, t, init.args, at);
 }
 
 auto codegen::Emitter::initializeFromExpansion(const std::string& addr, const Ty* t, Span<Expr*> values, Node* at) -> void
@@ -4293,8 +4310,10 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
     literal = static_cast<ParenExpr*>(literal)->inner;
   if (literal && literal->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(literal)->args.size() == 1)
     literal = static_cast<BraceInitExpr*>(literal)->args[0];
-  if (t->kind == TyKind::Array && (types.unqualified(t->inner)->kind == TyKind::Char || types.unqualified(t->inner)->kind == TyKind::Int) &&
-      literal && literal->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(literal)->literalKind == TokenKind::String)
+  else if (literal && literal->kind == NodeKind::FunctionalCastExpr && t->kind == TyKind::Array && !static_cast<FunctionalCastExpr*>(literal)->braced &&
+           static_cast<FunctionalCastExpr*>(literal)->args.size() == 1)
+    literal = static_cast<FunctionalCastExpr*>(literal)->args[0]; // (`char text[16]("edit me")`, until 2026-12-23 an error)
+  if (isStringFor(t, literal))
   {
     auto* l = static_cast<LiteralExpr*>(literal);
     uint32_t unitBytes = 1;

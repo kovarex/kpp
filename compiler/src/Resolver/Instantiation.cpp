@@ -4541,11 +4541,17 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       }
       const Ty* t = convertType(v->type, ctx, depth + 1);
       // A string literal initialising an array of characters may stand in braces (`uint8_t
-      // text[] = {"abc"}` is `= "abc"`, C++ [dcl.init.string]).
+      // text[] = {"abc"}` is `= "abc"`, C++ [dcl.init.string]), and in parentheses (`char text[]("abc")`, until 2026-12-23
+      // an array of one).
       Expr* literal = v->init;
-      if (t && t->kind == TyKind::Array && literal && literal->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(literal)->args.size() == 1 &&
-          (types.unqualified(t->inner)->kind == TyKind::Char || types.unqualified(t->inner)->kind == TyKind::Int))
-        literal = static_cast<BraceInitExpr*>(literal)->args[0];
+      if (t && t->kind == TyKind::Array && literal && (types.unqualified(t->inner)->kind == TyKind::Char || types.unqualified(t->inner)->kind == TyKind::Int))
+      {
+        if (literal->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(literal)->args.size() == 1)
+          literal = static_cast<BraceInitExpr*>(literal)->args[0];
+        else if (literal->kind == NodeKind::FunctionalCastExpr && !static_cast<FunctionalCastExpr*>(literal)->braced &&
+                 static_cast<FunctionalCastExpr*>(literal)->args.size() == 1)
+          literal = static_cast<FunctionalCastExpr*>(literal)->args[0];
+      }
       if (t && t->kind == TyKind::Array && t->count == 0 && !t->isZeroBound() && literal && literal->kind == NodeKind::LiteralExpr &&
           static_cast<LiteralExpr*>(literal)->literalKind == TokenKind::String)
       {

@@ -281,6 +281,7 @@ auto codegen::Emitter::destructorThunk(const Ty* t, Node* at) -> std::string
   try
   {
     noexceptDestructorHelper = isClass(t) && !destructionMayThrow(t, at);
+    startBody();
     destroy("%o", t, at);
     fn += "  ret void\n";
     std::string code = allocas + fn + ehBlocks;

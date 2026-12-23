@@ -60,11 +60,13 @@ python tools/ports/convert.py PORT --target linux --target windows-gnu=LLVM_MING
 `targets()` names (Windows, Linux and FreeBSD; Linux's and FreeBSD's with clang's predefined macros,
 `linux-predefines.txt` and `freebsd-predefines.txt`, and the game's defines beside them, as the game's C libraries
 are built: `--convert-game-defines`), makes the conversions one text (`if constexpr
-(config::platform == ...)` where they differ), then runs the passes: each literal 0 that is a pointer written
-`nullptr` (`fix-null.py`) and each name the unused checks report kept with `[[maybe_unused]]` (`tools/unused/fix.py`),
-from builds for each target. Last, the result must build for each target, debug and release, with the unused checks
-on. It writes `src/` and sets build.kpp's `converter` to this kpp's version; `--check` writes nothing and fails when
-`src/` is not, byte for byte, what the recipe gives (`--out DIR` writes the result elsewhere).
+(config::platform == ...)` where they differ) and compares it with each platform's own conversion (`check-merge.py`:
+with its choices made for the platform, each file must be the platform's own, token by token), then runs the passes:
+each literal 0 that is a pointer written `nullptr` (`fix-null.py`) and each name the unused checks report kept with
+`[[maybe_unused]]` (`tools/unused/fix.py`), from builds for each target. Last, the result must build for each target,
+debug and release, with the unused checks on. It writes `src/` and sets build.kpp's `converter` to this kpp's version;
+`--check` writes nothing and fails when `src/` is not, byte for byte, what the recipe gives (`--out DIR` writes the
+result elsewhere).
 
 - **The targets** decide what the passes see: a platform's own code is checked only by a build for it, so a
   conversion whose passes left one out can differ from one with it. Without `--target`, each platform of `targets()`

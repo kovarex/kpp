@@ -2,9 +2,9 @@
 programs/factorio/convert.cmd converts the game's C libraries (docs/library-registry.md, decision 6; tools/ports/README.md).
 The library is converted by C's rules (kpp --convert --c-sources) for each platform its build.kpp's targets() names,
 Windows, Linux and FreeBSD, the conversions made one text by config::platform (--convert-merge-platform, then
---convert-merge); then the passes: each literal 0 that is a pointer written nullptr (fix-null.py) and each name the unused
-checks report kept with [[maybe_unused]] (tools/unused/fix.py), from builds for each target; and the result checked,
-debug and release, for each target.
+--convert-merge), which must be each platform's own conversion there (check-merge.py); then the passes: each literal 0
+that is a pointer written nullptr (fix-null.py) and each name the unused checks report kept with [[maybe_unused]]
+(tools/unused/fix.py), from builds for each target; and the result checked, debug and release, for each target.
 
     python tools/ports/convert.py PORT [--kpp KPP] [--target TARGET[=CLANG]]... [--use NAME=DIR]... [--check | --out DIR]
                                   [--work DIR]
@@ -420,6 +420,16 @@ def convert(kpp, port, used, work, base, tests=False):
     result = os.path.join(final, 'libraries', port.name)
     if not files_below(result, '.kpp'):
         fail('%s: the conversion%s wrote no .kpp file (%s)' % (port.name, what, result))
+    checks = {p: subprocess.Popen([sys.executable, '-I', os.path.join(HERE, 'check-merge.py'), final, os.path.join(work, prefix + p), NAMES[p]],
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for p in port.platforms}
+    wrong = []
+    for check in checks.values():
+        differences = check.communicate()[0].decode('utf-8', 'replace').strip()
+        if check.returncode:
+            wrong.append(differences)
+    if wrong:
+        fail('%s: the conversions%s made one text are not each platform\'s own, a fault of kpp\'s merge (check-merge.py):\n%s' % (
+            port.name, what, '\n'.join(wrong)))
     return result
 
 

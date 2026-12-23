@@ -14,12 +14,21 @@
     <VssdkCompatibleExtension>true</VssdkCompatibleExtension>
     <GeneratePkgDefFile>false</GeneratePkgDefFile>
     <IncludeDebugSymbolsInVSIX>false</IncludeDebugSymbolsInVSIX>
+    <!-- The search window's assembly (below) is built against newer System.Memory and System.Collections.Immutable than the
+         SDK's packages; Visual Studio redirects every version to its own when it runs. -->
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
     <TargetVsixContainerName>kpp-visualstudio.vsix</TargetVsixContainerName>
   </PropertyGroup>
 
   <ItemGroup>
     <Reference Include="System.ComponentModel.Composition" />
     <Reference Include="System.Design" />
+    <!-- The search window's API (SymbolSearch.cs): no NuGet package has Visual Studio 2022's, so it is the one of the
+         Visual Studio whose MSBuild this is. -->
+    <Reference Include="Microsoft.VisualStudio.Search">
+      <HintPath>$(VsInstallRoot)\Common7\IDE\CommonExtensions\Microsoft\Search\Microsoft.VisualStudio.Search.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
 
   <ItemGroup>

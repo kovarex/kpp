@@ -260,6 +260,48 @@ namespace
     return "/*kpp:if " + g.group + "*/" + (g.openLine ? "\n" : "") + text + "/*kpp:endif " + g.group + "*/" + (g.closeLine ? "\n" : "");
   }
 
+  // A text's brackets that have no other end in it: how many of the code before it it closes, and how many of its own it
+  // leaves open (`a(); } else { b();`: one of each).
+  struct UnpairedBrackets
+  {
+    size_t closed = 0;
+    size_t open = 0;
+  };
+
+  UnpairedBrackets unpairedBrackets(std::string_view text)
+  {
+    UnpairedBrackets unpaired;
+    for (size_t k = 0; k < text.size(); ++k)
+    {
+      char c = text[k];
+      if (size_t comment = commentEnd(text, k); comment != std::string_view::npos)
+        k = comment - 1;
+      else if (size_t raw = rawStringEnd(text, k); raw != std::string_view::npos)
+        k = raw - 1;
+      else if (c == '"' || (c == '\'' && !isDigitSeparator(text, k)))
+      {
+        for (++k; k < text.size() && text[k] != c && text[k] != '\n'; ++k)
+          k += text[k] == '\\';
+      }
+      else if (c == '(' || c == '[' || c == '{')
+        ++unpaired.open;
+      else if (c == ')' || c == ']' || c == '}')
+      {
+        if (unpaired.open)
+          --unpaired.open;
+        else
+          ++unpaired.closed;
+      }
+    }
+    return unpaired;
+  }
+
+  bool balanced(std::string_view text)
+  {
+    UnpairedBrackets unpaired = unpairedBrackets(text);
+    return unpaired.closed == 0 && unpaired.open == 0;
+  }
+
   // The last character of code in a text, comments and white space left out (0 for none).
   char lastCodeChar(std::string_view text)
   {
@@ -944,7 +986,7 @@ namespace
       char last = lastCodeChar(text);
       return last == 0 || last == ';' || last == '}';
     };
-    if (!statementAfter(before) || !whole(debug) || !whole(release))
+    if (!statementAfter(before) || !whole(debug) || !whole(release) || !balanced(debug) || !balanced(release))
     {
       report.problems.push_back(where + ": the configurations differ where no statement or declaration stands (" + dimension.onName + " `" +
                                 firstLine(debug) + "`, " + dimension.offName + " `" + firstLine(release) + "`)");
@@ -1531,31 +1573,6 @@ namespace
       bool elseLink = codeStart(blankText(wt) ? lt : wt).substr(0, 4) == "else";
       // (nor is a text whose brackets do not close in it: UDPSocket's `while (true) {` and its first
       // statements, select's on Windows and poll's on Linux, the loop's rest after the group)
-      auto balanced = [](const std::string& text)
-      {
-        int depth = 0;
-        for (size_t k = 0; k < text.size(); ++k)
-        {
-          char c = text[k];
-          if (text.compare(k, 2, "//") == 0)
-            k = std::min(text.find('\n', k), text.size());
-          else if (text.compare(k, 2, "/*") == 0)
-          {
-            size_t e = text.find("*/", k + 2);
-            k = e == std::string::npos ? text.size() : e + 1;
-          }
-          else if (c == '"' || (c == '\'' && !isDigitSeparator(text, k)))
-          {
-            for (++k; k < text.size() && text[k] != c && text[k] != '\n'; ++k)
-              k += text[k] == '\\';
-          }
-          else if (c == '(' || c == '[' || c == '{')
-            ++depth;
-          else if ((c == ')' || c == ']' || c == '}') && --depth < 0)
-            return false;
-        }
-        return depth == 0;
-      };
       if (statementAfter(prefix) && whole(wt) && whole(lt) && !handler(wt) && !handler(lt) && balanced(wt) && balanced(lt) && !caseLabel &&
           (!elseLink || mergingVariants))
         continue;
@@ -1646,18 +1663,20 @@ namespace
         if (at >= starts[i] && groupBlock == SIZE_MAX)
         {
           // At the group: the block it stands in, and where its statement started.
-          size_t b = stack.size();
-          // (a group that starts by closing a bracket, glad.c's `} else {`, stands in the
-          // statement around that bracket's: an if's else)
-          for (size_t k = nextCode(starts[i]); b > 0 && k < starts[i + 1] && all[k] && strchr(")]}", all[k]); k = nextCode(k + 1))
-            --b;
-          while (b > 0 && !stack[b - 1].block)
-            --b;
-          if (caseLabel && b > 0)
-            for (--b; b > 0 && !stack[b - 1].block;)
-              --b; // (the block the switch stands in)
-          groupBlock = b;
-          start = boundary[b];
+          auto blockAround = [&](size_t depth)
+          {
+            while (depth > 0 && !stack[depth - 1].block)
+              --depth;
+            return depth;
+          };
+          groupBlock = blockAround(stack.size());
+          if (caseLabel && groupBlock > 0)
+            groupBlock = blockAround(groupBlock - 1); // (the block the switch stands in)
+          // (a group that closes brackets of the code before it, glad.c's `} else {` and OpenSSL's `...; } else {`, stands
+          // in the statement around them, the whole if: on the platform that closes the most)
+          size_t closed = std::max(unpairedBrackets(wt).closed, unpairedBrackets(lt).closed);
+          groupBlock = std::min(groupBlock, blockAround(stack.size() - std::min(stack.size(), closed)));
+          start = boundary[groupBlock];
         }
         size_t code = nextCode(at);
         if (code != at)
@@ -1786,7 +1805,9 @@ namespace
       };
       widen(w);
       widen(l);
-      i = first; // (on from the widened group)
+      // (on from the widened group, or on with it where one platform's text of it leaves a bracket open: `do {`, whose
+      // `} while (...);` is in a later group)
+      i = balanced(flattened(w[first].parts)) && balanced(flattened(l[first].parts)) ? first : first - 1;
     }
   }
 

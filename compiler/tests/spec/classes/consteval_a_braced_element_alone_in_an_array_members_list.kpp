@@ -1,0 +1,74 @@
+// spec: in a constant the values of an array member's initializer are its elements, as at run time: the one list in `cells{{1, 2}}` is the first element's, never the array's own (C++ [dcl.init.aggr] 4), with a constructor of two parameters, for an array of one element, for the rows of a two-dimensional array and in a class template; and so are the values in parentheses, `cells(4, 5)` (C++20, [dcl.init.general] 16.5), and those of an expansion, `cells{{1, 2}, Number(ts)...}`
+// found 2026-12-23: `cells{{1, 2}}` made the elements 1 and 2, silently, where the same constructor at run time makes one element of the two values; in parentheses and from an expansion nothing was a constant.
+struct Number
+{
+  i32 a;
+  i32 b = 5;
+  constexpr Number() : a(9) { }
+  constexpr implicit Number(i32 a) : a(a) { }
+  constexpr implicit Number(i32 a, i32 b) : a(a), b(b) { }
+};
+struct One
+{
+  Number cells[3];
+  constexpr One() : cells{{1, 2}} { }
+};
+struct Two
+{
+  Number cells[3];
+  constexpr Two() : cells{{1, 2}, 3} { }
+};
+struct Single
+{
+  Number cells[1];
+  constexpr Single() : cells{{1, 2}} { }
+};
+struct Parentheses
+{
+  Number cells[3];
+  constexpr Parentheses() : cells(Number(1, 2), 3) { }
+};
+struct Numbers
+{
+  i32 cells[4];
+  constexpr Numbers() : cells(4, 5) { }
+};
+struct Rows
+{
+  Number rows[2][2];
+  constexpr Rows() : rows{{{1, 2}, 3}} { }
+};
+template<typename T, i32 N> struct Of
+{
+  T cells[N];
+  constexpr Of() : cells{{1, 2}} { }
+};
+struct Expanded
+{
+  Number cells[3];
+  template<typename... Ts> constexpr Expanded(Ts... ts) : cells{{1, 2}, Number(ts)...} { }
+};
+struct ExpandedInParentheses
+{
+  Number cells[3];
+  template<typename... Ts> constexpr ExpandedInParentheses(Ts... ts) : cells(Number(ts)...) { }
+};
+template<i32 N> constexpr i32 sum(const Number (&cells)[N]) { i32 r = 0; for (const Number& c : cells) r = r * 100 + c.a * 10 + c.b; return r; }
+template<i32 N> constexpr i32 sum(const i32 (&cells)[N]) { i32 r = 0; for (i32 c : cells) r = r * 10 + c; return r; }
+
+constexpr i32 constants[] = {
+  sum(One().cells), sum(Two().cells), sum(Single().cells), sum(Parentheses().cells), sum(Numbers().cells),
+  sum(Rows().rows[0]), sum(Rows().rows[1]), sum(Of<Number, 2>().cells), sum(Of<Number, 1>().cells),
+  sum(Expanded(7).cells), sum(ExpandedInParentheses(7, 8).cells)
+};
+i32 main()
+{
+  const i32 atRunTime[] = {
+    sum(One().cells), sum(Two().cells), sum(Single().cells), sum(Parentheses().cells), sum(Numbers().cells),
+    sum(Rows().rows[0]), sum(Rows().rows[1]), sum(Of<Number, 2>().cells), sum(Of<Number, 1>().cells),
+    sum(Expanded(7).cells), sum(ExpandedInParentheses(7, 8).cells)
+  };
+  for (i32 i = 0; i < 11; ++i)
+    std::println(constants[i], " ", atRunTime[i]);
+  return 0;
+}

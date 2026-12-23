@@ -1827,16 +1827,20 @@ outside an #if group cannot be merged, so a name spelled per platform is one spe
   a brace list or an enum, a constructor's initializer, `|| condition` in an `if`) is widened, on both alike, to the
   statement or declaration around it, which each platform then has whole: `if constexpr (config::platform ==
   Platform::Windows) { ... }` and `... Linux) { ... }` blocks, or a `when` declaration for each (a constructor, an
-  enum, a variable). The statement's other groups are inside it with their marks, and the configurations' merge after
-  it merges them there. The platform merge writes each group's marks back as they stood, so that the configurations'
-  merge after it cuts each configuration's text alike.
+  enum, a variable). So is a group whose text closes a bracket of the code before it, or leaves one open, on either
+  platform: `...; } else {` is widened to the whole if statement, `do {` to its `} while (...);`. A text whose brackets
+  still have no end in it is an error. The statement's other groups are inside it with their marks, and the
+  configurations' merge after it merges them there. The platform merge writes each group's marks back as they stood, so
+  that the configurations' merge after it cuts each configuration's text alike.
 - The forward declarations a converted file keeps at its top (a class no file of the platform defines) are all
   platforms' together, one platform's own `when` that platform.
 - A file of one platform's build alone, or whose code is all in #if groups the other platforms leave out, is that
   platform's: its files `requires config::platform == Platform::Windows`, its text as converted.
 - C libraries are converted for every platform too (--c-sources with --convert-platform: the build's defines and
   clang's predefines as C) and merged by config::platform, each C macro's use marked as a C++ file's are. Their own
-  differences are source edits. Texts that differ in comments alone are Windows'.
+  differences are source edits. Texts that differ in comments alone are Windows'. A port's merged text is checked
+  against each platform's own conversion (tools/ports/check-merge.py): with its choices made for the platform, each file
+  is the platform's own, token by token, and any other is an error.
 - The POSIX and Apple headers a platform's code includes are imports by their paths, that platform's alone; a header
   only another platform's #if branch includes is no file of this one; each platform's build leaves out the other's
   files.
