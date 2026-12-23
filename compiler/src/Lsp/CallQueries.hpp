@@ -423,14 +423,23 @@ struct CallQueries
     return out;
   }
 
-  // A list's items, of which one may hold several (`Inserter,Loader`).
+  // A list's items, of which one may hold several (`Inserter,Loader`); a comma in parentheses or angle brackets is a name's
+  // own (an id's parameters, `Ledger::add(i32, i32)`; a template's arguments).
   static std::vector<std::string> listed(const Json& value)
   {
     std::vector<std::string> out;
     for (const std::string& item : strings(value))
       for (size_t from = 0; from <= item.size();)
       {
-        size_t comma = item.find(',', from);
+        size_t comma = std::string::npos;
+        int depth = 0;
+        for (size_t i = from; i < item.size() && comma == std::string::npos; ++i)
+          if (item[i] == '(' || item[i] == '<')
+            ++depth;
+          else if ((item[i] == ')' || item[i] == '>') && depth > 0)
+            --depth;
+          else if (item[i] == ',' && depth == 0)
+            comma = i;
         if (std::string one = trimmed(item.substr(from, comma == std::string::npos ? std::string::npos : comma - from)); !one.empty())
           out.push_back(one);
         if (comma == std::string::npos)
@@ -518,10 +527,16 @@ struct CallQueries
         from = end + 1;
       }
     }
+    // (an operator's own `/` and `*` make its name no path and no pattern)
+    auto has = [](const std::string& name, char c)
+    {
+      size_t op = name.rfind("operator");
+      return name.substr(0, op).find(c) != std::string::npos;
+    };
     for (const std::string& name : cuts)
-      if (name.find('/') != std::string::npos)
+      if (has(name, '/'))
         this->cutPaths.push_back(name);
-      else if (name.find('*') != std::string::npos)
+      else if (has(name, '*'))
         this->cutPatterns.push_back(name);
       else
       {
@@ -1023,6 +1038,7 @@ struct CallQueries
     std::vector<std::tuple<Node, CallGraph::Call, int64_t>> sites;
     std::unordered_map<Node, std::vector<CallGraph::Access>, NodeHash> accesses;
     bool each = this->rules.sites || (this->asked.records && !everything);
+    graph.rules.sites = graph.rules.sites || each; // (records give every call, not a callee's first)
     std::set<std::tuple<Decl*, uint32_t, const ParsedFile*, uint32_t, int, std::string>> listedSites;
     Walk walk = this->walk(graph, roots, maxDepth, nullptr, [&](const Node& node, int64_t depth, const CallGraph::Found& read)
     {
@@ -1788,6 +1804,18 @@ struct CallQueries
       std::string written = std::string(STAMP) + "\n";
       for (const auto& [id, m] : now)
         written += hex(m.text) + " " + hex(m.links) + " " + id + "\n";
+      // (a file that is no stamp is never written over: a source file given by mistake)
+      if (FILE* old = fopen(stamp.c_str(), "rb"))
+      {
+        char start[32] = {};
+        size_t read = fread(start, 1, strlen(STAMP), old);
+        fclose(old);
+        if (read != 0 && std::string(start, read) != STAMP)
+        {
+          error = "changed: the file given for the stamp holds something else: it is not written over";
+          return std::string();
+        }
+      }
       FILE* f = fopen(stamp.c_str(), "wb");
       bool whole = f && fwrite(written.data(), 1, written.size(), f) == written.size();
       if (f)

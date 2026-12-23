@@ -37,8 +37,8 @@ std::vector<QueryTool> withAnswerCut(std::vector<QueryTool> tools)
   for (QueryTool& t : tools)
     if (!t.writes)
     {
-      t.parameters.push_back({"maxChars", "integer", "Cut the answer at about this many characters (default 20000); it then ends with `next: CURSOR`"});
-      t.parameters.push_back({"cursor", "string", "The CURSOR a cut answer ended with: gives what follows"});
+      t.parameters.push_back({"maxChars", "integer", "Cut the answer at about this many characters (default 20000)"});
+      t.parameters.push_back({"cursor", "string", "A cut answer's `next: CURSOR`: gives what follows"});
     }
   return tools;
 }
@@ -48,9 +48,10 @@ const std::vector<QueryTool>& queryTools()
   // The MCP schema says what a call needs; docs/code-queries.md has the rest, and the agent sees the answer's form.
   static const char* name = "A name as code writes it (Box::area; its tail is enough); NAME:LINE picks one of several so named; a place, "
                             "FILE.kpp:LINE, is the declaration holding that line";
-  static const char* names = "Names as code writes them, each answered in turn (Box::area, Box::operator==; a name's tail is enough); "
-                             "NAME:LINE picks one of several so named; a place, FILE.kpp:LINE, is the declaration holding that line";
+  static const char* names = "Names as code writes them, each answered in turn (Box::area; NAME:LINE, or a place FILE.kpp:LINE, picks one)";
   static const char* line = "Picks, of several declarations so named, the one on this line";
+  // A walk's rules are described once, at reach: a schema cannot point at another tool's, and each tool's is sent whole.
+  static const char* same = "As reach's";
   static const char* rev = "A revision (commit, branch, tag): its files, parsed, nothing resolved";
   static const std::vector<QueryTool> tools = withAnswerCut({
     {"find",
@@ -163,15 +164,15 @@ const std::vector<QueryTool>& queryTools()
       {"functions", "boolean", "Each on a line of its own, with the first function found to write it"},
       {"depth", "integer", "Only what is reached through this many calls or fewer: 0 the function's own code (default: all)"},
       {"sites", "boolean", "Every read and write, with its column and the path of the object"},
-      {"assume", "strings", "Taken as true, so that what it rules out is left out: `Pool::running != nullptr`, `!busy`, `mode == Mode::Idle`"},
-      {"as", "string", "The class of the object the function runs on: virtual calls on `this` run that class's functions"},
-      {"types", "strings", "The classes of the objects there are (+CLASS: its derived ones too): a virtual call runs theirs alone"},
-      {"typesUnder", "strings", "With types: only for calls on objects of these classes or ones derived from them"},
-      {"instantiation", "strings", "Of a template function, the instances with this argument alone: T=Inserter"},
-      {"lambdas", "boolean", "A lambda is a function of its own, with where it goes; calls of stored ones are followed"},
-      {"withoutLambdasPassedTo", "strings", "Functions whose lambda arguments are left out (they run later)"},
-      {"cut", "strings", "Functions not entered: names, patterns (*::getDump), or paths (src/Gui/)"},
-      {"cutFile", "string", "A file of them, one a line, # before a comment"},
+      {"assume", "strings", same},
+      {"as", "string", same},
+      {"types", "strings", same},
+      {"typesUnder", "strings", same},
+      {"instantiation", "strings", same},
+      {"lambdas", "boolean", same},
+      {"withoutLambdasPassedTo", "strings", same},
+      {"cut", "strings", same},
+      {"cutFile", "string", same},
       {"format", "string", "jsonl: a JSON object a line, every item", false, false, "text,jsonl"}}},
     {"callees",
      "What a function calls, without reading its code. "
@@ -181,32 +182,32 @@ const std::vector<QueryTool>& queryTools()
       {"limit", "integer", "At most this many functions of each (default 200)"},
       {"depth", "integer", "What is reached through this many calls or fewer (default 1: its own code's calls)"},
       {"sites", "boolean", "Every call, with its column and its object, not each callee's first"},
-      {"assume", "strings", "Taken as true, so that what it rules out is left out: `Pool::running != nullptr`, `!busy`, `mode == Mode::Idle`"},
-      {"as", "string", "The class of the object the function runs on: virtual calls on `this` run that class's functions"},
-      {"types", "strings", "The classes of the objects there are (+CLASS: its derived ones too): a virtual call runs theirs alone"},
-      {"typesUnder", "strings", "With types: only for calls on objects of these classes or ones derived from them"},
-      {"instantiation", "strings", "Of a template function, the instances with this argument alone: T=Inserter"},
-      {"lambdas", "boolean", "A lambda is a function of its own, with where it goes; calls of stored ones are followed"},
-      {"withoutLambdasPassedTo", "strings", "Functions whose lambda arguments are left out (they run later)"},
-      {"cut", "strings", "Functions not entered: names, patterns (*::getDump), or paths (src/Gui/)"},
-      {"cutFile", "string", "A file of them, one a line, # before a comment"},
+      {"assume", "strings", same},
+      {"as", "string", same},
+      {"types", "strings", same},
+      {"typesUnder", "strings", same},
+      {"instantiation", "strings", same},
+      {"lambdas", "boolean", same},
+      {"withoutLambdasPassedTo", "strings", same},
+      {"cut", "strings", same},
+      {"cutFile", "string", same},
       {"format", "string", "jsonl: a JSON object a line, every item", false, false, "text,jsonl"}}},
     {"path",
      "How one function reaches another, or that it cannot: whether update can end in save. "
      "One shortest chain of calls, each with its place.",
      {{"names", "strings", "Two functions: the one the chain starts at, then the one it ends at", true, true},
-      {"assume", "strings", "Taken as true, so that what it rules out is left out: `Pool::running != nullptr`, `!busy`, `mode == Mode::Idle`"},
-      {"as", "string", "The class of the object the function runs on: virtual calls on `this` run that class's functions"},
-      {"types", "strings", "The classes of the objects there are (+CLASS: its derived ones too): a virtual call runs theirs alone"},
-      {"typesUnder", "strings", "With types: only for calls on objects of these classes or ones derived from them"},
-      {"instantiation", "strings", "Of a template function, the instances with this argument alone: T=Inserter"},
-      {"lambdas", "boolean", "A lambda is a function of its own, with where it goes; calls of stored ones are followed"},
-      {"withoutLambdasPassedTo", "strings", "Functions whose lambda arguments are left out (they run later)"},
-      {"cut", "strings", "Functions not entered: names, patterns (*::getDump), or paths (src/Gui/)"},
-      {"cutFile", "string", "A file of them, one a line, # before a comment"}}},
+      {"assume", "strings", same},
+      {"as", "string", same},
+      {"types", "strings", same},
+      {"typesUnder", "strings", same},
+      {"instantiation", "strings", same},
+      {"lambdas", "boolean", same},
+      {"withoutLambdasPassedTo", "strings", same},
+      {"cut", "strings", same},
+      {"cutFile", "string", same}}},
     {"reach",
      "Everything some functions can run, under what is known of the state and the objects: one walk from all of them. "
-     "Each function once, with the call that reaches it first.",
+     "Each function once, with the call that reaches it first. Its rules (assume to cutFile) are those of effects, callees and path.",
      {{"names", "strings", names, true, true, nullptr, "name"},
       {"line", "integer", line},
       {"limit", "integer", "At most this many functions (default 200)"},
@@ -612,8 +613,11 @@ struct Queries
     for (size_t i = head.size(); i-- > 0;)
       if (open += head[i] == ')' ? 1 : head[i] == '(' ? -1 : 0; open == 0)
       {
-        // (`operator()` alone is a name)
-        if (i >= 8 && head.compare(i - 8, 8, "operator") == 0)
+        // (`operator()` and `operator ()` alone are a name)
+        size_t before = i;
+        while (before > 0 && head[before - 1] == ' ')
+          --before;
+        if (before >= 8 && head.compare(before - 8, 8, "operator") == 0)
           return name;
         signature = name.substr(i);
         return name.substr(0, i);

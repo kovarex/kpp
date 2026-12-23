@@ -1,0 +1,153 @@
+// What an assumption must not leave out, and what runs later than the code that writes it.
+i32 keptCount = 0;
+
+void kept() { ++keptCount; }
+void alsoKept() { keptCount += 2; }
+bool undecided() { return keptCount > 3; }
+
+enum class Heading : u8
+{
+  North,
+  West,
+  Last = West
+};
+
+class Switch
+{
+public:
+  Switch(bool& flag) : flag(flag) {}
+  void flip() { this.flag = true; }
+
+  bool& flag;
+};
+
+class Latch
+{
+public:
+  ~Latch() { kept(); }
+};
+
+void fillTray(i32 amount)
+{
+  if (amount > 3)
+    throw amount;
+}
+
+class Tray
+{
+public:
+  Tray(i32 amount) { fillTray(amount); }
+
+  Latch latch;
+  i32 serial = ++keptCount;
+};
+
+class Signal
+{
+public:
+  Signal() { this.onChange = [&this] { this.changed(); }; }
+  virtual void changed() { kept(); }
+  void fire() { this.onChange(); }
+
+  std::Function<void()> onChange;
+};
+
+class LoudSignal : public Signal
+{
+public:
+  virtual void changed() override { alsoKept(); }
+};
+
+using SignalBase = Signal;
+
+class QuietSignal : public SignalBase
+{
+public:
+  virtual void changed() override {}
+};
+
+class Keeper
+{
+public:
+  // A break before a switch leaves the loop: what follows it runs.
+  void afterLoop(Heading heading)
+  {
+    while (true)
+    {
+      if (undecided())
+        break;
+      switch (heading)
+      {
+        case Heading::North:
+          alsoKept();
+        case Heading::Last:
+      }
+    }
+    kept();
+  }
+
+  // A local a constructor takes by reference does not keep its first value.
+  void throughConstructor()
+  {
+    bool hit = false;
+    Switch flipper(hit);
+    flipper.flip();
+    if (hit)
+      kept();
+  }
+
+  // What a pointer points to is not the pointer.
+  void pointedTo()
+  {
+    bool on = *this.flag;
+    if (on)
+      kept();
+    else
+      alsoKept();
+  }
+
+  // Two names of one value.
+  void twoNames()
+  {
+    if (this.heading == Heading::Last)
+      kept();
+    else
+      alsoKept();
+  }
+
+  // A return in a for constexpr.
+  bool anyBig()
+  {
+    for constexpr (i32 i : {1, 2, 4})
+    {
+      if (keptCount > i)
+        return true;
+    }
+    return false;
+  }
+
+  void afterAnyBig()
+  {
+    if (this.anyBig())
+      kept();
+  }
+
+  // A function that only seems to give one value gives nothing an assumption says.
+  static bool never() { return false; }
+
+  void afterNever()
+  {
+    if (Keeper::never())
+      kept();
+  }
+
+  void fires()
+  {
+    LoudSignal signal;
+    signal.fire();
+  }
+
+  bool* flag = nullptr;
+  Heading heading = Heading::North;
+  static bool ready = false;
+};

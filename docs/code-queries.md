@@ -171,14 +171,19 @@ hold the same object is asked of that start and of `owners`.
   arguments (`Pass::owns()`: whatever they are), `!`, a comparison with `nullptr`, `true`, `false` or an enumerator, and
   several of those joined by `&&`. A data member's name (`Machine::active`) is that of any object. The compiler's tree is
   followed in the order it runs: an `if` and `if` with a declaration, `!`, `&&`, `||`, `?:`, loops, a `switch` on an
-  enumerator, what follows a `return`, `break`, `continue`, `throw`, a failing `assert` or `release_assert` and a call
-  that cannot come back. A local that keeps its first value is that value, and a call of a function that is not
-  virtual is what its returns give when they agree, so `if (Pass::defer(...)) return;` ends the function where
-  `defer` gives true. Nothing is left out of a function with a label or inside a `for constexpr`. The answer notes an
-  assumption no code reached asks, and code reached that writes what it is of.
+  enumerator, what follows a `return`, `break`, `continue`, `throw`, a failing `release_assert` (an `assert` in a debug
+  configuration alone, where it is code) and a call that cannot come back. Only what an assumption says leaves code out,
+  never what the code alone seems to say (`bool done = false;`, a function that returns `false` everywhere). A local of
+  a number, a pointer or an enumeration that keeps its first value is that value, unless a reference to it can leave (a
+  constructor's argument, a `T&&`, a call through a value); a call of a function that is not virtual is what its returns
+  give where the assumptions left one of them out and the rest agree, so `if (Pass::defer(...)) return;` ends the function
+  where `defer` gives true. `*p` and `&x` are not `p` and `x`; two enumerators of one value (`Last = West`) are one. A
+  function that calls itself through others gives nothing. Nothing is left out of a function with a label or inside a
+  `for constexpr`. The answer notes an assumption no code reached asks, and code reached that writes what it is of.
 - `--as CLASS`: the function runs on an object of that class, exactly. A virtual call on `this` runs that class's
   function, also in the functions called on `this` in turn. In a constructor and a destructor, the object is of the
-  constructor's class with no `--as`.
+  constructor's class with no `--as`, in their own code alone: a lambda written there, and what they call, may run on
+  the whole object.
 - `--types CLASS,CLASS...`: the objects there are, exactly of these classes (`+CLASS`: of it or any derived from it). A
   virtual call and a `delete` run what an object of one of them would; `--types-under BASE,BASE...`: only where the
   object's static class is one of these or derives from one, any other call running every override. A call none can receive is listed.
@@ -191,7 +196,8 @@ hold the same object is asked of that start and of `owners`.
 - `--without-lambdas-passed-to NAME,NAME...`: a lambda written as an argument of these functions is not followed (it runs
   later); the answer counts them.
 - `--cut WHAT`, `--cut-file FILE` (one a line, `#` before a comment): functions that are listed and not entered, by name,
-  by a pattern (`*::getDump`) or by a path (`src/Gui/`).
+  by a pattern (`*::getDump`) or by a path (`src/Gui/`). A comma inside parentheses is an id's own (`Ledger::add(i32, i32)`),
+  and an operator's `/` and `*` are its name (`Ratio::operator/`).
 
 `reach NAME...` gives every function that any of the names can run, by depth, each with the call that reached it first;
 `--effects` its writes too, and those of the functions named (`--reads`: and reads).
@@ -338,7 +344,8 @@ whose text is the same and whose calls now run another overload or override.
 `changed --stamp FILE` writes a mark of each function's tokens, of what it calls, reads and writes, and of each class's
 data members and bases. `changed --since FILE` with such a file gives the functions whose code changed, those whose
 calls, reads or writes resolve otherwise with their code as it was, the classes changed, and what is new and gone;
-comments and moved lines change nothing. With `--stamp` too, it writes the next one.
+comments and moved lines change nothing. With `--stamp` too, it writes the next one. A file that holds something else
+than a stamp is not written over.
 
 ### Records
 

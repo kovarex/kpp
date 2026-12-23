@@ -1919,6 +1919,107 @@ cut: nothing is named nothing in the program of <project> (branch query-tests)
 {"record":"call","from":"quadruple(i32)","to":"twice(i32)","how":"call","file":"src/Doubling.kpp","line":9,"column":16}
 {"record":"end","functions":2,"calls":2,"accesses":0}
 
+> callees Keeper::afterLoop Keeper::throughConstructor Keeper::afterAnyBig Keeper::afterNever --assume "!Keeper::ready"
+Keeper::afterLoop calls 3 functions in its own code (a virtual call: every override; the destructors it runs too)
+  alsoKept  src/Kept.kpp:5  (called at src/Kept.kpp:82)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:86)
+  undecided  src/Kept.kpp:6  (called at src/Kept.kpp:77)
+note: no code reached asks `!Keeper::ready`: the assumption left nothing out
+
+Keeper::throughConstructor calls 3 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Switch::Switch  src/Kept.kpp:18  (called at src/Kept.kpp:93)
+  Switch::flip  src/Kept.kpp:19  (called at src/Kept.kpp:94)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:96)
+note: no code reached asks `!Keeper::ready`: the assumption left nothing out
+
+Keeper::afterAnyBig calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Keeper::anyBig  src/Kept.kpp:119  (called at src/Kept.kpp:131)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:132)
+note: no code reached asks `!Keeper::ready`: the assumption left nothing out
+
+Keeper::afterNever calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Keeper::never  src/Kept.kpp:136  (called at src/Kept.kpp:140)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:141)
+note: no code reached asks `!Keeper::ready`: the assumption left nothing out
+
+> callees Keeper::pointedTo --assume "Keeper::flag != nullptr"
+Keeper::pointedTo calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
+  alsoKept  src/Kept.kpp:5  (called at src/Kept.kpp:106)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:104)
+note: no code reached asks `Keeper::flag != nullptr`: the assumption left nothing out
+
+> callees Keeper::twoNames --assume "Keeper::heading == Heading::West"
+Keeper::twoNames calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:113)
+
+> reach Keeper::fires --cut "std::*"
+Keeper::fires can run 12 functions at any depth (a virtual call: every override; the destructors it runs too)
+depth 1 (3):
+  Signal::Signal  src/Kept.kpp:48  (called at src/Kept.kpp:146)
+  Signal::fire  src/Kept.kpp:50  (called at src/Kept.kpp:147)
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called at src/Kept.kpp:146)  cut
+depth 2 (7):
+  LoudSignal::changed  src/Kept.kpp:58  (called in Signal::Signal at src/Kept.kpp:48, an override of Signal::changed)
+  QuietSignal::changed  src/Kept.kpp:66  (called in Signal::Signal at src/Kept.kpp:48, an override of Signal::changed)
+  Signal::changed  src/Kept.kpp:49  (called in Signal::Signal at src/Kept.kpp:48)
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:39  (called in Signal::Signal at src/Kept.kpp:48)  cut
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:50  (called in Signal::Signal at src/Kept.kpp:48)  cut
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:128  (called in Signal::fire at src/Kept.kpp:50)  cut
+  std::FunctionImpl::operator=  <std>/core/Function.kpp:109  (called in Signal::Signal at src/Kept.kpp:48)  cut
+depth 3 (2):
+  alsoKept  src/Kept.kpp:5  (called in LoudSignal::changed at src/Kept.kpp:58)
+  kept  src/Kept.kpp:4  (called in Signal::changed at src/Kept.kpp:49)
+calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
+  Signal::fire  src/Kept.kpp:50: void fire() { this.onChange(); }
+
+> callers LoudSignal::changed QuietSignal::changed --runs
+1 function runs LoudSignal::changed
+Signal::Signal  src/Kept.kpp:48
+
+1 function runs QuietSignal::changed
+Signal::Signal  src/Kept.kpp:48
+
+> callees Tray::Tray
+Tray::Tray calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Latch::~Latch  src/Kept.kpp:27  (called at src/Kept.kpp:39)
+  fillTray  src/Kept.kpp:30  (called at src/Kept.kpp:39)
+calls deeper than depth 1, not followed (1)
+
+> effects Tray::Tray --depth 0 --sites
+Tray::Tray writes 1 data member or global, itself and the 0 functions it can call through 0 calls or fewer (a virtual call: every override; the destructors it runs too)
+globals
+  keptCount  written in Tray::Tray  src/Kept.kpp:42:18  through keptCount
+calls deeper than depth 0, not followed (2)
+
+> declaration "Amount::operator ()"
+function Amount::operator()  src/Amount.kpp:12
+  i64 operator()() const
+
+> callees Laboratory::update --depth 2 --cut "Ledger::add(i32, i32),Pass::*"
+Laboratory::update calls 13 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+depth 1 (4):
+  Laboratory::addProgress  src/Passes.kpp:80  (called at src/Passes.kpp:72)
+  Laboratory::transmit  src/Passes.kpp:90  (called at src/Passes.kpp:73)
+  Machine::stop  src/Passes.kpp:46  (called at src/Passes.kpp:75)
+  Machine::update  src/Passes.kpp:43  (called at src/Passes.kpp:71)
+depth 2 (9):
+  Laboratory::onStop  src/Passes.kpp:78  (called in Machine::stop at src/Passes.kpp:49, an override of Machine::onStop)
+  Machine::onStop  src/Passes.kpp:44  (called in Machine::stop at src/Passes.kpp:49)
+  Machine::work  src/Passes.kpp:52  (called in Machine::update at src/Passes.kpp:43)
+  Miner::onStop  src/Passes.kpp:147  (called in Machine::stop at src/Passes.kpp:49, an override of Machine::onStop)
+  Pass::defer  src/Passes.kpp:6  (called in Laboratory::transmit at src/Passes.kpp:92)  cut
+  showAlert  src/Passes.kpp:31  (called in Laboratory::addProgress at src/Passes.kpp:87)
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:50  (called in Laboratory::transmit at src/Passes.kpp:92)
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called in Laboratory::transmit at src/Passes.kpp:92)
+  std::Vector::push_back  <std>/core/Vector.kpp:273  (called in Laboratory::addProgress at src/Passes.kpp:84)
+calls deeper than depth 2, not followed (6)
+calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:98: this.operations->destroy(&this.storage);
+
+> changed --stamp src/Color.kpp
+changed: the file given for the stamp holds something else: it is not written over
+[exit 1]
+
 > callees Tests::copied Tests::assigned Tests::compared Cellar::~Cellar Tests::inCondition
 Tests::copied calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
   Lid::Lid  src/Unnamed.kpp:6  (called at src/Unnamed.kpp:105)
@@ -2857,7 +2958,7 @@ function Ledger::add  src/Ledger.kpp:80-84
   }
 
 > changed --stamp stamp.txt
-note: the stamp of 239 functions and classes is written to <project>/stamp.txt
+note: the stamp of 269 functions and classes is written to <project>/stamp.txt
 
 > changed --since stamp.txt
 functions whose code changed (0)

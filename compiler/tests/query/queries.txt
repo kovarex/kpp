@@ -287,6 +287,20 @@ callees Machine::stop --format jsonl
 effects Laboratory::act --depth 0 --format jsonl
 callees Laboratory::act Nothing --format jsonl
 graph --under src/Doubling.kpp --format jsonl
+# What an assumption must not leave out (Kept.kpp): what follows a loop left by a break before a switch, a local whose
+# reference a constructor took, what a pointer points to, an enumerator of two names, a return in a for constexpr, and a
+# function whose returns only seem to agree. Then what runs later: a lambda a constructor wrote runs the overrides (through
+# a base written by an alias too), a constructor that throws its members' destructors, a member's initializer its write.
+callees Keeper::afterLoop Keeper::throughConstructor Keeper::afterAnyBig Keeper::afterNever --assume "!Keeper::ready"
+callees Keeper::pointedTo --assume "Keeper::flag != nullptr"
+callees Keeper::twoNames --assume "Keeper::heading == Heading::West"
+reach Keeper::fires --cut "std::*"
+callers LoudSignal::changed QuietSignal::changed --runs
+callees Tray::Tray
+effects Tray::Tray --depth 0 --sites
+declaration "Amount::operator ()"
+callees Laboratory::update --depth 2 --cut "Ledger::add(i32, i32),Pass::*"
+changed --stamp src/Color.kpp
 # What code runs without naming it: the parts' constructors, destructors and operators where a class writes none, a condition's
 # conversion, a class template's operator= through its base's, a template's parameter's destructor, a default argument, what a
 # table of functions holds, and the code each element of a list or a pack has of its own.

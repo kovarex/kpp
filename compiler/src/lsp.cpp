@@ -3702,8 +3702,17 @@ namespace
         {
           Type* t = b.type;
           if (t && t->kind == NodeKind::NamedType)
-            if (Decl* base = static_cast<NamedType*>(t)->resolved; base && base->kind == NodeKind::ClassDecl)
+          {
+            Decl* base = static_cast<NamedType*>(t)->resolved;
+            // (a base written by an alias, `using Base = Machine;`, is the class the alias names)
+            for (int depth = 0; base && base->kind == NodeKind::UsingAliasDecl && depth < 8; ++depth)
+            {
+              const Ty* named = program.global->typeOfDecl(base);
+              base = named && named->kind == TyKind::Class ? named->decl : nullptr;
+            }
+            if (base && base->kind == NodeKind::ClassDecl)
               cache.derived[canonical(*program.global, base)].push_back(c);
+          }
         }
       };
       std::function<void(Span<Decl*>)> walk = [&](Span<Decl*> decls)
@@ -6929,7 +6938,7 @@ namespace
   // Each tool's parameter beside its own: the project asked, when it is not the one this server was started for. Agents
   // passed their own folder on nearly every call; it says first when to leave it out.
   const char* mcpProjectParameter =
-    "Leave it out for this server's own folder. Only for another checkout: its folder or a git worktree's name";
+    "Leave it out, except for another checkout: its folder or a git worktree's name";
 
   // A tool as tools/list gives it: its parameters as a JSON Schema object.
   Json mcpToolOf(const QueryTool& tool)
@@ -6967,7 +6976,7 @@ namespace
       .set("name", tool.name)
       .set("description", tool.description)
       .set("inputSchema", std::move(schema))
-      .set("annotations", Json::object().set("readOnlyHint", !tool.writes).set("openWorldHint", false));
+      .set("annotations", Json::object().set("readOnlyHint", !tool.writes && std::string(tool.name) != "changed").set("openWorldHint", false)); // (changed writes its stamp)
   }
 
   // What an agent is told when it connects (initialize's instructions).

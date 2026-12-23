@@ -9,11 +9,13 @@ struct Known
   enum Truth : uint8_t { Unknown, False, True }; // False: false, null, zero
   Truth truth = Unknown;
   Decl* enumerator = nullptr; // the enumerator it is, when it is known to be one
+  bool given = false;         // an assumption says so: only that leaves code out, never what the code alone seems to say
 
   bool any() const { return this->truth != Unknown || this->enumerator; }
-  bool operator==(const Known& other) const { return this->truth == other.truth && this->enumerator == other.enumerator; }
-  static Known of(bool b) { return {b ? True : False, nullptr}; }
-  Known negated() const { return this->truth == Unknown ? Known{} : of(this->truth == False); }
+  bool operator==(const Known& other) const = default;
+  static Known of(bool b, bool given = false) { return {b ? True : False, nullptr, given}; }
+  Known negated() const { return this->truth == Unknown ? Known{} : of(this->truth == False, this->given); }
+  Known ifGiven() const { return this->given ? *this : Known{}; }
 };
 
 // `--assume`: a chain of names (`CausalGroups::running->owner->platformPass`, the declarations it goes through, the last one
@@ -176,6 +178,10 @@ struct CallGraph
     std::unordered_map<const ClassDecl*, std::vector<const Ty*>> objects;
     std::unordered_map<Place, std::vector<LambdaExpr*>, PlaceHash> lambdaCopies;
     std::unordered_map<Decl*, Decl*> localOriginals; // the functions of the local classes of a template's instances, by those written
+    // A template's static local is one variable in an answer, whichever instance's a thread meets first: by place and name (an
+    // enum's `count` and `values` start at one token).
+    std::mutex staticsLock;
+    std::map<std::pair<Place, uint32_t>, Decl*> statics;
     std::once_flag storesKnown;
     std::unordered_map<Place, std::vector<Place>, PlaceHash> storesFrom; // a variable's: those whose values go into it
     std::unordered_map<Place, std::vector<Stored>, PlaceHash> storedIn;
@@ -278,8 +284,9 @@ struct CallGraph
     if (found == this->shared->instances.end())
       return none;
     std::vector<Instance>& list = found->second.list;
-    if (list.size() > 1)
-      std::call_once(found->second.ordered, [&]
+    std::call_once(found->second.ordered, [&]
+    {
+      if (list.size() > 1)
       {
         std::vector<std::pair<std::string, Instance>> named;
         for (Instance& i : list)
@@ -288,7 +295,8 @@ struct CallGraph
         list.clear();
         for (auto& [text, i] : named)
           list.push_back(std::move(i));
-      });
+      }
+    });
     return list;
   }
 
@@ -514,6 +522,7 @@ struct CallGraph
     enum : uint8_t { New, Working, Done } state = New;
     Known result;                                            // what each return that can run gives, when they agree
     bool returns = true;                                     // whether a call of it can come back
+    bool cyclic = false;                                     // it calls itself through others: neither is said of it
   };
 
   // A class or an enum written in a function: its functions' code is theirs.
@@ -597,9 +606,71 @@ struct CallGraph
     slot = std::make_unique<Code>();
     Code& code = *slot;
     code.writes.symbols = this->program.symbols;
+    // A local named where a reference to it may be taken and kept or written through, which WriteFinder calls a read: it
+    // does not keep its first value.
+    auto leaves = [&](Node* e)
+    {
+      if (e)
+        forEachNode(e, [&](Node* x)
+        {
+          if (x->kind == NodeKind::NameExpr)
+            if (Decl* d = static_cast<NameExpr*>(x)->resolved; d && (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::ParamDecl))
+              code.changed.insert(d);
+        });
+    };
+    auto byValue = [](const Decl* p)
+    {
+      const Type* t = p && p->kind == NodeKind::ParamDecl ? static_cast<const ParamDecl*>(p)->type : nullptr;
+      return t && t->kind != NodeKind::RRefType && (t->kind != NodeKind::LRefType || isConstType(static_cast<const LRefType*>(t)->referenced));
+    };
+    auto scalar = [](const Ty* t)
+    {
+      return t && (t->isArithmetic() || t->kind == TyKind::Enum || t->kind == TyKind::Pointer || t->kind == TyKind::Nullptr);
+    };
     auto visit = [&](Node* n)
     {
       code.writes.visit(n);
+      switch (n->kind)
+      {
+        case NodeKind::CallExpr:
+        {
+          auto* c = static_cast<CallExpr*>(n);
+          Expr* callee = unparenthesized(c->callee);
+          Decl* d = callee ? resolvedOf(callee) : nullptr;
+          auto* called = d && d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
+          for (size_t i = 0; i < c->args.size(); ++i)
+            if (!called || !byValue(i < called->params.size() ? called->params[i] : called->params.empty() ? nullptr : called->params[called->params.size() - 1]))
+              leaves(c->args[i]);
+          break;
+        }
+        case NodeKind::FunctionalCastExpr:
+          if (auto* c = static_cast<FunctionalCastExpr*>(n); !scalar(c->ty))
+            for (Expr* a : c->args)
+              leaves(a);
+          break;
+        case NodeKind::NewExpr:
+          for (Expr* a : static_cast<NewExpr*>(n)->args)
+            leaves(a);
+          break;
+        case NodeKind::BraceInitExpr:
+          for (Expr* a : static_cast<BraceInitExpr*>(n)->args)
+            leaves(a);
+          break;
+        case NodeKind::LambdaExpr:
+          for (const LambdaCapture& c : static_cast<LambdaExpr*>(n)->captures)
+            if (c.byRef)
+              leaves(c.init);
+          break;
+        case NodeKind::NamedCastExpr:
+          if (static_cast<NamedCastExpr*>(n)->castKind == Kw::const_cast_)
+            leaves(static_cast<NamedCastExpr*>(n)->operand);
+          break;
+        case NodeKind::VariableDecl:
+          if (auto* v = static_cast<VariableDecl*>(n); v->type && (v->type->kind == NodeKind::LRefType || v->type->kind == NodeKind::RRefType))
+            leaves(v->init);
+          break;
+        default: break;
+      }
       if (n->kind == NodeKind::LabelStmt)
         code.labels = true;
       else if (n->kind == NodeKind::RangeForStmt)
@@ -641,20 +712,21 @@ struct CallGraph
 
   // The declarations an expression's names go through, from the first (`this` left out); false for one that is no chain of
   // names. A local that keeps its first value is that value.
-  bool chainOf(Code& code, Expr* e, std::vector<Decl*>& out, int depth = 0)
+  bool chainOf(Code& code, Expr* e, std::vector<Decl*>& out, int depth = 0, bool object = false)
   {
     if (!e || depth > 16)
       return false;
     switch (e->kind)
     {
-      case NodeKind::ParenExpr: return this->chainOf(code, static_cast<ParenExpr*>(e)->inner, out, depth + 1);
-      case NodeKind::HeldExpr: return this->chainOf(code, static_cast<HeldExpr*>(e)->holder->inner, out, depth + 1);
+      case NodeKind::ParenExpr: return this->chainOf(code, static_cast<ParenExpr*>(e)->inner, out, depth + 1, object);
+      case NodeKind::HeldExpr: return this->chainOf(code, static_cast<HeldExpr*>(e)->holder->inner, out, depth + 1, object);
       case NodeKind::ThisExpr: return true;
       case NodeKind::UnaryExpr:
       {
         auto* u = static_cast<UnaryExpr*>(e);
-        if (u->implicitThis || (!u->isKeyword && !u->postfix && u->call != OperatorCall::Function && (P(u->op) == P::Star || P(u->op) == P::Amp)))
-          return this->chainOf(code, u->operand, out, depth + 1);
+        // (`(*p).x` is p's x; `*p` and `&x` themselves are other values than p and x)
+        if (u->implicitThis || (object && !u->isKeyword && !u->postfix && u->call != OperatorCall::Function && (P(u->op) == P::Star || P(u->op) == P::Amp)))
+          return this->chainOf(code, u->operand, out, depth + 1, object);
         return false;
       }
       case NodeKind::NameExpr:
@@ -665,7 +737,7 @@ struct CallGraph
         if (Expr* first = this->keptValue(code, d))
         {
           std::vector<Decl*> chain;
-          if (this->chainOf(code, first, chain, depth + 1) && !chain.empty())
+          if (this->chainOf(code, first, chain, depth + 1, object) && !chain.empty())
           {
             out.insert(out.end(), chain.begin(), chain.end());
             return true;
@@ -679,7 +751,7 @@ struct CallGraph
         auto* m = static_cast<MemberExpr*>(e);
         if (!m->resolved || m->resolved->kind != NodeKind::VariableDecl)
           return false;
-        if (!(m->resolved->flags & DF_Static) && !this->chainOf(code, m->base, out, depth + 1))
+        if (!(m->resolved->flags & DF_Static) && !this->chainOf(code, m->base, out, depth + 1, true))
           out.clear(); // (of some object)
         else if (m->resolved->flags & DF_Static)
           out.clear();
@@ -693,7 +765,7 @@ struct CallGraph
         Decl* f = callee ? resolvedOf(callee) : nullptr;
         if (!f || f->kind != NodeKind::FunctionDecl)
           return false;
-        if (callee->kind != NodeKind::MemberExpr || (f->flags & DF_Static) || !this->chainOf(code, static_cast<MemberExpr*>(callee)->base, out, depth + 1))
+        if (callee->kind != NodeKind::MemberExpr || (f->flags & DF_Static) || !this->chainOf(code, static_cast<MemberExpr*>(callee)->base, out, depth + 1, true))
           out.clear();
         out.push_back(this->canonical(f));
         return true;
@@ -708,7 +780,29 @@ struct CallGraph
     if (d->kind != NodeKind::VariableDecl || !isLocal(d) || (d->flags & DF_Static) || code.changed.count(d))
       return nullptr;
     auto* v = static_cast<const VariableDecl*>(d);
-    return v->structuredBindings.empty() && !v->bracedInit ? v->init : nullptr;
+    return v->structuredBindings.empty() && !v->bracedInit && v->init && isScalar(v->init->ty) ? v->init : nullptr;
+  }
+
+  // A value with no conversion function between it and a test of it.
+  static bool isScalar(const Ty* t)
+  {
+    if (t && t->isReference())
+      t = t->inner;
+    return t && (t->isArithmetic() || t->kind == TyKind::Enum || t->kind == TyKind::Pointer || t->kind == TyKind::Nullptr);
+  }
+
+  // Two names of one value (`Last = West`) are one enumerator.
+  static Decl* enumeratorMeant(Decl* d)
+  {
+    for (int depth = 0; d && d->kind == NodeKind::EnumeratorDecl && depth < 8; ++depth)
+    {
+      Expr* value = unparenthesized(static_cast<EnumeratorDecl*>(d)->value);
+      Decl* other = value && (value->kind == NodeKind::NameExpr || value->kind == NodeKind::MemberExpr) ? resolvedOf(value) : nullptr;
+      if (!other || other->kind != NodeKind::EnumeratorDecl)
+        break;
+      d = other;
+    }
+    return d;
   }
 
   // (a namespace's and a class's variables are no locals; a block's have the function as their parent)
@@ -734,7 +828,10 @@ struct CallGraph
       if (!a.differs && a.chain.size() <= chain.size() && std::equal(a.chain.rbegin(), a.chain.rend(), chain.rbegin()))
       {
         ++a.met;
-        return a.value;
+        Known value = a.value;
+        value.enumerator = enumeratorMeant(value.enumerator);
+        value.given = true;
+        return value;
       }
     return {};
   }
@@ -746,7 +843,7 @@ struct CallGraph
     if (!this->chainOf(code, e, chain) || chain.empty())
       return false;
     for (Assumption& a : this->rules.assumptions)
-      if (a.differs && a.value.enumerator == enumerator && a.chain.size() <= chain.size() && std::equal(a.chain.rbegin(), a.chain.rend(), chain.rbegin()))
+      if (a.differs && enumeratorMeant(a.value.enumerator) == enumeratorMeant(enumerator) && a.chain.size() <= chain.size() && std::equal(a.chain.rbegin(), a.chain.rend(), chain.rbegin()))
       {
         ++a.met;
         return true;
@@ -767,7 +864,10 @@ struct CallGraph
         return decls.size() == 1 ? this->known(code, decls[0], depth + 1) : Known{};
       }
       case NodeKind::VariableDecl:
-        return static_cast<VariableDecl*>(n)->structuredBindings.empty() ? this->known(code, static_cast<VariableDecl*>(n)->init, depth + 1) : Known{};
+      {
+        auto* v = static_cast<VariableDecl*>(n);
+        return v->structuredBindings.empty() && v->init && isScalar(v->init->ty) ? this->known(code, v->init, depth + 1) : Known{};
+      }
       case NodeKind::ParenExpr: return this->known(code, static_cast<ParenExpr*>(n)->inner, depth + 1);
       case NodeKind::HeldExpr: return this->known(code, static_cast<HeldExpr*>(n)->holder->inner, depth + 1);
       case NodeKind::LiteralExpr:
@@ -784,7 +884,7 @@ struct CallGraph
         if (!d)
           return {};
         if (d->kind == NodeKind::EnumeratorDecl)
-          return {Known::Unknown, d};
+          return {Known::Unknown, enumeratorMeant(d)};
         if (Known k = this->assumed(code, static_cast<Expr*>(n)); k.any())
           return k;
         if (Expr* first = this->keptValue(code, d))
@@ -811,15 +911,15 @@ struct CallGraph
           {
             Known l = this->known(code, b->lhs, depth + 1), r = this->known(code, b->rhs, depth + 1);
             if (l.truth == Known::False || r.truth == Known::False)
-              return Known::of(false);
-            return l.truth == Known::True && r.truth == Known::True ? Known::of(true) : Known{};
+              return Known::of(false, (l.truth == Known::False && l.given) || (r.truth == Known::False && r.given));
+            return l.truth == Known::True && r.truth == Known::True ? Known::of(true, l.given || r.given) : Known{};
           }
           case P::OrOr:
           {
             Known l = this->known(code, b->lhs, depth + 1), r = this->known(code, b->rhs, depth + 1);
             if (l.truth == Known::True || r.truth == Known::True)
-              return Known::of(true);
-            return l.truth == Known::False && r.truth == Known::False ? Known::of(false) : Known{};
+              return Known::of(true, (l.truth == Known::True && l.given) || (r.truth == Known::True && r.given));
+            return l.truth == Known::False && r.truth == Known::False ? Known::of(false, l.given || r.given) : Known{};
           }
           case P::Assign: return this->known(code, b->rhs, depth + 1);
           case P::EqEq:
@@ -827,18 +927,19 @@ struct CallGraph
           {
             bool equal = P(b->op) == P::EqEq;
             Known l = this->known(code, b->lhs, depth + 1), r = this->known(code, b->rhs, depth + 1);
+            bool given = l.given || r.given;
             if (l.enumerator && r.enumerator)
-              return Known::of((l.enumerator == r.enumerator) == equal);
+              return Known::of((l.enumerator == r.enumerator) == equal, given);
             if ((r.enumerator && this->assumedOther(code, b->lhs, r.enumerator)) || (l.enumerator && this->assumedOther(code, b->rhs, l.enumerator)))
-              return Known::of(!equal);
+              return Known::of(!equal, true);
             // (two that are set need not be equal: only a bool's two values are all there are)
             if (l.truth == Known::Unknown || r.truth == Known::Unknown)
               return {};
             if (l.truth == Known::False && r.truth == Known::False)
-              return Known::of(equal);
+              return Known::of(equal, given);
             if (l.truth != r.truth)
-              return Known::of(!equal);
-            return this->isBool(b->lhs) && this->isBool(b->rhs) ? Known::of(equal) : Known{};
+              return Known::of(!equal, given);
+            return this->isBool(b->lhs) && this->isBool(b->rhs) ? Known::of(equal, given) : Known{};
           }
           default: return {};
         }
@@ -847,11 +948,12 @@ struct CallGraph
       {
         auto* c = static_cast<ConditionalExpr*>(n);
         Known cond = this->known(code, c->cond, depth + 1);
+        auto under = [&](Known k) { k.given = k.any() && (k.given || cond.given); return k; };
         if (cond.truth == Known::True)
-          return c->then ? this->known(code, c->then, depth + 1) : cond;
+          return c->then ? under(this->known(code, c->then, depth + 1)) : cond;
         Known other = this->known(code, c->else_, depth + 1);
         if (cond.truth == Known::False)
-          return other;
+          return under(other);
         return c->then && this->known(code, c->then, depth + 1) == other ? other : Known{};
       }
       case NodeKind::CastExpr: return this->known(code, static_cast<CastExpr*>(n)->operand, depth + 1);
@@ -873,7 +975,7 @@ struct CallGraph
         if (!f || f->kind != NodeKind::FunctionDecl)
           return {};
         f = this->canonical(f);
-        return isVirtual(f) ? Known{} : this->resultOf(f);
+        return isVirtual(f) || !isScalar(c->ty) ? Known{} : this->resultOf(f);
       }
       default: return {};
     }
@@ -923,14 +1025,24 @@ struct CallGraph
   Code& reached(const FunctionDecl* f)
   {
     Code& code = this->codeOf(f);
+    if (code.state == Code::Working)
+      for (size_t i = this->working.size(); i-- > 0;)
+      {
+        this->working[i]->cyclic = true;
+        if (this->working[i] == &code)
+          break;
+      }
     if (code.state != Code::New || !this->rules.prunes())
       return code;
     if (++this->nested > 500)
     {
       --this->nested;
+      for (Code* around : this->working)
+        around->cyclic = true;
       return code; // (asked again when it is reached with fewer calls around it)
     }
     code.state = Code::Working;
+    this->working.push_back(&code);
     Flow flow{*this, code};
     for (Decl* p : f->params)
       if (p->kind == NodeKind::ParamDecl)
@@ -942,8 +1054,13 @@ struct CallGraph
     if (code.labels)
       code.dead.clear(), flow.result = {}, ends = true;
     code.result = !ends && flow.anyReturn && flow.agree ? flow.result : Known{};
+    // (what its returns give is given by the assumptions where they left one of its returns out)
+    code.result.given = code.result.any() && (code.result.given || flow.left);
     code.returns = ends || flow.anyReturn;
+    if (code.cyclic)
+      code.result = {}, code.returns = true;
     code.state = Code::Done;
+    this->working.pop_back();
     --this->nested;
     return code;
   }
@@ -960,11 +1077,22 @@ struct CallGraph
     bool anyReturn = false, agree = true;
     bool breaks = false; // a break of the innermost loop or switch can run
     bool falls = false;  // a fallthrough can run
+    bool left = false;   // something was left out
 
     void kill(Node* n)
     {
       if (n)
-        this->code.dead.insert(n);
+        this->code.dead.insert(n), this->left = true;
+    }
+
+    // What an assumption says of a condition.
+    Known given(Node* n) { return this->g.known(this->code, n).ifGiven(); }
+
+    // The returns of statements that are not followed one by one: the function can return there, with any value.
+    void returnsIn(Stmt* s)
+    {
+      forEachNodeExcept(s, [&](Node* n) { if (n->kind == NodeKind::ReturnStmt) this->anyReturn = true, this->agree = false; },
+                        [](Node* n) { return n->kind == NodeKind::LambdaExpr || n->kind == NodeKind::ClassDecl; });
     }
 
     void children(Node* n, std::vector<Node*>& out)
@@ -989,7 +1117,7 @@ struct CallGraph
             this->kill(b->rhs);
             return false;
           }
-          Known l = this->g.known(this->code, b->lhs);
+          Known l = this->given(b->lhs);
           if (l.truth == (P(b->op) == P::AndAnd ? Known::False : Known::True))
           {
             this->kill(b->rhs);
@@ -1007,7 +1135,7 @@ struct CallGraph
             this->kill(c->else_);
             return false;
           }
-          Known k = this->g.known(this->code, c->cond);
+          Known k = this->given(c->cond);
           if (k.truth == Known::True)
           {
             this->kill(c->else_);
@@ -1100,7 +1228,7 @@ struct CallGraph
             this->kill(i->else_);
             return false;
           }
-          Known k = this->g.known(this->code, i->cond);
+          Known k = this->given(i->cond);
           if (i->ifConsteval)
             k = Known::of(i->ifConsteval == 2); // (`if consteval`: its first branch is no part of the program)
           else if (i->isConstexpr)
@@ -1122,12 +1250,14 @@ struct CallGraph
         {
           auto* a = static_cast<AssertStmt*>(s);
           Expr* cond = a->cond;
-          Known k = this->g.known(this->code, cond);
+          Known k = this->given(cond);
           // (`cond || message(...)`: the message is made only when it fails)
           if (a->hasMessage && cond && cond->kind == NodeKind::BinaryExpr)
-            k = this->g.known(this->code, static_cast<BinaryExpr*>(cond)->lhs);
+            k = this->given(static_cast<BinaryExpr*>(cond)->lhs);
           this->expr(cond);
-          return a->testKind == 1 || k.truth != Known::False;
+          // (an assert that is no release_assert is no code outside a debug configuration)
+          bool compiled = a->release || a->testKind || this->g.global.isDebug();
+          return !compiled || a->testKind == 1 || k.truth != Known::False;
         }
         case NodeKind::ForStmt:
         {
@@ -1138,7 +1268,7 @@ struct CallGraph
             this->kill(f->body);
             return false;
           }
-          Known k = f->cond ? this->g.known(this->code, f->cond) : Known::of(true);
+          Known k = f->cond ? this->given(f->cond) : Known::of(true);
           if (k.truth == Known::False)
           {
             this->kill(f->step);
@@ -1157,7 +1287,7 @@ struct CallGraph
             this->kill(w->body);
             return false;
           }
-          Known k = this->g.known(this->code, w->cond);
+          Known k = this->given(w->cond);
           if (k.truth == Known::False)
           {
             this->kill(w->body);
@@ -1171,7 +1301,7 @@ struct CallGraph
           auto* d = static_cast<DoStmt*>(s);
           bool left = this->loop(d->body);
           this->expr(d->cond);
-          return left || this->g.known(this->code, d->cond).truth != Known::True;
+          return left || this->given(d->cond).truth != Known::True;
         }
         case NodeKind::RangeForStmt:
         {
@@ -1185,6 +1315,7 @@ struct CallGraph
           return true;
         }
         case NodeKind::ForConstexprStmt:
+          this->returnsIn(s);
           return true; // (one body for each element: what one element's leaves out is another's)
         case NodeKind::SwitchStmt: return this->switched(static_cast<SwitchStmt*>(s));
         case NodeKind::ReturnStmt:
@@ -1242,8 +1373,11 @@ struct CallGraph
       Span<Stmt*> stmts = static_cast<BlockStmt*>(s->body)->stmts;
       for (Stmt* x : stmts)
         if (x->kind != NodeKind::CaseStmt && x->kind != NodeKind::DefaultStmt && hasLabel(x))
+        {
+          this->returnsIn(s->body);
           return true; // (a label inside a statement: nothing is left out)
-      Known k = this->g.known(this->code, s->cond);
+        }
+      Known k = this->given(s->cond);
       Expr* cond = s->cond && s->cond->kind >= NodeKind::NameExpr ? static_cast<Expr*>(s->cond) : nullptr;
       auto taken = [&](Expr* value) -> Known
       {
@@ -1251,7 +1385,7 @@ struct CallGraph
         if (!d || d->kind != NodeKind::EnumeratorDecl)
           return {};
         if (k.enumerator)
-          return Known::of(d == k.enumerator);
+          return Known::of(enumeratorMeant(d) == k.enumerator);
         return cond && this->g.assumedOther(this->code, cond, d) ? Known::of(false) : Known{};
       };
       auto takenCase = [&](CaseStmt* c) -> Known
@@ -1288,7 +1422,8 @@ struct CallGraph
         else
           this->kill(x);
       }
-      ended = ended || runs || std::exchange(this->breaks, around);
+      bool broke = std::exchange(this->breaks, around);
+      ended = ended || runs || broke;
       this->falls = fell;
       return ended || !named || (!hasDefault && !matched);
     }
@@ -1901,6 +2036,8 @@ struct CallGraph
     const Ty* thisType = nullptr;
     ClassDecl* owner = nullptr;
     Decl* as = nullptr; // the class of `this`'s object, when known
+    bool otherObject = false; // reading another class's data member's initializer: its `this` is another object
+    std::unordered_set<const Node*> writtenElsewhere; // the writes in expressions read from other declarations
     std::unordered_map<const Node*, CallExpr*> callees;
     std::unordered_map<const Node*, std::string> goes;
     std::unordered_set<const Node*> leftOut;
@@ -2055,10 +2192,10 @@ struct CallGraph
       callee = this->g.canonical(callee);
       if (call && !callee->templateParams.empty())
         given.assign(call->templateArgs, call->templateArgs + std::min<size_t>(callee->templateParams.size(), std::size(call->templateArgs)));
-      bool onObject = sameObject && !(callee->flags & DF_Static) && this->as;
+      bool onObject = sameObject && !(callee->flags & DF_Static) && this->unit.as && !this->otherObject;
       for (const FunctionDecl* instance : this->instancesFor(callee, given, objectType, sameObject))
         (how == How::Destruction ? this->destructions : this->out.calls)
-          .push_back({Unit{callee, NO_LAMBDA, onObject ? this->as : nullptr, instance}, file ? file : this->file, token, how, overrides, deletes, receiver, object, {}});
+          .push_back({Unit{callee, NO_LAMBDA, onObject ? this->unit.as : nullptr, instance}, file ? file : this->file, token, how, overrides, deletes, receiver, object, {}});
     }
 
     // The template arguments a name is written with (`&This::callInPlace<F>`), as this instance has them.
@@ -2103,7 +2240,7 @@ struct CallGraph
         this->add(f, token, how, call, path, receiver, type, nullptr, nullptr, sameObject, nullptr, given);
         return;
       }
-      if (sameObject && this->as)
+      if (sameObject && this->as && !this->otherObject)
       {
         Decl* one = this->g.finalOverrider(static_cast<ClassDecl*>(this->as), f);
         one = one ? one : f;
@@ -2463,9 +2600,22 @@ struct CallGraph
         return;
       ++this->nesting;
       const ParsedFile* here = std::exchange(this->file, in);
+      this->writesOf(e);
       this->read(e);
       this->file = here;
       --this->nesting;
+    }
+
+    // (Code::writes is of the function's own nodes)
+    void writesOf(Expr* e)
+    {
+      if (!e)
+        return;
+      WriteFinder writes;
+      writes.symbols = this->g.program.symbols;
+      forEachNode(e, [&](Node* n) { writes.visit(n); });
+      writes.finish();
+      this->writtenElsewhere.insert(writes.written.begin(), writes.written.end());
     }
 
     // What an object or a reference of type to runs when a value of type from (an lvalue as a reference) initializes it.
@@ -2781,10 +2931,13 @@ struct CallGraph
       if (this->nesting > 12 || this->again(Done::Default, v, type, 0))
         return;
       const ParsedFile* here = std::exchange(this->file, in);
+      const bool other = std::exchange(this->otherObject, this->otherObject || (v->parent && v->parent->kind == NodeKind::ClassDecl && v->parent != this->owner));
       ++this->nesting;
+      this->writesOf(v->init);
       this->read(v->init);
       this->variable(v, type);
       --this->nesting;
+      this->otherObject = other;
       this->file = here;
     }
 
@@ -3265,9 +3418,17 @@ struct CallGraph
           else if (type && !type->isReference())
             this->constructs(type, {}, false, f->token);
         }
-      // (when one of them or the body throws: what was made is destroyed)
-      if (!this->out.calls.empty() && !this->g.global.isNoexcept(const_cast<FunctionDecl*>(f), own))
-        this->destroysMembers(this->owner, self, f->token, 0);
+      this->unwinds = !this->g.global.isNoexcept(const_cast<FunctionDecl*>(f), own);
+      this->unwound = self;
+    }
+
+    // When a member's making, an initializer or the body throws: what was made is destroyed.
+    bool unwinds = false;
+    const Ty* unwound = nullptr;
+    void unwind(const FunctionDecl* f)
+    {
+      if (this->unwinds && !this->out.calls.empty())
+        this->destroysMembers(this->owner, this->unwound, f->token, 0);
     }
 
     // ---- code for each element of a list or a pack ----
@@ -3477,11 +3638,12 @@ struct CallGraph
               // (a function's static or thread_local one outlives the call; its instances' copies are one)
               if (!(one->flags & (DF_Static | DF_ThreadLocal)))
                 return;
-              one = this->g.statics.emplace(std::pair{placeOf(one), symbolOf(one)}, one).first->second;
+              std::lock_guard<std::mutex> lock(this->g.shared->staticsLock);
+              one = this->g.shared->statics.emplace(std::pair{placeOf(one), symbolOf(one)}, one).first->second;
             }
             else if (one->flags & DF_ThreadLocal)
               this->firstUse(static_cast<VariableDecl*>(one), nameTokenOf(file, n));
-            this->out.accesses.push_back({one, file, nameTokenOf(file, n), this->code.writes.written.count(n) != 0 && !this->isConstant(one),
+            this->out.accesses.push_back({one, file, nameTokenOf(file, n), (this->code.writes.written.count(n) != 0 || this->writtenElsewhere.count(n) != 0) && !this->isConstant(one),
                                           this->g.wantsPaths ? this->g.pathOf(this->code, static_cast<Expr*>(n)) : Path{}});
           }
           return;
@@ -3754,6 +3916,15 @@ struct CallGraph
           }
           else
           {
+            if (this->as != this->unit.as)
+            {
+              // (written in a constructor or a destructor: it may run later, on the object of whatever class it is then)
+              for (const LambdaCapture& c : l->captures)
+                this->read(c.init);
+              Decl* during = std::exchange(this->as, this->unit.as);
+              this->read(l->body);
+              this->as = during;
+            }
             FunctionDecl* written = std::exchange(this->own, nullptr); // (a generic lambda's copies are nodes of their own)
             for (LambdaExpr* copy : this->g.copiesOf(file, l))
             {
@@ -4006,7 +4177,7 @@ struct CallGraph
       {
         return this->code.dead.count(n) || isLocalType(n) || n->kind == NodeKind::SizeofExpr || n->kind == NodeKind::DecltypeType || n->kind == NodeKind::NoexceptExpr ||
                n->kind == NodeKind::RequiresExpr || n->kind == NodeKind::ForConstexprStmt || patternOf(n) ||
-               (n->kind == NodeKind::LambdaExpr && (this->g.rules.lambdas || this->leftOut.count(n)));
+               (n->kind == NodeKind::LambdaExpr && (this->g.rules.lambdas || this->leftOut.count(n) || this->as != this->unit.as));
       });
     }
   };
@@ -4140,6 +4311,8 @@ struct CallGraph
           for (Expr* e : init.args)
             reader.read(e);
         reader.read(f->body);
+        if (f->flags & DF_Constructor)
+          reader.unwind(f);
       }
       std::move(reader.destructions.begin(), reader.destructions.end(), std::back_inserter(out.calls));
     }
@@ -4192,7 +4365,6 @@ struct CallGraph
   bool wantsPaths = false; // whether an answer shows the accesses' paths
 
 private:
-  std::map<std::pair<Place, uint32_t>, Decl*> statics; // by place and name (an enum's `count` and `values` start at one token)
   std::unordered_map<const Decl*, bool> functionClasses, uniquePointers;
   std::unordered_map<Decl*, Decl*> canonicals;
   std::unordered_map<Decl*, bool> locals;
@@ -4204,4 +4376,5 @@ private:
   std::vector<std::unique_ptr<CallGraph>> workers; // (forEach's)
   Server::Cache::ElementCopy* copyRead = nullptr;  // the copy whose code is read now (copyOf)
   int nested = 0;
+  std::vector<Code*> working; // the bodies being followed, outermost first
 };
