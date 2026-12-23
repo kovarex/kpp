@@ -2028,8 +2028,10 @@ auto GlobalScope::Impl::constFold(FoldExpr* f, const TypeContext& ctx, int depth
     return std::nullopt;
   const bool logical = *op == P::AndAnd || *op == P::OrOr;
   const size_t operandCount = packs->count + (init ? 1 : 0);
-  if (operandCount == 0) // (an empty fold of another operator is ill-formed, but a comma's, void())
-    return logical ? std::optional<ConstValue>(ConstValue::integer(*op == P::AndAnd, types.boolType())) : std::nullopt;
+  if (operandCount == 0) // (a comma's is void(), one of another operator ill-formed)
+    return logical ? std::optional<ConstValue>(ConstValue::integer(*op == P::AndAnd, types.boolType()))
+         : *op == P::Comma ? std::optional<ConstValue>(ConstValue::integer(0, types.voidType()))
+                           : std::nullopt;
   if (operandCount == 1) // (the fold is that operand, not its truth, [temp.variadic] 10)
   {
     if (init)
@@ -15892,6 +15894,14 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
       if (!static_cast<ReturnStmt*>(s)->value)
       {
         result = ConstValue::integer(0, types.voidType()); // `return;` from a void function
+        return ConstFlow::Returned;
+      }
+      if (ctx.returnType && types.unqualified(ctx.returnType)->kind == TyKind::Void)
+      {
+        // `return check(x);` of a void function, the expression void too ([stmt.return] 2): run for what it does.
+        if (!constValue(static_cast<ReturnStmt*>(s)->value, ctx, depth + 1))
+          return ConstFlow::Failed;
+        result = ConstValue::integer(0, types.voidType());
         return ConstFlow::Returned;
       }
       if (ctx.returnPlace)

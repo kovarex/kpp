@@ -1,0 +1,21 @@
+// spec: a constant runs `return check(x);` of a void function, whose expression is void too (C++ [stmt.return] 2), for what it does, and a comma fold over a pack without elements, which is `void()` ([temp.variadic] 9): as a statement, returned, and in a function whose result is void by deduction.
+// found 2026-12-23 beside Unreal's TStaticArray: both were "the compiler cannot evaluate", and with them every constant that calls such a function.
+constexpr void add(i32& sum, i32 v) { sum = sum * 10 + v; }
+constexpr void twice(i32& sum, i32 v) { add(sum, v); return add(sum, v); }
+constexpr void choose(i32& sum, i32 v) { if (v > 5) return twice(sum, v); else return void(sum = 9); }
+constexpr auto deduced(i32& sum) { return add(sum, 4); }
+template<typename... Ts> constexpr void addAll(i32& sum, Ts... ts) { (add(sum, i32(ts)), ...); }
+template<typename... Ts> constexpr void returnAll(i32& sum, Ts... ts) { return (add(sum, i32(ts)), ...); }
+template<typename... Ts> constexpr i32 folded(Ts... ts) { i32 n = 1; ((n = n * 2 + i32(ts)), ...); return n; }
+
+constexpr i32 plain() { i32 sum = 0; twice(sum, 3); choose(sum, 6); deduced(sum); return sum; }
+constexpr i32 other() { i32 sum = 0; choose(sum, 1); return sum; }
+constexpr i32 packs() { i32 sum = 0; addAll(sum); addAll(sum, 1, i8(2)); returnAll(sum); returnAll(sum, 3.0, 4); return sum; }
+constexpr i32 constants[] = {plain(), other(), packs(), folded(), folded(1, 2)};
+i32 main()
+{
+  const i32 atRunTime[] = {plain(), other(), packs(), folded(), folded(1, 2)};
+  for (i32 i = 0; i < 5; ++i)
+    std::println(constants[i], " ", atRunTime[i]);
+  return 0;
+}
