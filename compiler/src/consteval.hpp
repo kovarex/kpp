@@ -29,7 +29,9 @@ struct ConstTarget
   // function of `Box<float>`), null for a member of a class that is no template and for anything
   // else. MemberPointer: the class it points into, always (`Point` of `&Point::y`). Address
   // without a decl or storage: the closure type of a lambda with nothing in its brackets, whose
-  // function it is (a lambda as a pointer to function, the code generator's lambdaThunk).
+  // function it is (a lambda as a pointer to function, the code generator's lambdaThunk), or a
+  // class object given as a template argument (TypeTable::objectValue), whose address it is
+  // (`name.text` of `template<Text name>`: an lvalue, one object for each value, [temp.param] 8).
   const Ty* owner = nullptr;
   // A function template's own arguments (`&convert<int>`), parameter to argument; the function of a lambda written
   // outside any function, the arguments of the template instance that made its closure, none if no instance did.

@@ -608,9 +608,10 @@ auto codegen::Emitter::evaluatedArrayElement(const ConstValue& v, const Ty* poin
 
 auto codegen::Emitter::addressConstant(const ConstTarget& target, Node* at) -> std::optional<std::string>
 {
-  if (!target.decl)
+  const Ty* given = !target.decl && !target.storage && target.owner && target.owner->isObjectValue() ? target.owner : nullptr;
+  if (!target.decl && !given)
     return std::nullopt;
-  if (target.decl->kind == NodeKind::FunctionDecl)
+  if (!given && target.decl->kind == NodeKind::FunctionDecl)
   {
     auto* f = static_cast<FunctionDecl*>(target.decl);
     if (!target.path.empty() || (global.owningClass(f) && !(f->flags & DF_Static)))
@@ -626,14 +627,19 @@ auto codegen::Emitter::addressConstant(const ConstTarget& target, Node* at) -> s
     refuseCAddress(f, f);
     return useFunction(f, args, target.owner ? canonicalClass(target.owner, at) : nullptr, at);
   }
-  if (target.decl->kind != NodeKind::VariableDecl || (target.decl->parent && target.decl->parent->kind == NodeKind::FunctionDecl))
+  if (!given && (target.decl->kind != NodeKind::VariableDecl || (target.decl->parent && target.decl->parent->kind == NodeKind::FunctionDecl)))
     return std::nullopt; // a static local is laid out where its function is emitted
   auto* var = static_cast<VariableDecl*>(target.decl);
-  if (isThreadLocalVariable(var)) // (each thread has its own: one that a kept value holds)
+  if (!given && isThreadLocalVariable(var)) // (each thread has its own: one that a kept value holds)
     return std::nullopt;
   std::string name;
   const Ty* type;
-  if (!var->templateParams.empty())
+  if (given)
+  {
+    type = given->inner; // (`static constexpr const char* text = name.text;` of `template<Text name>`)
+    name = templateArgumentObject(given, at);
+  }
+  else if (!var->templateParams.empty())
   {
     // A variable template's object, by its arguments (`template<typename T> constexpr const i32 *atSecond = &sizes<T>[1];`):
     // until 2026-12-22 "the constexpr variable sizes is no constant the compiler could evaluate".
@@ -781,7 +787,7 @@ auto codegen::Emitter::referenceConstant(const Ty* t, Expr* value, VariableDecl*
   const Ty* pointer = types.pointer(reinterprets ? given : types.stripRef(t));
   ConstContextScope context(*this, def);
   std::optional<ConstValue> v = global.evaluateInitializer(pointer, &address, def->file, def, args, foldHooks(at, layoutFailed));
-  if (!v || v->kind != ConstValue::Kind::Address || !v->target || !v->target->decl)
+  if (!v || v->kind != ConstValue::Kind::Address || !v->target)
     return std::nullopt;
   return addressConstant(*v->target, at);
 }

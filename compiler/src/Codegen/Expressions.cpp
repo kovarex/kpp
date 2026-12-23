@@ -1938,14 +1938,17 @@ auto codegen::Emitter::deleterFor(const Ty* key, const std::string& irName, std:
 auto codegen::Emitter::templateParameterObject(Decl* d, Node* at) -> std::string
 {
   const Ty* bound = argumentInEffect(d);
-  if (!bound || !bound->isObjectValue())
-    return "";
-  const Ty* cls = types.unqualified(bound->inner);
-  std::optional<ConstValue> value = global.argumentObject(bound);
+  return bound && bound->isObjectValue() ? templateArgumentObject(bound, at) : "";
+}
+
+auto codegen::Emitter::templateArgumentObject(const Ty* given, Node* at) -> std::string
+{
+  const Ty* cls = types.unqualified(given->inner);
+  std::optional<ConstValue> value = global.argumentObject(given);
   std::optional<std::string> text = value ? constantText(*value, cls, at) : std::nullopt;
   if (!text)
-    unsupported(at, "the object " + types.toString(bound, &symbols) + " given as a template argument");
-  std::string name = "@\"template.object." + types.toString(bound, &symbols) + "\"";
+    unsupported(at, "the object " + types.toString(given, &symbols) + " given as a template argument");
+  std::string name = "@\"template.object." + types.toString(given, &symbols) + "\"";
   if (declaredNames.claim(name))
     append(decls, "$", name.substr(1), " = comdat any\n", name, " = linkonce_odr constant ", llType(cls, at), " ", *text, ", comdat\n");
   return name;
