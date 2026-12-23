@@ -677,6 +677,9 @@
   // object's to a scalar type by its conversion function, else constConverted's; what e makes otherwise is a temporary of the
   // full expression.
   std::optional<ConstValue> constCastOf(Expr* e, const Ty* t, const TypeContext& ctx, int depth);
+  // The same of what `T(...)` is written with: an expression; none, a zero; an expansion, `T(args...)`, the one element's value or,
+  // where it has none, the zero. (Until 2026-12-22 an expansion was no constant.)
+  std::optional<ConstValue> constCastOf(Span<Expr*> args, const Ty* t, const TypeContext& ctx, int depth);
   // The value of the scalar type t that init, an expression or a list of one, initializes from an object of a class (direct:
   // `i32 x(token);`, `i32 x{token};`). The outer nullopt: init is of no class, and nothing was evaluated.
   std::optional<std::optional<ConstValue>> constScalarInit(const Ty* t, Expr* init, bool direct, const TypeContext& ctx, int depth);
