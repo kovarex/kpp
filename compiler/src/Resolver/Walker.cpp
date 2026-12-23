@@ -2598,7 +2598,7 @@ auto GlobalScope::Impl::Walker::checkTestDeclaration(FunctionDecl* f) -> void
 // Only an unqualified name of a function's own (a member's is the class's to find, isMemberSpecialization).
 auto GlobalScope::Impl::Walker::checkSpecializesTemplate(FunctionDecl* f) -> void
 {
-  if (!Impl::isFunctionSpecialization(f) || !f->body || activeSubst || probing || !file || file->isImported || f->name.parts.size() != 1 ||
+  if (!Impl::isFunctionSpecialization(f) || activeSubst || probing || !file || file->isImported || f->name.parts.size() != 1 ||
       f->name.last().special != 0 || f->name.last().symbol == UINT32_MAX || (f->parent && f->parent->kind == NodeKind::ClassDecl) ||
       inGenericTemplate() || impl.specializedTemplateOf(f))
     return;

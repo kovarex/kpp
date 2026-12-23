@@ -1,0 +1,70 @@
+// spec: a function template, or a class template's member, that is only declared and has a body in explicit specializations alone is called in constants as at run time, and its types are read under the arguments ([temp.expl.spec])
+// found by kpp's check of Blender: fast_float's binary_format<T>::mantissa_explicit_bits() "whose body the program does not have"
+template<typename T> struct Format
+{
+  using Unit = std::Conditional<sizeof(T) == 4, u32, u64>;
+  static constexpr i32 bits();
+  static constexpr Unit mask();
+  constexpr Unit scaled(Unit by) const;
+  template<typename U> static constexpr i32 ratio();
+  static Unit atRunTime();
+};
+template<> constexpr i32 Format<f64>::bits() { return 52; }
+template<> constexpr i32 Format<f32>::bits() { return 23; }
+template<> constexpr Format<f32>::Unit Format<f32>::mask() { return 0x7F800000; }
+template<> constexpr typename Format<f64>::Unit Format<f64>::mask() { return 0x7FF0000000000000; }
+template<> constexpr u32 Format<f32>::scaled(u32 by) const { return by * 2; }
+template<> template<> constexpr i32 Format<f32>::ratio<f64>() { return 2; }
+template<> u32 Format<f32>::atRunTime() { return 7; }
+
+template<i32 precision> constexpr i32 approximate(i64 q) { return i32(q) * 1000 + precision; }
+template<typename B> constexpr i32 error(i64 q) { return approximate<B::bits() + 3>(q); }
+template<typename T> constexpr u64 masked(u64 v)
+{
+  using Unit = typename Format<T>::Unit;
+  constexpr Unit mask = Format<T>::mask();
+  return v & mask;
+}
+
+template<typename T> constexpr i32 width();
+template<> constexpr i32 width<i32>() { return 4; }
+template<> constexpr i32 width<f64>() { return 8; }
+template<typename T> constexpr T twice(T v);
+template<> constexpr i32 twice(i32 v) { return v * 2; }
+
+struct Plain
+{
+  template<typename T> static constexpr i32 value();
+  template<typename T> constexpr i32 plus(T v) const;
+};
+template<> constexpr i32 Plain::value<i32>() { return 3; }
+template<> constexpr i32 Plain::plus(i32 v) const { return v + 5; }
+
+template<typename T> struct Built
+{
+  T value;
+  constexpr Built(T v);
+};
+template<> constexpr Built<i32>::Built(i32 v) : value(v * 3) {}
+
+// More parameters than the template writes, its pack several of them.
+template<typename... Ts> constexpr i32 total(Ts... v);
+template<> constexpr i32 total<i32, i32>(i32 a, i32 b) { return a * 10 + b; }
+template<> constexpr i32 total<>() { return -1; }
+
+template<i32 n> struct Holds { static constexpr i32 value = n; };
+template<typename T> constexpr i32 inTemplate() { return Holds<width<T>() + 1>::value; }
+
+constexpr i32 a = width<i32>(), b = width<f64>(), c = twice(4), d = Plain::value<i32>(), e = Plain().plus(1), f = Format<f32>::ratio<f64>();
+constexpr i32 g = Built<i32>(5).value, h = total(1, 2), k = total();
+constexpr u32 l = Format<f32>().scaled(9);
+
+i32 main()
+{
+  std::println(error<Format<f64>>(2), " ", error<Format<f32>>(3), " ", masked<f32>(~u64(0)), " ", masked<f64>(~u64(0)));
+  std::println(a, " ", b, " ", c, " ", d, " ", e, " ", f, " ", g, " ", h, " ", k, " ", l);
+  std::println(width<i32>(), " ", width<f64>(), " ", twice(4), " ", Plain::value<i32>(), " ", Plain().plus(1), " ", Format<f32>::ratio<f64>(), " ",
+               Built<i32>(5).value, " ", total(1, 2), " ", total(), " ", Format<f32>().scaled(9));
+  std::println(inTemplate<i32>(), " ", inTemplate<f64>(), " ", Format<f32>::atRunTime());
+  return 0;
+}

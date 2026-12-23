@@ -777,6 +777,11 @@ void GlobalScope::finishIndex()
         Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
         impl->reportCheckerError(f->file, f->token, "an explicit specialization of " + writtenName(f) + " that is defaulted is not supported yet: write its body");
       }
+      // (until 2026-12-23 one of no member was dropped, silently: every instance ran the class template's own)
+      else if (Impl::isExplicitSpecialization(f) && !impl->specializesMember(f))
+        impl->reportCheckerError(f->file, f->token,
+                                 "an explicit specialization of " + writtenName(f) + " (`template<>`), but no member of " + writtenName(impl->owningClassOf(f)) +
+                                   " has its name and its type");
       continue;
     }
     Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
@@ -2845,7 +2850,7 @@ static auto inExpressionContext(Impl* impl, Expr* e, ParsedFile* file, Decl* con
   if (impl->instanceSubstOf(context))
     s = impl->withInstanceSubst(context, &s);
   for (const Subst::Pair& p : s.pairs)
-    if (p.param && p.param->kind == NodeKind::TemplateParamDecl && !dc.params.find(static_cast<TemplateParamDecl*>(p.param)->name))
+    if (Impl::namedIn(p.param, context) && !dc.params.find(static_cast<TemplateParamDecl*>(p.param)->name))
       dc.params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
   if (inContext)
     impl->collectLambdaBodyAliases(context, e->token, dc.params); // (in a lambda's body, the closure as the context)
@@ -2986,7 +2991,7 @@ const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, De
   // A parameter args binds that context does not declare: a for constexpr variable
   // (`sizeof(E)` in `for constexpr (typename E : types<A, B>)`), found by its name too.
   for (const Subst::Pair& p : s.pairs)
-    if (p.param && p.param->kind == NodeKind::TemplateParamDecl && !dc.params.find(static_cast<TemplateParamDecl*>(p.param)->name))
+    if (Impl::namedIn(p.param, context) && !dc.params.find(static_cast<TemplateParamDecl*>(p.param)->name))
       dc.params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
   if (t)
     impl->collectLambdaBodyAliases(context, t->token, dc.params); // innermost: they hide the function's

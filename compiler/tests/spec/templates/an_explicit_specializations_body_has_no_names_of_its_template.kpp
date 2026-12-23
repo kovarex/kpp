@@ -1,0 +1,58 @@
+// spec: the parameters of the template that an explicit specialization is of are no names in it: a type or constant of the program that has a parameter's name is the program's ([temp.expl.spec])
+// found by a snippet of functions' own aliases: sizeof(T) in a specialization's body was the argument's, silently
+struct T { i64 first, second; };
+struct U { i64 a, b, c; };
+constexpr i32 n = 70;
+
+template<typename T> struct Held
+{
+  static constexpr i32 size() { return i32(sizeof(T)); }
+  constexpr i32 plain() const { return i32(sizeof(T)); }
+  template<typename U> static constexpr i32 both() { return i32(sizeof(T) * 100 + sizeof(U)); }
+  struct Inner { static constexpr i32 size() { return i32(sizeof(T)); } };
+  static const i32 fixed;
+};
+template<> constexpr i32 Held<i32>::size() { return i32(sizeof(T)); }
+template<> constexpr i32 Held<i32>::plain() const { T t{1, 2}; return i32(sizeof(T)) + i32(t.second) + i32(alignof(T)); }
+template<> template<> constexpr i32 Held<i32>::both<u8>() { return i32(sizeof(T) * 100 + sizeof(U)); }
+template<> constexpr i32 Held<i32>::Inner::size() { return i32(sizeof(T)); }
+template<typename T> const i32 Held<T>::fixed = sizeof(T);
+template<> const i32 Held<i32>::fixed = sizeof(T) + 1;
+
+template<typename T> constexpr i32 size() { return i32(sizeof(T)); }
+template<> constexpr i32 size<i32>() { return i32(sizeof(T)); }
+template<typename T, i32 n> constexpr i32 with(T) { return n; }
+template<> constexpr i32 with<i32, 5>(i32 v) { return n + v; }
+template<typename T> constexpr i32 inLambda(T v) { return [](auto) { return i32(sizeof(T)); }(v); }
+template<> constexpr i32 inLambda(i32 v) { return [](auto) { return i32(sizeof(T)); }(v) + [](i32) { return i32(sizeof(T)); }(v); }
+template<typename T> i32 inClass() { struct Own { i32 size() const { return i32(sizeof(T)); } T value; }; return Own().size() + i32(sizeof(Own)); }
+template<> i32 inClass<i32>() { struct Own { i32 size() const { return i32(sizeof(T)); } T value; }; return Own().size() + i32(sizeof(Own)); }
+template<typename T> constexpr i32 traits() { return std::isSame<T, i32> ? 1 : 2; }
+template<> constexpr i32 traits<i32>() { return std::isSame<T, i32> ? 1 : 2; }
+template<typename T> constexpr i32 bound() { u8 a[sizeof(T)]; return i32(sizeof(a)); }
+template<> constexpr i32 bound<i32>() { u8 a[sizeof(T)]; return i32(sizeof(a)); }
+template<typename T> constexpr i32 chosen() { return i32(sizeof(std::Conditional<true, T, i32>)); }
+template<> constexpr i32 chosen<i32>() { return i32(sizeof(std::Conditional<true, T, i32>)); }
+
+struct Host
+{
+  template<typename T> i32 size() const { return i32(sizeof(T)); }
+  template<typename T> static i32 made(T) { return i32(sizeof(T)); }
+};
+template<> i32 Host::size<i32>() const { T t{1, 2}; return i32(sizeof(T)) + i32(t.second); }
+template<> i32 Host::made(i32 v) { return i32(sizeof(T)) + v; }
+
+constexpr i32 a = Held<i32>::size(), b = Held<i32>().plain(), c = Held<i32>::both<u8>(), d = Held<i32>::Inner::size(), e = size<i32>();
+constexpr i32 f = with<i32, 5>(1), g = inLambda(5), h = traits<i32>(), i = bound<i32>(), j = chosen<i32>();
+
+i32 main()
+{
+  std::println(a, " ", b, " ", c, " ", d, " ", e, " ", f, " ", g, " ", h, " ", i, " ", j);
+  std::println(Held<i32>::size(), " ", Held<i32>().plain(), " ", Held<i32>::both<u8>(), " ", Held<i32>::Inner::size(), " ", size<i32>(), " ", with<i32, 5>(1), " ",
+               inLambda(5), " ", traits<i32>(), " ", bound<i32>(), " ", chosen<i32>());
+  std::println(Held<u8>::size(), " ", Held<u8>().plain(), " ", Held<u8>::both<u8>(), " ", Held<u8>::Inner::size(), " ", size<u8>(), " ", with<u8, 5>(1), " ",
+               inLambda(u8(5)), " ", traits<u8>(), " ", bound<u8>(), " ", chosen<u8>());
+  std::println(Held<i32>::fixed, " ", Held<u8>::fixed, " ", inClass<i32>(), " ", inClass<u8>(), " ", Host().size<i32>(), " ", Host().size<u8>(), " ", Host::made(5), " ",
+               Host::made(u8(5)));
+  return 0;
+}

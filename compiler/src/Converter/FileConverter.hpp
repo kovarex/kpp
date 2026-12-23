@@ -1630,10 +1630,15 @@
         collectLocalsIn(f->body, end);
       }
     }
+    // The locals that statement s declares, those of its own scope to end: to the `}` of a block, and the names that the head of
+    // an `if`, a loop or a `switch` declares to that statement's end. Until 2026-12-23 every one of a function was to the
+    // function's end, so that after `if (auto pair = first(list)) {...}` a `pair<int, int> made(1, 2);` of `using namespace std;`
+    // stayed bare, which kpp does not find.
     void collectLocalsIn(Stmt* s, uint32_t end)
     {
       if (!s)
         return;
+      auto startOf = [&](Stmt* next) { return next && next->token < toks.size() ? std::min(end, uint32_t(toks[next->token].offset)) : end; };
       switch (s->kind)
       {
         case NodeKind::BlockStmt:
@@ -1645,8 +1650,10 @@
           if (s->token < toks.size() && toks[s->token].is(P::LBrace))
             if (uint32_t close = closingBrace(s->token); close != 0)
               blockEnd = std::min(end, endOffset(close));
-          for (Stmt* inner : static_cast<BlockStmt*>(s)->stmts)
+          const Span<Stmt*> stmts = static_cast<BlockStmt*>(s)->stmts;
+          for (size_t i = 0; i < stmts.size(); ++i)
           {
+            Stmt* inner = stmts[i];
             if (inner && inner->kind == NodeKind::DeclStmt)
               for (Decl* d : static_cast<DeclStmt*>(inner)->decls)
               {
@@ -1669,7 +1676,8 @@
                 if (d->kind == NodeKind::ClassDecl)
                   collectLocalClass(static_cast<ClassDecl*>(d));
               }
-            collectLocalsIn(inner, end);
+            const bool ofBlock = inner && (inner->kind == NodeKind::DeclStmt || inner->kind == NodeKind::ExprStmt);
+            collectLocalsIn(inner, std::min(blockEnd, ofBlock || i + 1 == stmts.size() ? blockEnd : startOf(stmts[i + 1])));
           }
           break;
         }
@@ -1683,7 +1691,7 @@
           auto* i = static_cast<IfStmt*>(s);
           collectLocalsIn(i->init, end);
           collectLocal(i->cond, end);
-          collectLocalsIn(i->then, end);
+          collectLocalsIn(i->then, startOf(i->else_));
           collectLocalsIn(i->else_, end);
           break;
         }

@@ -1946,7 +1946,9 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       // on its template parameters, which C++ looks for where the template is written ([temp.dep] 3;
       // design.md 23c: `this->x` reaches them). (Until 2026-11-07 the primary template's member was
       // taken, ahead of the global C++ takes: J's silent wrong answer.)
-      if (lookupInClassAround(s, symbol, out, depth, true, specialization ? instanceOfMemberSpecialization(specialization) : nullptr) && found(out))
+      // (in an explicit specialization of a member the class template's parameters are no names: until 2026-12-23 `T` was the
+      // instance's argument there, silently where the program has a type `T`)
+      if (lookupInClassAround(s, symbol, out, depth, !specialization, specialization ? instanceOfMemberSpecialization(specialization) : nullptr) && found(out))
         return out;
       if (out.absent)
         return absentStop(out);
