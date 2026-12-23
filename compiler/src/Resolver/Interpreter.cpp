@@ -1981,9 +1981,8 @@ auto GlobalScope::Impl::packNamedIn(Node* n, const Subst& s, int depth, const Lo
           return d;
       return nullptr;
     }
-    case NodeKind::LambdaExpr: return nullptr; // (a closure of each element, which constExpand does not make)
-    // Any other expression, by the names in it: `noexcept(Ts())`, `requires(Ts x) { x.f(); }`. Until 2026-12-22 none, so a fold
-    // over one was no constant.
+    // Any other expression, by the names in it: `noexcept(Ts())`, `requires(Ts x) { x.f(); }`, a lambda, which is another one
+    // for each element. Until 2026-12-22 none, so a fold over one was no constant.
     default:
     {
       Decl* pack = nullptr;
@@ -2481,13 +2480,6 @@ auto GlobalScope::Impl::constNamesIn(Node* n, std::vector<uint32_t>& out, int de
       if (auto* x = static_cast<NameExpr*>(n); x->name.alone())
         out.push_back(x->name.parts[0].symbol);
       return;
-    case NodeKind::NoexceptExpr: case NodeKind::NewExpr: case NodeKind::DeleteExpr: case NodeKind::ThrowExpr: case NodeKind::TypeidExpr:
-    case NodeKind::RequiresExpr:
-      forEachPatternName(n, [&](Node* name) {
-        if (name->kind == NodeKind::NameExpr && static_cast<NameExpr*>(name)->name.alone())
-          out.push_back(static_cast<NameExpr*>(name)->name.parts[0].symbol);
-      });
-      return;
     // (`Point{ts, 1}...`, whose one argument is the list: until 2026-12-23 no pack of the run was found there, so an array of
     // such elements was no constant)
     case NodeKind::BraceInitExpr:
@@ -2525,7 +2517,12 @@ auto GlobalScope::Impl::constNamesIn(Node* n, std::vector<uint32_t>& out, int de
       constNamesIn(static_cast<ConditionalExpr*>(n)->then, out, depth + 1);
       constNamesIn(static_cast<ConditionalExpr*>(n)->else_, out, depth + 1);
       return;
-    case NodeKind::LambdaExpr: return; // (as packNamedIn)
+    case NodeKind::LambdaExpr:
+      // (as a part of the pattern: what it captures one element of, and what its initializers and its body name)
+      for (const LambdaCapture& c : static_cast<LambdaExpr*>(n)->captures)
+        if (!c.init && !c.isThis && !c.expandsPack)
+          out.push_back(c.symbol);
+      [[fallthrough]];
     default:
       forEachPatternName(n, [&](Node* name) {
         if (name->kind == NodeKind::NameExpr)
@@ -2592,6 +2589,13 @@ auto GlobalScope::Impl::constPacksIn(Expr* pattern, const TypeContext& ctx) -> s
   return packs;
 }
 
+static bool holdsLambda(Expr* e)
+{
+  bool holds = false;
+  forEachNode(e, [&](Node* n) { holds = holds || n->kind == NodeKind::LambdaExpr; });
+  return holds;
+}
+
 auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int depth, std::vector<std::optional<ConstPlace>>* places, std::vector<uint8_t>* categories, std::vector<const Ty*>* elementTypes, bool backwards, const std::function<bool(const ConstValue&)>* each,
                                     const std::vector<const Ty*>* parameters, size_t firstParameter) -> std::optional<std::vector<ConstValue>>
 {
@@ -2631,7 +2635,18 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
       captured = true;
       ownOperators(b.type);
     }
-  bool retype = (captured || !elementPacks.empty()) && ctx.subst && constChoosesPerElement(pattern, own);
+  const bool lambda = holdsLambda(pattern);
+  bool retype = (captured || !elementPacks.empty()) && ctx.subst && (lambda || constChoosesPerElement(pattern, own));
+  if (lambda && (!retype || ((ctx.wholePacks || ctx.elementPacks) && !ctx.elementTrail)))
+  {
+    // A lambda has a closure type for each element, and inside another expansion's pattern for each element of both: not
+    // told where the context does not say for which one of the outer's it is.
+    if (constWhy().empty())
+      constWhy() = "a lambda in the pattern of an expansion";
+    return std::nullopt;
+  }
+  std::vector<uint32_t> trail = ctx.elementTrail ? *ctx.elementTrail : std::vector<uint32_t>();
+  trail.push_back(0);
   LocalStack runLocals = LocalStack::unknown();
   std::vector<std::pair<size_t, const Ty*>> capturedItems;
   if (retype)
@@ -2657,7 +2672,8 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
       return std::nullopt;
     for (const auto& [item, pack] : capturedItems)
       runLocals.items[item].type = pack->args[k];
-    pattern = retype ? constPatternFor(written, ctx, runLocals, elementPacks, uint32_t(k)) : written;
+    trail.back() = uint32_t(k);
+    pattern = retype ? constPatternFor(written, ctx, runLocals, elementPacks, trail) : written;
     if (!pattern)
       return std::nullopt;
     Subst one = ctx.subst ? *ctx.subst : Subst{};
@@ -2668,6 +2684,7 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
     TypeContext ectx = ctx;
     ectx.subst = one.empty() ? nullptr : &one;
     ectx.wholePacks = ctx.wholePacks ? ctx.wholePacks : ctx.subst; // (the class's own name in the pattern: its packs whole)
+    ectx.elementTrail = &trail;
     size_t mark = ctx.env ? ctx.env->size() : 0;
     const Ty* elementType = nullptr;
     for (size_t i : packs->values)
@@ -2686,11 +2703,12 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
         constAliasTo(element, at, element.type && element.type->inner && element.type->inner->isConst);
         element.type = at.type;
       }
-      else if (element.type && (!element.type->isReference() || (element.value.isObject() && constObjectClass(element.value))))
+      else if (element.type)
       {
         // A by-value element: the object the parameter pack holds, which outlives the pattern, so that `&args...` gives
         // addresses a callee can read through and `((args = args + 1), ...)` changes it. A reference element's temporary, which
-        // the pack holds as well, is where it is too: what forward gives of it is moved from there.
+        // the pack holds as well, is where it is too: what forward gives of it is moved from there, and what captures the
+        // element by reference refers to it.
         element.type = types.stripRef(element.type);
         element.value = ConstValue::unset(element.type);
         element.writable = !element.type->isConst;
@@ -2778,15 +2796,14 @@ auto GlobalScope::Impl::constCallerArgumentStays(const Decl* param, const Functi
 
 auto GlobalScope::Impl::constChoosesPerElement(Expr* pattern, bool operators) -> bool
 {
-  bool chooses = false, lambda = false;
+  bool chooses = false;
   forEachNode(pattern, [&](Node* n)
   {
-    lambda = lambda || n->kind == NodeKind::LambdaExpr;
     chooses = chooses || n->kind == NodeKind::CallExpr || n->kind == NodeKind::FunctionalCastExpr || n->kind == NodeKind::BraceInitExpr ||
               n->kind == NodeKind::RequiresExpr || n->kind == NodeKind::NoexceptExpr ||
               (operators && (n->kind == NodeKind::UnaryExpr || n->kind == NodeKind::BinaryExpr));
   });
-  return chooses && !lambda;
+  return chooses;
 }
 
 auto GlobalScope::Impl::constNames(const TypeContext& ctx) -> LocalStack
@@ -2805,12 +2822,20 @@ auto GlobalScope::Impl::constNames(const TypeContext& ctx) -> LocalStack
   return names;
 }
 
-auto GlobalScope::Impl::constPatternFor(Expr* pattern, const TypeContext& ctx, const LocalStack& runLocals, const std::vector<Decl*>& elementPacks, uint32_t k) -> Expr*
+auto GlobalScope::Impl::elementLambda(const Ty* closure) -> std::optional<ElementLambda>
+{
+  std::lock_guard lock(elementLambdasMutex);
+  auto it = elementLambdas.find(types.unqualified(types.stripRef(closure)));
+  return it == elementLambdas.end() ? std::nullopt : std::optional<ElementLambda>(it->second);
+}
+
+auto GlobalScope::Impl::constPatternFor(Expr* pattern, const TypeContext& ctx, const LocalStack& runLocals, const std::vector<Decl*>& elementPacks, const std::vector<uint32_t>& trail) -> Expr*
 {
   TypeContext pctx = ctx;
   pctx.locals = &runLocals;
   pctx.elementPacks = &elementPacks;
-  pctx.elementIndex = k;
+  pctx.elementIndex = trail.back();
+  pctx.elementTrail = &trail;
   // In the pattern of another expansion, whose element ctx.subst binds them to, this one's packs whole again. (Until 2026-12-22
   // they stayed the outer element: `total((pick(Ts(one)) * total(pick(Ts(one))...))...)` in a constant called the outer
   // element's pick for each inner one, silently; at run time the code generator's typing had them right.)
@@ -2822,14 +2847,25 @@ auto GlobalScope::Impl::constPatternFor(Expr* pattern, const TypeContext& ctx, c
   if (std::optional<ConstPlace> self = constThisPlace(ctx); self && self->type)
     object = self->readOnly ? types.qualified(self->type, true, self->type->isVolatile) : self->type;
   Expr* typed = nullptr;
-  const Ty* t = typeOfSignatureExpression(pattern, pctx, &typed, object);
+  const Ty* t = typeOfSignatureExpression(pattern, pctx, &typed, object, false, nullptr, false, true);
   // (Braces have no type of their own: `Pair all[] = {{P::made(), 7}...}`. Until 2026-12-24 they were then taken as the walk
   // had left them, with the function of the last element's P for every element, silently.)
-  if (typed && (pattern->kind == NodeKind::BraceInitExpr || (t && t->isKnown())))
-    return typed;
-  if (constWhy().empty())
-    constWhy() = "the pattern of an expansion has no known type for one of its elements";
-  return nullptr;
+  if (!typed || (pattern->kind != NodeKind::BraceInitExpr && !(t && t->isKnown())))
+  {
+    if (constWhy().empty())
+      constWhy() = "the pattern of an expansion has no known type for one of its elements";
+    return nullptr;
+  }
+  // Its lambdas' closures are those that the walk of the code made for the element: each runs the copy typed for it.
+  forEachNode(typed, [&](Node* n) {
+    auto* l = n->kind == NodeKind::LambdaExpr ? static_cast<LambdaExpr*>(n) : nullptr;
+    const Ty* closure = l && l->ty ? types.unqualified(l->ty) : nullptr;
+    if (!closure || closure->kind != TyKind::Lambda || closure->count != trail.back() + 1)
+      return;
+    std::lock_guard lock(elementLambdasMutex);
+    elementLambdas.insert_or_assign(closure, ElementLambda{l, elementPacks, trail}); // (after an edit: as it is typed now)
+  });
+  return typed;
 }
 
 auto GlobalScope::Impl::constOrderTells(Span<Expr*> args) -> bool
@@ -10349,7 +10385,7 @@ auto GlobalScope::Impl::constClosureCaptures(LambdaExpr* l, const Ty* closure, s
       out.push_back({v->name.parts[0].symbol, cap.byRef, false, cap.init, v, cap.isPack});
     }
     else
-      out.push_back({cap.symbol, cap.byRef, false, nullptr, nullptr});
+      out.push_back({cap.symbol, cap.byRef, false, nullptr, nullptr, false, !cap.expandsPack});
   }
   if (!l->defaultCapture)
     return true;
@@ -10357,15 +10393,22 @@ auto GlobalScope::Impl::constClosureCaptures(LambdaExpr* l, const Ty* closure, s
   // them, and `this` where it uses it, as codegen's captureList has them. (Until 2026-12-23 the names found by a search of
   // its own, which had not what a nested lambda captures and does not name, `[guard]` kept alive.)
   bool thisCaptured = std::any_of(out.begin(), out.end(), [](const ConstCapture& c) { return c.isThis; });
-  auto capture = [&](uint32_t symbol)
+  auto capture = [&](uint32_t symbol, const Decl* d = nullptr)
   {
-    if (std::none_of(out.begin(), out.end(), [&](const ConstCapture& c) { return !c.isThis && c.symbol == symbol; }))
+    if (std::any_of(out.begin(), out.end(), [&](const ConstCapture& c) { return !c.isThis && c.symbol == symbol; }))
+      return;
+    // (in an expansion's pattern a pack that the body names outside an expansion of its own is the closure's element, and
+    // named in one there every element too, bound before it: Emitter::captureList)
+    const PackNames pack = d && static_cast<const ParamDecl*>(d)->isPack ? packNamesIn(l, d) : PackNames{};
+    if (pack.alone == 0 || pack.all > pack.alone)
       out.push_back({symbol, l->defaultCapture == 2, false, nullptr, nullptr});
+    if (pack.alone > 0)
+      out.push_back({symbol, l->defaultCapture == 2, false, nullptr, nullptr, false, true});
   };
   const GlobalScope::LambdaNames names = closureNames(l, closure);
   for (const Decl* d : names.used)
     if (d->kind == NodeKind::ParamDecl)
-      capture(static_cast<const ParamDecl*>(d)->name);
+      capture(static_cast<const ParamDecl*>(d)->name, d);
     else if (const auto* v = static_cast<const VariableDecl*>(d); v->structuredBindings.empty())
       capture(v->name.last().symbol);
     else
@@ -10521,7 +10564,7 @@ auto GlobalScope::Impl::constClosure(LambdaExpr* l, const Ty* type, const TypeCo
     else
     {
       // A parameter pack (`[args...]`, `[&args...]`): a part with its elements, a copy of each or the address of each.
-      if (std::optional<ConstValue> pack = constCapturedPack(c, ctx, depth))
+      if (std::optional<ConstValue> pack = c.element ? std::nullopt : constCapturedPack(c, ctx, depth))
       {
         parts.push_back(*pack);
         continue;
@@ -10529,7 +10572,7 @@ auto GlobalScope::Impl::constClosure(LambdaExpr* l, const Ty* type, const TypeCo
       // A local of the run, by its name: its place (by reference), or a copy of it.
       std::optional<ConstPlace> at;
       for (size_t i = ctx.env ? ctx.env->size() : 0; i-- > 0 && !at;)
-        if ((*ctx.env)[i].symbol == c.symbol && !(*ctx.env)[i].pack && !(*ctx.env)[i].packElement)
+        if ((*ctx.env)[i].symbol == c.symbol && !(*ctx.env)[i].pack && (c.element || !(*ctx.env)[i].packElement))
         {
           at = constResolve(ConstPlace{ctx.env, i, {}, (*ctx.env)[i].type});
           at->type = (*ctx.env)[i].type;
@@ -10642,8 +10685,24 @@ auto GlobalScope::Impl::constTypedCopyOf(LambdaExpr* l, const Ty* type) -> Lambd
 auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closure, CallExpr* c, const TypeContext& ctx, int depth, const ConstPlace* at,
                                           std::optional<ConstPlace>* returnPlace, const Ty* through) -> std::optional<ConstValue>
 {
-  l = constLambdaNodes(l, closure.type); // (of the lambda that the closure's type names, the nodes typed for this one)
-  if (!l)
+  // One of an expansion's pattern: as it is typed for the element whose closure this is.
+  const uint32_t element = closure.type ? types.unqualified(types.stripRef(closure.type))->count : 0;
+  std::vector<Decl*> elementPacks;
+  std::vector<uint32_t> trail;
+  if (element > 0)
+  {
+    std::optional<ElementLambda> own = elementLambda(closure.type);
+    if (!own)
+    {
+      if (constWhy().empty())
+        constWhy() = "a lambda in the pattern of an expansion";
+      return std::nullopt; // (l has the types of whichever element was typed last)
+    }
+    l = own->lambda;
+    elementPacks = std::move(own->packs);
+    trail = std::move(own->trail);
+  }
+  else if (!(l = constLambdaNodes(l, closure.type))) // (of the lambda that the closure's type names, the nodes typed for this one)
     return std::nullopt;
   std::vector<ConstCapture> captures;
   bool variadic = !l->params.empty() && l->params[l->params.size() - 1]->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(l->params[l->params.size() - 1])->isPack;
@@ -10712,9 +10771,26 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   std::vector<ConstBinding> env;
   ConstFrame frame(&env);
   ParsedFile* file = l->closure && l->closure->file ? l->closure->file : nullptr;
-  TypeContext fctx{l->closure ? lexicalScopeOf(l->closure) : ctx.scope, &instanceParams, !instance.empty() ? &instance : nullptr,
+  // One of an expansion's pattern: the packs that the pattern names are its element in the body, whole in what names them whole
+  // (wholePacks), and what the body declares is of the element's types.
+  Subst ofElement;
+  std::optional<ElementClosure> elementClosure;
+  if (run == l && !elementPacks.empty())
+  {
+    ofElement = instance;
+    for (Subst::Pair& p : ofElement.pairs)
+      if (p.type && p.type->kind == TyKind::Pack && element <= p.type->args.size() && std::find(elementPacks.begin(), elementPacks.end(), p.param) != elementPacks.end())
+        p.type = p.type->args[element - 1];
+    elementClosure.emplace(l, elementPacks, argumentsOf(instance), element - 1);
+  }
+  TypeContext fctx{l->closure ? lexicalScopeOf(l->closure) : ctx.scope, &instanceParams, elementClosure ? &ofElement : !instance.empty() ? &instance : nullptr,
                    file ? file->tokens : ctx.tokens, file ? file->text : ctx.text};
   fctx.env = &env;
+  if (elementClosure)
+  {
+    fctx.wholePacks = &instance;
+    fctx.elementTrail = &trail;
+  }
   // The captures: one by reference, and `this`, referring to the object where it is; a copy, the
   // closure's part where the closure is (what the body changes stays for its next call, a `mutable`
   // lambda's state, as the program keeps it: it was read only, so `[n]() mutable { return ++n; }`

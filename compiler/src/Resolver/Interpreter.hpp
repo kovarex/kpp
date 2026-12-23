@@ -388,8 +388,8 @@
   bool constNamesPack(Expr* e, const TypeContext& ctx);
   // Whether a pattern chooses a function by its arguments' types (a call, a functional cast, a brace list; an operator, where
   // an element is of a class or an enumeration: operators) or holds what a walk decided of them (a requires-expression, the
-  // noexcept operator), which its node holds for one element alone: constExpand types it
-  // for each (constPatternFor). Not one with a lambda, whose copy would be a closure type of its own.
+  // noexcept operator), which its node holds for one element alone: constExpand types it for each (constPatternFor), as it
+  // does one with a lambda, whose closure is a type of its own for each element.
   static bool constChoosesPerElement(Expr* pattern, bool operators);
   // Whether a template argument the caller has in effect (param: its parameter) stays for a call of f: only one f or
   // what encloses f declares (`alt(rest...)` from `handOn<Ts...>`: handOn's Ts is no pack of alt's body, and counted
@@ -399,9 +399,22 @@
   // locals of the run (ctx.env), each with the type that the code sees it with. (What a lambda captured, by the names
   // themselves: typeOfSignatureExpression.)
   LocalStack constNames(const TypeContext& ctx);
-  // pattern typed for element k of elementPacks (ctx.subst binding them whole), with runLocals in scope, as the code
-  // generator retypes it: a copy, the template's nodes untouched. Null, with a reason in constWhy, where it has no type.
-  Expr* constPatternFor(Expr* pattern, const TypeContext& ctx, const LocalStack& runLocals, const std::vector<Decl*>& elementPacks, uint32_t k);
+  // pattern typed for one element of elementPacks (ctx.subst binding them whole), trail's last (TypeContext::elementTrail), with
+  // runLocals in scope, as the code generator retypes it: a copy, the template's nodes untouched. Null, with a reason in
+  // constWhy, where it has no type.
+  Expr* constPatternFor(Expr* pattern, const TypeContext& ctx, const LocalStack& runLocals, const std::vector<Decl*>& elementPacks, const std::vector<uint32_t>& trail);
+  // A lambda of such a pattern as constPatternFor typed it for one element, by the type of that element's closure: what the
+  // closure runs in a constant, and what its call operator is emitted from where a constant alone makes it
+  // (GlobalScope::elementLambda).
+  struct ElementLambda
+  {
+    LambdaExpr* lambda;
+    std::vector<Decl*> packs;    // the packs that the expansion expands
+    std::vector<uint32_t> trail; // the elements of the expansions around, this one's the last (TypeContext::elementTrail)
+  };
+  std::mutex elementLambdasMutex;
+  std::unordered_map<const Ty*, ElementLambda> elementLambdas;
+  std::optional<ElementLambda> elementLambda(const Ty* closure);
 
   // The types of what the arguments of a call initialize, one for each argument, a pack's elements too, where the function is known
   // before they are evaluated. Null where one is not known; none where nothing tells when a parameter is made (constOrderTells).
@@ -1435,7 +1448,8 @@
     bool isThis;
     Expr* init; // an init-capture's
     Decl* decl; // an init-capture's variable
-    bool isPack = false; // `[...xs = e]`
+    bool isPack = false;  // `[...xs = e]`
+    bool element = false; // the element of a parameter pack that the closure is made for: `[&args]` in an expansion's pattern
   };
   bool constClosureCaptures(LambdaExpr* l, const Ty* closure, std::vector<ConstCapture>& out);
   // A capture of a parameter pack of the run (`[args...]`, `[&args...]`): a part of Pack type with its elements, a

@@ -1,5 +1,5 @@
 // spec: lambdas in a pack expansion's pattern in a constant expression: a closure per element, each holding its own element and typed for it (`(0.0 + ... + [&args] { return args / 2; }())` of an int, a double and an int divides the ints as ints: 0 + 1.0 + 1), as at run time (pack_expansion_of_lambdas_capturing_each_element); clang's and g++'s output for the same program in C++
-// pending: the evaluator does not run a pack expansion whose pattern holds a lambda yet ("the constexpr variable a is no constant": it finds no pack in a capture, and it types such a pattern once, not per element, where a lambda is in it)
+// found 2026-12-02 beside pack_expansion_of_lambdas_capturing_each_element: "the constexpr variable a is no constant", since the evaluator found no pack in a capture and typed such a pattern once, not for each element.
 template <typename... Generators>
 constexpr i32 sumOf(Generators... generators)
 {

@@ -1,0 +1,57 @@
+// spec: a constant table of pointers to functions made of an expansion's lambdas, `static constexpr i32 (*rows[])() = {[] { return pick(Ts(1)); }...};`, holds for each element the function of its own lambda: in a class template's static member, a variable template, a static and a constexpr local, an aggregate of pointers, over two packs, over a pack of constants, and with a lambda inside the lambda
+// found 2026-12-23 beside Unreal's jump tables: "the compiler cannot evaluate".
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+using Function = i32 (*)();
+struct Rows
+{
+  Function a;
+  Function b;
+  Function c;
+};
+
+template<typename... Ts> struct Table
+{
+  static constexpr i32 (*rows[])(i32) = {[](i32 n) { return n * 100 + pick(Ts(1)) * 10 + i32(sizeof(Ts)); }...};
+  static constexpr i32 count = i32(sizeof...(Ts));
+};
+template<typename... As> struct Outer
+{
+  template<typename... Bs> struct Inner
+  {
+    static constexpr Function rows[] = {[] { return pick(As(1)) * 10 + pick(Bs(1)); }...};
+    static constexpr Rows columns[] = {Rows{[] { return pick(As(1)) * 10; }, [] { return pick(Bs(1)) * 10 + 1; }, nullptr}...};
+  };
+};
+template<typename T, i32... Is> struct Numbered
+{
+  static constexpr Function rows[] = {[] { return pick(T(1)) * 10 + Is; }...};
+};
+template<typename... Ts> constexpr Function nested[] = {[] { return [](i32 n) { return n + pick(Ts(1)); }(10); }...};
+template<typename... Ts> constexpr Rows made() { return Rows{[] { return pick(Ts(1)) * 100 + i32(sizeof(Ts)); }...}; }
+template<typename... Ts> constexpr Rows kept = Rows{[] { return pick(Ts(1)) * 100 + i32(sizeof(Ts)); }...};
+template<typename... Ts> i32 locals(i32 at)
+{
+  static constexpr Function rows[] = {[] { return pick(Ts(1)); }...};
+  constexpr Function own[] = {[] { return pick(Ts(1)) + 5; }...};
+  return rows[at]() * 10 + own[at]();
+}
+
+i32 main()
+{
+  using T = Table<i32, i8, i16, i64>;
+  for (i32 i = 0; i < T::count; ++i)
+    std::println(T::rows[i](i + 1));
+  using I = Outer<i32, i8>::Inner<i16, i64>;
+  std::println(I::rows[0](), " ", I::rows[1](), " ", I::columns[0].a(), " ", I::columns[1].b(), " ", I::columns[1].c == nullptr);
+  using N = Numbered<i16, 7, 8, 9>;
+  std::println(N::rows[0](), " ", N::rows[1](), " ", N::rows[2]());
+  std::println(nested<i32, i64, i8>[0](), " ", nested<i32, i64, i8>[1](), " ", nested<i32, i64, i8>[2]());
+  constexpr Rows m = made<i8, i32, i64>();
+  std::println(m.a(), " ", m.b(), " ", m.c());
+  std::println(kept<i64, i32, i8>.a(), " ", kept<i64, i32, i8>.b(), " ", kept<i64, i32, i8>.c());
+  std::println(locals<i64, i8, i32>(0), " ", locals<i64, i8, i32>(1), " ", locals<i64, i8, i32>(2));
+  return 0;
+}

@@ -192,6 +192,10 @@
     // closure emits it (makeClosure): a constant's lambda used as a pointer to function where no code makes the closure (a
     // static constexpr local's of a function template's instance). False when it is written elsewhere.
     bool emitCallOperatorWrittenHere(const Ty* t);
+    // What such a call operator is emitted from where its lambda is in an expansion's pattern, t the closure's type of one
+    // element: the lambda as it is typed for that element, and in args its arguments (GlobalScope::elementLambda). Null, so
+    // that the closure's function is no constant, also where the body itself expands a pack or has a `for constexpr`.
+    LambdaExpr* lambdaOfElement(const Ty* t, TemplateArgs& args);
 
     // Uses the instance of a template whose code emits the call operator of a (non-generic) lambda written in it, as a call of
     // the function does, for a constant that holds the lambda's function (GlobalScope::closureMaker). False where the
