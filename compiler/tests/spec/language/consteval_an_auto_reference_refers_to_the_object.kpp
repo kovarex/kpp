@@ -1,0 +1,65 @@
+// spec: in a constant `auto& x = object;` refers to the object, as `const Point& x` does, whatever it is of: a constexpr variable, an element of a table, a member, a local of the function, an array; its address is the object's, and an object of static storage stays reachable by it in the result
+// found 2026-12-23: "the compiler cannot evaluate" for `auto& x = FIRST;` in a constexpr function; `const auto& x = FIRST;` was a copy, whose address differs from FIRST's
+struct Point
+{
+  i32 x;
+  i32 y;
+  constexpr i32 sum() const { return this.x * 10 + this.y; }
+};
+struct Line { Point from; Point to; };
+constexpr Point FIRST{3, 4};
+constexpr Point TABLE[] = {{1, 2}, {3, 4}, {5, 6}};
+constexpr Line LINE{{1, 2}, {7, 8}};
+constexpr i32 NUMBERS[] = {4, 5, 6};
+
+constexpr i32 ofVariable() { auto& p = FIRST; const auto& q = FIRST; auto&& r = FIRST; return p.sum() * 1000 + i32(&p == &FIRST) * 100 + i32(&q == &FIRST) * 10 + i32(&r == &FIRST); }
+constexpr i32 ofElements()
+{
+  i32 n = 0;
+  for (i32 i = 0; i < 3; ++i)
+  {
+    auto& p = TABLE[i];
+    n = n * 100 + p.sum() + i32(&p == TABLE + i);
+  }
+  return n;
+}
+constexpr i32 ofMembers() { auto& to = LINE.to; auto& y = to.y; return to.sum() * 100 + y * 10 + i32(&y == &LINE.to.y); }
+constexpr i32 ofArrays() { auto& numbers = NUMBERS; auto& last = numbers[2]; return i32(sizeof(numbers) / sizeof(i32)) * 100 + last * 10 + i32(&last == NUMBERS + 2); }
+constexpr i32 ofLocals()
+{
+  Point own{1, 2};
+  auto& p = own;
+  p.x = 5;
+  auto& y = p.y;
+  y += 4;
+  Point many[] = {{1, 1}, {2, 2}};
+  for (auto& each : many)
+  {
+    auto& x = each.x;
+    x *= 3;
+  }
+  return own.sum() * 10000 + many[0].sum() * 100 + many[1].sum();
+}
+constexpr const Point* find(i32 x)
+{
+  for (const auto& p : TABLE)
+  {
+    auto& candidate = p;
+    if (candidate.x == x)
+      return &candidate;
+  }
+  return nullptr;
+}
+constexpr const auto& chosen(bool first) { auto& p = first ? TABLE[0] : TABLE[2]; return p; }
+
+i32 main()
+{
+  constexpr i32 a = ofVariable(), b = ofElements(), c = ofMembers(), d = ofArrays(), e = ofLocals();
+  std::println(a, " ", b, " ", c, " ", d, " ", e);
+  std::println(ofVariable(), " ", ofElements(), " ", ofMembers(), " ", ofArrays(), " ", ofLocals());
+  constexpr const Point* found = find(5);
+  constexpr const Point& last = chosen(false);
+  static_assert(found == &TABLE[2] && find(7) == nullptr && &last == found);
+  std::println(found->y, " ", last.sum(), " ", found == find(5), " ", &chosen(true) == TABLE);
+  return 0;
+}
