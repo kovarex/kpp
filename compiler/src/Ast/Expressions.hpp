@@ -135,6 +135,7 @@ struct LambdaCapture
   bool isThis = false;
   Expr* init = nullptr;         // Init-capture `[x = expr]`.
   Decl* decl = nullptr;         // Init-capture: the variable it declares (a VariableDecl of type auto).
+  Decl* variable = nullptr;     // `[x]`, `[&x]`: the variable around the lambda it names, as the walk found it.
   bool isPack = false;          // `[...w = v * 2]` (C++20): init, the pattern's expansion, is a pack of them.
   // `[args...]`, `[&args...]`: every element of a parameter pack. Without the `...` a capture of a pack is one element,
   // the lambda a part of a pack expansion's pattern (`[&args] { return args * 10; }...`: a closure per element, each

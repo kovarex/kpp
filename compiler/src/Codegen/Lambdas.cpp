@@ -10,12 +10,6 @@ auto codegen::Emitter::localNamed(Decl* d, uint32_t symbol) -> bool
   return d && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->name == symbol;
 }
 
-auto codegen::Emitter::functionLocal(const Decl* d) -> bool
-{
-  return d && (d->kind == NodeKind::ParamDecl ||
-               (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Static) && d->parent && d->parent->kind == NodeKind::FunctionDecl));
-}
-
 auto codegen::Emitter::captureNames(Node* n, std::unordered_set<Decl*>& inner, std::vector<Decl*>& used, bool& usesThis, std::unordered_map<Decl*, const Ty*>* useTypes, int depth, bool keptBranches,
                                     std::vector<BindingUse>* bindingUses) -> void
 {
@@ -106,7 +100,9 @@ auto codegen::Emitter::captureList(LambdaExpr* l, const GlobalScope::LambdaNames
     if (!d && forConstexprVariable(l, cap.symbol))
       continue; // `[v]` of a for constexpr variable: the element's constant, which the body reads as `[]`'s does
     if (!d)
-      d = unusedCapture(l, cap.symbol);
+      d = cap.variable; // (one the body does not use, `[guard]` kept alive)
+    if (!d)
+      unsupported(l, "a capture that is not a local variable (" + sym(cap.symbol) + ")");
     if (bindingObject(d))
     {
       captureBinding(d, cap.symbol, cap.byRef); // `[mixingConnection]` of a structured binding
@@ -297,31 +293,6 @@ auto codegen::Emitter::forConstexprVariable(LambdaExpr* l, uint32_t symbol) -> b
       return true;
   }
   return false;
-}
-
-auto codegen::Emitter::unusedCapture(LambdaExpr* l, uint32_t symbol) -> Decl*
-{
-  Decl* f = l->closure ? l->closure->parent : nullptr;
-  while (f && f->kind != NodeKind::FunctionDecl)
-    f = f->parent;
-  if (!f)
-    unsupported(l, "a capture that is not a local variable (" + sym(symbol) + ")");
-  auto* fn = static_cast<FunctionDecl*>(f);
-  std::unordered_set<Decl*> declared(fn->params.begin(), fn->params.end());
-  std::vector<Decl*> ignored;
-  bool ignoredThis = false;
-  captureNames(fn->body, declared, ignored, ignoredThis);
-  Decl* only = nullptr;
-  for (Decl* d : declared)
-    if (localNamed(d, symbol) && d->token < l->token)
-    {
-      if (only)
-        unsupported(l, "a capture of " + sym(symbol) + " that the lambda does not use, with several locals of that name in the function");
-      only = d;
-    }
-  if (!only)
-    unsupported(l, "a capture that is not a local variable (" + sym(symbol) + ")");
-  return only;
 }
 
 auto codegen::Emitter::captureType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names, LambdaExpr* l, const Ty* t) -> const Ty*
@@ -847,8 +818,8 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
       auto own = locals.find(d);
       if (own == locals.end())
       {
-        // One that the lambda's body does not name (unusedCapture found it in the function as written), in a function
-        // emitted from a private copy: the copy's variable of that place and name.
+        // One that the lambda's body does not name, found by the walk of the function as written, in a function emitted
+        // from a private copy: the copy's variable of that place and name.
         const uint32_t name = d->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(d)->name
                               : d->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(d)->name.empty() ? static_cast<VariableDecl*>(d)->name.last().symbol
                                                                                                                   : UINT32_MAX;

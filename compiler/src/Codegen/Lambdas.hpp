@@ -5,9 +5,6 @@
 
     static bool localNamed(Decl* d, uint32_t symbol);
 
-    // A variable of a function (a parameter, a local of automatic storage): what a lambda captures.
-    static bool functionLocal(const Decl* d);
-
     // What a lambda's body names, from its AST alone: the locals of the functions around it (each
     // once, in the order first written: `used`) and whether it uses `this`. inner gathers what is
     // declared inside it (its parameters, its locals, nested lambdas' own), which is no capture;
@@ -65,10 +62,6 @@
     // copy, the place it holds by reference), else the part of v's object; bits gets a bit-field's.
     std::string bindingPlace(VariableDecl* v, uint32_t name, Node* at, const BitfieldInfo** bits = nullptr);
 
-    // An explicit capture the body does not use (`[guard]` kept alive): the one local of that name
-    // declared before the lambda in the function around it; with several, which one is in scope
-    // the code generator cannot tell from the names alone.
-    Decl* unusedCapture(LambdaExpr* l, uint32_t symbol);
     // Whether a capture `[symbol]` of l names the variable of a for constexpr around it (C++26's
     // expansion statements let a lambda capture it; kpp's is a template parameter of the body).
     bool forConstexprVariable(LambdaExpr* l, uint32_t symbol);

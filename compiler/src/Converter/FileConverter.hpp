@@ -5958,10 +5958,8 @@
       if (found.empty() && !out.library && !program && cStandardLibraryName(name) &&
           (library == stdNames.end() || (library->second == "std::" + name && !cMathWrittenStd().count(name) && !macros.count(name))))
         found.insert("::");
-      // (a global class, alias or variable that this file's translation unit declares, before one that its namespace declares
-      // further down)
-      if (found.empty() && !out.library && globalNamed(name) && unitDeclares("(global)", name) &&
-          std::any_of(out.hiding.begin(), out.hiding.end(), [&](const std::string& space) { return declaredLaterHere(space, name, offset); }))
+      // (a global class, alias or variable that this file's translation unit declares)
+      if (found.empty() && !out.library && globalNamed(name) && unitDeclares("(global)", name))
         found.insert("::");
       return out;
     }

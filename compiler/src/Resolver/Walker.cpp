@@ -1755,25 +1755,16 @@ auto GlobalScope::Impl::Walker::checkUnusedNames(FunctionDecl* f) -> void
       if (c.isThis || c.init || c.isPack || c.symbol == UINT32_MAX || named.count(c.symbol))
         continue;
       // By copy, a class whose copy or ending does something keeps that alive (a SharedPtr): used by being there. (A
-      // range-for's variable too, `for (TSharedPtr<FTask>& Task : Tasks)`, which is no DeclStmt's: Unreal's task tests
-      // capture each Task to keep it alive, and the check said to remove it, which would end the task's last reference.)
+      // parameter's too, until 2026-12-23 refused, and a range-for's variable, `for (TSharedPtr<FTask>& Task : Tasks)`:
+      // Unreal's task tests capture each Task to keep it alive, and the check said to remove it, which would end the task's
+      // last reference.)
       bool kept = false;
-      auto keeps = [&](Decl* d, bool element)
+      if (!c.byRef && c.variable)
       {
-        if (!d || d->kind != NodeKind::VariableDecl)
-          return;
-        auto* v = static_cast<VariableDecl*>(d);
-        if (!v->name.empty() && v->name.last().symbol == c.symbol)
-        {
-          const Ty* t = v->cachedType.load(std::memory_order_acquire);
-          kept = kept || !t || !plain(element ? types.stripRef(t) : t, 0); // (the element a reference variable names)
-        }
-      };
-      if (!c.byRef)
-      {
-        for (VariableDecl* v : locals)
-          keeps(v, false);
-        forEachNodeExcept(f, [&](Node* n) { if (n->kind == NodeKind::RangeForStmt) keeps(static_cast<RangeForStmt*>(n)->var, true); }, ownBody);
+        const Ty* t = c.variable->cachedType.load(std::memory_order_acquire);
+        if (!t)
+          t = impl.declaredTypeOf(c.variable, nullptr, 0);
+        kept = !t || !t->isKnown() || types.isDependent(t) || !plain(types.stripRef(t), 0); // (what a reference names)
       }
       if (!kept)
         report(l->token, "the lambda captures " + std::string(symbols.name(c.symbol)) + " and never uses it: remove it from the captures");
@@ -22684,14 +22675,16 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         environment = locals;
       size_t mark = locals.mark();
       NamesScope names(*this, "the lambda's parameters and captures");
-      for (const LambdaCapture& cap : l->captures)
+      for (LambdaCapture& cap : l->captures)
       {
         if (cap.decl)
           walkLocalDecl(cap.decl); // init-capture: a variable of the closure, typed from its initializer
-        else if (Decl* captured = cap.isThis ? nullptr : locals.find(cap.symbol); captured && captured->when)
+        else if (Decl* captured = cap.isThis ? nullptr : locals.find(cap.symbol))
         {
-          bool undecided = false;
-          whenUse(cap.symbol, l->token, captured, undecided); // (design.md 19: a use of the local)
+          const bool isVariable = captured->kind == NodeKind::ParamDecl || (captured->kind == NodeKind::VariableDecl && !(captured->flags & DF_Typedef));
+          cap.variable = isVariable ? captured : nullptr;
+          if (bool undecided = false; captured->when)
+            whenUse(cap.symbol, l->token, captured, undecided); // (design.md 19: a use of the local)
         }
         // `[&args]` of a parameter pack is one element of it, the lambda a part of an expansion's pattern; outside one
         // the pack is not expanded ([temp.variadic] 5), as a name of it would not be. Until 2026-12-02 the parser

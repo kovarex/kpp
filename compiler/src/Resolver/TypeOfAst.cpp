@@ -5018,13 +5018,31 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
 {
   if (!n || depth > 96)
     return;
-  // A variable of a function (a parameter, a local of automatic storage): what a lambda captures.
+  // A variable of a function (a parameter, a local of automatic storage): what a lambda captures. Not a type that a
+  // `typedef` declares, which is a VariableDecl too (`typedef Pair<f64, i32> Edge;` and `Edge(length, i)` in the lambda).
   auto functionLocal = [](const Decl* d) {
     return d && (d->kind == NodeKind::ParamDecl ||
-                 (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Static) && d->parent && d->parent->kind == NodeKind::FunctionDecl));
+                 (d->kind == NodeKind::VariableDecl && !(d->flags & (DF_Static | DF_Typedef)) && d->parent && d->parent->kind == NodeKind::FunctionDecl));
   };
   auto visit = [&](Node* c) { lambdaNames(c, inner, used, usesThis, useTypes, depth + 1, keptBranches, bindingUses); };
   auto visitExprs = [&](Span<Expr*> es) { for (Expr* e : es) visit(e); };
+  // One that the body names, by symbol, of type where it does.
+  auto named = [&](Decl* d, uint32_t symbol, const Ty* type)
+  {
+    if (inner.count(d))
+      return;
+    if (std::find(used.begin(), used.end(), d) == used.end())
+    {
+      used.push_back(d);
+      if (useTypes)
+        (*useTypes)[d] = type;
+    }
+    // A structured binding (its hidden object has no name of its own: every name of it is a binding's): which one, for a
+    // capture of it alone.
+    if (bindingUses && d->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(d)->structuredBindings.empty() && symbol != UINT32_MAX &&
+        std::none_of(bindingUses->begin(), bindingUses->end(), [&](const GlobalScope::BindingUse& b) { return b.object == d && b.name == symbol; }))
+      bindingUses->push_back({d, symbol, type});
+  };
   // A variable declared in the body is no capture, nor are a tuple-like binding's hidden `auto&& a =
   // get<i>(e)`, which the bindings' names name (Walker::tupleBindings) and no statement lists.
   auto declared = [&](Decl* d)
@@ -5043,25 +5061,9 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
       Decl* d = static_cast<NameExpr*>(n)->resolved;
       if (!d)
         break;
-      if (functionLocal(d))
-      {
-        if (!inner.count(d) && std::find(used.begin(), used.end(), d) == used.end())
-        {
-          used.push_back(d);
-          if (useTypes)
-            (*useTypes)[d] = static_cast<NameExpr*>(n)->ty;
-        }
-        // A structured binding (its hidden object has no name of its own: every name of it is a
-        // binding's): which one, for a capture of it alone.
-        auto* name = static_cast<NameExpr*>(n);
-        if (bindingUses && !inner.count(d) && d->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(d)->structuredBindings.empty() && !name->name.empty())
-        {
-          uint32_t symbol = name->name.last().symbol;
-          if (std::none_of(bindingUses->begin(), bindingUses->end(), [&](const GlobalScope::BindingUse& b) { return b.object == d && b.name == symbol; }))
-            bindingUses->push_back({d, symbol, name->ty});
-        }
-      }
-      else if ((d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) && owningClassOf(d) && !(d->flags & DF_Static))
+      if (const QualifiedName& name = static_cast<NameExpr*>(n)->name; functionLocal(d))
+        named(d, name.empty() ? UINT32_MAX : name.last().symbol, static_cast<NameExpr*>(n)->ty);
+      else if ((d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) && owningClassOf(d) && !(d->flags & (DF_Static | DF_Typedef)))
         usesThis = true; // a member named without `this->`
       break;
     }
@@ -5112,6 +5114,13 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
       for (Decl* p : l->params)
         inner.insert(p);
       visit(l->body);
+      // (what it captures and its body does not name, a `[guard]` kept alive, is named by its capture; until 2026-12-23 a
+      // lambda around it did not capture that)
+      for (const LambdaCapture& c : l->captures)
+        if (c.isThis)
+          usesThis = true;
+        else if (!c.decl && functionLocal(c.variable))
+          named(c.variable, c.symbol, nullptr);
       break;
     }
     case NodeKind::BlockStmt: for (Stmt* s : static_cast<BlockStmt*>(n)->stmts) visit(s); break;
@@ -5228,27 +5237,10 @@ auto GlobalScope::Impl::lambdaCaptured(LambdaExpr* l, uint32_t symbol, const std
   for (Decl* u : used)
     if (localNamed(u, symbol) || bindsName(u, symbol))
       return u;
-  // One the body does not use (`[guard]` kept alive): the one local of the name declared before the
-  // lambda in the function around it (the code generator's unusedCapture, which refuses several).
-  Decl* f = l->closure ? l->closure->parent : nullptr;
-  while (f && f->kind != NodeKind::FunctionDecl)
-    f = f->parent;
-  if (!f)
-    return nullptr;
-  auto* fn = static_cast<FunctionDecl*>(f);
-  std::unordered_set<Decl*> declared(fn->params.begin(), fn->params.end());
-  std::vector<Decl*> ignored;
-  bool ignoredThis = false;
-  lambdaNames(fn->body, declared, ignored, ignoredThis);
-  Decl* only = nullptr;
-  for (Decl* d : declared)
-    if (localNamed(d, symbol) && d->token < l->token)
-    {
-      if (only)
-        return nullptr;
-      only = d;
-    }
-  return only;
+  for (const LambdaCapture& c : l->captures) // (one the body does not use, `[guard]` kept alive)
+    if (c.symbol == symbol && !c.decl && !c.isThis)
+      return c.variable;
+  return nullptr;
 }
 
 auto GlobalScope::Impl::capturedType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names, const LambdaExpr* l, const Ty* lambdaTy) -> const Ty*
