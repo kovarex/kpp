@@ -1,0 +1,246 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): `override(condition)` is asked again of each instance once a base gains or loses the virtual function, or a constant in the condition changes: an error where it tells otherwise than the function does, and none once it is right again
+// found 2026-12-23, written with `override(condition)`
+//--- step: the program
+i32 ofBase(const Collector& c) { return c.collect(); }
+i32 main()
+{
+  List<Collector> collector;
+  List<Plain> plain;
+  Newest newest;
+  std::println(ofBase(collector), " ", plain.collect(), " ", ofBase(newest), " ", std::isPolymorphic<List<Plain>>);
+  return 0;
+}
+// expect: 2 2 3 false
+//--- file: bases.kpp
+class Collector
+{
+public:
+  virtual i32 collect() const { return 1; }
+};
+class Plain
+{
+};
+//--- file: limits.kpp
+constexpr i32 limit = 3;
+//--- file: list.kpp
+template<typename T>
+class List : public T
+{
+public:
+  i32 collect() const override(std::isBaseOf<Collector, T>) { return 2; }
+};
+class Newest : public Collector
+{
+public:
+  i32 collect() const override(limit > 2) { return 3; }
+};
+//--- step: the plain base gains the virtual function
+i32 ofBase(const Collector& c) { return c.collect(); }
+i32 main()
+{
+  List<Collector> collector;
+  List<Plain> plain;
+  Newest newest;
+  std::println(ofBase(collector), " ", plain.collect(), " ", ofBase(newest), " ", std::isPolymorphic<List<Plain>>);
+  return 0;
+}
+// error: list.kpp:5: error: `override(std::isBaseOf<Collector, T>)` is false in List<Plain>, where collect overrides a virtual function
+//--- file: bases.kpp
+class Collector
+{
+public:
+  virtual i32 collect() const { return 1; }
+};
+class Plain
+{
+public:
+  virtual i32 collect() const { return 7; }
+};
+//--- file: limits.kpp
+constexpr i32 limit = 3;
+//--- file: list.kpp
+template<typename T>
+class List : public T
+{
+public:
+  i32 collect() const override(std::isBaseOf<Collector, T>) { return 2; }
+};
+class Newest : public Collector
+{
+public:
+  i32 collect() const override(limit > 2) { return 3; }
+};
+//--- step: the condition follows it
+i32 ofBase(const Collector& c) { return c.collect(); }
+i32 main()
+{
+  List<Collector> collector;
+  List<Plain> plain;
+  Newest newest;
+  std::println(ofBase(collector), " ", plain.collect(), " ", ofBase(newest), " ", std::isPolymorphic<List<Plain>>);
+  return 0;
+}
+// expect: 2 2 3 true
+//--- file: bases.kpp
+class Collector
+{
+public:
+  virtual i32 collect() const { return 1; }
+};
+class Plain
+{
+public:
+  virtual i32 collect() const { return 7; }
+};
+//--- file: limits.kpp
+constexpr i32 limit = 3;
+//--- file: list.kpp
+template<typename T>
+class List : public T
+{
+public:
+  i32 collect() const override(std::isPolymorphic<T>) { return 2; }
+};
+class Newest : public Collector
+{
+public:
+  i32 collect() const override(limit > 2) { return 3; }
+};
+//--- step: a constant in a condition changes
+i32 ofBase(const Collector& c) { return c.collect(); }
+i32 main()
+{
+  List<Collector> collector;
+  List<Plain> plain;
+  Newest newest;
+  std::println(ofBase(collector), " ", plain.collect(), " ", ofBase(newest), " ", std::isPolymorphic<List<Plain>>);
+  return 0;
+}
+// error: list.kpp:10: error: `override(limit > 2)` is false, and collect overrides a virtual function
+//--- file: bases.kpp
+class Collector
+{
+public:
+  virtual i32 collect() const { return 1; }
+};
+class Plain
+{
+public:
+  virtual i32 collect() const { return 7; }
+};
+//--- file: limits.kpp
+constexpr i32 limit = 2;
+//--- file: list.kpp
+template<typename T>
+class List : public T
+{
+public:
+  i32 collect() const override(std::isPolymorphic<T>) { return 2; }
+};
+class Newest : public Collector
+{
+public:
+  i32 collect() const override(limit > 2) { return 3; }
+};
+//--- step: the constant as it was, and the plain base loses its function
+i32 ofBase(const Collector& c) { return c.collect(); }
+i32 main()
+{
+  List<Collector> collector;
+  List<Plain> plain;
+  Newest newest;
+  std::println(ofBase(collector), " ", plain.collect(), " ", ofBase(newest), " ", std::isPolymorphic<List<Plain>>);
+  return 0;
+}
+// expect: 2 2 3 false
+//--- file: bases.kpp
+class Collector
+{
+public:
+  virtual i32 collect() const { return 1; }
+};
+class Plain
+{
+};
+//--- file: limits.kpp
+constexpr i32 limit = 3;
+//--- file: list.kpp
+template<typename T>
+class List : public T
+{
+public:
+  i32 collect() const override(std::isPolymorphic<T>) { return 2; }
+};
+class Newest : public Collector
+{
+public:
+  i32 collect() const override(limit > 2) { return 3; }
+};
+//--- step: the condition true everywhere
+i32 ofBase(const Collector& c) { return c.collect(); }
+i32 main()
+{
+  List<Collector> collector;
+  List<Plain> plain;
+  Newest newest;
+  std::println(ofBase(collector), " ", plain.collect(), " ", ofBase(newest), " ", std::isPolymorphic<List<Plain>>);
+  return 0;
+}
+// error: list.kpp:5: error: `override(sizeof(T) > 0)` is true in List<Plain>, where collect overrides no virtual function
+//--- file: bases.kpp
+class Collector
+{
+public:
+  virtual i32 collect() const { return 1; }
+};
+class Plain
+{
+};
+//--- file: limits.kpp
+constexpr i32 limit = 3;
+//--- file: list.kpp
+template<typename T>
+class List : public T
+{
+public:
+  i32 collect() const override(sizeof(T) > 0) { return 2; }
+};
+class Newest : public Collector
+{
+public:
+  i32 collect() const override(limit > 2) { return 3; }
+};
+//--- step: the condition as it was, and another body
+i32 ofBase(const Collector& c) { return c.collect(); }
+i32 main()
+{
+  List<Collector> collector;
+  List<Plain> plain;
+  Newest newest;
+  std::println(ofBase(collector), " ", plain.collect(), " ", ofBase(newest), " ", std::isPolymorphic<List<Plain>>);
+  return 0;
+}
+// expect: 4 4 3 false
+//--- file: bases.kpp
+class Collector
+{
+public:
+  virtual i32 collect() const { return 1; }
+};
+class Plain
+{
+};
+//--- file: limits.kpp
+constexpr i32 limit = 3;
+//--- file: list.kpp
+template<typename T>
+class List : public T
+{
+public:
+  i32 collect() const override(std::isPolymorphic<T>) { return 4; }
+};
+class Newest : public Collector
+{
+public:
+  i32 collect() const override(limit > 2) { return 3; }
+};

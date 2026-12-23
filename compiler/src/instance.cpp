@@ -293,6 +293,7 @@ Decl* InstanceCopier::decl(const Decl* d)
       c->condition = expr(c->condition);
       c->explicitCondition = expr(c->explicitCondition);
       c->noexceptCondition = expr(c->noexceptCondition);
+      c->overrideCondition = expr(c->overrideCondition);
       copy = c;
       break;
     }
@@ -1024,6 +1025,7 @@ void InstanceCopier::fixReferences(Node* root)
             push(f->condition);
             push(f->explicitCondition);
             push(f->noexceptCondition);
+            push(f->overrideCondition);
             break;
           }
           case NodeKind::UsingAliasDecl: push(static_cast<UsingAliasDecl*>(n)->type); break;

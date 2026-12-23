@@ -34,7 +34,7 @@ std::println("x = {}", x);          // WRONG habit: prints `x = {}5`. Text is pi
 | `[this]`; `[=]` with a member used | `[&this]`; `[=, &this]` (`[&]` is as in C++) |
 | `explicit T(i32 x)` | `T(i32 x)`: nothing converts implicitly unless marked `implicit T(i32 x)`, `implicit operator bool() const` |
 | `draw({1, 0, 0})` | `draw(Color{1, 0, 0})`: an argument's braces name their type, unless they are a container's list: `fill({1, 2, 3})` |
-| an override without `override` | `virtual void update() override` |
+| an override without `override` | `virtual void update() override`; in a class template that overrides in some instances alone, `virtual void update() override(std::isBaseOf<Entity, T>)` |
 | `using super = Base;`, `Base::update()` | `super::update()`: `super` is the first base, built in |
 | `bool operator!=(...)` | never written: `a != b` is `!(a == b)` |
 | `if (x = next())` | `if ((x = next()))` |

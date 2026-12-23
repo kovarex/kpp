@@ -1,0 +1,153 @@
+// spec: `override(condition)` (design.md 23b), for a function of a class template that overrides in some instances alone: `override` where the condition is true, and as if it were not written where it is false: with `virtual` a new virtual function there, else a plain member function, which gives its class no vtable and which a derived class's function of its name hides; asked of an instance's vtable, its layout, its traits and a constant's virtual calls alike
+// found 2026-12-23, converting Unreal's Lyra: a list whose base class its argument chooses overrides that base's functions in some instances alone, which kpp had no spelling for: an error in those with `override`, and in the others without it
+class Collector
+{
+public:
+  virtual i32 collect(i32 n) const { return n; }
+  virtual i32 twice(i32 n) const { return 2 * n; }
+};
+class Plain
+{
+};
+
+template<typename T>
+class List : public T
+{
+public:
+  virtual i32 collect(i32 n) const override(std::isBaseOf<Collector, T>) { return n + 10; }
+  i32 twice(i32 n) const override(std::isBaseOf<Collector, T>);
+};
+template<typename T>
+i32 List<T>::twice(i32 n) const { return 2 * n + 10; }
+
+class OfCollector : public List<Collector>
+{
+public:
+  i32 collect(i32 n) const override { return n + 100; }
+  i32 twice(i32 n) const override { return n + 200; }
+};
+class OfPlain : public List<Plain>
+{
+public:
+  i32 collect(i32 n) const override { return n + 300; }
+  i32 twice(i32 n) const { return n + 400; } // (another function: List<Plain>'s is not virtual)
+};
+class OfTwoLists : public List<List<Collector>>
+{
+public:
+  i32 twice(i32 n) const override { return n + 500; }
+};
+
+i32 ofCollector(const Collector& c) { return c.collect(1) * 1000 + c.twice(1); }
+template<typename T>
+i32 ofList(const List<T>& l) { return l.collect(1) * 1000 + l.twice(1); }
+i32 lists()
+{
+  List<Collector> collector;
+  OfCollector derived;
+  OfTwoLists two;
+  return ofCollector(collector) + ofCollector(derived) + ofList(collector) + ofList<Collector>(derived) + ofCollector(two);
+}
+i32 plains()
+{
+  List<Plain> plain;
+  OfPlain derived;
+  return ofList(plain) + ofList<Plain>(derived) + derived.twice(1);
+}
+
+// A vtable only where the function overrides one, or says `virtual`.
+template<typename T, bool Overrides>
+class Square : public T
+{
+public:
+  i32 side;
+  constexpr Square(i32 side) : side(side) {}
+  i32 area() const override(Overrides) { return this.side * this.side; }
+};
+class Shape
+{
+public:
+  virtual i32 area() const { return 1; }
+};
+class Pure
+{
+public:
+  virtual i32 area() const = 0;
+};
+class Empty
+{
+};
+i32 shapes()
+{
+  Square<Shape, true> square(4);
+  Square<Empty, false> plain(5);
+  const Shape& shape = square;
+  return shape.area() * 100 + plain.area();
+}
+
+// The condition is any constant of the class; operators and conversions override too.
+class Number
+{
+public:
+  virtual i32 operator+(i32 n) const { return n; }
+  virtual implicit operator i32() const { return 1; }
+  virtual i32 count() const noexcept { return 2; }
+};
+template<typename T>
+class Counted : public T
+{
+public:
+  static constexpr bool isNumber = std::isPolymorphic<T>;
+  i32 operator+(i32 n) const override(requires(const T& t) { t + 1; }) { return n + 20; }
+  implicit operator i32() const override(This::isNumber) { return 30; }
+  i32 count() const noexcept override(sizeof(T) > 1) { return 40; }
+};
+i32 numbers()
+{
+  Counted<Number> number;
+  Counted<Empty> plain;
+  const Number& n = number;
+  return (n + 1) * 10000 + i32(n) * 100 + n.count() + (plain + 1) + plain.count();
+}
+
+// A class of a class template, and one of no template.
+template<typename T>
+class Owner
+{
+public:
+  class Part : public T
+  {
+  public:
+    i32 collect(i32 n) const override(std::isBaseOf<Collector, T>) { return n + 50; }
+  };
+};
+constexpr i32 version = 4;
+class Newest : public Collector
+{
+public:
+  i32 collect(i32 n) const override(version > 3) final { return n + 60; }
+  i32 collect(i64 n) const override(version > 4) { return i32(n) + 70; }
+};
+i32 parts()
+{
+  Owner<Collector>::Part part;
+  Owner<Plain>::Part plain;
+  Newest newest;
+  return ofCollector(part) + plain.collect(1) + ofCollector(newest) + newest.collect(i64(1));
+}
+
+template<i32 N>
+struct Num
+{
+  static constexpr i32 value = N;
+};
+i32 main()
+{
+  std::println("at run time ", lists(), " ", plains(), " ", shapes(), " ", numbers(), " ", parts());
+  std::println("constants ", Num<lists()>::value, " ", Num<plains()>::value, " ", Num<shapes()>::value, " ", Num<numbers()>::value, " ", Num<parts()>::value);
+  std::println("polymorphic ", std::isPolymorphic<List<Plain>>, " ", std::isPolymorphic<Square<Shape, true>>, " ", std::isPolymorphic<Square<Empty, false>>, " ",
+               std::isPolymorphic<Counted<Number>>, " ", std::isPolymorphic<Counted<Empty>>, " ", std::isPolymorphic<Owner<Plain>::Part>);
+  std::println("sizes ", sizeof(Square<Shape, true>), " ", sizeof(Square<Empty, false>), " abstract ", std::isAbstract<Pure>, " ", std::isAbstract<Square<Pure, true>>,
+               " trivially copyable ", std::isTriviallyCopyable<Square<Shape, true>>, " ", std::isTriviallyCopyable<Square<Empty, false>>);
+  return 0;
+}
