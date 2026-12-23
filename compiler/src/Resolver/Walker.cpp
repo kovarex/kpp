@@ -4144,6 +4144,23 @@ auto GlobalScope::Impl::Walker::checkValueArgumentsFit(NamedType* t, const Looku
   // (the arguments before it bound, converted, as a later parameter's type may name them: `Constant<u8, 300>`).
   std::vector<const Ty*> args(first, nullptr);
   Subst earlier;
+  bool concrete = !probing && !inGenericTemplate() &&
+                  (!activeSubst || std::none_of(activeSubst->pairs.begin(), activeSubst->pairs.end(), [](const Subst::Pair& s) { return Impl::mentionsUnknown(s.type); }));
+  // (a member template's: the arguments of the instance around it, which its own parameters' types may name,
+  // `Outer<f64>::Inner<&Field::pick>` of a `template<T (Field::*as)(T)> struct Inner`)
+  if (first && concrete)
+  {
+    const Subst around = t->name.parts.size() > 1 || t->name.typeQualifier ? impl.qualifierSubst(t->name, ctx(), 0, found.foundIn) : Subst{};
+    for (size_t i = 0; i < first; ++i)
+    {
+      const Ty* bound = around.find(params[i]);
+      args[i] = bound || !activeSubst ? bound : activeSubst->find(params[i]);
+      if (args[i])
+        earlier.pairs.push_back({params[i], args[i]});
+      concrete = concrete && args[i] && !Impl::mentionsUnknown(args[i]);
+    }
+  }
+  const bool picks = def->kind == NodeKind::ClassDecl && (def->attributes & ATTR_Specialized) && found.overloads; // (checkSpecializationTie says it)
   for (Node* written : last.templateArgs)
   {
     if (!written || params.size() <= first)
@@ -4155,7 +4172,27 @@ auto GlobalScope::Impl::Walker::checkValueArgumentsFit(NamedType* t, const Looku
     bool expansion = written->kind == NodeKind::PackType;
     if (expansion && !p->isPack)
       return; // (an expansion's elements before other parameters: which parameter each is for is told once they are known)
+    Impl::constWhy().clear();
     const Ty* a = impl.templateArgument(written, p, ctx(), 0, earlier.pairs.empty() ? nullptr : &earlier);
+    const std::string why = Impl::constWhy();
+    // (`template<typename... Ts> struct Typed { template<Ts... Vs> struct Of; };`: Vs expands the class's Ts, so each of its
+    // arguments has the type of its own element, [temp.param] 17, which is not told here)
+    std::vector<Decl*> typeExpands;
+    if (p->isPack && !p->isType && p->valueType)
+      impl.packsNamedIn(p->valueType, earlier, typeExpands);
+    // An argument of another type than its parameter's, a member pointer's to another class say: said with both types.
+    if (std::string mismatch; !expansion && !p->isType && p->innerParams.empty() && typeExpands.empty() &&
+                              impl.argumentForms(written, a, p, earlier.pairs.empty() ? nullptr : &earlier, ctx(), 0, &mismatch) == Impl::Formed::No && !mismatch.empty())
+      reportCheck(written->token, valueMismatchMessage(mismatch, p, impl.debugName(last.symbol)));
+    // `Box<held>` with a constant the compiler cannot evaluate: which class that is, nobody knows. (Until 2026-12-23 an error
+    // only where its layout was needed: `Of<Box<held>>::value` was the primary's, silently, where Of<Box<&Q::a>> has its own.)
+    else if (const auto known = [](const Ty* e) { return e && e->isKnown(); };
+             concrete && !picks && !p->isType && p->valueType && (!known(a) || (a->kind == TyKind::Pack && !std::all_of(a->args.begin(), a->args.end(), known))))
+    {
+      reportCheck(written->token, "the argument for " + (p->name != UINT32_MAX ? std::string(symbols.name(p->name)) : "parameter " + std::to_string(at - first + 1)) +
+                                      " of " + impl.debugName(last.symbol) + " is a constant the compiler could not evaluate" + (why.empty() ? std::string() : " (" + why + ")"));
+      return;
+    }
     const Ty* of = !p->isType && p->valueType && a && (a->kind == TyKind::Value || a->kind == TyKind::Pack) && !a->decl
                        ? impl.valueParamType(params, at, Span<const Ty* const>{args.data(), uint32_t(args.size())}, 0)
                        : nullptr;
@@ -4168,9 +4205,6 @@ auto GlobalScope::Impl::Walker::checkValueArgumentsFit(NamedType* t, const Looku
       }
     if (expansion)
       return;
-    if (std::string mismatch; !p->isType && p->innerParams.empty() &&
-                              impl.argumentForms(written, a, p, earlier.pairs.empty() ? nullptr : &earlier, ctx(), 0, &mismatch) == Impl::Formed::No && !mismatch.empty())
-      reportCheck(written->token, valueMismatchMessage(mismatch, p, impl.debugName(last.symbol)));
     const Ty* bound = of ? impl.valueArgumentAs(a, of) : a;
     args.push_back(bound);
     if (!p->isPack)
@@ -19338,6 +19372,58 @@ auto GlobalScope::Impl::Walker::checkSpecializationNames(Decl* d, const Qualifie
     });
 }
 
+auto GlobalScope::Impl::Walker::checkSpecializationConstants(Decl* d, const QualifiedName& name) -> void
+{
+  if (probing || activeSubst || !file || file->isImported || name.empty() || name.last().special || !name.last().hasTemplateArgs)
+    return;
+  if (!Impl::classParamsOf(d).empty()) // (the arguments of the class template around it may decide the constant, `Link<43 - This::base>`)
+    return;
+  // The template it specializes, looked up by the name without its arguments, which decide nothing where one is not known.
+  std::vector<NamePart> parts(name.parts.begin(), name.parts.end());
+  parts.back().hasTemplateArgs = false;
+  parts.back().templateArgs = {};
+  QualifiedName bare = name;
+  bare.parts = Span<NamePart>{parts.data(), uint32_t(parts.size())};
+  LocalStack own(d);
+  impl.pushEnclosingTemplateParams(d, own);
+  const Lookup l = impl.lookupQualified(bare, impl.lexicalScopeOf(d), &own, 0);
+  Decl* primary = nullptr;
+  auto consider = [&](Decl* of)
+  {
+    if (primary || !of || of == d || of->kind != d->kind || of->templateParams.empty() || (of->flags & DF_Specialization))
+      return;
+    if (d->kind == NodeKind::FunctionDecl ? impl.specializationMatches(static_cast<FunctionDecl*>(of), static_cast<FunctionDecl*>(d), nullptr)
+                                          : d->kind != NodeKind::VariableDecl || !static_cast<VariableDecl*>(of)->name.last().hasTemplateArgs)
+      primary = of;
+  };
+  if (l.overloads)
+    for (const Entry& e : *l.overloads)
+      consider(e.decl);
+  consider(l.decl);
+  if (!primary)
+    return;
+  Subst ownParams; // (each parameter as itself: what a written argument names of them, mentionsBound)
+  for (Decl* p : d->templateParams)
+    ownParams.pairs.push_back({p, types.param(p)});
+  const TypeContext sctx = impl.contextOf(d, own, nullptr);
+  std::vector<const Ty*> before;
+  for (size_t i = 0; i < name.last().templateArgs.size(); ++i)
+  {
+    Node* a = name.last().templateArgs[i];
+    auto* param = static_cast<TemplateParamDecl*>(impl.parameterFor(primary, i));
+    const EarlierArguments earlier = EarlierArguments::of(primary->templateParams, Span<const Ty* const>{before.data(), uint32_t(before.size())});
+    Impl::constWhy().clear();
+    const Ty* t = impl.templateArgument(a, param, sctx, 0, earlier.get());
+    const std::string why = Impl::constWhy();
+    before.push_back(t ? t : types.unknown());
+    if (!a || !param || param->isType || (t && t->isKnown()) || (!ownParams.pairs.empty() && impl.mentionsBound(a, ownParams)))
+      continue; // (a type the compiler could not resolve has its own error)
+    impl.reportCheckerError(file, a->token, "the argument for " + (param->name == UINT32_MAX ? "parameter " + std::to_string(i + 1) : std::string(symbols.name(param->name))) +
+                                              " of this specialization of " + impl.debugName(name.last().symbol) + " is a constant the compiler could not evaluate" +
+                                              (why.empty() ? std::string() : " (" + why + ")"));
+  }
+}
+
 auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
 {
   // (its own names of functions: those of an expression around it, a lambda's, a condition's, stay for that one to bind)
@@ -19420,6 +19506,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         if (n.parts.size() == 1)
           checkNotNumberName(n.last().symbol, d->token, (d->flags & DF_Typedef) ? nullptr : d);
         checkSpecializationNames(d, n);
+        checkSpecializationConstants(d, n);
         checkVariableSpecializationDeducible(static_cast<VariableDecl*>(d));
       }
       break;
@@ -19544,6 +19631,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         for (Node* a : c->name.last().templateArgs)
           walkNode(a);
         inSpecializationPattern = savedPattern;
+        checkSpecializationConstants(c, c->name);
         checkSpecializationDeducible(c);
       }
       // The class's own checks below (a struct's polymorphic base, its destructor's exception specification against its
@@ -19701,6 +19789,8 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       walkExpr(f->condition);
       checkDefinedOnce(f);
       checkSpecializesTemplate(f);
+      if (Impl::isFunctionSpecialization(f))
+        checkSpecializationConstants(f, f->name);
       checkTestDeclaration(f);
       checkRefQualifierMix(f);
       checkTextSignature(f);

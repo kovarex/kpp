@@ -1,0 +1,29 @@
+// spec: a constant template argument that the compiler cannot evaluate names no class, no value of a variable template and no specialization: an error where it is written, with the reason
+// found 2026-12-23: `Of<Box<getpid()>>::value` was the primary's, silently, and two classes of such arguments were one
+// error: an_argument_that_is_no_constant_names_no_class_is_error.kpp:21: error: the argument for N of Box is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
+// error: an_argument_that_is_no_constant_names_no_class_is_error.kpp:22: error: the argument for N of Box is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
+// error: an_argument_that_is_no_constant_names_no_class_is_error.kpp:23: error: the argument for N of Count is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
+// error: an_argument_that_is_no_constant_names_no_class_is_error.kpp:24: error: the argument for Ns of Row is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
+// error: an_argument_that_is_no_constant_names_no_class_is_error.kpp:25: error: the argument for N of fixed is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
+// error: an_argument_that_is_no_constant_names_no_class_is_error.kpp:26: error: the argument for N of Box is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
+extern "C" i32 getpid();
+
+template<i32 N> struct Box { };
+template<typename T> struct Of { static constexpr i32 value = 1; };
+template<> struct Of<Box<1>> { static constexpr i32 value = 2; };
+template<typename T> constexpr i32 of = 1;
+template<i32 N> constexpr i32 fixed = 1;
+template<i32 N> struct Count { static inline i32 made = 0; };
+template<i32... Ns> struct Row { static constexpr i32 count = i32(sizeof...(Ns)); };
+
+i32 main()
+{
+  i32 sum = Of<Box<getpid()>>::value;
+  sum += of<Box<getpid()>>;
+  sum += ++Count<getpid()>::made;
+  sum += Row<1, getpid()>::count;
+  sum += fixed<getpid()>;
+  sum += std::isSame<Box<getpid()>, Box<1>> ? 1 : 0;
+  std::println(sum);
+  return 0;
+}

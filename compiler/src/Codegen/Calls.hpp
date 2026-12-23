@@ -48,6 +48,11 @@
     // parameters, or of the class template it is a member of, is unbound or bound to a type not known
     // or still dependent (`@Bindable::debugChildren<?>(int32)`, undefined at the link). Empty when it is one.
     std::string notAnInstance(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy);
+    // Whether t, or a type or an argument inside it, is not known.
+    static bool holdsUnknown(const Ty* t, int depth = 0);
+    // Which argument of t's class, or of a class inside t, that is: "the argument for N of Num is a constant the compiler
+    // could not evaluate". Empty where every one is known.
+    std::string unknownArgument(const Ty* t, int depth = 0);
 
     std::string useFunction(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy, Node* at = nullptr);
     // Whether useFunction is asked for the function a call names (callFunction), not for its address: on Windows a setjmp
