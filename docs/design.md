@@ -4068,8 +4068,10 @@ everywhere, which is section 2's "every project symbol is visible everywhere". A
   of the standard library's own files too (`... is declared here and at ..., both in the standard library`). Two
   declarations that are one entity are no clash: one type named twice (`typedef struct Cell {...} Cell;`, an alias
   written in two files), an alias template written twice (`template<typename T> using Ref = T*;`, its parameters
-  compared by position; not one with default arguments), one constant written alike in two files with no other name in
-  it (`const auto M_1_2_PI = 0.159...;` from two libraries' macros), a variable template's partial specialisation.
+  compared by position; one whose type has a constant that they decide, `std::Array<i32, sizeof...(Ts)>`, where it is
+  written alike and its names find the same; not one with default arguments), one constant written alike in two files
+  with no other name in it (`const auto M_1_2_PI = 0.159...;` from two libraries' macros), a variable template's partial
+  specialisation.
 - A using-declaration (`using Gpu::float4;`) declares its name as what it names, so it is in the same check: beside a
   class, an alias of another type or a variable of the name it is the error, beside an alias of the same type or
   another using-declaration of the same entity it is one name, of functions it joins the functions of the name, and of

@@ -4,6 +4,9 @@
 // error: 'PackOf' is declared here and at
 // error: 'Runs' is declared here and at
 // error: 'Defaulted' is declared here and at
+// error: 'Longer' is declared here and at
+// error: 'OfItsFile' is declared here and at
+// error: 'Swapped' is declared here and at
 template<typename... T>
 struct Pack
 {
@@ -18,6 +21,10 @@ template<typename T> using Pointer = T*;
 template<typename... T> using PackOf = Pack<i32, T...>;
 template<i32 N> using Runs = Run<N + 1>;
 template<typename T = i32> using Defaulted = T*;
+private constexpr i32 extra = 1;
+template<typename... T> using Longer = std::Array<i32, sizeof...(T) + 1>;
+template<typename... T> using OfItsFile = std::Array<i32, sizeof...(T) + extra>;
+template<typename T, typename U> using Swapped = std::Array<T, sizeof(U)>;
 int main()
 {
   i32 value = 4;

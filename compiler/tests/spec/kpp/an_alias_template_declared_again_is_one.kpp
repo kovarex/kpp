@@ -1,4 +1,4 @@
-// spec: an alias template declared again with the same parameters and the same type, in another file or in its own, is one template, as in C++ and as an alias that is none is: whatever its parameters are called, a type's, a constant's or a pack's
+// spec: an alias template declared again with the same parameters and the same type, in another file or in its own, is one template, as in C++ and as an alias that is none is: whatever its parameters are called, a type's, a constant's or a pack's, and where they decide a constant in the type, `std::Array<i32, sizeof...(T)>`
 // found: Unreal's Lyra, `template<typename ShaderType> using TShaderRef = TShaderRefBase<ShaderType, FShaderMapPointerTable>;` in four headers, `TRDGUniformBufferRef` in two and `TComponentTypeIDs` in two: "'TShaderRef' is declared here and at ..."
 struct Table
 {
@@ -27,11 +27,18 @@ template<typename T> using Pointer = T*;
 template<typename... T> using PackOf = Pack<i32, T...>;
 template<Mode M, i32 N> using Runs = Run<M, N>;
 template<typename T> using Pointer = T*;
+constexpr i32 extra = 2;
+template<i32 N, typename T> constexpr i32 scaled = N * i32(sizeof(T));
+template<typename... T> using Ids = std::Array<i32, sizeof...(T)>;
+template<typename... T> using MoreIds = std::Array<i32, sizeof...(T) + extra>;
+template<typename T, i32 N> using Scaled = Run<Mode::Slow, i32(scaled<N, T>)>;
+template<typename T> using Which = std::Conditional<(sizeof(T) > 2), Ref<T>, T*>;
 int main()
 {
   i32 value = 4;
   const Ref<i32> ref{&value, {}};
   const Pointer<i32> pointer = &value;
   std::println(ref.get(), " ", *pointer, " ", PackOf<i8, i16>::count, " ", Runs<Mode::Fast, 2>::value, " ", fromOther());
+  std::println(Ids<i8, i16>().size(), " ", MoreIds<i8, i16>().size(), " ", Scaled<i16, 3>::value, " ", sizeof(Which<i8>) == sizeof(void*), " ", sizeof(Which<i32>) == sizeof(Ref<i32>), " ", constantsFromOther());
   return 0;
 }

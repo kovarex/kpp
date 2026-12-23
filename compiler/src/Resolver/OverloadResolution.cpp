@@ -6027,6 +6027,45 @@ auto GlobalScope::Impl::writtenConstraint(Span<Decl*> params, size_t first, cons
   return constraints + names.of(const_cast<Expr*>(clause));
 }
 
+auto GlobalScope::Impl::writtenAlike(UsingAliasDecl* a, UsingAliasDecl* b) -> bool
+{
+  bool lambda = !a->type || !b->type;
+  forEachNode(a->type, [&](Node* n) { lambda = lambda || n->kind == NodeKind::LambdaExpr; });
+  if (lambda) // (each lambda is of a type of its own)
+    return false;
+  auto written = [](UsingAliasDecl* d)
+  {
+    WrittenNames names;
+    names.placeParams(d->templateParams);
+    return names.ofParams(d->templateParams, 0) + names.of(d->type);
+  };
+  auto found = [&](UsingAliasDecl* d)
+  {
+    std::vector<const Decl*> out;
+    LocalStack locals(d);
+    for (Decl* p : d->templateParams)
+      locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
+    forEachNode(d->type, [&](Node* n)
+    {
+      const QualifiedName* name = n->kind == NodeKind::NamedType  ? &static_cast<NamedType*>(n)->name
+                                  : n->kind == NodeKind::NameExpr ? &static_cast<NameExpr*>(n)->name : nullptr;
+      if (!name || name->empty())
+        return;
+      Lookup l = lookupQualified(*name, lexicalScopeOf(d), &locals, 0);
+      out.push_back(nullptr); // (the end of a name's)
+      if (l.decl && l.decl->kind == NodeKind::TemplateParamDecl)
+        return; // (compared by position, above)
+      if (l.overloads)
+        for (const Entry& e : *l.overloads)
+          out.push_back(throughUsing(e.decl, 0));
+      else if (l.decl)
+        out.push_back(throughUsing(l.decl, 0));
+    });
+    return out;
+  };
+  return written(a) == written(b) && found(a) == found(b);
+}
+
 auto GlobalScope::Impl::writtenDifference(const FunctionDecl* f, Decl* cls, const Ty* type, bool qualified) -> std::string
 {
   // (a definition outside the class has the class's parameters before its own: typeAs)

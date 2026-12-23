@@ -2086,8 +2086,9 @@ std::vector<std::string> GlobalScope::topLevelClashes()
   };
   // Whether two alias templates are one that is declared again ([temp.alias], as C++ takes it in one file too: Unreal's
   // `template<typename ShaderType> using TShaderRef = ...;` in four headers): parameters of the same kinds by position and
-  // the same type, b's parameters read as a's. One with a default argument, a constraint or a parameter that is itself a
-  // template is not compared: two templates.
+  // the same type, b's parameters read as a's; written alike where the type leaves out a constant that its parameters decide
+  // (`std::Array<TypeID, sizeof...(Ts)>` in two of Unreal's headers). One with a default argument, a constraint or a
+  // parameter that is itself a template is not compared: two templates.
   auto sameAliasTemplate = [&](const Decl* a, const Decl* b)
   {
     if (a->kind != NodeKind::UsingAliasDecl || b->kind != NodeKind::UsingAliasDecl || a->templateParams.empty() ||
@@ -2108,8 +2109,9 @@ std::vector<std::string> GlobalScope::topLevelClashes()
     }
     const Ty* ta = impl->declaredTypeOf(const_cast<Decl*>(a), nullptr, 0);
     const Ty* tb = impl->declaredTypeOf(const_cast<Decl*>(b), nullptr, 0);
-    return ta && tb && ta->isKnown() && tb->isKnown() && !Impl::mentionsUnknown(ta) && !Impl::mentionsUnknown(tb) &&
-           impl->substitute(tb, s) == ta;
+    if (ta && tb && ta->isKnown() && tb->isKnown() && !Impl::mentionsUnknown(ta) && !Impl::mentionsUnknown(tb))
+      return impl->substitute(tb, s) == ta;
+    return impl->writtenAlike(static_cast<UsingAliasDecl*>(const_cast<Decl*>(a)), static_cast<UsingAliasDecl*>(const_cast<Decl*>(b)));
   };
   // Two declarations of one name that are one entity, or one overload set: functions, two names of
   // one type, one alias template, or one constant written alike in two files (`const auto M_1_2_PI = 0.159154943091895335769;`

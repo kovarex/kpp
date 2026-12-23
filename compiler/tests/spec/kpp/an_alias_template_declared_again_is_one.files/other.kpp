@@ -2,6 +2,10 @@ template<typename X> using Ref = RefBase<X, Table>;
 template<typename Q> using Pointer = Q*;
 template<typename... S> using PackOf = Pack<i32, S...>;
 template<Mode Which, i32 Count> using Runs = Run<Which, Count>;
+template<typename... S> using Ids = std::Array<i32, sizeof...(S)>;
+template<typename... S> using MoreIds = std::Array<i32, sizeof...(S) + extra>;
+template<typename Item, i32 Count> using Scaled = Run<Mode::Slow, i32(scaled<Count, Item>)>;
+template<typename Item> using Which = std::Conditional<(sizeof(Item) > 2), Ref<Item>, Item*>;
 i32 fromOther()
 {
   i32 value = 5;
@@ -9,3 +13,4 @@ i32 fromOther()
   const Pointer<i32> pointer = &value;
   return ref.get() * 100 + *pointer * 10 + PackOf<i8>::count + Runs<Mode::Slow, 1>::value;
 }
+i32 constantsFromOther() { return i32(Ids<i8>().size()) * 100 + i32(MoreIds<i8>().size()) * 10 + Scaled<i8, 1>::value; }

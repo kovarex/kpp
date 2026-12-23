@@ -784,6 +784,10 @@
   // The constraint of a template's header alone: those of its parameters from first on (params has the ones around them before
   // them) and its requires clause.
   std::string writtenConstraint(Span<Decl*> params, size_t first, const Expr* clause, bool qualified);
+  // Whether two alias templates of one scope are written alike, their parameters compared by position, each name in their types
+  // finding from both places what it finds from one: one template written twice, where the types alone do not tell (they leave
+  // out a constant that depends on a parameter, `List<sizeof...(Ts)>`).
+  bool writtenAlike(UsingAliasDecl* a, UsingAliasDecl* b);
 
   // The definition that d says again, an earlier one of its name and scope ([basic.def.odr] 1), null where it says none: the
   // same specialization of a class, a variable or a function template, or the same function, d being a member defined outside its

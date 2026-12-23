@@ -2,3 +2,7 @@ template<typename T> using Pointer = const T*;
 template<typename... T> using PackOf = Pack<T..., i32>;
 template<i32 N> using Runs = Run<N + 2>;
 template<typename T = i64> using Defaulted = T*;
+private constexpr i32 extra = 2;
+template<typename... T> using Longer = std::Array<i32, sizeof...(T) + 2>;
+template<typename... T> using OfItsFile = std::Array<i32, sizeof...(T) + extra>;
+template<typename U, typename T> using Swapped = std::Array<T, sizeof(U)>;
