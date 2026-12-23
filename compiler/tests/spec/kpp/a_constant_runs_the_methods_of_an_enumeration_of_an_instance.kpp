@@ -1,0 +1,41 @@
+// spec: a constant runs the methods and constructors of an enumeration that is a member of a class template's instance, with that instance's arguments, whether its pack has elements or not
+// found 2026-12-23: beside a large converted program; "a call of code on a value of Dir<int8>: an enum of a class template's instance, whose methods the constant evaluation does not run yet"
+template<typename... Ts> struct Holder
+{
+  enum class Dir : i32
+  {
+    { None = i32(sizeof...(Ts)), One, Two }
+    Dir() { this = One; }
+    Dir(i32 a, i32 b) { this = a + b > 2 + i32(sizeof...(Ts)) ? Two : None; }
+    i32 code() const { return i32(this) * 10 + i32(sizeof...(Ts)); }
+    Dir next(i32 by = i32(sizeof...(Ts)) + 1) const { return Dir(i32(this) + by); }
+    void turn() { this = Two; }
+    static i32 all() { return 100 + i32(sizeof...(Ts)); }
+  };
+};
+template<typename H> constexpr i32 run()
+{
+  using D = H::Dir;
+  D d = D::None;
+  i32 r = d.code();
+  d.turn();
+  r = r * 1000 + d.code();
+  r = r * 1000 + D::None.next().code();
+  return r;
+}
+template<typename H> constexpr i32 made() { using D = H::Dir; return D().code() * 1000 + D(1, 2).code(); }
+template<typename H> constexpr i32 all() { return H::Dir::all() * 10 + i32(H::Dir::One.isValid()) + i32(H::Dir(77).isValid()); }
+constexpr i32 a = run<Holder<>>(), b = run<Holder<i8>>(), c = run<Holder<i8, i16>>();
+constexpr i32 d = made<Holder<>>(), e = made<Holder<i8>>(), f = made<Holder<i8, i16>>();
+constexpr i32 g = all<Holder<>>(), h = all<Holder<i8>>(), k = all<Holder<i8, i16>>();
+static_assert(Holder<>::Dir::One.code() == 10 && Holder<i8>::Dir::One.code() == 21 && Holder<i8, i16>::Dir::One.code() == 32);
+i32 main()
+{
+  std::println(a, " ", b, " ", c);
+  std::println(run<Holder<>>(), " ", run<Holder<i8>>(), " ", run<Holder<i8, i16>>());
+  std::println(d, " ", e, " ", f);
+  std::println(made<Holder<>>(), " ", made<Holder<i8>>(), " ", made<Holder<i8, i16>>());
+  std::println(g, " ", h, " ", k);
+  std::println(all<Holder<>>(), " ", all<Holder<i8>>(), " ", all<Holder<i8, i16>>());
+  return 0;
+}

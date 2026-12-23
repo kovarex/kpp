@@ -1709,8 +1709,8 @@
   std::optional<ConstValue> constRunChosen(FunctionDecl* ctor, const Ty* t, const ConstClassLayout& layout, const std::vector<ConstValue>& args, const std::vector<const Ty*>& argTypes, bool implicitOnly,
                                            int depth, const std::vector<std::optional<ConstPlace>>* places, const ConstPlace* target, const std::vector<uint8_t>* categories);
   // A value of the kpp enum t made by the constructor its arguments choose (none: its default one; kovarex, 2026-11-11):
-  // the body run with `this` the value, as a method's, unset until the body assigns it. No constant for an enum of a
-  // class template's instance yet, nor for one whose constructors take none of these.
+  // the body run with `this` the value, as a method's, unset until the body assigns it. No constant for one whose
+  // constructors take none of these.
   std::optional<ConstValue> constEnumConstruct(const Ty* t, const std::vector<ConstValue>& args, int depth);
 
   // A constructor's body (its statements, constantsBody's) run with `this` the object its initializers made: the object as the
@@ -1825,7 +1825,7 @@
   // A kpp enum's method (or member operator) f run on the value self with args (thread B, 2026-11-12: they were no
   // constant): its body with `this` that value, as constEnumConstruct runs a constructor's. self is then the value
   // `this` was left with (what a method that is not const changed, for its caller to write where it was called on).
-  // Its result, or a void value. No constant for an enum of a class template's instance yet.
+  // Its result, or a void value.
   // object: where that value stands. A method that is not const runs on it there, on a prvalue as a temporary of the full
   // expression, and on no lvalue whose place is not known. places, categories: the arguments'; result: as constCallOperator's.
   std::optional<ConstValue> constEnumMethod(FunctionDecl* f, ConstValue& self, const std::vector<ConstValue>& args, int depth, const ConstOperand* object = nullptr,
@@ -2323,8 +2323,8 @@
   // argument: the one at `at`.
   Expr* constDefaultLeftOut(FunctionDecl* f, size_t i, size_t at, const std::vector<ConstValue>& args, const Subst* subst);
   // The body of an enumeration's method or constructor that a constant evaluation runs, noted as run: the copy its walk typed
-  // (constInstanceBody).
-  FunctionDecl* ranEnumBody(FunctionDecl* def);
+  // (constInstanceBody), for the arguments of a class template's instance around it.
+  FunctionDecl* ranEnumBody(FunctionDecl* def, const Subst& instance);
   // A parameter's type as the function takes it: an array parameter is a pointer to its element.
   const Ty* constParameterType(ParamDecl* p, const TypeContext& fctx, int depth);
   bool constBindParameter(ParamDecl* p, const Ty* type, size_t i, const std::vector<ConstValue>& args, Expr* defaultValue, const TypeContext& fctx, int depth,
