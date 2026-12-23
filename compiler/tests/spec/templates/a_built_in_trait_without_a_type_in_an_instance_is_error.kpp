@@ -1,0 +1,35 @@
+// spec: a built-in type trait that has no type for the arguments of a template's instance, `std::EnableIf<small<T>, i32>` and `std::UnderlyingType<T>`, is an error of that instance where its body writes it, and none for the arguments that it has a type for ([temp.inst], [meta.trans.other])
+// error: a_built_in_trait_without_a_type_in_an_instance_is_error.kpp:12: error: std::EnableIf has no type here: its condition is false (in T = int64)
+// error: a_built_in_trait_without_a_type_in_an_instance_is_error.kpp:17: error: std::UnderlyingType has no type here: int64 is no enumeration (in T = int64)
+// error: a_built_in_trait_without_a_type_in_an_instance_is_error.kpp:21: error: std::UnderlyingType has no type here: Plain is no enumeration (in T = Plain)
+// error: a_built_in_trait_without_a_type_in_an_instance_is_error.kpp:25: error: std::UnderlyingType has no type here: Plain is no enumeration (in T = Plain)
+// found beside clang (2026-12-23): such a variable took its initializer's type, silently
+template<typename T> constexpr bool small = sizeof(T) < 4;
+enum class Color : u8 { Red };
+struct Plain { i16 v = 0; };
+template<typename T> i32 variable()
+{
+  std::EnableIf<small<T>, i32> v = 3;
+  return v;
+}
+template<typename T> i32 cast()
+{
+  return i32(std::UnderlyingType<T>(3));
+}
+template<typename T> i32 size()
+{
+  return i32(sizeof(std::UnderlyingType<T>));
+}
+template<typename T> i32 condition()
+{
+  if constexpr (sizeof(T) == 2 && std::isSame<std::UnderlyingType<T>, u8>) // (which the condition's value needs)
+    return 1;
+  return 2;
+}
+
+i32 main()
+{
+  std::println(variable<i8>(), cast<Color>(), size<Color>(), condition<Color>());
+  std::println(variable<i64>(), cast<i64>(), size<Plain>(), condition<Plain>());
+  return 0;
+}

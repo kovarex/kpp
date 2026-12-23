@@ -1,0 +1,40 @@
+// spec: a built-in type trait that has no type for its arguments, `std::EnableIf<small<T>>` of a false condition and `std::UnderlyingType<T>` of a T that is no enumeration, does not form wherever it stands in what a template writes: beside another argument (`VoidT<std::EnableIf<small<T>>, T>`), as an argument that nothing uses, under a pointer, in an overload, a concept, a default argument and a partial specialization ([temp.deduct] 8, [meta.trans.other])
+// found by a table of specializations beside clang (2026-12-23): with a second argument after it, it counted as formed, and std::UnderlyingType<i32> was i32, both silently
+template<typename... Ts> struct Void { using type = void; };
+template<typename... Ts> using VoidT = typename Void<Ts...>::type;
+template<typename... Ts> using Unused = void;
+template<typename... Ts> struct List { };
+template<typename T> constexpr bool small = sizeof(T) < 4;
+enum class Color : u8 { Red };
+enum Old { First };
+struct Plain { i16 v = 0; };
+
+template<typename T, typename = VoidT<std::EnableIf<small<T>>, T>> i32 defaulted(T) { return 2; }
+i32 defaulted(...) { return 1; }
+template<typename T> i32 parameter(T, List<std::EnableIf<small<T>, i32>*, T>*) { return 2; }
+template<typename T> i32 parameter(T, ...) { return 1; }
+template<typename T> auto result(T) -> Unused<std::EnableIf<small<T>>, T>*;
+i32 result(...);
+template<typename T> concept Listed = requires { typename List<T, std::EnableIf<small<T>>>; };
+template<typename T, typename = void> struct Kind { static constexpr i32 n = 1; };
+template<typename T> struct Kind<T, VoidT<std::EnableIf<small<T>>, T>> { static constexpr i32 n = 2; };
+template<typename T, typename = void> constexpr i32 kind = 1;
+template<typename T> constexpr i32 kind<T, VoidT<T, std::EnableIf<small<T>>>> = 2;
+
+template<typename T> i32 underlying(T, std::UnderlyingType<T>* = nullptr) { return i32(sizeof(std::UnderlyingType<T>)); }
+i32 underlying(...) { return -1; }
+template<typename T> concept Enumeration = requires { typename VoidT<std::UnderlyingType<T>>; };
+template<typename T> concept Casts = requires { std::UnderlyingType<T>(3); };
+template<typename T> concept CastsSmall = requires { std::EnableIf<small<T>, i32>(3); };
+template<typename T, typename = void> struct Number { static constexpr bool ofEnum = false; };
+template<typename T> struct Number<T, VoidT<std::UnderlyingType<T>>> { static constexpr bool ofEnum = true; };
+
+i32 main()
+{
+  std::println(defaulted(i8(1)), defaulted(i64(1)), " ", parameter(i8(1), nullptr), parameter(i64(1), nullptr), " ", std::isSame<decltype(result(i8(1))), void*>, " ", std::isSame<decltype(result(i64(1))), i32>);
+  std::println(Listed<i8>, " ", Listed<i64>, " ", Kind<i8>::n, Kind<i64>::n, " ", kind<i8>, kind<i64>);
+  std::println(underlying(Color::Red), " ", underlying(First), " ", underlying(1), " ", underlying(Plain()), " ", underlying(true));
+  std::println(Enumeration<Color>, " ", Enumeration<i32>, " ", Enumeration<Plain>, " ", Number<Old>::ofEnum, " ", Number<i8>::ofEnum);
+  std::println(Casts<Color>, " ", Casts<i32>, " ", CastsSmall<i8>, " ", CastsSmall<i64>);
+  return 0;
+}

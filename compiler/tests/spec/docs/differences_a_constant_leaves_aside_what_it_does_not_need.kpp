@@ -1,0 +1,15 @@
+// spec: docs/differences-from-cpp.md, "What a constant's value does not need is unchecked in an instance": width<T>, an `if constexpr` whose right operand of && a class has no type for, builds and runs for an enumeration and for a class
+template<class T> i32 width()
+{
+  if constexpr (std::isEnum<T> && std::isSame<std::UnderlyingType<T>, u8>) // false for a class
+    return 1;
+  return 4;
+}
+
+enum class Small : u8 { A, B };
+struct Plain { i32 x = 0; };
+i32 main()
+{
+  std::println(width<Small>(), " ", width<Plain>());
+  return 0;
+}

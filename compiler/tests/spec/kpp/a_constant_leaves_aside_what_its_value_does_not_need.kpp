@@ -1,0 +1,30 @@
+// spec: in a template's instance only what a constant's value needs must form: the right operand of `&&` after a false one and of `||` after a true one and the branch of `?:` that is not taken may name a member that the class does not have and a type trait that has no type for the arguments, in the condition of an `if constexpr` and of a static_assert, a constexpr variable's initializer, a template argument and an array's length (design.md 7.4)
+// found in the game's code (2026-12-23): `if constexpr (std::isExplicitType<T> && std::isSame<std::UnderlyingType<T>, bool>)`, in the instances for types that are no enumeration
+struct Plain { static constexpr i32 count = 5; using Unit = i32; };
+enum class Small : u8 { A, B };
+template<bool B> struct Flag { static constexpr i32 value = B ? 1 : 2; };
+
+template<typename T> i32 condition()
+{
+  if constexpr (std::isEnum<T> && std::isSame<std::UnderlyingType<T>, u8>)
+    return 1;
+  if constexpr (std::isClass<T> && T::count > 3)
+    return 2;
+  if constexpr (!std::isEnum<T> || std::UnderlyingType<T>(3) < 3)
+    return 3;
+  return 4;
+}
+template<typename T> i32 others()
+{
+  static_assert(!std::isEnum<T> || sizeof(std::UnderlyingType<T>) == 1);
+  constexpr bool unit = std::isClass<T> && std::isSame<typename T::Unit, i32>;
+  i32 cells[std::isEnum<T> ? 5 * sizeof(std::UnderlyingType<T>) : 7];
+  return (unit ? 1000 : 0) + 100 * Flag<(std::isEnum<T> && sizeof(std::UnderlyingType<T>) == 1)>::value + i32(sizeof(cells) / sizeof(cells[0]));
+}
+
+i32 main()
+{
+  std::println(condition<Small>(), " ", condition<Plain>(), " ", condition<i64>());
+  std::println(others<Small>(), " ", others<Plain>(), " ", others<i64>());
+  return 0;
+}

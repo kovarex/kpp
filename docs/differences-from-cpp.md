@@ -226,6 +226,27 @@ struct Line
 };
 ```
 
+### What a constant's value does not need is unchecked in an instance (built)
+
+- **C++:** every part of a condition must compile for the instance's types: `if constexpr
+  (std::is_class_v<T> && T::count > 3)` is an error for an `int`, and is written as two nested ifs or
+  with a concept.
+- **kpp:** in a template's instance the right operand of `&&` after a false one and of `||` after a true
+  one, and the branch of `?:` that is not taken, are not checked where the expression is a constant: the
+  condition of an `if constexpr`, a static_assert or a `when`, a constexpr variable's initializer, a
+  template argument, an array's length. A requires clause and a concept ask as C++'s do.
+- **Why:** the condition is written as it is meant. C++ code means the same; kpp only accepts more.
+- **See:** [design 7][d7]; spec `kpp/a_constant_leaves_aside_what_its_value_does_not_need`.
+
+```cpp
+template<class T> i32 width()
+{
+  if constexpr (std::isEnum<T> && std::isSame<std::UnderlyingType<T>, u8>) // false for a class
+    return 1;
+  return 4;
+}
+```
+
 ### The rest after an `if constexpr` that leaves is its implicit else (built)
 
 - **C++:** only the `else` of an `if constexpr` is discarded; the statements after

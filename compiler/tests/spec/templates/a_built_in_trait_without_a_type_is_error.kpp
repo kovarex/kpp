@@ -1,0 +1,20 @@
+// spec: a built-in type trait that has no type for its arguments, `std::EnableIf<false, i32>` and `std::UnderlyingType<T>` of a T that is no enumeration, is an error where a program writes it: in a variable's type, sizeof, a pointer's target and a cast ([meta.trans.other], [temp.deduct] 8)
+// error: a_built_in_trait_without_a_type_is_error.kpp:13: error: std::EnableIf has no type here: its condition is false
+// error: a_built_in_trait_without_a_type_is_error.kpp:14: error: std::UnderlyingType has no type here: int32 is no enumeration
+// error: a_built_in_trait_without_a_type_is_error.kpp:15: error: std::EnableIf has no type here: its condition is false
+// error: a_built_in_trait_without_a_type_is_error.kpp:16: error: std::UnderlyingType has no type here: Plain is no enumeration
+// error: a_built_in_trait_without_a_type_is_error.kpp:17: error: std::UnderlyingType has no type here: bool is no enumeration
+// found beside clang (2026-12-23): a variable of it took its initializer's type, a pointer to it was one, and std::UnderlyingType<i32> was i32, silently
+template<typename T> constexpr bool small = sizeof(T) < 4;
+struct Plain { i16 v = 0; };
+
+i32 main()
+{
+  std::EnableIf<small<i64>, i32> a = 1;
+  std::UnderlyingType<i32> b = 1;
+  std::EnableIf<small<i64>>* c = nullptr;
+  std::println(sizeof(std::UnderlyingType<Plain>));
+  std::println(i32(std::UnderlyingType<bool>(3)));
+  std::println(a, b, c == nullptr);
+  return 0;
+}
