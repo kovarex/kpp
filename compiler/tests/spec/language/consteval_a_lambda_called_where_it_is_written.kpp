@@ -1,0 +1,32 @@
+// spec: in a constant a lambda called where it is written is a closure as any other: a generic one, `[](auto v) { return v * 2; }(4)`, one with a pack of parameters, with a default argument, with captures, with a by-value parameter of a class that counts its copies, one that returns a reference, one in another one's body, and one whose result chooses a template argument
+// found 2026-12-22 in Unreal's TStaticArray: a generic lambda called so was "the compiler cannot evaluate", where the same lambda in a variable was called.
+struct Counted
+{
+  i32 n;
+  constexpr Counted(i32 n) : n(n) { }
+  constexpr Counted(const Counted& other) : n(other.n + 100) { }
+  constexpr ~Counted() { }
+};
+constexpr i32 rows[] = {5, 6, 7};
+template<i32 N> struct Num { static constexpr i32 value = N; };
+
+constexpr i32 generic() { return [](auto v) { return v * 2; }(4) + [](auto a, const auto& b) { return i32(sizeof(a)) * 10 + i32(sizeof(b)); }(i8(1), 2.0); }
+constexpr i32 pack() { return [](auto... vs) { return (0 + ... + i32(vs)) * 10 + i32(sizeof...(vs)); }(1, i8(2), 3.0) + [](auto... vs) { return i32(sizeof...(vs)); }(); }
+constexpr i32 named() { return []<typename T>(T v, i32 more = 30) { return i32(sizeof(T)) + i32(v) + more; }(i64(2)); }
+constexpr i32 capturing(i32 n) { i32 sum = 0; [&](auto v) { sum += v * n; }(3); [&sum, k = n + 1](auto v) { sum += v * k; }(10); return sum; }
+constexpr i32 copied() { Counted c(1); return [](Counted v) { return v.n; }(c) + [](auto v) { return v.n; }(c) + [](const auto& v) { return v.n; }(c) + [c](auto v) { return v + c.n; }(1000); }
+constexpr i32 changed() { i32 cells[2] = {1, 2}; [&](auto i) -> i32& { return cells[i]; }(1) = 40; return cells[0] + cells[1]; }
+constexpr const i32& at(i32 i) { return [](auto k) -> const i32& { return rows[k]; }(i); }
+constexpr i32 inner() { return [](auto v) { return [](auto w) { return [w](auto u) { return w + u; }(5); }(v + 1); }(10); }
+template<typename T> constexpr i32 ofType(T t) { return [](auto v) { return i32(sizeof(T)) * 10 + i32(sizeof(v)); }(t) + Num<[](auto v) { return v + i32(sizeof(T)); }(2)>::value; }
+
+constexpr i32 constants[] = {generic(), pack(), named(), capturing(2), copied(), changed(), at(2), inner(), ofType(i8(1)), ofType(1.0)};
+static_assert([](auto v) { return v == 3; }(3));
+i32 main()
+{
+  const i32 atRunTime[] = {generic(), pack(), named(), capturing(2), copied(), changed(), at(2), inner(), ofType(i8(1)), ofType(1.0)};
+  for (i32 i = 0; i < 10; ++i)
+    std::println(constants[i], " ", atRunTime[i]);
+  std::println(&at(1) == &rows[1]);
+  return 0;
+}

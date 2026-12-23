@@ -1215,10 +1215,6 @@
   // array, `p + n` and `p - n`, and an address given where a pointer is compared with null.
   std::optional<ConstValue> constAddressArith(P op, const ConstValue& l, const ConstValue& r, int depth);
 
-  // A lambda called where it is written (`constexpr Shape shape = []() -> Shape { ... }();`): its
-  // body run as a function's, in the context it is written in. One that captures, or a generic
-  // one, is no constant yet.
-  std::optional<ConstValue> constCallLambda(LambdaExpr* l, CallExpr* c, const TypeContext& ctx, int depth, std::optional<ConstPlace>* returnPlace = nullptr);
   // What a lambda captures, in its closure's order: the captures written (`[a, &b, x = e, this]`),
   // then for `[=]` or `[&]` each variable of the functions around that the body names, and `this`
   // where the body uses it.
@@ -1239,7 +1235,7 @@
   // whose parts are the captures (a copy, or for one by reference and `this` the place's address).
   std::optional<ConstValue> constClosure(LambdaExpr* l, const Ty* type, const TypeContext& ctx, int depth);
   // A closure called: the lambda's body run where it is written, its captures bound by name (a copy
-  // read only, one by reference referring to its object), its parameters to the arguments.
+  // read only, one by reference referring to its object), its parameters to the arguments as a function's are.
   // at: where the closure is (a local), whose captures by copy the body changes there.
   std::optional<ConstValue> constCallClosure(LambdaExpr* l, const ConstValue& closure, CallExpr* c, const TypeContext& ctx, int depth, const ConstPlace* at = nullptr,
                                              std::optional<ConstPlace>* returnPlace = nullptr);
