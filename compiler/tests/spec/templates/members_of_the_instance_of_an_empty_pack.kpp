@@ -1,0 +1,35 @@
+// spec: a member of `Row<>` specialized explicitly, `template<> i32 Row<>::size() const`, is that instance's alone, and its members, bindings and nested classes are those of a pack without elements ([temp.expl.spec] 1, [dcl.struct.bind])
+// found 2026-12-23: beside a large converted program; `template<> i32 Row<>::held = 300;` was the member of every instance, silently, and the structured bindings of a Row<> had no type
+template<typename... Ts> struct List { constexpr static i32 count = i32(sizeof...(Ts)); };
+template<typename... Ts> struct Row
+{
+  List<Ts...> list;
+  i32 n = 3;
+  i32 size() const { return i32(sizeof...(Ts)); }
+  static i32 make() { return 10; }
+  static inline i32 held = 20;
+  struct In { i32 in() const { return 30 + i32(sizeof...(Ts)); } };
+};
+template<> i32 Row<>::size() const { return 100; }
+template<> i32 Row<>::make() { return 200; }
+template<> i32 Row<>::held = 300;
+template<typename T> struct Is { constexpr static i32 value = 0; };
+template<typename... Ts> struct Is<Row<Ts...>> { constexpr static i32 value = 1 + i32(sizeof...(Ts)); };
+template<> struct Is<Row<>> { constexpr static i32 value = 50; };
+template<typename T, typename... Ts> struct Pick { constexpr static i32 value = 1; };
+template<typename T> struct Pick<T> { constexpr static i32 value = 2; };
+template<typename... Ts> struct End { constexpr static i32 value = 1 + i32(sizeof...(Ts)); };
+template<> struct End<> { constexpr static i32 value = 70; };
+template<typename... Ts> struct Holder { End<Ts...> end; Row<Ts...> row; i32 at() const { return End<Ts...>::value + decltype(this.end)::value * 100; } };
+i32 main()
+{
+  Row<> none;
+  Row<i8> one;
+  std::println(none.size(), " ", one.size(), " ", Row<>::make(), " ", Row<i8>::make(), " ", Row<>::held, " ", Row<i8>::held);
+  auto [list, n] = none;
+  auto [list1, n1] = one;
+  std::println(decltype(list)::count, n, decltype(list1)::count, n1);
+  std::println(Row<>::In().in(), " ", Row<i8>::In().in(), " ", Is<Row<>>::value, " ", Is<Row<i8, i16>>::value, " ", Pick<i8>::value, Pick<i8, i16>::value);
+  std::println(Holder<>().at(), " ", Holder<i8>().at(), " ", Holder<>().row.size(), " ", Holder<i8>().row.size());
+  return 0;
+}

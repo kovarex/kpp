@@ -1,0 +1,13 @@
+// spec: std::isBaseOf and std::isInstanceOf tell `Row<>` from the other instances of Row and from the template itself
+// found 2026-12-23: beside a large converted program; every class derived from an instance of Row was derived from Row<>, and a class derived from Row<> from every instance, silently
+template<typename... Ts> struct Row { };
+struct One : Row<i8> { };
+struct None : Row<> { };
+template<typename... Ts> struct Below : Row<Ts...> { };
+i32 main()
+{
+  std::println(std::isBaseOf<Row<>, One>, " ", std::isBaseOf<Row<>, None>, " ", std::isBaseOf<Row<>, Below<>>, " ", std::isBaseOf<Row<>, Below<i8>>);
+  std::println(std::isBaseOf<Row<i8>, Below<>>, " ", std::isBaseOf<Row<i8>, One>, " ", std::isBaseOf<Row<i8>, None>, " ", std::isBaseOf<Row<>, Row<i8>>, " ", std::isBaseOf<Row<>, Row<>>);
+  std::println(std::isInstanceOf<Row<>, Row>, " ", std::isInstanceOf<Row<i8>, Row>, " ", std::isInstanceOf<Below<>, Row>, " ", std::isInstanceOf<One, Row>);
+  return 0;
+}
