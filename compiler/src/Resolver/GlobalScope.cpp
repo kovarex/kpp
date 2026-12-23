@@ -1620,6 +1620,11 @@ const Ty* GlobalScope::hiddenFriendClass(FunctionDecl* f, const std::vector<cons
 
 const Ty* GlobalScope::scalarConversionOf(const Ty* classType) { return impl->scalarConversionOf(classType); }
 const Ty* GlobalScope::subscriptPointerOf(const Ty* object, bool* ambiguousOut) { return impl->subscriptPointerOf(object, ambiguousOut); }
+const Ty* GlobalScope::dereferencedPointerOf(const Ty* object)
+{
+  const Ty* only = impl->scalarConversionOf(object);
+  return only && only->kind == TyKind::Pointer ? only : impl->subscriptPointerOf(object, nullptr);
+}
 bool GlobalScope::builtinOperands(uint32_t op, const Ty* l, const Ty* r, const Ty** lc, const Ty** rc, bool* ambiguousOut)
 {
   return impl->builtinOperands(P(op), l, r, lc, rc, ambiguousOut);
@@ -2645,17 +2650,6 @@ bool GlobalScope::isTemplateContext(Decl* d)
          (Impl::isMemberSpecialization(static_cast<FunctionDecl*>(d)) || Impl::isFunctionSpecialization(static_cast<FunctionDecl*>(d)));
 }
 
-namespace
-{
-  Subst toSubst(const TemplateArgs& args)
-  {
-    Subst s;
-    for (auto& [d, t] : args.pairs)
-      s.pairs.push_back({d, t});
-    return s;
-  }
-}
-
 bool GlobalScope::freeOperatorBeatsMember(FunctionDecl* f, const TemplateArgs& freeArgs, FunctionDecl* member, const TemplateArgs& memberArgs,
                                           const Ty* lhs, const Ty* rhs)
 {
@@ -2753,6 +2747,8 @@ const Ty* GlobalScope::surrogateFunction(const Ty* object, const std::vector<con
   const Ty* t = impl->surrogateFunction(object, args, ambiguous);
   return ambiguous ? nullptr : t;
 }
+
+bool GlobalScope::readsAsInteger(const Ty* from, const Ty* to) { return impl->readsAsInteger(from, to); }
 
 const Ty* GlobalScope::underlyingOf(const Ty* enumeration)
 {
@@ -3110,6 +3106,18 @@ FunctionDecl* GlobalScope::chooseConstructor(const Ty* classType, const std::vec
   return impl->chooseConstructor(classType, argTypes, nullConstants, inheritedFrom, implicitOnly, ambiguous);
 }
 
+GlobalScope::ObjectFrom GlobalScope::objectFrom(const Ty* t, const Ty* given, bool copyInit) { return impl->objectFrom(t, given, copyInit); }
+GlobalScope::ObjectFrom GlobalScope::referenceFrom(const Ty* reference, const Ty* given, bool direct)
+{
+  return impl->referenceFrom(reference, given, direct);
+}
+
+GlobalScope::ObjectFrom GlobalScope::assignedFrom(const Ty* t, const Ty* given, const Ty*& reference) { return impl->assignedFrom(t, given, reference); }
+GlobalScope::ObjectFrom GlobalScope::conversionResultFrom(const Ty* t, const Ty* result, bool copyInit)
+{
+  return impl->conversionResultFrom(t, result, copyInit);
+}
+
 FunctionDecl* GlobalScope::chooseListConstructor(const Ty* classType, const Ty* list, const Ty** inheritedFrom, bool* ambiguous, const Ty** element)
 {
   return impl->chooseListConstructor(classType, list, inheritedFrom, ambiguous, element);
@@ -3128,10 +3136,10 @@ EnumDecl* GlobalScope::enumWithConstructors(const Ty* t)
 bool GlobalScope::closureHasCaptures(const Ty* t) { return impl->closureWithCaptures(t) != nullptr; }
 
 FunctionDecl* GlobalScope::chooseConversion(const Ty* from, const Ty* to, ConversionKind kind, bool explicitCast, const Ty** foundIn, TemplateArgs* opArgs,
-                                            bool contextualBool)
+                                            bool contextualBool, bool* ambiguous)
 {
   Subst args;
-  FunctionDecl* f = impl->chooseConversion(from, to, kind, explicitCast, foundIn, &args, contextualBool);
+  FunctionDecl* f = impl->chooseConversion(from, to, kind, explicitCast, foundIn, &args, contextualBool, ambiguous);
   if (opArgs)
   {
     opArgs->pairs.clear();
@@ -3162,7 +3170,7 @@ static void pushLoopVariables(Locals& locals, const Subst& subst)
 }
 
 const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, const TemplateArgs& args, const Ty* objectType, bool retypingElements,
-                                       bool keepBranches, const std::vector<Stmt*>* path)
+                                       bool keepBranches, const std::vector<Stmt*>* path, bool checked)
 {
   Impl& impl = *this->impl;
   if (!f->file || !f->file->tokens)
@@ -3170,6 +3178,7 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
   Subst subst = impl.bodySubst(f, toSubst(args));
   ResolveStats scratch;
   Impl::Walker w(impl, scratch, LocalStack(f), *f->file->tokens, f->file->text);
+  w.file = checked ? f->file : nullptr;
   w.retypingElements = retypingElements;
   w.keepConstexprBranches = keepBranches;
   w.retypePath = path;
@@ -3254,7 +3263,9 @@ FunctionDecl* GlobalScope::instanceBody(FunctionDecl* f, const TemplateArgs& arg
   FunctionDecl* copy = copier.function(f);
   copy->instanceMark = impl.instanceMarkOf(subst);
   record->body = copy;
-  record->deducedReturn = typeFunctionFor(f, copy, args, objectType);
+  // (an instance that no walk asked for, as no call names it: a conversion function, a destructor, an operator that a defaulted
+  // one calls. Its errors are said as those of the others, where code generation emits it.)
+  record->deducedReturn = typeFunctionFor(f, copy, args, objectType, false, false, nullptr, true);
   markBuilt(record->state);
   return copy;
 }
@@ -3436,6 +3447,17 @@ GlobalScope::Given GlobalScope::givenAs(const Ty* argument)
   if (argument->kind == TyKind::LRef)
     return constant ? Given::ConstLvalue : Given::Lvalue;
   return constant ? Given::ConstEnding : Given::Ending;
+}
+
+bool GlobalScope::refersTo(const Ty* reference, const Ty* result, TypeTable& types)
+{
+  return result->isReference() && (types.unqualified(reference->inner)->kind == TyKind::Class || types.referenceCompatible(result->inner, reference->inner));
+}
+
+const Ty* GlobalScope::givenType(const Ty* t, Given given, TypeTable& types)
+{
+  const Ty* object = types.qualified(types.unqualified(t), given == Given::ConstLvalue || given == Given::ConstEnding, false);
+  return given == Given::Ending || given == Given::ConstEnding ? types.rref(object) : types.lref(object);
 }
 
 GlobalScope::Given GlobalScope::partGiven(Given whole, bool constant, bool isMutable)
@@ -5070,6 +5092,11 @@ std::string GlobalScope::withAliasNames(const std::string& message)
       at += alias.size();
     }
   return out;
+}
+
+std::string GlobalScope::listedArguments(Span<Expr*> args, const std::vector<const Ty*>& argTypes)
+{
+  return this->impl->listedArguments(args, argTypes);
 }
 
 void GlobalScope::makeAliasNames()

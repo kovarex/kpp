@@ -1,0 +1,78 @@
+// spec: a reference in parentheses given an object that converts to its class names what the conversion function refers to, or keeps what it gives by value, though the class has no copy; so does one bound by `=`, a parameter, a member of an aggregate and a cast, and one in braces keeps what is given by value ([dcl.init.ref] 5)
+// factorio: none
+struct Unique
+{
+  constexpr Unique(i32 value) : value(value) {}
+  constexpr Unique(const Unique&) = delete;
+
+  i32 value;
+};
+
+template<typename T>
+concept Small = sizeof(T) <= 4;
+
+template<typename T>
+struct Copied
+{
+  constexpr Copied(T value) : value(value) {}
+  constexpr Copied(const Copied& other) requires Small<T> : value(other.value + 100) {}
+
+  T value;
+};
+
+template<typename T>
+struct Keeps
+{
+  T kept{5};
+
+  constexpr implicit operator const T&() const { return this.kept; }
+};
+
+template<typename T>
+struct Makes
+{
+  constexpr implicit operator T() const { return T(6); }
+};
+
+template<typename T>
+struct Holder
+{
+  const T& held;
+};
+
+template<typename T>
+constexpr i32 valueOf(const T& object) { return i32(object.value); }
+
+template<typename T>
+constexpr i32 ofKept()
+{
+  Keeps<T> keeps;
+  const T& named(keeps);
+  const T& equal = keeps;
+  const Holder<T> holder{keeps};
+  keeps.kept.value = 7;
+  const i32 cast = i32(static_cast<const T&>(keeps).value);
+  return i32(named.value * 1000 + equal.value * 100 + holder.held.value * 10) + valueOf<T>(keeps) + cast;
+}
+
+template<typename T>
+constexpr i32 ofMade()
+{
+  const Makes<T> makes;
+  const T& named(makes);
+  const T& braced{makes};
+  T&& ending(makes);
+  ending.value = 8;
+  return i32(named.value * 100 + braced.value * 10 + ending.value);
+}
+
+constexpr i32 KEPT[3] = {ofKept<Unique>(), ofKept<Copied<i64>>(), ofKept<Copied<i32>>()};
+constexpr i32 MADE[3] = {ofMade<Unique>(), ofMade<Copied<i64>>(), ofMade<Copied<i32>>()};
+
+i32 main()
+{
+  std::println("kept: ", ofKept<Unique>(), " ", ofKept<Copied<i64>>(), " ", ofKept<Copied<i32>>());
+  std::println("made: ", ofMade<Unique>(), " ", ofMade<Copied<i64>>(), " ", ofMade<Copied<i32>>());
+  std::println("constants: ", KEPT[0], " ", KEPT[1], " ", KEPT[2], " ", MADE[0], " ", MADE[1], " ", MADE[2]);
+  return 0;
+}

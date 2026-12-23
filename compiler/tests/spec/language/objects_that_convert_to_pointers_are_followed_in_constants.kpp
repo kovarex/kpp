@@ -1,0 +1,102 @@
+// spec: a constant dereferences, indexes, compares and moves the pointer that an object converts to as the program does: the conversion function runs on the object where it is, once, and what it points to is read or written there, a temporary's too; in `object[index]` before the index is evaluated ([expr.const], [expr.sub] 1, docs/design.md 11)
+// factorio: none; until 2026-12-23 each of them was "no constant"
+struct Cells
+{
+  constexpr implicit operator const i32*() const { return &this.cells[0]; }
+  constexpr implicit operator i32*() { return &this.cells[0]; }
+
+  i32 cells[4] = {11, 12, 13, 14};
+};
+
+struct Log
+{
+  constexpr i32 add(i32 what)
+  {
+    this.digits = this.digits * 10 + what;
+    return what;
+  }
+
+  i32 digits = 0;
+};
+
+struct Noted
+{
+  constexpr implicit operator const i32*() const
+  {
+    this.log->add(1);
+    return &this.cells[0];
+  }
+
+  Log* log;
+  i32 cells[4] = {5, 6, 7, 8};
+};
+
+constexpr Cells make() { return Cells(); }
+constexpr i32 indexOf(Log& log) { return log.add(2); }
+
+constexpr i32 dereferenced()
+{
+  Cells cells;
+  *cells = 20;
+  return *cells + *make();
+}
+
+constexpr i32 indexed()
+{
+  const Cells constant;
+  Cells cells;
+  cells[1] = 30;
+  ++1[cells];
+  return cells[1] * 100 + constant[2] + make()[3];
+}
+
+constexpr i32 compared()
+{
+  Cells cells;
+  const i32* second = &cells.cells[1];
+  return i32(cells == second) + i32(cells != second) * 10 + i32(cells < second) * 100 + i32(cells == nullptr) * 1000 + i32(cells + 1 == second) * 10000;
+}
+
+constexpr i32 moved()
+{
+  Cells cells;
+  const i32* kept = cells;
+  cells.cells[2] = 40;
+  const i32* assigned = nullptr;
+  assigned = cells;
+  return kept[2] * 1000 + *(assigned + 3) + *(1 + cells) + i32(kept + 3 - cells);
+}
+
+constexpr i32 asCondition()
+{
+  Cells cells;
+  bool given = false;
+  given = cells;
+  return (cells ? 1 : 0) + (given ? 10 : 0) + (!cells ? 100 : 0) + (cells && given ? 1000 : 0);
+}
+
+constexpr i32 order()
+{
+  Log log;
+  const Noted noted{&log};
+  const i32 value = noted[indexOf(log)];
+  return log.digits * 10 + value;
+}
+
+constexpr i32 DEREFERENCED = dereferenced();
+constexpr i32 INDEXED = indexed();
+constexpr i32 COMPARED = compared();
+constexpr i32 MOVED = moved();
+constexpr i32 AS_CONDITION = asCondition();
+constexpr i32 ORDER = order();
+
+i32 main()
+{
+  std::println("dereferenced: ", dereferenced(), " ", DEREFERENCED);
+  std::println("indexed: ", indexed(), " ", INDEXED);
+  std::println("compared: ", compared(), " ", COMPARED);
+  std::println("moved: ", moved(), " ", MOVED);
+  std::println("as a condition: ", asCondition(), " ", AS_CONDITION);
+  std::println("in this order: ", order(), " ", ORDER);
+  return 0;
+}

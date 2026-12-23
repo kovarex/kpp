@@ -25,6 +25,12 @@
     // arguments are made.
     bool bindsRightOperand(BinaryExpr* b, FunctionDecl* chosen);
 
+    // The type of the parameter that assignment b's operator function makes of the right operand: an object by value, one that a
+    // conversion or a list gives, a reference's temporary. It is made with that operand, before the left one is evaluated
+    // ([expr.ass] 1). Null where the parameter refers to the operand itself or takes its value (EvaluatedOperand), and where the
+    // node records no function.
+    const Ty* madeParameter(BinaryExpr* b);
+
     // design.md 24 (decisions are made once): with KPP_VERIFY_DECISIONS=1 in the environment, what
     // codegen chooses for an operator is compared with what the checker recorded on its node (call,
     // callee, calleeMember), and a difference is an error naming both. A node the checker left

@@ -840,7 +840,9 @@ switch (d) { case Direction::North: ... } // exhaustive, no default; a value out
 ```
 An `enum class` written as C++ writes it, without the values' own block (`enum class BuildMode : u8 { Normal = 0,
 Forced = 1 };`), is the same kpp enum, with all of the above. An unscoped `enum`, C's, an imported header's or one
-whose enumerators a macro writes is not. Comparison, copying and `switch` work on the value. `fromStr(const char*
+whose enumerators a macro writes is not. Comparison, copying and `switch` work on the value; a switch on an object that
+converts to an enum, or on a variable declared in its parentheses (`switch (Gear held = gear)`), follows that enum's
+rules: its labels are of that enum, and a kpp enum's are all there. `fromStr(const char*
 text)` is the library's `enumFromStr<E>(text)` (stdlib/core/Optional.kpp), which walks `E::values` comparing `str()`;
 a `String` passes its `c_str()`, and a hand-written `fromStr` replaces it.
 
@@ -1487,10 +1489,14 @@ kpp evaluates operands in the order C++17 sequences them, so that converted code
 - An assignment, `=` and every compound one, built-in or a class's or a free operator function, evaluates its right
   operand before its left ([expr.ass] 1, [over.match.oper] 2): `table[key] = *value` reads `*value` before
   `table[key]` inserts. The right operand keeps its value category: a temporary or an xvalue is still moved from, an
-  lvalue copied.
+  lvalue copied. An operator function's by-value parameter is made of it before the left operand is evaluated.
 - A subscript `E1[E2]`, a shift `E1 << E2` and `E1 >> E2`, and `E1.*E2` and `E1->*E2` evaluate their left operand
   first; a call evaluates the callee (and a member call's object) before its arguments ([expr.sub], [expr.shift],
   [expr.mptr.oper], [expr.call] 8). Overloaded operators follow the built-in operator's order.
+- A parameter is made of its argument right after the argument is evaluated, before the next argument is
+  (`take(std::move(x), x.size())` sees x moved from where the parameter is a value, not where it is a reference). An
+  operator that C++ rewrites, `a != b` as `!(a == b)` and `a < b` by b's own function, makes the parameters of the
+  function that it calls in that function's order.
 - `new` allocates before it evaluates the initializer's arguments ([expr.new] 19).
 - Otherwise C++ leaves the order unspecified (a call's arguments among themselves, the operands of `+`), and so does
   kpp: code must not depend on it.
@@ -1554,7 +1560,9 @@ object that is not const, of two alike the more constrained, none whose requires
 leaves the class no implicit one), and a constructor template only where it takes the object better. An implicit copy
 constructor takes a const object only where every part's class copies a const one, and gives a `mutable` member as not
 const. An implicit or defaulted move constructor that a part's class makes deleted is none: the object is copied, all
-of it. Two that take the object equally well are an error, for an object of a derived class too.
+of it. Two that take the object equally well are an error, for an object of a derived class too. A part whose class has
+a constructor template that takes the part better than its copy or move constructor is made by the template, marked
+`implicit` or not, as every part is initialized directly.
 
 **Smaller rules of C++**, each as clang and g++ have it:
 - `c ? throw x : a` is `a`, its value category too.
@@ -3141,7 +3149,8 @@ build.
   nothing is copied; so each `?->` after it in the chain (`a?->b()?->f();`).
 - **Left of `?->`**: a pointer, or a class with `operator->` and a bool conversion (`T^`, Optional).
 - **`a ?: b`** is `a ? a : b` with a evaluated once, typed as that conditional is, so an lvalue when both are lvalues
-  of one type. `c ?::x : y` is C++'s conditional.
+  of one type. A class object that a makes, `find() ?: other`, is held until the end of the full expression, and what
+  the conditional gives is moved from it. `c ?::x : y` is C++'s conditional.
 - **How it is built.** The parser writes them as ConditionalExpr: `(a) ? held : b` and `(a) ? held->b : default`,
   where the parenthesis (ParenExpr::holds) evaluates a once and HeldExpr is its value, so that whatever walks an
   expression walks them with no case of its own; a chain's `?->`s nest. The walker types a `?->` of a value as
@@ -3619,6 +3628,10 @@ takes the arguments. The order of choice:
   `Payload(1)` of `{i32 first; i32 second = 7;}` takes 7 for second.
 - Designated names (`S{.b = x}`) are always the members': no constructor takes names, and members left out take their
   default initializers.
+- `S(x)` of an x of another class that converts to S by a function of its own is what that gives, before x fills the
+  first member, in a struct without constructors too, as in C++; `S{x}` fills the members.
+- Each value initializes its base or member as an aggregate's does ("Explicit by default" 7): copied, moved or
+  converted by a marked constructor or conversion operator, no narrowing in braces, in constants too.
 - Only `struct` (the keyword: a public value type, its members and bases public, no virtual function, "struct and
   class"). A class keeps C++'s rule, its error saying so: "no constructor of Loaded takes (int32, int32) (its members
   would take them in order, as a struct's do beside its constructors: a class's do not, design.md 30)". A typed union
@@ -3637,7 +3650,7 @@ construction, since the code that asks is converted C++, which means C++'s aggre
 an argument, an element of braces (`FProcess Process{{.Uri = path, .bDetached = true}, ProcessId}`), converts in
 overload resolution to an aggregate alone, as in C++ ([over.ics.list] 2): a struct with constructors is none there
 either, so that converted code chooses the constructor C++ chooses where another takes an aggregate naming the same
-members. Given only such a struct, the construction is an error ("no constructor of Takes takes (<unknown>)" for
+members. Given only such a struct, the construction is an error ("no constructor of Takes takes ({.x = int32})" for
 `Takes t{{.x = 2}};` and `Takes(const Built&)`), where `Built b = {.x = 2};` builds one member by member.
 
 ### 31. A struct has an implicit `==`
@@ -4349,10 +4362,9 @@ and String (section 12):
   reference parameter binds, the object a member function runs on or a member is read out of, a value discarded, one
   that a conversion, a condition or an assertion reads, a class prvalue converted for a parameter of another type);
   members after the body, then bases; an array's elements the last first. A local reference bound to a temporary or to
-  a part of one (`const String& name = make().name;`, also through a cast to a reference, a comma, a conditional or an
-  aggregate's reference member) extends the whole temporary to its scope; a read through one whose temporary has ended
-  is an error that says so. The run destroys only what it knows it made: a binding that copies an object it
-  could not refer to is never destroyed and gives no address.
+  a part of one extends the whole temporary as it does in the program ("What a reference binds, and how long a
+  temporary lives"); a read through one whose temporary has ended is an error that says so. The run destroys only what
+  it knows it made: a binding that copies an object it could not refer to is never destroyed and gives no address.
 - The elements of a brace list are objects of their own, made as the program makes them: a prvalue is the element
   itself, an lvalue is copied, an xvalue moved, and one of another class converted, then destroyed with the full
   expression if it is a temporary. The array of an InitializerList is a temporary of the full expression too; one that
@@ -4362,7 +4374,10 @@ and String (section 12):
 - The run takes the address of its own locals and parameters (`&x`, an array decaying to its first element) and
   works through it as through any pointer: `*p`, `p->m`, `p[i]`, member calls, arithmetic and order within an array,
   comparison; an address into a local whose lifetime ended is an error naming it, never the value it had nor what
-  took its place. An evaluation whose result points at one of its own objects is no constant.
+  took its place. An evaluation whose result points at one of its own objects is no constant. An object whose
+  constructor keeps `&this`, or the address of a part, holds the address of where the object is made: an unnamed one is
+  made in the variable, member, element or parameter that it initializes, and its pointers into itself with it; a copy
+  keeps the addresses of what it was copied from, as the program's does.
 - A local is made where it lives: its constructor runs with `this` the local, whatever initializes it (arguments, a
   brace list, a copy or a move), and a destructor runs on its object where it is (a local, a heap block, an explicit
   `p->~T()`), so that an object pointing at itself (a List's sentinel) works at compile time. A constructor makes its
@@ -5624,11 +5639,13 @@ C++'s `explicit` one is.
 
    In `return {x, y};`, a variable's `Color c = {1, 0, 0};` and an assignment's `c = {1, 0, 0}` the braces stay
    unnamed: a list of two or more values takes a constructor with no mark, and `{a}` needs `implicit`, as `= a`
-   does. The assignment, to a class that declares no operator=, is its implicit one from the temporary the list
-   initializes (C++'s [over.ics.list] 9): the list is checked as the variable's and the assignment as
+   does, also as an element of a list or a default argument. An assignment gives the list as the argument to each
+   operator= of the class, the implicit one among them, and the one that takes it best is called (C++'s [expr.ass]
+   10, [over.ics.list]); two alike are an error. The implicit one takes the temporary that the list initializes, and
+   `{b}` with b an object of the class takes b itself: the list is checked as the variable's and the assignment as
    `c = Color{1, 0, 0}` (a const object, or a class with a const or reference member, is an error), and its value is
-   the object (`a = b = {}`). For a class with an operator= of its own the list stays untyped, for code generation's
-   choice among them.
+   the object (`a = b = {}`). A class whose default constructor only section 29 keeps takes `{}` after one that has
+   it in C++. `x = {v}` of a number, an enumeration or a pointer is `x = t` with `T t = {v}`.
 2. A default constructor is never a conversion: `T x = {};` and `return {};` take an unmarked one.
 3. A constructor or a conversion operator has no `explicit`: plain `explicit` is an error naming the fix
    ("constructors are explicit by default, remove explicit"), and `explicit(cond)` is written `implicit(cond)`, the
@@ -5644,7 +5661,10 @@ C++'s `explicit` one is.
 7. An aggregate's members are copy-initialized from its values, a parenthesized list as a braced one (C++'s
    [dcl.init.general] 16.6.2.2): `Target t(source)`, `Target{source}`, `Target t = {source, 1}`,
    `new Target{source}` and `emplace_back(source)` take only a marked constructor or conversion operator of the
-   member's type.
+   member's type. So do an array's elements, an InitializerList's, the parameters of a constructor that a list
+   chooses, and all of these in lists inside a list, with braces of their own or left out. The braces after a member's
+   name, `.held{v}`, initialize it directly, as `Held held{v};` does, by an unmarked one too ([dcl.init.aggr] 4.2);
+   `.held = v` and `.held = {v}` are copies.
 
 An unmarked constructor or conversion operator is explicit (isExplicit), except a copy or move constructor (not a
 template, its one parameter a reference to the class itself) and one of no parameters. The checks run in template
@@ -5710,6 +5730,61 @@ leaves out asks nothing, and implicit-dropped.py lists each mark that no build a
 overrides/implicit-dropped.txt, by file, class and parameter names (two marks sharing a key go only if both can),
 which the converter then leaves out. A new or changed declaration is not on the list and keeps its mark, so the list
 can only be stale in the safe direction.
+
+### What an object of another class converts to
+
+What makes a T of an object s of another class, or binds a reference to T to it, is one decision, which the checker,
+the constants, the type traits and code generation ask (`GlobalScope::objectFrom`, `referenceFrom`, `assignedFrom`):
+- **A copy-initialization** (`T t = s;`, an argument, a return, a member of an aggregate) weighs T's marked constructors
+  that take s without a conversion function against s's marked conversion functions that give a T, a reference to one
+  or an object of a class derived from it, by how each takes s; the best is taken, two alike are an error
+  ([over.match.copy]). A T that a function gives by value is t itself; what it gives by reference, or of a derived
+  class, T's own constructors then copy or move.
+- **A direct initialization** (`T t(s)`, `T{s}`, `T(s)`, a cast, `new T(s)`, a member initializer) takes the constructor
+  of T that takes s as it is, a template too, marked or not. Where none does, it takes what s's best conversion
+  function gives for the parameter of T's copy or move constructor: a T by value is t itself, a reference to one is
+  copied or moved. Only then comes another constructor of T that takes what s converts to ([over.match.ctor]).
+- **An object of T itself, or of a class derived from it,** is given to T's constructors alone: a conversion function
+  to its own class or to a base of it is never called ([class.conv.fct] 4).
+- **Among conversion functions** the one is taken that takes the object best (const, `&`, `&&`), then the one whose
+  result needs the better conversion ([over.match.best] 2.2, [over.ics.rank]): a pointer without an added const before
+  one with it, a nearer base's before a farther one's. A derived class's function hides a base's only where both
+  convert to one type, and two bases' functions alike are an error.
+- **A number, an enumeration or a pointer** is the result of one conversion function and at most one standard
+  conversion; braces around s narrow after the function as they do before it. `switch (s)`, `delete s` and the count of
+  `new T[s]` take the one type of their kind that s's marked functions name, none or several being an error ([conv] 5).
+  An operand of a built-in operator is what the function gives, with no second conversion ([over.match.oper] 9), and
+  the index of a subscript an integer or an unscoped enumeration.
+- **A reference to a T** given s binds what a function gives as an lvalue of T (for a `T&&`, as an object that ends);
+  a `const T&` or a `T&&` binds a temporary otherwise, which is made as a copy-initialization makes a T. Where s's best
+  function gives an lvalue, a `T&&` binds nothing: an error ([dcl.init.ref] 5, [over.match.ref]). Direct
+  initializations take unmarked functions for it too, never unmarked constructors.
+- **Two overloads** `f(const T&)` and `f(T&&)`, given s, are alike where two different functions serve them, an
+  error, unless the function that takes s best of all gives an lvalue.
+
+### What a reference binds, and how long a temporary lives
+
+A reference to T binds an object of T, of a class derived from T, or of a similar type (`const i32* const&` of an
+`i32*`), itself; a list of one such object binds that object. A number, an enumeration or a pointer of another type is
+converted into a temporary, which a `const T&` or a `T&&` binds, in a cast (`static_cast<const f64&>(count)`) and in a
+reference member that a list initializes (`struct Hold { const i64& r; }; Hold h{count};`) as in a variable. A cast to
+a reference type by its name, `Ref(x)` or `Ref{x}`, names what the variable `Ref r(x)` or `Ref r{x}` would.
+
+A temporary ends with the full expression that makes it, but one that a variable's references name lives as long as
+the variable ([class.temporary] 6):
+- a reference variable's own, whole or a part of it: a member, an element, through parentheses, a comma's right
+  operand, the operand a conditional picks, a cast that converts nothing. What a function returns by reference names
+  no temporary of the caller's, and a reference member of a temporary neither.
+- those that reference members of the variable's own object name, at any depth, where a list, parentheses or a default
+  member initializer that the list leaves in place initializes them, or an init-capture `[&r = make()]` of its closure;
+  and the array of an InitializerList.
+- those of a static or a namespace's variable end with the program, a thread_local's with its thread.
+- A range-for's range is a variable of the loop's own; each variable of a declaration ends its own other temporaries.
+
+They end after the variable, the last made first; where the variable's initializer throws after one was made, it is
+destroyed then. A constructor's member initializer that binds a reference member to a temporary, itself or through a
+default member initializer, is an error: the temporary would end with the constructor ([class.base.init] 8). Constants
+follow the same rule.
 
 ### The noexcept operator
 

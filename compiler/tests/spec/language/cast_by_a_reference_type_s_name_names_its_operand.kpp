@@ -1,0 +1,122 @@
+// spec: `T(x)` with T naming a reference type is the cast `(T)x` ([expr.type.conv] 2) and `T{x}` what `T name{x};` is bound to: both name x itself, a part of it or the temporary that it is converted to, never a copy of x; T is an alias, a template's parameter or a decltype, and a constant expression gives what the program does
+// factorio: none; until 2026-12-23 the result was a copy of x: a write through `CountRef(count)` was lost and `&CountRef(count)` was another address, silently
+struct Low
+{
+  i32 low = 3;
+};
+
+struct Mid
+{
+  i32 mid = 4;
+};
+
+struct High : Low, Mid
+{
+  i32 high = 5;
+};
+
+class Text
+{
+public:
+  constexpr Text(i32 number) : number(number) {}
+  constexpr Text(const Text& other) : number(other.number + 100) {}
+
+  i32 number = 0;
+};
+
+struct Wrapper
+{
+  Text text;
+
+  implicit constexpr operator const Text&() const { return this.text; }
+};
+
+class Counter
+{
+public:
+  implicit constexpr operator i32&() { return this.count; }
+
+  i32 count = 1;
+};
+
+using CountRef = i32&;
+using CountView = const i32&;
+using WideView = const i64&;
+using MidRef = Mid&;
+using TextView = const Text&;
+using TextMoved = Text&&;
+
+constexpr i32 writes()
+{
+  i32 count = 8;
+  (CountRef(count)) = 12;
+  CountRef(count) += 1;
+  CountRef{count} += 100;
+  ++CountRef(count);
+  decltype((count))(count) *= 10;
+  return count;
+}
+
+constexpr i32 writesOfOthers()
+{
+  High high;
+  MidRef(high).mid = 40;
+  Counter counter;
+  (CountRef(counter)) = 9;
+  return high.mid * 10 + counter.count;
+}
+
+template<typename T, typename U>
+constexpr i32 writesThrough(U value)
+{
+  (T(value)) = 7;
+  T{value} += 10;
+  return value;
+}
+
+template<typename T, typename U>
+constexpr bool names(U& object) { return &T(object) == &object && &T{object} == &object; }
+
+template<typename... T>
+constexpr i32 sum(T... values)
+{
+  ((CountRef(values) += 1), ...);
+  return (CountView(values) + ...);
+}
+
+constexpr bool addresses()
+{
+  i32 count = 8;
+  High high;
+  Text text(1);
+  const Wrapper wrapper{Text(2)};
+  return names<CountRef>(count) && names<CountView>(count) && names<TextView>(text) && &static_cast<const Text&>(TextMoved(text)) == &text &&
+         &MidRef(high) == static_cast<Mid*>(&high) && &TextView(wrapper) == &wrapper.text;
+}
+
+constexpr i32 temporaries()
+{
+  const i32 count = 5;
+  const i64& wide = WideView(count);
+  const Text& made = TextView{6};
+  const Text& kept = TextView(Text(7));
+  return i32(wide) * 100 + made.number * 10 + kept.number;
+}
+
+constexpr i32 WRITES = writes();
+constexpr i32 OTHERS = writesOfOthers();
+constexpr i32 THROUGH = writesThrough<i32&>(3);
+constexpr i32 SUM = sum(1, 2, 3);
+constexpr bool ADDRESSES = addresses();
+constexpr i32 TEMPORARIES = temporaries();
+
+i32 main()
+{
+  std::println("writes ", writes(), " ", WRITES);
+  std::println("others ", writesOfOthers(), " ", OTHERS);
+  std::println("through ", writesThrough<i32&>(3), " ", THROUGH);
+  std::println("sum ", sum(1, 2, 3), " ", SUM);
+  std::println("addresses ", addresses(), " ", ADDRESSES);
+  std::println("temporaries ", temporaries(), " ", TEMPORARIES);
+  return 0;
+}

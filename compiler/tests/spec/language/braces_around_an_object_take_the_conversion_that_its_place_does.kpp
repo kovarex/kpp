@@ -1,0 +1,46 @@
+// spec: `i32 a{object}`, `i32{object}`, `new i32{object}` and a member's `: a{object}` initialize directly and take an unmarked `operator i32()`; `a = {object}`, `= {object}`, an element, a return's list copy and take a marked one alone ([dcl.init.list] 3.9, [expr.ass] 10)
+// factorio: none; until 2026-12-23 `new i32{object}` and `new i32(object)` took the marked function to i64, silently
+struct Count
+{
+  implicit operator i64() const { return 5; }
+  operator i32() const { return 6; }
+};
+
+struct Flag
+{
+  implicit operator i32() const { return 0; }
+  operator bool() const { return true; }
+};
+
+class Holder
+{
+public:
+  Holder(const Count& count) : direct{count}, wide{count} {}
+
+  i32 direct;
+  i64 wide;
+};
+
+i64 returned(const Count& count) { return {count}; }
+
+i32 main()
+{
+  const Count count;
+  const i32 direct{count};
+  const i32 cast = i32{count};
+  i32* made = new i32{count};
+  i32* parenthesized = new i32(count);
+  const i32& bound{count};
+  std::println("direct: ", direct, " ", cast, " ", *made, " ", *parenthesized, " ", bound, " ", Holder(count).direct);
+  delete made;
+  delete parenthesized;
+  const i64 copied = {count};
+  i64 assigned = 0;
+  assigned = {count};
+  const i64 list[2] = {count, 1};
+  std::println("copied: ", copied, " ", assigned, " ", list[0], " ", returned(count), " ", Holder(count).wide);
+  const Flag flag;
+  const bool directly{flag};
+  std::println("a flag: ", directly, " ", bool(flag), " ", flag ? "yes" : "no");
+  return 0;
+}

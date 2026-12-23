@@ -267,6 +267,12 @@
     std::optional<CapturedAs> capturedAt(size_t i, const LambdaExpr* l);
     // Declares l's init-captures, as its body sees them.
     void walkInitCaptures(LambdaExpr* l);
+    // The packs that the lambdas around a generic lambda hold by an initializer (`[...held = args]`), whole in its
+    // environment, while its copy is typed for one element of an expansion: each its element there, as the walk of a
+    // function's copy types them.
+    void bindCapturedElements();
+    // Whether an expansion of this pack expands one of elementPacks (a captured one's: what its initializer expands).
+    bool expandsElementPack(Decl* pack);
 
     // The type `decltype(e)` names, for a `decltype(auto)` return, given e's type t: a variable
     // or member named without parentheses has its declared type, any other lvalue is a reference
@@ -764,7 +770,8 @@
     // The type of a template parameter named as a value or a type: what activeSubst binds it to,
     // a constant parameter's value as its type, and in the pattern of one element's expansion
     // (elementPacks) that element (`values[I]...` over `int... I`, `func(Args())...`).
-    const Ty* dependentNameType(Decl* d);
+    // (name: as the code writes d, `From<i64>` of a template template parameter)
+    const Ty* dependentNameType(Decl* d, const QualifiedName& name);
 
     // Whether the template arguments written in name's parts form ([temp.deduct] 8), walked before, while probing or
     // substituting: a type each, or a constant.
@@ -1176,14 +1183,18 @@
     // Return type of calling `f` with the given arguments, deducing its template parameters. An
     // operator expression has no argument list: its operand types (operands) are deduced from.
     const Ty* returnTypeOfCall(FunctionDecl* f, const Subst* classSubst, const Span<Expr*>& args, const NamePart* namePart, CallExpr* call = nullptr, const std::vector<const Ty*>* operands = nullptr);
+    // The code walked, for what it may use: the function (or probedBody), its class and the classes around it (into classes).
+    Impl::WrittenIn writtenHere(std::vector<Scope*>& classes);
     // A call of a function with these parameters (substituted by deduced, a template's deduction) and arguments of these
-    // types (argTypesOf's: an lvalue's an lvalue reference) copies or moves one into a parameter it takes by value by a
-    // constructor C++ refuses there, deleted or out of reach of the calling code: the function walked (or probedBody), its
-    // class and the classes around it (Impl::byValueCopyRefused).
-    bool copiesRefusedInCall(Span<const Ty*> params, const Subst* deduced, const std::vector<const Ty*>& argTypes);
-    // `T(x)`'s one argument (argTypesOf's) is a prvalue of T's own class, which initializes the object itself, no
-    // constructor called ([dcl.init.general] 16.6.1).
-    bool initializesItself(const Ty* t, const std::vector<const Ty*>& argTypes);
+    // types (argTypesOf's: an lvalue's an lvalue reference) initializes one it takes as an object of a class, or as a
+    // reference to a new one, by what C++ refuses there: a constructor or conversion function that is deleted or out of reach
+    // of the code walked (Impl::initializes).
+    bool argumentsRefusedInCall(Span<const Ty*> params, const Subst* deduced, const std::vector<const Ty*>& argTypes);
+    // Whether `T(args)`, or `T t(args);`, with arguments of these types (argTypesOf's), is no construction that the code walked
+    // may write (Impl::constructible). False where that is not known.
+    bool constructionRefused(const Ty* t, const std::vector<const Ty*>& argTypes);
+    // The same of `T t = x;`, x's type given: an element's of a list, an argument's (Impl::initializes).
+    bool initializationRefused(const Ty* t, const Ty* given);
     // While probing or substituting: whether `T{elements}` (a list naming no members) is no valid expression, by the rules a
     // function's body has for it, the checker's and the code generator's, which are C++'s list-initialization
     // ([dcl.init.list] 3) with kpp's constructions (design.md 29, 30): a scalar takes one element that converts to it
@@ -1196,6 +1207,52 @@
     // rules are not told here (an element of unknown type, a class with an unknown member, an element its class's
     // conversion function makes).
     bool listInitializationRefused(const Ty* t, Span<Expr*> elements, int depth = 0);
+    // The same of one element of a list, of type given, for the part that it initializes.
+    bool elementRefused(Expr* e, const Ty* given, const Ty* part, int depth);
+    // The same of a list as it is written, one that names members too (`{.x = 1}`: a name of no member, a member or two of one
+    // union named twice, a value that its member does not take).
+    bool braceListRefused(const Ty* t, BraceInitExpr* list, int depth = 0);
+    // Whether a constructor of class `of` takes one value only where it is given directly (`T{x}`, never `= {x}`: isExplicit).
+    bool takesDirectlyAlone(FunctionDecl* constructor, const Ty* of);
+    // Whether an object, of type given, narrows to the number part after the conversion function that converts it, one that is
+    // not constexpr giving no constant; direct: a direct initialization, which takes an explicit one too.
+    bool convertedNarrows(Expr* e, const Ty* given, const Ty* part, bool direct, std::string& why);
+    // Whether the element e of a list, of type given, narrows to part, itself or what converts it.
+    bool elementNarrows(Expr* e, const Ty* given, const Ty* part);
+
+    // The elements of a list as values: their types, and the expressions that they come from (argTypesOf's).
+    struct ListedValues
+    {
+      std::vector<const Ty*> types;
+      std::vector<Expr*> from;
+    };
+    // An element (its index) and the part of an object that it initializes: an element of an array or of an InitializerList
+    // (ofArray), a base, a member or a constructor's parameter; elided: a part of one of the list's own parts, whose braces are
+    // left out.
+    struct ListedPart
+    {
+      size_t element;
+      const Ty* part;
+      bool ofArray;
+      bool elided;
+    };
+    // The elements of a list handed to the parts of an aggregate or an array in order, as code generation and the interpreter
+    // hand them: each to one part, or, where it is no list and makes no object of a part that is an aggregate or an array, to
+    // the first of that one's own parts (brace elision, [dcl.init.aggr] 13 to 15).
+    struct ListedElements;
+    // The values of the elements, a pack's expansion by each of its own. With a pack named without its expansion among them, as in
+    // `(take(Box{args, 1}), ...)`, the list has other values in every step of the fold: one entry for each.
+    std::vector<ListedValues> listedValues(Span<Expr*> elements);
+    // What each of the elements initializes, where `{elements}` makes a t: a part of an array or an aggregate (ListedElements), an
+    // element of the InitializerList that a constructor of t takes, a parameter of the constructor that they choose, or, where
+    // none takes them, a base or member of a struct beside its constructors (design.md 30). The elements whose part is not known
+    // here are left out, and all where they make a copy of one. braced false: the arguments `(elements)`, which no
+    // InitializerList constructor takes as its list.
+    std::vector<ListedPart> listedParts(const Ty* t, Span<Expr*> elements, const ListedValues& values, bool braced = true);
+    // The parameters of constructor f, of class `of`, that the values are for; the bases and members of struct t that they are for
+    // beside its constructors, one each (design.md 30), or none.
+    std::vector<ListedPart> constructorParts(FunctionDecl* f, const Ty* of, const ListedValues& values);
+    std::vector<ListedPart> memberParts(ClassDecl* def, const Ty* t, const ListedValues& values);
 
     // The arguments of the callee's type that a call of f deduces from: classSubst, or else the enclosing instantiation's
     // (activeSubst), but never f's own parameters (outer holds those it keeps then).
@@ -1361,19 +1418,35 @@
     const Ty* initializedBase(const FunctionDecl::CtorInit& init, Decl* named, uint32_t token);
     // `static_cast<Number>(1)`, `(Number)2`: a cast to a class is its construction from the operand (checkConstruction); in
     // a requirement it is formed only where the class is constructible from it (false: the requirement is unmet).
-    bool castConstructs(const Ty* t, Expr* operand, uint32_t token);
+    // Of a reference to a class from a value of no class, `static_cast<const Text&>(5)`: the temporary that a constructor marked
+    // implicit makes ([dcl.init.ref] 5.4.1); a C-style cast of an lvalue reads its bytes where none does ([expr.cast] 4).
+    bool castConstructs(const Ty* t, Expr* operand, uint32_t token, bool cStyle = false);
+    // `T(args)` and `T{args}` with t, the reference type that T names: `T(x)` is the cast `(T)x` and `T{x}` what a variable of the
+    // type is bound to ([expr.type.conv] 2), so each names one object. False in a requirement where it does not.
+    bool castByNameFormed(const Ty* t, Span<Expr*> args, bool braced, uint32_t token);
     // A call of one plain function that takes its arguments neither by position nor by type, where why it does not by type
     // is known (impl.lastArgumentsByType.why: "its parameter mode is given twice by type ..."), design.md 32.
     void reportNotByType(const std::string& called, const std::vector<const Ty*>& argTypes, uint32_t token);
     // A list's elements for class t (token: the list's, UINT32_MAX for the first element's): an aggregate's members take them,
     // and a class with constructors one of those (checkListConstruction).
     void checkAggregateElements(const Ty* t, Span<Expr*> elements, int depth = 0, uint32_t token = UINT32_MAX);
+    void checkListedParts(const std::vector<ListedPart>& parts, const ListedValues& values, int depth);
+    // Whether a literal 0 for a pointer in the list being checked is let pass: the list is an element of an array or of an
+    // InitializerList, or a constructor's argument, as in a C library's tables of tables (`{{0}, {0, 0, &book}}`).
+    bool zerosUnsaid = false;
+    void checkListLength(ClassDecl* def, const Ty* c, const std::vector<ListedPart>& given, const ListedValues& values, uint32_t token);
     // A braced list for a class: checkAggregateElements by position, checkDesignatedElements for one naming members.
     void checkAggregateList(const Ty* t, BraceInitExpr* list, int depth = 0);
     // A list's construction of class c by a constructor ([over.match.list]): an InitializerList constructor that takes the
     // elements, else the constructor that takes them as its arguments, two taking them equally well an error, as in
     // parentheses (checkConstruction); a list among the elements is checked against the parameter that takes it.
     void checkListConstruction(const Ty* c, Span<Expr*> elements, int depth, uint32_t token);
+    // Whether a reference of type t binds the one element of its list (`const Shape& shape{circle};`), an object of the class
+    // or of one derived from it, so that no object is constructed ([dcl.init.list] 3.9).
+    bool bindsElement(const Ty* t, Span<Expr*> elements);
+    // The type a returned value of type t initializes the function's result with: a local by its name an object that ends
+    // ([class.copy.elision] 3), any other as an argument's.
+    const Ty* returnedType(Expr* value, const Ty* t);
     // The InitializerList constructor of class c that a brace list of these elements chooses, as code generation and the
     // interpreter choose it (chooseListConstructor, [over.match.list] 1.1); null if none takes it. list: the list's type
     // (braceListType); element: the chosen one's element type; inheritedFrom, ambiguous: as chooseListConstructor's.
@@ -1384,7 +1457,6 @@
     void checkArgumentCopies(const Ty* c, ClassDecl* def, FunctionDecl* chosen, Span<Expr*> args, const std::vector<const Ty*>& argTypes,
                              int depth = 0);
     // The arguments' types as an error names them, a list's as its elements' in braces (`{int32, .y = float}`).
-    std::string listedArguments(Span<Expr*> args, const std::vector<const Ty*>& argTypes);
     void checkDesignatedElements(const Ty* t, BraceInitExpr* list, int depth);
     // `new T`, `new T()`, `new (p) T()`, `new T[n]`: T's default constructor, one class t does not have an error, in
     // an instance too (as that instance's), where codegen said it "does not support" it, and inside the noexcept
@@ -1457,7 +1529,7 @@
     void checkImplicitAssignmentVolatile(const Ty* l, const Ty* rhs, uint32_t token);
     // `Strict s = {5};`, `return {5};`: copy-list-initialisation whose chosen constructor is explicit
     // ([over.match.list]).
-    void checkExplicitListCopy(BraceInitExpr* b, const Ty* to);
+    void checkExplicitListCopy(BraceInitExpr* b, const Ty* to, int depth = 0);
     // A variable's initializer init (v's, or a copy of a class template's default member initializer an instance uses) checked
     // against the type it initializes, declared (initTy: init's type, as the walk gave it): walkDecl's checks of it.
     void checkInitialization(VariableDecl* v, Expr* init, const Ty* initTy, const Ty* declared);
@@ -1465,6 +1537,14 @@
     // codegen's chooseConversion takes; explicit by default, a marked one, design.md "Explicit by default",
     // rule 4). A typed union switches on its tag.
     void checkSwitchOnClass(SwitchStmt* w);
+    // The type whose values a switch compares: its condition's, or its declared variable's; a class's is the one integer or
+    // enum it converts to ([stmt.switch] 2), a typed union's itself (its tag is switched on). Null: not known.
+    const Ty* switchedOn(SwitchStmt* w);
+    // The pointer that `delete object` deletes, object of class type operand (null: not known here): what its one conversion
+    // function to a pointer gives, contextually ([expr.delete] 1). None or several: an error, true in refused.
+    const Ty* deletedPointerOf(DeleteExpr* d, const Ty* operand, bool& refused);
+    // "S converts to i32 and u8, and C++ takes the one type there is": why a contextual conversion of cls is ambiguous.
+    std::string severalConversions(const Ty* cls, GlobalScope::ConversionKind kind);
     // Explicit by default, a list of two or more values copy-initializing a class no constructor takes, its
     // InitializerList constructor's for want of an element's conversion: each such conversion's error
     // (checkExplicitCopy), as C++'s `std::vector<Strict> v = {5, 6};` for an explicit Strict(int).
@@ -1478,6 +1558,9 @@
     // is surely no constant.
     // notConstant: e's value is surely none (a conversion function's result that is not constexpr).
     bool narrows(Expr* e, const Ty* from, const Ty* to, std::string& why, bool notConstant = false);
+    // The same of an element of a list, given its type: one of a pack's expansion, whose value is not told here, narrows where
+    // its pattern is surely no constant.
+    bool narrowsElement(Expr* e, const Ty* given, const Ty* part, std::string& why);
     // An enumerator of an enumeration with a fixed underlying type (written, or an enum class's int), its value just
     // walked: its value must be one of that type ([dcl.enum] 5, as clang has it). A written value is a converted
     // constant expression of the type, so one that narrows to it is an error; one with no value written is the one
@@ -1495,9 +1578,12 @@
     // The elements of a brace list initializing an object of type to, each checked for narrowing
     // against what it initializes: a scalar's one element, an array's or an aggregate's elements in
     // order (a nested list the same way), an InitializerList's elements, the chosen constructor's
-    // parameters; an error for each that narrows (a template's instance's too: `T{d}` with T int).
-    // Not where brace elision leaves the targets unclear.
-    void checkListNarrowing(Span<Expr*> elements, const Ty* to, int depth = 0);
+    // parameters (listedParts); an error for each that narrows (a template's instance's too: `T{d}` with T int).
+    // direct: the list initializes the object of type to directly (`i32 x{s}`, `new i32{s}`): a scalar's one element may be
+    // converted by an explicit conversion function, which a list's own elements, copies, may not.
+    void checkListNarrowing(Span<Expr*> elements, const Ty* to, int depth = 0, bool direct = false);
+    // One element, of type given, for the part target that it initializes.
+    void checkElementNarrowing(Expr* e, const Ty* given, const Ty* target, int depth, bool direct = false);
     // Each argument of a call of f (fnTy: its type) for a class parameter, checked (checkExplicitCopy).
     void checkExplicitArguments(FunctionDecl* f, const Ty* fnTy, const Span<Expr*>& args);
     // Explicit by default (design.md "Explicit by default"), its errors. A constructor's or conversion
@@ -1787,10 +1873,17 @@
     // --- operators ---
 
     const Ty* promote(const Ty* t);
-    bool reversedSubscript(const Ty* b, const Ty* base); // an operand of type b (base, as written) before a pointer's `[`
-    // Whether a built-in subscript takes an index of type t beside a pointer, as std::ptrdiff_t ([over.built] 14): an
-    // integral type or an unscoped enumeration, or a class converting to one (builtinOperand).
+    bool reversedSubscript(Expr* e, const Ty* t); // an operand e of type t before a pointer's `[`
+    // What a built-in subscript is given for its index e of type t ([over.built] 14): that type, or for an object what its
+    // conversion function to std::ptrdiff_t gives, to which no second conversion is applied ([over.match.oper] 9: `list[s]`
+    // of an s that gives a double is refused as `list[1.5]` is). Null where none converts it, or (ambiguous) several do.
+    const Ty* subscriptIndexOf(Expr* e, const Ty* t, bool* ambiguous = nullptr);
+    // Whether a built-in subscript takes an index of the type subscriptIndexOf gives: an integral type or an unscoped
+    // enumeration.
     bool subscriptIndexType(const Ty* t);
+    // The same of the index e of type t, of an array (which an enum class's value indexes too, design.md 8.4) or a pointer,
+    // with an error where it is not taken.
+    bool checkSubscriptIndex(Expr* e, const Ty* t, bool ofArray, uint32_t token);
     // An arithmetic operand e's type t, a bit-field's promoted by its width (Impl::bitFieldPromotion:
     // `u3 - 2` with an `unsigned u3 : 3` is an int); promote and arithmetic then do the rest.
     const Ty* operandType(Expr* e, const Ty* t);
@@ -1869,12 +1962,14 @@
     // prefix names the base or member in the reason (`its member f's member c is const`).
     // defaulted: cls's own operator= the walk calls is defaulted, and what it assigns is checked.
     std::string deletedAssignment(const Ty* cls, bool move, int level, const std::string& prefix, bool defaulted = false);
-    // `a = {5, 6}`, `a = {}` (b) of an object of a class declaring no operator= (object: a's type without its reference): the
-    // class's implicit assignment from the temporary the list copy-list-initializes, as `T tmp = {5, 6};` would ([expr.ass]
-    // 9, [over.ics.list] 9; codegen's), checked as that is and as the assignment is (const, deleted), and the object, an
-    // lvalue. Null where the walk leaves the list untyped: a class with an operator= of its own (C++ chooses among them for
-    // the list), a typed union, a dependent class, a probe.
-    const Ty* braceAssignment(BinaryExpr* b, const Ty* object);
+    // `a = {5, 6}`, `a = {}`, `a += {5}` (b) of an object of a class (left: a's type): the operator function that overload
+    // resolution chooses for the list, given what the list copy-list-initializes ([expr.ass] 10, [over.ics.list]), or the
+    // class's implicit assignment from a temporary made as `T tmp = {5, 6};` would. The list is checked as that function's
+    // argument is, the assignment as any other (const, deleted). Where what takes `{b}` is a reference to b's class it refers
+    // to b itself ([dcl.init.list] 3.9): the node becomes `a = b`, by the function chosen for the list. The type of the
+    // result, call, callee and member as typeOfBinaryOperator's. Null where the walk leaves the list untyped: nothing takes
+    // it, an element of unknown type, a typed union, a dependent class, a probe.
+    const Ty* listAssignment(BinaryExpr* b, const Ty* left, OperatorCall& call, FunctionDecl*& callee, bool& member);
     // Why C++ defines cls's defaulted operator= f (`S& operator=(const S&) = default;`, the one an
     // assignment calls) as deleted, as it would the implicit one ([class.copy.assign] 7), or nothing.
     // A defaulted move assignment defined as deleted leaves the rvalue to the copy assignment.
@@ -2059,10 +2154,11 @@
     const Ty* conditionalByConversion(Expr* converted, const Ty* ct, Expr* beside, const Ty* bt);
     // Whether what a conditional of an operand of the type t is can be decided here: a known type, not a dependent one.
     bool conditionalDecidedFor(const Ty* t);
-    // The type of a conditional of operands of the types a and b, one a class's at least and neither converting to the
-    // other's, that the built-in candidates have for the scalars the classes' conversion functions give ([expr.cond] 6,
-    // [over.built] 26, 27): an i32 for two classes with an `operator i32()`. Null where they have none.
-    const Ty* conditionalOfScalars(const Ty* a, const Ty* b);
+    // The type of a conditional of the operands a and b, of the types at and bt, one a class's at least and neither converting
+    // to the other's, that the built-in candidates have for the scalars the classes' conversion functions give ([expr.cond] 6,
+    // [over.built] 26, 27): an i32 for two classes with an `operator i32()`, a `const i32*` for one with an `operator const
+    // i32*() const` beside an i32*. Null where they have none, or two alike.
+    const Ty* conditionalOfScalars(Expr* a, const Ty* at, Expr* b, const Ty* bt);
     // The type of a conditional whose branches have no common type, in a requirement's probe, which it fails, or a
     // substitution: an unknown one.
     const Ty* conditionalUnformed(ConditionalExpr* c);
@@ -2132,6 +2228,9 @@
     // The conversion of an argument to a parameter's type. (element: from is a pack expansion's pattern, for this one of
     // its elements)
     bool convertingThrows(Expr* from, const Ty* to, bool explicitCast, std::string& unsupported, const Ty* element = nullptr);
+    // Whether a cast of operand to the reference type `to` may throw: it makes a temporary only where it `converts` operand, an object
+    // of another class or none; else it names operand itself, whose evaluation is asked about in either case.
+    bool referenceCastThrows(Expr* operand, const Ty* to, bool converts, std::string& unsupported);
     // The same of the type an argument presents (argTypesOf's: an lvalue's an lvalue reference, a prvalue's its own).
     bool givenThrows(const Ty* given, const Ty* to, bool explicitCast, std::string& unsupported, int depth);
     // The conversions of a constructor's arguments to its parameters, and the default arguments of those left out.
@@ -2416,6 +2515,7 @@
         sub.elementIndex = element->elementIndex;
         sub.elementPattern = element->elementPattern;
         sub.patternsAround = &element->patternsAround;
+        sub.bindCapturedElements();
       }
     }
     sub.walkInitCaptures(l);

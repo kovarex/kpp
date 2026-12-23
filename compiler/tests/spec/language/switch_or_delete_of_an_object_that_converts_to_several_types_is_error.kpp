@@ -1,0 +1,55 @@
+// spec: `switch (object)` or `delete object` of an object whose implicit conversion functions give several integer, enumeration or pointer types is an error ([conv] 5), though one of them would be taken for a variable: `const i32*` and `i32*` are two types, and a function that the object cannot be converted by counts
+// factorio: none; until 2026-12-23 the first function was called, silently
+// error: switch_or_delete_of_an_object_that_converts_to_several_types_is_error.kpp:26: error: a switch on Cells is ambiguous: Cells converts to int32 and int64, and C++ takes the one type there is ([conv] 5): switch on the one that is meant
+// error: switch_or_delete_of_an_object_that_converts_to_several_types_is_error.kpp:37: error: a switch on Choice is ambiguous: Choice converts to int32 and uint8, and C++ takes the one type there is ([conv] 5): switch on the one that is meant
+// error: switch_or_delete_of_an_object_that_converts_to_several_types_is_error.kpp:46: error: the delete of a Pointers is ambiguous: Pointers converts to int32* and const int32*, and C++ takes the one type there is ([conv] 5): delete the one that is meant
+struct Cells
+{
+  implicit operator i32() const { return 1; }
+  implicit operator i64() const { return 2; }
+};
+
+struct Choice
+{
+  implicit operator i32() { return 1; }
+  implicit operator u8() const { return 2; }
+};
+
+struct Pointers
+{
+  implicit operator i32*() { return nullptr; }
+  implicit operator const i32*() const { return nullptr; }
+};
+
+i32 ofCells(Cells& cells)
+{
+  switch (cells)
+  {
+    case 1:
+      return 100;
+    default:
+      return 0;
+  }
+}
+
+i32 ofChoice(const Choice& choice)
+{
+  switch (choice)
+  {
+    case 1:
+      return 100;
+    default:
+      return 0;
+  }
+}
+
+void ofPointers(Pointers& pointers) { delete pointers; }
+
+i32 main()
+{
+  Cells cells;
+  Pointers pointers;
+  std::println(ofCells(cells), " ", ofChoice(Choice()));
+  ofPointers(pointers);
+  return 0;
+}

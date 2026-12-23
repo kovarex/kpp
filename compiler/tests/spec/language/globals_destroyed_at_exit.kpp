@@ -5,7 +5,7 @@ extern "C" void exit(int code);
 struct Tr
 {
   const char* n;
-  Tr(const char* name) : n(name) { printf("ctor %s\n", this.n); }
+  implicit Tr(const char* name) : n(name) { printf("ctor %s\n", this.n); }
   ~Tr() { printf("dtor %s\n", this.n); }
 };
 struct Cd

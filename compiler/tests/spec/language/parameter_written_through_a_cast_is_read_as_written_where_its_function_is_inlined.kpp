@@ -1,0 +1,14 @@
+// spec: a by-value parameter written through a cast to a reference or a conditional keeps what was written when it is read again in the same expression, also in a function that is small enough to be inlined into its callers
+// factorio: none; until 2026-12-23 the inlined function read the argument's old value, silently
+i32 cast(i32 value) { return ((i32&)value = 5) * 100 + value; }
+i32 named(i32 value) { return (static_cast<i32&>(value) = 5) * 100 + value; }
+i32 stepped(i32 value) { return ++(i32&)value * 100 + value; }
+i32 parenthesized(i32 value) { return (((i32&)(value)) += 3) * 100 + value; }
+i32 chosen(i32 first, i32 second) { return ((first > second ? first : second) = 5) * 100 + first * 10 + second; }
+
+i32 main()
+{
+  std::println(cast(2), " ", named(2), " ", stepped(2), " ", parenthesized(2));
+  std::println(chosen(2, 1), " ", chosen(1, 2));
+  return 0;
+}

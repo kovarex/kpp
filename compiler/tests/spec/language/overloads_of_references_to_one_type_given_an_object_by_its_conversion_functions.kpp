@@ -1,0 +1,90 @@
+// spec: `pick(const T&)` beside `pick(T&&)` given an object of another class: by one conversion function the category of what it gives decides ([over.ics.rank] 3.2.3); by two functions the first, where the function that takes the object best of all gives what `const T&` names, as clang and g++ have it: an `operator Shape&()` beside an `operator Square()` of a class derived from Shape, a wrapper's `operator i32&()` beside its `operator i32() const` (`push_back(wrapper)` of a Vector)
+// factorio: none
+struct Shape
+{
+  i32 made = 1;
+};
+
+struct Square : Shape
+{
+  i32 side = 2;
+};
+
+Shape shape;
+i32 number = 7;
+
+struct ByValue
+{
+  implicit operator Shape() const { return Shape(); }
+};
+
+struct ByReference
+{
+  implicit operator Shape&() const { return shape; }
+};
+
+struct ByRvalue
+{
+  implicit operator Shape&&() const { return static_cast<Shape&&>(shape); }
+};
+
+struct ByDerived
+{
+  implicit operator Square() const { return Square(); }
+};
+
+struct ReferenceBesideDerived
+{
+  implicit operator Square() { return Square(); }
+  implicit operator Shape&() { return shape; }
+};
+
+struct ConstReferenceBesideDerived
+{
+  implicit operator Square() { return Square(); }
+  implicit operator const Shape&() { return shape; }
+};
+
+struct Wrapper
+{
+  implicit operator i32&() { return number; }
+  implicit operator i32() const { return number + 1; }
+};
+
+struct Pointed
+{
+  implicit operator i32*&() { return this.pointer; }
+  implicit operator i32*() const { return nullptr; }
+
+  i32* pointer = &number;
+};
+
+i32 pick(const Shape&) { return 1; }
+i32 pick(Shape&&) { return 2; }
+i32 pick(const i32& value) { return 10 + value; }
+i32 pick(i32&& value) { return 20 + value; }
+i32 pick(i32* const& pointer) { return pointer ? 100 : 101; }
+i32 pick(i32*&& pointer) { return pointer ? 200 : 201; }
+
+i32 main()
+{
+  const ByValue byValue;
+  const ByReference byReference;
+  const ByRvalue byRvalue;
+  const ByDerived byDerived;
+  std::println("one function: ", pick(byValue), " ", pick(byReference), " ", pick(byRvalue), " ", pick(byDerived));
+  ReferenceBesideDerived reference;
+  ConstReferenceBesideDerived constReference;
+  std::println("two functions: ", pick(reference), " ", pick(constReference));
+  Wrapper wrapper;
+  const Wrapper constWrapper;
+  std::println("a number: ", pick(wrapper), " ", pick(constWrapper), " ", pick(Wrapper()));
+  Pointed pointed;
+  const Pointed constPointed;
+  std::println("a pointer: ", pick(pointed), " ", pick(constPointed));
+  std::Vector<i32> numbers;
+  numbers.push_back(wrapper);
+  numbers.push_back(constWrapper);
+  std::println("a vector: ", numbers[0], " ", numbers[1]);
+  return 0;
+}

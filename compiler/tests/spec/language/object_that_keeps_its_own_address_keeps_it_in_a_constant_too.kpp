@@ -1,0 +1,152 @@
+// spec: an object whose constructor keeps a pointer to the object or to a part of it has it in a constant as in the program, wherever its prvalue puts it ([dcl.init.general] 16.6.1, [class.copy.elision] 1): a variable, a member, an element, a by-value parameter, what a reference is bound to, a capture, memory from `new`, what a function gives; the body of its constructor reads and writes the object through that pointer
+// factorio: none; until 2026-12-23 an unnamed one whose constructor read it through the pointer had another value in a constant than in the program (23 for 17 below), silently; most of the others were no constant ("a comparison of an object of the evaluation, whose lifetime ended")
+struct Node
+{
+  constexpr Node() : self(&this), number(&this.value)
+  {
+    this.found = this.self == &this ? 1 : 2;
+    this.value = 7;
+    this.seen = *this.number;
+  }
+
+  constexpr Node(i32 value) : Node() { *this.number = value; }
+  constexpr i32 here() const { return (this.self == &this ? 1 : 2) * 10 + (this.number == &this.value ? 1 : 2); }
+
+  Node* self;
+  i32* number;
+  i32 value = 3;
+  i32 found = 0;
+  i32 seen = 0;
+};
+
+struct Holder
+{
+  i32 before = 0;
+  Node node;
+};
+
+struct Maker
+{
+  constexpr Maker() : given(Maker::make()), second{5} {}
+  static constexpr Node make() { return Node(4); }
+
+  Node given;
+  Node second;
+  Node third = Maker::make();
+};
+
+struct Derived : Node
+{
+  constexpr Derived() : Node(8) {}
+
+  i32 more = 1;
+};
+
+struct Pair
+{
+  Node node;
+  const Node* first = &this.node;
+  i32* second = this.node.number;
+};
+
+constexpr i32 answer(const Node& node) { return node.here() * 10 + node.self->value; }
+constexpr i32 passed(const Node& node) { return answer(node); }
+constexpr i32 answerValue(Node node) { return answer(node); }
+constexpr i32 answerMoved(Node&& node) { return answer(node); }
+constexpr i32 answerDefault(const Node& node = Node(6)) { return answer(node); }
+constexpr const Node& same(const Node& node) { return node; }
+constexpr Node make() { return Node(4); }
+
+constexpr Node named()
+{
+  Node node;
+  *node.number = 9;
+  return node;
+}
+
+template<typename... Nodes> constexpr i32 answerAll(Nodes... nodes) { return ((answer(nodes) * 2) + ...); }
+
+constexpr i32 unnamed() { return Node().found * 10 + Node().seen; }
+
+constexpr i32 variables()
+{
+  Node first;
+  Node second{5};
+  Node third = make();
+  Node fourth = named();
+  return answer(first) + answer(second) * 2 + answer(third) * 3 + answer(fourth) * 4;
+}
+
+constexpr i32 parts()
+{
+  Holder held{1, Node(5)};
+  Holder made{2, make()};
+  Maker maker;
+  Derived derived;
+  Node list[2] = {Node(6), make()};
+  return answer(held.node) + answer(made.node) * 2 + answer(maker.given) * 3 + answer(maker.second) * 4 + answer(maker.third) * 5 + answer(derived) * 6 +
+         answer(list[0]) * 7 + answer(list[1]) * 8;
+}
+
+constexpr i32 arguments()
+{
+  return answer(make()) + passed(Node()) * 2 + answerValue(make()) * 3 + answerMoved(Node(5)) * 4 + answerDefault() * 5 + answer(same(named())) * 6 +
+         answerAll(Node(), make(), named());
+}
+
+constexpr i32 references()
+{
+  const Node& first = make();
+  Node&& second = Node(2);
+  const Node& third = Holder{1, Node(3)}.node;
+  second.value = 5;
+  auto held = [node = make()]() { return answer(node); };
+  return answer(first) + answer(second) * 2 + answer(third) * 3 + held() * 4 + [node = Node(6)]() { return answer(node); }() * 5;
+}
+
+constexpr i32 memory()
+{
+  Node* one = new Node(make());
+  Holder* held = new Holder{1, Node(5)};
+  Node* list = new Node[2];
+  const i32 result = answer(*one) + answer(held->node) * 2 + answer(list[1]) * 3;
+  delete one;
+  delete held;
+  delete[] list;
+  return result;
+}
+
+constexpr Pair pair() { return Pair{make()}; }
+
+constexpr i32 beside()
+{
+  Pair both = pair();
+  *both.second = 5;
+  return (both.first == &both.node ? 1 : 2) * 100 + both.first->value;
+}
+
+constexpr i32 copied()
+{
+  Node first = make();
+  Node second = first;
+  *second.number = 6;
+  Node third;
+  third = second;
+  return (second.self == &first ? 1 : 2) * 1000 + (third.self == &first ? 1 : 2) * 100 + first.value * 10 + second.value;
+}
+
+constexpr i32 UNNAMED = unnamed(), VARIABLES = variables(), PARTS = parts(), ARGUMENTS = arguments(), REFERENCES = references(), MEMORY = memory();
+constexpr i32 BESIDE = beside(), COPIED = copied();
+
+int main()
+{
+  std::println("unnamed ", UNNAMED, " ", unnamed());
+  std::println("variables ", VARIABLES, " ", variables());
+  std::println("parts ", PARTS, " ", parts());
+  std::println("arguments ", ARGUMENTS, " ", arguments());
+  std::println("references ", REFERENCES, " ", references());
+  std::println("memory ", MEMORY, " ", memory());
+  std::println("beside ", BESIDE, " ", beside());
+  std::println("copied ", COPIED, " ", copied());
+  return 0;
+}

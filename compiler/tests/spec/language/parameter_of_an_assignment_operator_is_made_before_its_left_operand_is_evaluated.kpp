@@ -1,0 +1,107 @@
+// spec: the right operand of an assignment is evaluated before the left one, and so is the parameter that the operator function has of it made: `cells[at(1)] = {&log, 4}`, `cells[at(1)] += text`, a member function's and a free one's, in a constant too ([expr.ass] 1, design.md 11)
+// factorio: none; until 2026-12-23 the parameter was made after the left operand was evaluated, silently
+struct Log
+{
+  constexpr i32 note(i32 step)
+  {
+    this.steps = this.steps * 10 + step;
+    return step;
+  }
+
+  i64 steps = 0;
+};
+
+class Text
+{
+public:
+  constexpr implicit Text(Log* log, i32 length) : log(log), length(length) { this.log->note(1); }
+  constexpr Text(const Text& other) : log(other.log), length(other.length) { this.log->note(2); }
+  constexpr Text(Text&& other) : log(other.log), length(other.length) { this.log->note(3); }
+
+  Log* log;
+  i32 length;
+};
+
+class Cell
+{
+public:
+  constexpr Cell& operator=(Text text)
+  {
+    this.size = text.length;
+    return this;
+  }
+
+  constexpr Cell& operator+=(const Text& text)
+  {
+    this.size += text.length;
+    return this;
+  }
+
+  i32 size = 0;
+};
+
+constexpr Cell& operator-=(Cell& cell, Text text)
+{
+  cell.size -= text.length;
+  return cell;
+}
+
+constexpr i64 byList()
+{
+  Log log;
+  Cell cells[8];
+  cells[log.note(7)] = {&log, 4};
+  return log.steps * 10 + cells[7].size;
+}
+
+constexpr i64 byCopy()
+{
+  Log log;
+  Cell cells[8];
+  const Text text(&log, 4);
+  cells[log.note(7)] = text;
+  return log.steps * 10 + cells[7].size;
+}
+
+constexpr i64 byMove()
+{
+  Log log;
+  Cell cells[8];
+  Text text(&log, 4);
+  cells[log.note(7)] = std::move(text);
+  return log.steps * 10 + cells[7].size;
+}
+
+constexpr i64 byReference()
+{
+  Log log;
+  Cell cells[8];
+  cells[log.note(7)] += {&log, 4};
+  return log.steps * 10 + cells[7].size;
+}
+
+constexpr i64 byFreeFunction()
+{
+  Log log;
+  Cell cells[8] = {};
+  cells[7].size = 9;
+  const Text text(&log, 4);
+  cells[log.note(7)] -= text;
+  return log.steps * 10 + cells[7].size;
+}
+
+constexpr i64 BY_LIST = byList();
+constexpr i64 BY_COPY = byCopy();
+constexpr i64 BY_MOVE = byMove();
+constexpr i64 BY_REFERENCE = byReference();
+constexpr i64 BY_FREE_FUNCTION = byFreeFunction();
+
+i32 main()
+{
+  std::println("a list: ", byList(), " ", BY_LIST);
+  std::println("a copy: ", byCopy(), " ", BY_COPY);
+  std::println("a move: ", byMove(), " ", BY_MOVE);
+  std::println("a reference: ", byReference(), " ", BY_REFERENCE);
+  std::println("a free function: ", byFreeFunction(), " ", BY_FREE_FUNCTION);
+  return 0;
+}

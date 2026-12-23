@@ -1,0 +1,98 @@
+// spec: a switch on an object is one on the enum or integer that the object converts to, and one on a variable declared in its parentheses is one on that variable: a label of another enum, a value that the switched type has not and an enumerator left out are errors there too ([stmt.switch] 2)
+// factorio: none; until 2026-12-23 each compiled: a label of another enum was compared by its number, silently
+// error: switch_on_a_converted_object_or_a_declared_variable_names_its_enum_s_values_is_error.kpp:45: error: this case label is a Side, and the switch is on Gear: a label is a value of the switched enum ([stmt.switch] 2)
+// error: switch_on_a_converted_object_or_a_declared_variable_names_its_enum_s_values_is_error.kpp:56: error: this case label is a Side, and the switch is on Gear: a label is a value of the switched enum ([stmt.switch] 2)
+// error: switch_on_a_converted_object_or_a_declared_variable_names_its_enum_s_values_is_error.kpp:67: error: the switch is on uint8, which has no value 300: the case is never taken
+// error: switch_on_a_converted_object_or_a_declared_variable_names_its_enum_s_values_is_error.kpp:76: error: the switch on Level names neither Level::STEEP nor a default: name them, or add `default:` (what it leaves out does nothing)
+// error: switch_on_a_converted_object_or_a_declared_variable_names_its_enum_s_values_is_error.kpp:86: error: the switch on Level names neither Level::STEEP nor a default: name them, or add `default:` (what it leaves out does nothing)
+enum class Gear
+{
+  Low,
+  High
+};
+
+enum class Side
+{
+  Left,
+  Right
+};
+
+enum Level
+{
+  FLAT,
+  STEEP
+};
+
+struct Lever
+{
+  implicit operator Gear() const { return Gear::High; }
+};
+
+struct Byte
+{
+  implicit operator u8() const { return 44; }
+};
+
+struct Slope
+{
+  implicit operator Level() const { return STEEP; }
+};
+
+i32 ofObject(const Lever& lever)
+{
+  switch (lever)
+  {
+    case Side::Left:
+      return 1;
+    default:
+      return 2;
+  }
+}
+
+i32 ofVariable(Gear gear)
+{
+  switch (const Gear held = gear)
+  {
+    case Side::Left:
+      return 1;
+    default:
+      return i32(u8(held));
+  }
+}
+
+i32 ofByte(const Byte& byte)
+{
+  switch (byte)
+  {
+    case 300:
+      return 1;
+    default:
+      return 2;
+  }
+}
+
+i32 ofSlope(const Slope& slope)
+{
+  switch (slope)
+  {
+    case FLAT:
+      return 1;
+  }
+  return 2;
+}
+
+i32 ofLevel(Level level)
+{
+  switch (const Level held = level)
+  {
+    case FLAT:
+      return held;
+  }
+  return 2;
+}
+
+i32 main()
+{
+  std::println(ofObject(Lever()), " ", ofVariable(Gear::Low), " ", ofByte(Byte()), " ", ofSlope(Slope()), " ", ofLevel(FLAT));
+  return 0;
+}

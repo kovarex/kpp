@@ -1,0 +1,94 @@
+// spec: an object that two of its conversion functions make as well is no argument of a constructor or an assignment: `Text t(object)` and a cast where the copy constructor would take what one gives and the move constructor what the other does, `Text t = object`, `text = object` ([over.match.best] 2, [over.match.copy], [over.best.ics] 10)
+// factorio: none; until 2026-12-23 one of the two was taken, silently
+// error: object_that_two_conversion_functions_make_alike_is_error.kpp:62: error: the construction of Text from (Lent&) is ambiguous: more than one constructor takes it as well
+// error: object_that_two_conversion_functions_make_alike_is_error.kpp:66: error: the construction of Text from (Lent&) is ambiguous: more than one constructor takes it as well
+// error: object_that_two_conversion_functions_make_alike_is_error.kpp:70: error: the construction of Text from (Shared&) is ambiguous: more than one constructor takes it as well
+// error: object_that_two_conversion_functions_make_alike_is_error.kpp:77: error: copy-initialising Text from Shared is ambiguous: more than one of its constructors takes it as well
+// error: object_that_two_conversion_functions_make_alike_is_error.kpp:83: error: copy-initialising Text from Both is ambiguous: more than one of its constructors takes it as well
+struct Text
+{
+  Text(i32 size) : size(size) {}
+  Text(const Text& other) : size(other.size + 100) {}
+  Text(Text&& other) : size(other.size + 1000) {}
+
+  Text& operator=(const Text& other)
+  {
+    this.size = other.size + 10000;
+    return this;
+  }
+
+  Text& operator=(Text&& other)
+  {
+    this.size = other.size + 100000;
+    return this;
+  }
+
+  i32 size;
+};
+
+struct Title : Text
+{
+  Title(i32 size) : Text(size) {}
+};
+
+struct Lent
+{
+  implicit operator Text&&() { return std::move(this.text); }
+  implicit operator Title&() { return this.title; }
+
+  Text text{1};
+  Title title{2};
+};
+
+struct Shared
+{
+  implicit operator Text&() { return this.text; }
+  implicit operator const Text&() { return this.other; }
+
+  Text text{1};
+  Text other{2};
+};
+
+struct Both
+{
+  implicit operator Text&() { return this.text; }
+  implicit operator Text() { return Text(2); }
+
+  Text text{1};
+};
+
+i32 initialized(Lent& lent)
+{
+  Text text(lent);
+  return text.size;
+}
+
+i32 cast(Lent& lent) { return static_cast<Text>(lent).size; }
+
+i32 copied(Shared& shared)
+{
+  Text text(shared);
+  return text.size;
+}
+
+i32 assigned(Shared& shared)
+{
+  Text text(5);
+  text = shared;
+  return text.size;
+}
+
+i32 converted(Both& both)
+{
+  Text text = both;
+  return text.size;
+}
+
+i32 main()
+{
+  Lent lent;
+  Shared shared;
+  Both both;
+  std::println(initialized(lent), " ", cast(lent), " ", copied(shared), " ", assigned(shared), " ", converted(both));
+  return 0;
+}

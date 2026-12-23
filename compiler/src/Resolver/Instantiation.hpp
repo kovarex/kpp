@@ -247,6 +247,9 @@
   // those of the class templates the alias is declared in) applied to written arguments: the alias's type with them. use: set
   // to the alias and what its parameters are bound to.
   const Ty* applyAliasTemplate(const Ty* bound, const std::vector<const Ty*>& written, int depth, AliasUse* use = nullptr);
+  // `Container<T>` with Container a template template parameter, param: the class that the template ctx binds it to makes of the
+  // arguments written in part, the parameter applied to them where ctx binds none.
+  const Ty* appliedParameter(Decl* param, const NamePart& part, const TypeContext& ctx, int depth);
   // A class object's value as a template argument (TypeTable::objectValue) and back: its parts
   // integers (bool, char, integer, enumeration) and objects of such parts; null (nullopt) for any
   // other part (a floating value, a pointer, a reference), which no argument holds yet.

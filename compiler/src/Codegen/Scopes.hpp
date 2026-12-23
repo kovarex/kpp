@@ -10,8 +10,8 @@
     // Destroys the temporaries made since mark: a part's own (a member initializer's, a base's).
     void destroyTempsFrom(size_t mark);
 
-    // The same for a part of an object being built (a member's or a base's initializer, an array's element), but the arrays of
-    // InitializerLists that live as long as the object, a variable's own (extendedTemporaries) or of static storage.
+    // The same for a part of an object being built (a member's or a base's initializer, an array's element), but the temporaries
+    // that live as long as the object (extendedTemporaries), which its references and InitializerLists refer to.
     void destroyPartTemps(size_t mark);
 
     // The temporaries made since mark by one operand that may not run (a branch of `?:`, the right

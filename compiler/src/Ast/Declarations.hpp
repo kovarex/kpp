@@ -290,6 +290,7 @@ struct VariableDecl : Decl
   QualifiedName name;
   Expr* init = nullptr;
   bool bracedInit = false;
+  bool parenthesizedInit = false; // An init-capture's `[x(v)]`, which initializes directly, as `[x{v}]` does.
   // A hidden `auto&& a = get<i>(e)` that a tuple-like structured binding names (the resolver's
   // tupleBindings); the binding's name node in the object's list points at it (resolved).
   bool tupleBinding = false;

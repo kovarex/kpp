@@ -1,5 +1,5 @@
-// spec: an implicit or defaulted copy or move constructor direct-initializes each base and member from the other's ([class.copy.ctor] 14), so by a constructor template of its class where overload resolution prefers it to the copy and move constructors
-// factorio: none; until 2026-12-22 the copy or move constructor was run, or the bytes copied, silently
+// spec: an implicit or defaulted copy or move constructor direct-initializes each base and member from the other's ([class.copy.ctor] 14), so by a constructor template of its class, marked implicit or not, where overload resolution prefers it to the copy and move constructors; a class with such a part is not trivially copyable, and one whose own copy and move constructors a requires clause leaves out is copied and moved by the template
+// factorio: none; until 2026-12-23 the copy or move constructor was run, or the bytes copied, silently, and an object with a part that only the template takes was not copied (an error)
 struct Taking
 {
   constexpr Taking(i32 number) : number(number) {}
@@ -18,7 +18,7 @@ struct Plain
 
   template<typename U>
     requires std::isSame<U, Plain>
-  implicit constexpr Plain(U& other) : number(other.number + 200) {}
+  constexpr Plain(U& other) : number(other.number + 200) {}
 
   i32 number = 0;
 };
@@ -46,6 +46,23 @@ struct Based : Taking
   mutable Plain plain;
 };
 
+template<typename T> struct Unmet
+{
+  constexpr Unmet(i32 number) : number(number) {}
+  constexpr Unmet(const Unmet& other) requires std::isSame<T, void> : number(other.number + 100) {}
+  constexpr Unmet(Unmet&& other) requires std::isSame<T, void> : number(other.number + 300) {}
+  template<typename U> constexpr Unmet(U& other) : number(other.number + 500) {}
+
+  i32 number = 0;
+};
+
+struct Held
+{
+  Unmet<i32> unmet;
+  Unmet<void> met;
+};
+
+constexpr i32 digestOf(const Held& object) { return object.unmet.number * 1000 + object.met.number; }
 constexpr i32 digestOf(const Implicit& object) { return object.taking.number * 1000 + object.plain.number; }
 constexpr i32 digestOf(const Said& object) { return object.taking.number * 1000 + object.plain.number; }
 constexpr i32 digestOf(const Based& object) { return object.number * 1000 + object.plain.number; }
@@ -70,12 +87,17 @@ constexpr i32 run(i32 way, T object)
 
 constexpr i32 IMPLICIT = run<Implicit>(0, Implicit{Taking(1), Plain(2)}) + run<Implicit>(1, Implicit{Taking(1), Plain(2)}) * 3 +
                          run<Implicit>(2, Implicit{Taking(1), Plain(2)}) * 7;
+constexpr i32 HELD = run<Held>(0, Held{Unmet<i32>(1), Unmet<void>(2)}) + run<Held>(2, Held{Unmet<i32>(1), Unmet<void>(2)}) * 3;
 constexpr i32 SAID = run<Said>(0, Said(1)) + run<Said>(1, Said(1)) * 3 + run<Said>(2, Said(1)) * 7;
 
 i32 main()
 {
   for (i32 way = 0; way < 3; ++way)
     std::println(run<Implicit>(way, Implicit{Taking(1), Plain(2)}), " ", run<Said>(way, Said(1)), " ", run<Based>(way, Based(1)));
-  std::println(IMPLICIT, " ", SAID);
+  for (i32 way = 0; way < 3; ++way)
+    std::print(run<Held>(way, Held{Unmet<i32>(1), Unmet<void>(2)}), " ");
+  std::println("held");
+  std::println(IMPLICIT, " ", SAID, " ", HELD);
+  std::println("trivially copyable: ", std::isTriviallyCopyable<Plain>, " ", std::isTriviallyCopyable<Implicit>);
   return 0;
 }

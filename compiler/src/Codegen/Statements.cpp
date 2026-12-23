@@ -189,8 +189,6 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
   bool isRef = t->isReference();
   if (isRef && !v->init)
     unsupported(v, "a reference without an initializer");
-  if (isRef && (v->flags & DF_ThreadLocal) && !(isLvalueExpression(v->init) || (v->init->ty && v->init->ty->isReference())))
-    unsupported(v, "a thread_local reference bound to a temporary");
   bool shared = nestedNamesOf(bodyNow).named.count(v) != 0;
   FunctionDecl* plain = shared ? plainWriter(v) : nullptr;
   std::string name = staticLocalName(plain ? functionName(plain, {}, nullptr) : currentFunctionName, v);
@@ -310,9 +308,9 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
   else if (isRef)
     append(fn, "  store ptr ", staticReferenceTarget(v, name, t, v->init, v, perThread), ", ptr ", object, "\n");
   else if (v->init && (isAggregate(t) || (t->kind == TyKind::Array && v->init->kind == NodeKind::BraceInitExpr)))
-    initializeExtending(object, t, v, v->init, name, (v->flags & DF_ThreadLocal) != 0);
+    initializeExtending(object, t, v, v->init, name, (v->flags & DF_ThreadLocal) != 0, initializationContext(v->bracedInit));
   else if (v->init)
-    initializeFrom(object, t, v->init, v, scalarContext(t, v->bracedInit)); // (`static bool b = x;` copies, `static bool b{x};` does not)
+    initializeFrom(object, t, v->init, v, initializationContext(v->bracedInit)); // (`static bool b = x;` copies, `static bool b{x};` does not)
   else if (isClass(t))
     defaultConstructVariable(object, t, v, name, perThread);
   else if (global.enumWithConstructors(t))
@@ -320,9 +318,9 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
   else if (t->kind == TyKind::Array && needsConstruction(t, v))
     defaultConstructVariable(object, t, v, name, perThread);
   destroyTemps(); // (the claim's cleanup with them: the initializer returned)
-  if (perThread && !isRef)
-    registerThreadExits(object, t, v); // destroyed when the thread ends ([basic.stc.thread] 2)
-  else if (!perThread)
+  if (perThread)
+    registerThreadExits(object, isRef ? types.voidType() : t, v); // destroyed when the thread ends ([basic.stc.thread] 2)
+  else
     registerProgramExits(name, isRef ? types.voidType() : t, v); // destroyed at the program's end, as a global ([basic.start.term] 3)
   staticTemporaries = std::move(outerTemporaries);
   append(fn, "  store atomic i8 ", std::string(perThread ? "1" : "2"), ", ptr ", guard, " release, align 1\n");
@@ -330,106 +328,36 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
   startBlock(done);
 }
 
-auto codegen::Emitter::extendedElementsOf(Expr* init, const Ty* cls, Node* at) -> std::vector<const Expr*>
-{
-  std::vector<const Expr*> elements;
-  while (init && init->kind == NodeKind::ParenExpr)
-    init = static_cast<ParenExpr*>(init)->inner;
-  if (init && init->kind == NodeKind::ConditionalExpr)
-  {
-    // `Holder h = c ? Holder{T(1)} : Holder{T(2)};`: the branch that runs initializes h itself (initializeFrom).
-    elements = extendedElementsOf(static_cast<ConditionalExpr*>(init)->then, cls, at);
-    std::vector<const Expr*> others = extendedElementsOf(static_cast<ConditionalExpr*>(init)->else_, cls, at);
-    elements.insert(elements.end(), others.begin(), others.end());
-    return elements;
-  }
-  if (init && init->kind == NodeKind::FunctionalCastExpr)
-  {
-    // A list naming the class (`Holder h = Holder{T(3)}`, `auto h = ...`, `const Holder& r = ...`):
-    // the prvalue initializes the object itself ([dcl.init.general] 17.6.1, [expr.type.conv] 2), its
-    // list as the variable's own would, when the class is an aggregate (a constructor's arguments
-    // are its parameters'). Until 2026-11-08 such temporaries died with the declaration, as clang 19
-    // has them; g++ 13 and MSVC keep them, as the standard says.
-    auto* c = static_cast<FunctionalCastExpr*>(init);
-    const Ty* named = init->ty ? withCurrentArgs(types.unqualified(types.stripRef(init->ty))) : nullptr;
-    if (!c->braced || c->args.size() != 1 || c->args[0]->kind != NodeKind::BraceInitExpr || !cls || !named || !isClass(named) || !isClass(cls) ||
-        types.isDependent(named) || types.isDependent(cls) || canonicalClass(named, at) != canonicalClass(cls, at) ||
-        constructorsTake(classDef(named->decl, at), named, static_cast<BraceInitExpr*>(c->args[0])->args, at))
-      return elements;
-    init = c->args[0];
-  }
-  if (!init || init->kind != NodeKind::BraceInitExpr || static_cast<BraceInitExpr*>(init)->text)
-    return elements;
-  // A class with constructors takes its list as a constructor's arguments, whose temporaries die with
-  // the statement (a parameter's); an aggregate's and an array's elements initialize its parts.
-  // (a struct's list no constructor of which takes it: its members', design.md 30)
-  if (cls && isClass(cls) && !types.isDependent(cls) && constructorsTake(classDef(cls->decl, at), cls, static_cast<BraceInitExpr*>(init)->args, at))
-    return elements;
-  // The elements of its lists (`Outer o{{T(3)}, 4}`, `Holder hs[2] = {{T(1)}, {T(2)}}`) and the nested
-  // lists themselves (`Holder h{{1, 2}}`: the list a reference member binds makes the temporary), not
-  // those of a list inside an element (a call's argument `f(Holder{T(2)})`, whose temporary dies with
-  // the statement).
-  auto collect = [&](auto& self, Expr* e) -> void
-  {
-    while (e && e->kind == NodeKind::ParenExpr)
-      e = static_cast<ParenExpr*>(e)->inner;
-    if (!e)
-      return;
-    elements.push_back(e);
-    if (e->kind == NodeKind::BraceInitExpr && !static_cast<BraceInitExpr*>(e)->text)
-      for (Expr* a : static_cast<BraceInitExpr*>(e)->args)
-        self(self, a);
-  };
-  for (Expr* a : static_cast<BraceInitExpr*>(init)->args)
-    collect(collect, a);
-  return elements;
-}
-
-auto codegen::Emitter::boundObjectWithLists(Expr* init, Node* at) -> const Expr*
-{
-  const Expr* object = temporaryOfSubobject(init);
-  while (!object && init && init->kind == NodeKind::ParenExpr)
-    init = static_cast<ParenExpr*>(init)->inner;
-  if (!object)
-    object = init;
-  if (!object || object->kind == NodeKind::BraceInitExpr || !object->ty || !object->ty->isKnown() || object->ty->isReference() ||
-      isLvalueExpression(object))
-    return nullptr;
-  const Ty* t = withCurrentArgs(types.unqualified(object->ty));
-  return !types.isDependent(t) && holdsList(t, at) ? object : nullptr;
-}
-
-codegen::Emitter::ExtendingScope::ExtendingScope(Emitter& e, const std::vector<const Expr*>& elements, const std::string& staticName, bool threadLocal, uint32_t count,
-                                                 const std::string& object)
+codegen::Emitter::ExtendingScope::ExtendingScope(Emitter& e, const std::string& object, const std::string& staticName, bool threadLocal)
   : e(e)
-  , outerElements(e.extendingElements)
-  , outerExtended(std::move(e.extendedTemporaries))
+  , outerParts(std::move(e.extendingParts))
+  , outerObjects(std::move(e.extendingObjects))
+  , outerTemporaries(std::move(e.extendedTemporaries))
   , outerStatic(std::move(e.extendingStatic))
   , outerThreadLocal(e.extendingThreadLocal)
   , outerCount(e.extendingCount)
-  , outerParts(std::move(e.extendingParts))
-  , outerObject(e.extendingObject)
+  , outerInConstructor(e.extendingInConstructor)
 {
   e.extendingParts.clear();
   if (!object.empty())
     e.extendingParts.insert(object);
-  e.extendingObject = nullptr;
+  e.extendingObjects.clear();
   e.extendedTemporaries.clear();
-  e.extendingElements = &elements;
   e.extendingStatic = staticName;
   e.extendingThreadLocal = threadLocal;
-  e.extendingCount = count;
+  e.extendingCount = 0;
+  e.extendingInConstructor = false;
 }
 
 codegen::Emitter::ExtendingScope::~ExtendingScope()
 {
-  e.extendingElements = outerElements;
-  e.extendedTemporaries = std::move(outerExtended);
+  e.extendingParts = std::move(outerParts);
+  e.extendingObjects = std::move(outerObjects);
+  e.extendedTemporaries = std::move(outerTemporaries);
   e.extendingStatic = std::move(outerStatic);
   e.extendingThreadLocal = outerThreadLocal;
   e.extendingCount = outerCount;
-  e.extendingParts = std::move(outerParts);
-  e.extendingObject = outerObject;
+  e.extendingInConstructor = outerInConstructor;
 }
 
 auto codegen::Emitter::ExtendingScope::keepInScope() -> void
@@ -446,40 +374,51 @@ auto codegen::Emitter::ExtendingScope::keepInScope() -> void
 }
 
 auto codegen::Emitter::initializeExtending(const std::string& slot, const Ty* t, VariableDecl* v, Expr* init, const std::string& staticName, bool threadLocal,
-                                           ConversionContext arrayContext) -> void
+                                           ConversionContext context) -> void
 {
-  std::vector<const Expr*> elements;
-  if (!isLambda(t))
-    elements = extendedElementsOf(init, t, v);
-  // A class's `T x = v;` and `= Holder{...}` copy-initialize (`T x(v)` and `T x{v}` are a cast and a
-  // list, each its own path); an array as its caller says.
-  ConversionContext context = isLambda(t) ? ConversionContext::Unknown
-                              : !isClass(t) ? arrayContext
-                              : elements.empty() || init->kind != NodeKind::BraceInitExpr ? ConversionContext::Copy
-                                                                                         : ConversionContext::Unknown;
-  const bool lists = holdsList(t, v);
-  if (elements.empty() && !lists)
-  {
-    initializeFrom(slot, t, init, v, context);
-    return;
-  }
-  ExtendingScope extending(*this, elements, staticName, threadLocal, 0, lists ? slot : std::string());
+  std::optional<ExtendingScope> extending;
+  if (bindsTemporaries(t, v))
+    extending.emplace(*this, slot, staticName, threadLocal);
   initializeFrom(slot, t, init, v, context);
-  extending.keepInScope(); // (a local's: destroyed when its scope ends, after v, pushed after them)
+  if (extending)
+    extending->keepInScope(); // (a local's: destroyed when its scope ends, after v, pushed after them)
 }
 
 auto codegen::Emitter::defaultConstructVariable(const std::string& slot, const Ty* t, Node* at, const std::string& staticName, bool threadLocal) -> void
 {
-  const std::vector<const Expr*> none;
   std::optional<ExtendingScope> extending;
-  if (holdsList(t, at))
-    extending.emplace(*this, none, staticName, threadLocal, 0, slot);
+  if (bindsTemporaries(t, at))
+    extending.emplace(*this, slot, staticName, threadLocal);
   if (t->kind == TyKind::Array)
     constructArray(slot, t, at);
   else
     defaultConstruct(slot, t, at);
   if (extending)
     extending->keepInScope();
+}
+
+auto codegen::Emitter::temporarySlot(const Ty* t, bool kept, Node* at) -> std::string
+{
+  if (!kept)
+    return newObjectSlot(t, at);
+  if (extendingInConstructor)
+    fail(at, "a temporary " + types.toString(types.unqualified(t), &symbols) +
+                 " bound to a reference of the object that a constructor makes: it would end with the constructor (C++ refuses it, [class.base.init] 8)");
+  const std::string slot = extendingStatic.empty() ? newObjectSlot(t, at) : staticTemporary(t, at);
+  extendingParts.insert(slot);
+  return slot;
+}
+
+auto codegen::Emitter::ownTemporary(const std::string& slot, const Ty* t, bool kept, Node* at) -> void
+{
+  if (kept && !extendingStatic.empty())
+    keepStaticTemporary(slot, t, at);
+  else if (needsDestruction(t, at))
+  {
+    statementTemps.push_back({slot, t});
+    if (kept)
+      extendedTemporaries.push_back(slot);
+  }
 }
 
 auto codegen::Emitter::keepStaticTemporary(const std::string& addr, const Ty* type, Node* at) -> void
@@ -499,7 +438,7 @@ auto codegen::Emitter::staticTemporary(const Ty* type, Node* at) -> std::string
   addOwnedEntry(name + (extendingThreadLocal ? " = internal thread_local global " : " = internal global ") + llType(type, at) + " " + zeroImage(type, at) +
                 alignSuffix(type, 0, at) + "\n");
   if (extendingThreadLocal)
-    name = threadLocalAddress(name); // (this thread's)
+    name = threadLocalAddress(name, true); // (this thread's)
   return name;
 }
 
@@ -508,189 +447,222 @@ auto codegen::Emitter::referenceInitializer(VariableDecl* v, Expr* init, const T
   if (init->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(init)->type == v->type &&
       static_cast<FunctionalCastExpr*>(init)->args.size() == 1)
     init = static_cast<FunctionalCastExpr*>(init)->args[0];
-  if (init->kind == NodeKind::BraceInitExpr && !static_cast<BraceInitExpr*>(init)->text && static_cast<BraceInitExpr*>(init)->args.size() == 1 &&
-      static_cast<BraceInitExpr*>(init)->designators.empty())
-  {
-    // A reference to an array given one value that is no such array (`const int (&r)[3] = {9};`):
-    // the list makes a temporary array, the value its first element and the others zero, never the
-    // reference bound to the value ([dcl.init.list] 3.9 and 3.10: one element binds directly only
-    // what it is related to). Until 2026-11-08 the reference was bound to a lone 9, and r[1] read
-    // past it.
-    Expr* only = static_cast<BraceInitExpr*>(init)->args[0];
-    const Ty* array = refTy ? types.stripRef(refTy) : nullptr;
-    const Ty* given = only->kind != NodeKind::BraceInitExpr && only->ty && only->ty->isKnown() ? types.stripRef(only->ty) : nullptr;
-    // So does one to an aggregate class given a list or one value of an unrelated type (`const Holder&
-    // r = {T(1)};`): the list aggregate-initializes a temporary of the class (3.10), its reference
-    // members' temporaries living as long as it (declareLocal), never the value bound or converted
-    // (until 2026-11-08 "a conversion from T to Holder").
-    const Ty* referenced = array ? types.unqualified(array) : nullptr;
-    const Ty* givenClass = given ? withCurrentArgs(types.unqualified(given)) : nullptr;
-    std::vector<std::pair<std::string, uint32_t>> path;
-    // (A class only declared makes no temporary: its one element is bound, `Handle& r{*p}`, or the binding's error
-    // says that it needs its layout.)
-    bool aggregateList = referenced && isClass(referenced) && !types.isDependent(referenced) && !declaredOnly(referenced) &&
-                         !typedUnionOf(referenced, init) && !hasUserConstructors(classDef(referenced->decl, init)) &&
-                         (only->kind == NodeKind::BraceInitExpr || given) &&
-                         !(givenClass && isClass(givenClass) && !types.isDependent(givenClass) &&
-                           (sameClass(givenClass, referenced, init) || basePath(givenClass, referenced, path, init)));
-    if (!aggregateList && (!array || array->kind != TyKind::Array ||
-                           (given && given->kind == TyKind::Array && given->count == array->count && llType(given, init) == llType(array, init))))
-      init = only;
-  }
+  return boundInitializer(init, refTy, v);
+}
+
+auto codegen::Emitter::boundInitializer(Expr* init, const Ty* refTy, Node* at) -> Expr*
+{
+  Expr* bound = boundListElement(init, refTy, at);
+  const Ty* referenced = refTy ? types.unqualified(types.stripRef(refTy)) : nullptr;
+  if (bound != init || init->kind != NodeKind::BraceInitExpr || !referenced || !isClass(referenced))
+    return bound;
+  // The list makes a temporary of the class, by whichever constructor or members its value chooses (`const Holder& r =
+  // {T(1)};`, `const Vector<i32>& list = {5};`), its reference members' temporaries living as long as it (declareLocal). Not
+  // so a class only declared, whose binding's error says that it needs its layout, a typed union, made from an alternative's
+  // value, and a class with constructors that the reference binds no temporary of (`Text& t{wrapper};`, which C++ refuses, is
+  // bound to what the wrapper's conversion function refers to).
+  auto* list = static_cast<BraceInitExpr*>(init);
+  const bool temporaryToo = refTy->kind == TyKind::RRef || types.stripRef(refTy)->isConst;
+  const bool one = !list->text && list->args.size() == 1 && list->designators.empty();
+  if (one && (types.isDependent(referenced) || declaredOnly(referenced) || typedUnionOf(referenced, init) ||
+              (!temporaryToo && hasUserConstructors(classDef(referenced->decl, init)))))
+    return list->args[0];
   return init;
+}
+
+auto codegen::Emitter::boundListElement(Expr* init, const Ty* refTy, Node* at) -> Expr*
+{
+  auto* list = init && init->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(init) : nullptr;
+  if (!refTy || !refTy->isReference() || !list || list->text || list->args.size() != 1 || !list->designators.empty())
+    return init;
+  Expr* only = list->args[0];
+  const Ty* bound = types.stripRef(refTy);
+  const Ty* referenced = types.unqualified(bound);
+  const Ty* given = only->kind != NodeKind::BraceInitExpr && only->ty && only->ty->isKnown() ? withCurrentArgs(types.stripRef(only->ty)) : nullptr;
+  if (given && types.isDependent(given))
+    given = nullptr;
+  if (bound->kind == TyKind::Array)
+    return given && given->kind == TyKind::Array && given->count == bound->count && llType(given, at) == llType(bound, at) ? only : init;
+  if (!isClass(referenced)) // (an object of a class makes a temporary, boundByConversion)
+    return only->kind == NodeKind::BraceInitExpr || (listedObject(init) && !isLambda(referenced) && (refTy->kind == TyKind::RRef || bound->isConst)) ? init : only;
+  const Ty* object = given ? types.unqualified(given) : nullptr;
+  std::vector<std::pair<std::string, uint32_t>> path;
+  return object && isClass(object) && (sameClass(object, referenced, at) || basePath(object, referenced, path, at)) ? only : init;
 }
 
 auto codegen::Emitter::referenceCastOperand(Expr* e) -> Expr*
 {
   if (!e || !e->ty || !e->ty->isReference())
     return nullptr;
-  if (e->kind == NodeKind::CastExpr)
-    return static_cast<CastExpr*>(e)->operand;
-  auto* c = e->kind == NodeKind::NamedCastExpr ? static_cast<NamedCastExpr*>(e) : nullptr;
-  return c && (c->castKind == Kw::static_cast_ || c->castKind == Kw::const_cast_) ? c->operand : nullptr;
+  return e->kind == NodeKind::CastExpr ? static_cast<CastExpr*>(e)->operand : e->kind == NodeKind::NamedCastExpr ? static_cast<NamedCastExpr*>(e)->operand : castByName(e);
 }
 
-auto codegen::Emitter::castNamesOperand(Expr* cast, Expr* operand) -> bool
-{
-  const Ty* from = operand->ty ? withCurrentArgs(types.unqualified(types.stripRef(operand->ty))) : nullptr;
-  const Ty* to = withCurrentArgs(types.unqualified(types.stripRef(cast->ty)));
-  return from && isClass(from) && isClass(to) && isOrDerivesFrom(from, to, cast);
-}
-
-auto codegen::Emitter::temporaryOfSubobject(Expr* init) -> Expr*
-{
-  // `.member` (not `->`), a built-in subscript of an array (`make().items[1]`: an array of a
-  // temporary is a part of it; a pointer's or an operator[]'s element is not) and a cast to a reference
-  // (`static_cast<T&&>(make().t)`, `(const T&)make().t`; to a base, its base part) designate a part of their operand.
-  // Until 2026-11-07 only `.` was followed: `const T& x = make().items[1];` destroyed the
-  // temporary at the end of the statement and left x dangling.
-  bool part = false;
-  Expr* e = designatedObject(init, part);
-  return part && e && e->ty && !e->ty->isReference() && isClass(e->ty) && !isLvalueExpression(e) ? e : nullptr;
-}
-
-auto codegen::Emitter::temporariesOfSubobject(Expr* init) -> std::vector<const Expr*>
+auto codegen::Emitter::boundObjects(Expr* init) -> std::vector<const Expr*>
 {
   std::vector<const Expr*> objects;
-  temporariesOfSubobject(init, objects);
+  std::vector<Expr*> naming{init};
+  while (!naming.empty())
+  {
+    Expr* e = naming.back();
+    naming.pop_back();
+    if (!e)
+      continue;
+    auto* index = e->kind == NodeKind::IndexExpr ? static_cast<IndexExpr*>(e) : nullptr;
+    auto* binary = e->kind == NodeKind::BinaryExpr && !static_cast<BinaryExpr*>(e)->isKeyword ? static_cast<BinaryExpr*>(e) : nullptr;
+    auto* conditional = e->kind == NodeKind::ConditionalExpr ? static_cast<ConditionalExpr*>(e) : nullptr;
+    if (e->kind == NodeKind::ParenExpr)
+      naming.push_back(static_cast<ParenExpr*>(e)->inner);
+    else if (e->kind == NodeKind::HeldExpr)
+      naming.push_back(static_cast<HeldExpr*>(e)->holder->inner); // (`make().name ?: other`)
+    else if (isMemberPart(e))
+      naming.push_back(static_cast<MemberExpr*>(e)->base);
+    else if (index && index->base && index->base->ty &&
+             (types.unqualified(types.stripRef(index->base->ty))->kind == TyKind::Array || typedUnionOf(index->base->ty, e)))
+      naming.push_back(index->base); // `make().items[1]`; `makeAction()[Action::Tag::Move]`, the alternative that a typed union holds
+    else if (binary && P(binary->op) == P::Comma && binary->call != OperatorCall::Function)
+      naming.push_back(binary->rhs); // `(count(), make().name)`
+    else if (binary && P(binary->op) == P::DotStar && binary->rhs && binary->rhs->ty && types.stripRef(binary->rhs->ty)->kind == TyKind::MemberPointer &&
+             e->ty && types.stripRef(e->ty)->kind != TyKind::Function)
+      naming.push_back(binary->lhs); // `Wrap{T(1)}.*(&Wrap::t)`, a data member's pointer
+    else if (Expr* operand = referenceCastOperand(e))
+    {
+      objects.push_back(e); // (the temporary that it converts its operand to, castToReference)
+      naming.push_back(operand);
+    }
+    else if (Expr* list = listByName(e))
+    {
+      objects.push_back(e); // (the temporary that the list makes, or the element itself)
+      naming.push_back(boundInitializer(list, e->ty, e));
+    }
+    else if (Expr* goesOn = conditional ? branchBesideThrow(conditional) : nullptr)
+      naming.push_back(goesOn);
+    else if (conditional && conditional->then && e->ty && (e->ty->isReference() || isLvalueExpression(e)))
+    {
+      for (Expr* operand : {conditional->then, conditional->else_})
+        if (!conditionalConverts(operand, e->ty, e)) // (what a conversion function gives is no part of the object it converts)
+          naming.push_back(operand);
+    }
+    else if (e->ty && e->ty->isKnown() && !e->ty->isReference() && !types.isDependent(e->ty) && !isLvalueExpression(e) &&
+             (isAggregate(types.unqualified(e->ty)) || (e->kind == NodeKind::FunctionalCastExpr && isArrayBraces(e))))
+      objects.push_back(e);
+  }
   return objects;
 }
 
-auto codegen::Emitter::temporariesOfSubobject(Expr* init, std::vector<const Expr*>& objects) -> void
+auto codegen::Emitter::extendedTemporary(Expr* e) -> std::optional<Value>
 {
-  bool part = false;
-  Expr* e = designatedObject(init, part);
-  if (auto* c = e && e->kind == NodeKind::ConditionalExpr && e->ty && e->ty->isReference() ? static_cast<ConditionalExpr*>(e) : nullptr; c && c->then)
+  if (!e->ty || e->ty->isReference() || std::find(extendingObjects.begin(), extendingObjects.end(), e) == extendingObjects.end())
+    return std::nullopt;
+  Restore objects(extendingObjects);
+  extendingObjects.clear(); // (the temporaries of its own operands are the statement's)
+  const Ty* t = withCurrentArgs(types.unqualified(e->ty));
+  // What an operator function gives of a class without a destructor, which is copied as its bytes, is the temporary itself, where
+  // the call made it (`for (const Position& p : box)`, whose iterator gives a Position): initializeFrom leaves such a call to the
+  // inliner and copies its result.
+  if (isClass(t) && extendingStatic.empty() && !extendingInConstructor && isOperatorResult(e) && !needsDestruction(t, e) &&
+      assignsBitwise(t, e) && relocatesBitwise(t, e))
   {
-    for (Expr* operand : {c->then, c->else_})
-      if (!conditionalConverts(operand, c->ty, c)) // (what a conversion function gives is no part of the object it converts)
-        temporariesOfSubobject(operand, objects);
+    const Value made = rvalue(e);
+    if (made.isTemporary && isClass(made.ty) && sameClass(made.ty, t, e))
+      return Value{made.text, t};
+    const std::string slot = temporarySlot(t, true, e);
+    constructFromValue(slot, made, e, t, e);
+    return Value{slot, t};
   }
-  else if (Expr* object = temporaryOfSubobject(init))
-    objects.push_back(object);
+  const std::string slot = temporarySlot(t, true, e);
+  if (t->kind == TyKind::Array)
+    arrayTemporary(e, t, e, slot);
+  else
+    initializeFrom(slot, t, e, e);
+  ownTemporary(slot, t, true, e);
+  return t->kind == TyKind::Array ? load(slot, t, e) : Value{slot, t};
 }
 
-auto codegen::Emitter::designatedObject(Expr* init, bool& part) -> Expr*
+auto codegen::Emitter::boundPlace(Expr* e, bool kept) -> std::string
 {
-  Expr* e = init;
-  for (;;)
+  Restore objects(extendingObjects);
+  extendingObjects = kept ? boundObjects(e) : std::vector<const Expr*>();
+  return lvalue(e);
+}
+
+auto codegen::Emitter::referenceTarget(const Ty* refTy, Expr* init, bool direct, bool kept, Node* at, const char* whose) -> std::string
+{
+  const Ty* target = types.unqualified(types.stripRef(refTy));
+  // `const P& x = {6, 1};`, `P&& y = {7, 2};`, `const i32 (&r)[3] = {1, 2, 3};`: the list initializes a temporary of the type
+  // referred to ([dcl.init.list] 3.10).
+  if (target->kind == TyKind::Array ? isArrayBraces(init) : isClass(target) && init->kind == NodeKind::BraceInitExpr)
   {
-    if (!e)
-      return nullptr;
-    if (e->kind == NodeKind::ParenExpr)
-      e = static_cast<ParenExpr*>(e)->inner;
-    else if (e->kind == NodeKind::MemberExpr && static_cast<MemberExpr*>(e)->op != P::Arrow && !static_cast<MemberExpr*>(e)->dynamicMember)
-      part = true, e = static_cast<MemberExpr*>(e)->base;
-    else if (Expr* b = e->kind == NodeKind::IndexExpr ? static_cast<IndexExpr*>(e)->base : nullptr;
-             b && b->ty && types.unqualified(types.stripRef(b->ty))->kind == TyKind::Array)
-      part = true, e = b;
-    else if (Expr* operand = referenceCastOperand(e))
-      part = part || castNamesOperand(e, operand), e = operand;
-    else if (auto* b = e->kind == NodeKind::BinaryExpr ? static_cast<BinaryExpr*>(e) : nullptr;
-             b && !b->isKeyword && P(b->op) == P::DotStar && b->rhs && b->rhs->ty && types.stripRef(b->rhs->ty)->kind == TyKind::MemberPointer &&
-             e->ty && types.stripRef(e->ty)->kind != TyKind::Function)
-      part = true, e = b->lhs; // `Wrap{T(1)}.*(&Wrap::t)`, a data member's pointer ([class.temporary] 6; until 2026-11-08 it dangled)
-    else if (auto* b = e->kind == NodeKind::BinaryExpr ? static_cast<BinaryExpr*>(e) : nullptr;
-             b && !b->isKeyword && P(b->op) == P::Comma && b->call != OperatorCall::Function)
-      e = b->rhs; // `(count(), make().name)`
+    const std::string slot = temporarySlot(target, kept, at);
+    if (target->kind == TyKind::Array)
+      arrayTemporary(init, target, at, slot);
     else
-      return e;
+      initializeFrom(slot, target, init, at);
+    ownTemporary(slot, target, kept, at);
+    return slot;
   }
+  const Ty* given = init->ty && init->ty->isKnown() ? withCurrentArgs(types.unqualified(types.stripRef(init->ty))) : nullptr;
+  if (given && types.isDependent(given))
+    given = nullptr;
+  // `const Sorted& r = path;`, `const String& s = "text";`, `const Label& l = wrapper;`: what a conversion function of the class of
+  // init refers to or gives, or the temporary that a converting constructor makes of it.
+  if (given && isClass(target) && !(isClass(given) && (sameClass(given, target, at) || isOrDerivesFrom(given, target, at))))
+  {
+    if (isClass(given))
+      if (std::optional<std::string> address = boundByConversion(refTy, init, direct, at, nullptr, kept))
+        return *address;
+    if (typedUnionOf(target, at) || (!isClass(given) && findConstructor(target, {argumentType(init, init->ty, types)}, at)))
+      return convertedTemporary(target, init, at, kept);
+  }
+  if (!isClass(target) && !(isLambda(target) && given && isClass(given))) // (a class derived from a closure's type: its base's part)
+    return scalarReferenceTarget(refTy, init, at, direct, kept);
+  Restore objects(extendingObjects);
+  extendingObjects = kept ? boundObjects(init) : std::vector<const Expr*>();
+  Value object = rvalue(init);
+  std::string address = object.text;
+  if (isClass(object.ty) && !types.isDependent(object.ty) && !sameClass(object.ty, target, at))
+  {
+    // An object of a derived class: its base's part. (Else one whose class the checker left open.)
+    std::vector<std::pair<std::string, uint32_t>> path;
+    const bool toBase = basePath(object.ty, target, path, at);
+    // (`Label&& l = wrapper;` with `operator const Label&()`: what the function gives is an lvalue, which a `T&&` binds no more than
+    // one named, [dcl.init.ref] 5.4; nor the const object that an `operator const Label()` gives)
+    const Ty* owner = nullptr;
+    TemplateArgs opArgs;
+    if (refTy->kind == TyKind::RRef && !toBase)
+      if (FunctionDecl* op = conversionOperator(conversionObject(object), target, at, &owner, false, &opArgs))
+        if (const Ty* returned = conversionReturns(op, owner, &opArgs))
+        {
+          const bool named = returned->kind == TyKind::LRef;
+          if (named || (types.stripRef(returned)->isConst && !types.stripRef(refTy)->isConst))
+            fail(at, "the " + types.toString(refTy, &symbols) + " " + whose + " given the " + (named ? "lvalue" : "const object") + " that a conversion function of " +
+                         types.toString(object.ty, &symbols) + " gives (" + types.toString(returned, &symbols) + "): " +
+                         (named ? "an rvalue reference binds only a temporary or what move() gives" : "a reference that is not to const binds no const object"));
+        }
+    const Value part = convert(object, target, at);
+    address = part.text;
+    if (!toBase)
+      object = part;
+  }
+  if (kept && object.isTemporary)
+  {
+    // (made by an expression whose class the checker left open, none of boundObjects)
+    if (!extendingStatic.empty() || extendingInConstructor)
+      unsupported(at, "a reference that outlives this code bound to a temporary whose class the type checker left open");
+    extendedTemporaries.push_back(object.text);
+  }
+  return address;
+}
+
+auto codegen::Emitter::initializesDirectly(const VariableDecl* v, const Expr* written, const Expr* init) -> bool
+{
+  return v->bracedInit || (written && written->kind == NodeKind::FunctionalCastExpr && init != written);
 }
 
 auto codegen::Emitter::staticReferenceTarget(VariableDecl* v, const std::string& name, const Ty* t, Expr* init, Node* at, bool perThread) -> std::string
 {
   init = referenceInitializer(v, init, t);
-  // `static const T& r = static_cast<const T&>(make());`: r is bound to what was made, or to its base part
-  for (Expr* e = init; e;)
-  {
-    while (e->kind == NodeKind::ParenExpr)
-      e = static_cast<ParenExpr*>(e)->inner;
-    Expr* operand = referenceCastOperand(e);
-    if (!operand && e->ty && !e->ty->isReference() && isClass(e->ty) && !isLvalueExpression(e))
-      init = e;
-    e = operand && castNamesOperand(e, operand) ? operand : nullptr;
-  }
-  {
-    // A member of a temporary (`const int& n = make().id;`) would keep the whole temporary.
-    if (!temporariesOfSubobject(init).empty())
-      unsupported(at, "a reference of static storage bound to a member of a temporary");
-  }
-  uint32_t temporaries = 0;
-  auto temporary = [&](const Ty* type)
-  {
-    extendingStatic = name;
-    extendingThreadLocal = perThread;
-    extendingCount = temporaries++;
-    std::string made = staticTemporary(type, at);
-    if (needsDestruction(type, at))
-      staticTemporaries.push_back({made, type}); // (destroyed at the program's or the thread's exit)
-    extendingStatic.clear();
-    return made;
-  };
-  const Ty* target = types.unqualified(types.stripRef(t));
-  const Ty* given = init->ty && init->ty->isKnown() && !types.isDependent(init->ty) ? withCurrentArgs(types.unqualified(types.stripRef(init->ty))) : nullptr;
-  bool named = isLvalueExpression(init) || (init->ty && init->ty->isReference());
-  if (!isClass(target) && !(isLambda(target) && given && isClass(given)))
-  {
-    if (named || (given && isClass(given)) || target->kind == TyKind::Function)
-      return scalarReferenceTarget(t, init, at, temporary);
-    std::string made = temporary(target);
-    initializeFrom(made, target, init, at);
-    return made;
-  }
-  std::vector<std::pair<std::string, uint32_t>> path;
-  bool same = given && isClass(given) && sameClass(given, target, at);
-  bool derived = given && isClass(given) && !same && basePath(given, target, path, at);
-  if (named && same)
-    return rvalue(init).text;
-  if (named && derived)
-    return convert(rvalue(init), target, at).text;
-  if (!same && !derived && given && isClass(given))
-  {
-    // An operator that gives a reference binds what it refers to; one that gives a value, as a
-    // converting constructor, makes the temporary below.
-    const Ty* owner = nullptr;
-    TemplateArgs opArgs;
-    if (FunctionDecl* op = conversionOperator(given, target, at, &owner, false, &opArgs))
-      if (const Ty* returned = conversionReturns(op, owner); returned && returned->isReference())
-        return convert(rvalue(init), target, at).text;
-  }
-  const Ty* made = derived ? given : target;
-  std::string object = temporary(made);
-  // (an aggregate's: the temporaries its reference members bind of static storage too, numbered after
-  // it, `static const Holder& r = Holder{T(1)};`, as a static so initialised keeps them; until
-  // 2026-11-08 they died at the end of the initializer)
-  std::vector<const Expr*> elements = extendedElementsOf(init, made, at);
-  const bool lists = holdsList(made, at);
-  if (elements.empty() && !lists)
-    initializeFrom(object, made, init, at);
-  else
-  {
-    ExtendingScope extending(*this, elements, name, perThread, temporaries, lists ? object : std::string());
-    initializeFrom(object, made, init, at);
-  }
-  return derived ? convert(Value{object, made}, target, at).text : object;
+  ExtendingScope extending(*this, std::string(), name, perThread);
+  return referenceTarget(t, init, initializesDirectly(v, v->init, init), true, at, "variable");
 }
 
 auto codegen::Emitter::debugAggregateBindings(VariableDecl* v) -> void
@@ -844,148 +816,20 @@ auto codegen::Emitter::declareLocal(VariableDecl* v, Expr* given) -> void
     if (rvalueReferenceGivenLvalue(t, init, v))
       fail(v, "the " + types.toString(t, &symbols) +
                   " variable given an lvalue of its type: an rvalue reference binds only a temporary or what move() gives, never the object itself");
-    // A member of a temporary (`const M& m = wrap(5).inner;`): the whole temporary lives as long as
-    // the reference ([class.temporary] 6), never only to the end of the statement, which left the
-    // reference dangling (until 2026-11-05).
-    size_t tempsBefore = statementTemps.size();
-    BoundTemporaries bound(*this, temporariesOfSubobject(init));
-    std::string addr;
-    const Ty* initClass = init->ty ? types.unqualified(types.stripRef(init->ty)) : nullptr;
-    if (isClass(types.stripRef(t)) || (isLambda(types.stripRef(t)) && isClass(initClass))) // (a class derived from a closure type binds its base subobject)
+    if (const Ty* array = types.stripRef(t); array->kind == TyKind::Array && isArrayBraces(init) && t->kind != TyKind::RRef && !array->isConst)
     {
-      // `const P& x = {6, 1};`, `P&& y = {7, 2};`: the list initializes a temporary of the referenced
-      // class, which lives as long as the reference ([dcl.init.ref] 5.4, [class.temporary] 6; until
-      // 2026-11-08 codegen refused the list).
-      if (init->kind == NodeKind::BraceInitExpr && isClass(types.stripRef(t)))
-      {
-        const Ty* target = types.unqualified(types.stripRef(t));
-        std::string tmp = newObjectSlot(target, v);
-        // (and the temporaries its reference members bind with it: `const Two& r = {T(1), T(2)};`,
-        // destroyed after it, as below)
-        std::vector<const Expr*> elements = extendedElementsOf(init, target, v);
-        {
-          ExtendingScope extending(*this, elements, std::string(), false, 0, holdsList(target, v) ? tmp : std::string());
-          initializeFrom(tmp, target, init, v);
-          extending.keepInScope();
-        }
-        if (needsDestruction(target, v))
-          scopes.back().push_back({tmp, target});
-        append(fn, "  store ptr ", tmp, ", ptr ", slot, "\n");
-        referenceByValue(locals[v], tmp);
-        return;
-      }
-      // `const Sorted& r = path;`, `const String& s = "text";`: a value of another type that is
-      // neither of a derived class nor converts by an operator binds to a temporary the class's
-      // converting constructor makes, which lives as long as the reference.
-      const Ty* target = types.unqualified(types.stripRef(t));
-      const Ty* initTy = init->ty ? withCurrentArgs(types.unqualified(types.stripRef(init->ty))) : nullptr;
-      if (initTy && initTy->isKnown() && !types.isDependent(initTy) && (!isClass(initTy) || !sameClass(initTy, target, v)))
-      {
-        std::vector<std::pair<std::string, uint32_t>> path;
-        const Ty* owner = nullptr;
-        TemplateArgs opArgs;
-        // (the value as it is, an lvalue or an rvalue: `B&& r = a;` of an lvalue a takes `implicit B(A&)`; until
-        // 2026-11-08 the constructor was looked for given an rvalue, "a conversion from A to B")
-        const Ty* given = argumentType(init, init->ty, types);
-        const Ty* object = given && !given->isReference() && isClass(given) ? types.rref(given) : given;
-        bool converts = isClass(initTy) && (basePath(initTy, target, path, v) || conversionOperator(object, target, v, &owner, false, &opArgs));
-        if (!converts && isClass(target) && findConstructor(target, {given}, v))
-        {
-          std::string tmp = newObjectSlot(target, v);
-          Expr* one = init;
-          constructInto(tmp, target, Span<Expr*>{&one, 1}, v, false, true); // (`const P& r = 5;` copy-initializes the temporary)
-          if (needsDestruction(target, v))
-            scopes.back().push_back({tmp, target});
-          append(fn, "  store ptr ", tmp, ", ptr ", slot, "\n");
-          referenceByValue(locals[v], tmp);
-          return;
-        }
-      }
-      // An aggregate temporary it binds (`const Holder& r = Holder{T(1)};`, `Holder&& r = ...`, a derived
-      // one for a base's reference): the temporaries its reference members bind live as long as it,
-      // destroyed after it, as a variable so initialised keeps them (extendedElementsOf). Until
-      // 2026-11-08 they died with the declaration, and r's members referred to destroyed objects.
-      std::vector<const Expr*> elements;
-      std::vector<std::pair<std::string, uint32_t>> basePathOfInit;
-      if (initTy && isClass(initTy) && isClass(target) && !types.isDependent(initTy) &&
-          (sameClass(initTy, target, v) || basePath(initTy, target, basePathOfInit, v)))
-        elements = extendedElementsOf(init, initTy, v);
-      std::optional<ExtendingScope> extending;
-      const Expr* listsOf = boundObjectWithLists(init, v);
-      if (!elements.empty() || listsOf)
-      {
-        extending.emplace(*this, elements, std::string(), false, 0);
-        extendingObject = listsOf;
-      }
-      Value o = rvalue(init);
-      if (extending)
-      {
-        extending->keepInScope();
-        extending.reset();
-      }
-      // `const Label& l = wrapper;`: an object of another class is converted, to its base or
-      // through its conversion operator (reference_wrapper's `operator T&()`), never bound as
-      // if it were the referenced class.
-      Value whole = o;
-      bool toBase = false;
-      if (const Ty* target = types.unqualified(types.stripRef(t)); isClass(o.ty) && !types.isDependent(o.ty) && !sameClass(o.ty, target, v))
-      {
-        std::vector<std::pair<std::string, uint32_t>> path;
-        toBase = basePath(o.ty, target, path, v);
-        // (`Label&& l = wrapper;` with `operator const Label&()`: what the function gives is an lvalue, which a `T&&` binds no
-        // more than one named, [dcl.init.ref] 5.4)
-        const Ty* owner = nullptr;
-        TemplateArgs opArgs;
-        if (t->kind == TyKind::RRef && !toBase)
-          if (FunctionDecl* op = conversionOperator(conversionObject(o), target, v, &owner, false, &opArgs))
-            if (const Ty* returned = conversionReturns(op, owner, &opArgs); returned && returned->kind == TyKind::LRef)
-              fail(v, "the " + types.toString(t, &symbols) + " variable given the lvalue that a conversion function of " +
-                          types.toString(o.ty, &symbols) + " gives (" + types.toString(returned, &symbols) +
-                          "): an rvalue reference binds only a temporary or what move() gives");
-        o = convert(o, target, v);
-      }
-      addr = o.text;
-      // The temporary lives as long as the reference ([class.temporary] 6), one of a derived class too
-      // (`const Tracked& t = TrackedSquare{&log};`), destroyed then as the object it is: its base part's
-      // address is no temporary, and until 2026-11-09 it died with the statement, the reference referring
-      // to a destroyed object (its virtual calls the base's). (Through a conversion operator the reference
-      // binds what it gives, never the object it was called on.)
-      if (const Value& object = toBase ? whole : o; object.isTemporary)
-      {
-        for (size_t i = statementTemps.size(); i-- > 0;)
-          if (statementTemps[i].addr == object.text)
-            statementTemps.erase(statementTemps.begin() + i);
-        scopes.back().push_back({object.text, toBase ? types.stripRef(whole.ty) : types.stripRef(t)});
-      }
-    }
-    else if (types.stripRef(t)->kind == TyKind::Array && isArrayBraces(init))
-    {
-      // `const int (&r)[3] = {1, 2, 3};`, `const auto& r = Three{1, 2, 3};`: a temporary array, which
-      // lives as long as the reference ([class.temporary] 6). A non-const lvalue reference binds none.
-      const Ty* array = types.stripRef(t);
       const Ty* element = array;
       while (element->kind == TyKind::Array)
         element = element->inner;
-      if (t->kind != TyKind::RRef && !array->isConst && !element->isConst)
+      if (!element->isConst)
         fail(v, "the " + types.toString(t, &symbols) + " variable given a temporary array: a non-const lvalue reference binds only an array, never a temporary made for it");
-      {
-        const std::vector<const Expr*> none; // (its elements' lists live as long)
-        ExtendingScope extending(*this, none, std::string(), false, 0);
-        extendingObject = holdsList(array, v) ? init : nullptr;
-        addr = arrayTemporary(init, array, v);
-        extending.keepInScope();
-      }
-      for (size_t i = statementTemps.size(); i-- > tempsBefore;)
-        if (statementTemps[i].addr == addr)
-        {
-          scopes.back().push_back(statementTemps[i]); // (the reference's scope destroys it)
-          statementTemps.erase(statementTemps.begin() + i);
-        }
     }
-    else
-      addr = scalarReferenceTarget(t, init, v, {}, initializer->kind == NodeKind::BraceInitExpr && init != initializer,
-                                   v->bracedInit || (initializer->kind == NodeKind::FunctionalCastExpr && init != initializer));
-    bound.keepInScope();
+    std::string addr;
+    {
+      ExtendingScope extending(*this);
+      addr = referenceTarget(t, init, initializesDirectly(v, initializer, init), true, v, "variable");
+      extending.keepInScope(); // (its scope destroys the temporaries that live as long as it)
+    }
     append(fn, "  store ptr ", addr, ", ptr ", slot, "\n");
     // Each use reads it as this address, as a reference parameter's: a reference is never bound again, and its use
     // comes after its declaration, on every path (a goto past it is an error). The slot stays for the debugger.
@@ -1001,9 +845,9 @@ auto codegen::Emitter::declareLocal(VariableDecl* v, Expr* given) -> void
   if (constant)
     append(fn, "  store ", llType(t, v), " ", *constant, ", ptr ", slot, "\n");
   else if (initializer && (isAggregate(t) || (t->kind == TyKind::Array && initializer->kind == NodeKind::BraceInitExpr))) // (`Holder hs[2] = {{T(1)}, {T(2)}}` keeps its T's too, as clang and g++ do; until 2026-11-08 they died with the declaration)
-    initializeExtending(slot, t, v, initializer, "", false, v->bracedInit ? ConversionContext::Direct : ConversionContext::Copy);
+    initializeExtending(slot, t, v, initializer, "", false, initializationContext(v->bracedInit));
   else if (initializer)
-    initializeFrom(slot, t, initializer, v, scalarContext(t, v->bracedInit)); // (`T x = v;` and `T x = {v};` copy-initialize, `T x{v}` does not; `T x(v)` is a cast)
+    initializeFrom(slot, t, initializer, v, initializationContext(v->bracedInit)); // (`T x = v;` and `T x = {v};` copy-initialize, `T x{v}` does not; `T x(v)` is a cast)
   else if (isClass(t))
     defaultConstructVariable(slot, t, v, "", false);
   else if (t->kind == TyKind::Array && needsConstruction(t, v))
@@ -1377,11 +1221,22 @@ auto codegen::Emitter::statement(Stmt* s) -> void
           // characters, an lvalue of that array, whose address the value the checker types it with (the pointer it decays
           // to) is. Until 2026-11-30 an error, "returns a value of type const wchar_t*".
           const Ty* literal = have && have->kind == TyKind::Pointer && want->kind == TyKind::Array ? stringLiteralArray(r->value, r->value->ty, types) : nullptr;
+          Value whole;
           if (literal && types.unqualified(literal) == want)
             retText = rvalue(r->value).text;
+          else if (std::optional<std::string> bound = boundByConversion(currentReturn, r->value, false, s, &whole))
+          {
+            // (what a conversion function refers to: until 2026-12-23 the object's own first bytes were returned as the number)
+            if (whole.isTemporary)
+              fail(r->value, "a function returning " + types.toString(currentReturn, &symbols) + " returns a temporary that a conversion function of " +
+                                 types.toString(have, &symbols) + " gives, which dies with the return");
+            retText = *bound;
+          }
           else
           {
-            if (have && want->isKnown() && !types.isDependent(want) && !isAggregate(have) && have != want && llType(have, s) != llType(want, s))
+            const bool pointers = have && have->kind == TyKind::Pointer && want->kind == TyKind::Pointer;
+            if (have && want->isKnown() && !types.isDependent(want) && !isLambda(want) && (!isAggregate(have) || (isClass(have) && !types.isDependent(have))) && have != want &&
+                (isClass(have) || llType(have, s) != llType(want, s) || (pointers && !refersToOperand(types.stripRef(currentReturn), r->value))))
               fail(r->value, "a function returning " + types.toString(currentReturn, &symbols) + " returns a value of type " + types.toString(have, &symbols) +
                                  ": a reference result refers only to an object of its type (another type's would be a temporary, which dies with the return)");
             retText = lvalue(r->value);

@@ -1,0 +1,137 @@
+// spec: in a constant as in the program each parameter is made right after its argument, before the next argument is evaluated: `take(text, text.length = 5)` takes a copy of the text as it was, `take(std::move(text), grow(text))` finds it moved from; for functions, constructors, member functions, call operators, lambdas, function pointers, operators (design.md 11)
+// factorio: none; until 2026-12-23 a constant evaluated all arguments before it made a parameter, some silently (`take(std::move(text), text.length)`)
+struct Text
+{
+  constexpr Text(i32 length) : length(length) {}
+  constexpr Text(const Text& other) : length(other.length + 100) {}
+  constexpr Text(Text&& other) : length(other.length + 1000) { other.length = 0; }
+
+  i32 length = 0;
+};
+
+constexpr i32 take(Text text, i32 count) { return text.length * 10 + count; }
+constexpr i32 takeBoth(Text first, const Text& second) { return first.length * 10 + second.length; }
+constexpr i32 operator/(Text first, Text second) { return first.length * 10 + second.length; }
+
+constexpr Text& grow(Text& text)
+{
+  ++text.length;
+  return text;
+}
+
+struct Taker
+{
+  constexpr Taker(Text text, i32 count) : taken(text.length * 10 + count) {}
+
+  constexpr i32 operator()(Text text, i32 count) const { return this.taken + text.length * 10 + count; }
+  constexpr i32 take(Text text, i32 count) const { return this.taken + text.length * 10 + count; }
+
+  i32 taken = 0;
+};
+
+template<typename F, typename... Args>
+constexpr i32 forwarded(F function, Args&&... args)
+{
+  return function(std::forward<Args>(args)...);
+}
+
+constexpr i32 copied()
+{
+  Text text(1);
+  return take(text, text.length = 5);
+}
+
+constexpr i32 moved()
+{
+  Text text(1);
+  return takeBoth(std::move(text), grow(text));
+}
+
+constexpr i32 movedAndRead()
+{
+  Text text(1);
+  return take(std::move(text), text.length);
+}
+
+constexpr i32 constructed()
+{
+  Text text(1);
+  return Taker(text, text.length = 5).taken;
+}
+
+constexpr i32 byMember()
+{
+  const Taker taker(Text(0), 0);
+  Text text(1);
+  return taker.take(text, text.length = 5);
+}
+
+constexpr i32 byObject()
+{
+  const Taker taker(Text(0), 0);
+  Text text(1);
+  return taker(text, text.length = 5);
+}
+
+constexpr i32 byLambda()
+{
+  Text text(1);
+  const auto call = [](Text taken, i32 count) { return taken.length * 10 + count; };
+  return call(text, text.length = 5);
+}
+
+constexpr i32 byGenericLambda()
+{
+  Text text(1);
+  return [](auto first, const auto& second) { return first.length * 10 + second.length; }(std::move(text), grow(text));
+}
+
+constexpr i32 byPointer()
+{
+  i32 (*call)(Text, i32) = take;
+  Text text(1);
+  return call(text, text.length = 5);
+}
+
+constexpr i32 byMemberPointer()
+{
+  const Taker taker(Text(0), 0);
+  Text text(1);
+  auto call = &Taker::take;
+  return (taker.*call)(text, text.length = 5);
+}
+
+constexpr i32 byOperator()
+{
+  Text text(1);
+  return text / grow(text);
+}
+
+constexpr i32 byForwarding()
+{
+  Text text(1);
+  return forwarded(takeBoth, std::move(text), grow(text));
+}
+
+constexpr i32 COPIED = copied();
+constexpr i32 MOVED = moved();
+constexpr i32 MOVED_AND_READ = movedAndRead();
+constexpr i32 CONSTRUCTED = constructed();
+constexpr i32 BY_MEMBER = byMember();
+constexpr i32 BY_OBJECT = byObject();
+constexpr i32 BY_LAMBDA = byLambda();
+constexpr i32 BY_GENERIC_LAMBDA = byGenericLambda();
+constexpr i32 BY_POINTER = byPointer();
+constexpr i32 BY_MEMBER_POINTER = byMemberPointer();
+constexpr i32 BY_OPERATOR = byOperator();
+constexpr i32 BY_FORWARDING = byForwarding();
+
+i32 main()
+{
+  std::println("a copy: ", COPIED, " ", copied(), ", moved from: ", MOVED, " ", moved(), " ", MOVED_AND_READ, " ", movedAndRead());
+  std::println("a constructor: ", CONSTRUCTED, " ", constructed(), ", a member: ", BY_MEMBER, " ", byMember());
+  std::println("an object: ", BY_OBJECT, " ", byObject(), ", a lambda: ", BY_LAMBDA, " ", byLambda(), " ", BY_GENERIC_LAMBDA, " ", byGenericLambda());
+  std::println("a pointer: ", BY_POINTER, " ", byPointer(), " ", BY_MEMBER_POINTER, " ", byMemberPointer());
+  std::println("an operator: ", BY_OPERATOR, " ", byOperator(), ", forwarded: ", BY_FORWARDING, " ", byForwarding());
+  return 0;
+}

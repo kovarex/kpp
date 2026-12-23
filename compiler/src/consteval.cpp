@@ -1,5 +1,6 @@
 #include "consteval.hpp"
 #include "lexer.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -410,6 +411,15 @@ std::optional<ConstValue> ConstArith::literal(TokenKind kind, std::string_view s
   }
   if (kind != TokenKind::Number)
     return fail("a literal that is no number");
+  // A few decimal digits alone, as most are: an int.
+  if (!spelling.empty() && spelling.size() < 10 && (spelling[0] != '0' || spelling.size() == 1) &&
+      std::all_of(spelling.begin(), spelling.end(), [](char c) { return c >= '0' && c <= '9'; }))
+  {
+    int64_t value = 0;
+    for (char c : spelling)
+      value = value * 10 + (c - '0');
+    return ConstValue::integer(value, types.intType(32));
+  }
   std::string digits;
   for (char c : spelling)
     if (c != '\'')

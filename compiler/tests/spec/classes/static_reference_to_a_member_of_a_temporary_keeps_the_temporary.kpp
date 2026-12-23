@@ -1,0 +1,16 @@
+// spec: a reference of static storage bound to a member of a temporary keeps the whole temporary until the program ends ([class.temporary] 6), whatever the member is: its destructor runs after main
+struct T
+{
+  ~T() { std::println("end of ", this.id); }
+
+  int id;
+};
+
+T make(int i) { return T{i}; }
+const int& member = make(5).id;
+
+int main()
+{
+  std::println("member ", member);
+  return 0;
+}

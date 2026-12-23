@@ -92,10 +92,18 @@ inline bool isMemberPart(const Expr* e)
 }
 
 // A part (isMemberPart) of an object that is an rvalue (`make().b`, `move(h).b`,
-// `Holder{...}.a`): an xvalue ([expr.ref] 6.2), which a `T&&` binds and a by-value parameter moves from (until
+// `Holder{...}.a`, `(count(), make().b)`): an xvalue ([expr.ref] 6.2), which a `T&&` binds and a by-value parameter moves from (until
 // 2026-11-08 an lvalue: copied, and f(const T&) chosen over f(T&&); thread J's expression generator).
 inline bool isXvalueMember(const Expr* e)
 {
+  for (;;)
+    if (e && e->kind == NodeKind::ParenExpr)
+      e = static_cast<const ParenExpr*>(e)->inner;
+    else if (auto* b = e && e->kind == NodeKind::BinaryExpr ? static_cast<const BinaryExpr*>(e) : nullptr;
+             b && !b->isKeyword && P(b->op) == P::Comma && b->call != OperatorCall::Function)
+      e = b->rhs;
+    else
+      break;
   if (!isMemberPart(e))
     return false;
   const Expr* b = static_cast<const MemberExpr*>(e)->base;
@@ -114,6 +122,49 @@ inline bool isXvalueArray(const Expr* e)
     e = static_cast<const ParenExpr*>(e)->inner;
   return isXvalueMember(e) || (e && e->ty && e->ty->kind == TyKind::RRef && !isLvalueExpression(e));
 }
+
+// Whether the call `T(args)`, whose type is the reference t, names a type and no function: an alias, a template's type parameter, or
+// a built-in trait (`RemoveConst<T>(x)`), which names no declaration and has the type that it gives.
+inline bool namesReferenceType(const CallExpr* call, const Ty* t)
+{
+  if (!t || !t->isReference() || !call->callee || call->callee->kind != NodeKind::NameExpr)
+    return false;
+  Decl* d = static_cast<const NameExpr*>(call->callee)->resolved;
+  if (!d)
+    return call->callee->ty == t;
+  if (d->kind == NodeKind::TemplateParamDecl)
+    return static_cast<const TemplateParamDecl*>(d)->isType;
+  return d->kind == NodeKind::UsingAliasDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef));
+}
+
+// x of `T(x)`, a call by its syntax, and of `decltype((y))(x)`, where T names a reference type (t, the expression's): a cast,
+// `(T)x` ([expr.type.conv] 2), so that it names x, a part of it or what converts it, and copies nothing. Null for any other
+// expression.
+inline Expr* castByName(const Expr* e, const Ty* t)
+{
+  if (!e || !t || !t->isReference())
+    return nullptr;
+  Span<Expr*> args;
+  if (e->kind == NodeKind::FunctionalCastExpr && !static_cast<const FunctionalCastExpr*>(e)->braced)
+    args = static_cast<const FunctionalCastExpr*>(e)->args;
+  else if (e->kind == NodeKind::CallExpr && namesReferenceType(static_cast<const CallExpr*>(e), t))
+    args = static_cast<const CallExpr*>(e)->args;
+  return args.size() == 1 && args[0]->kind != NodeKind::BraceInitExpr ? args[0] : nullptr;
+}
+
+inline Expr* castByName(const Expr* e) { return castByName(e, e ? e->ty : nullptr); }
+
+// The list of `T{x}` where T names a reference type (t, the expression's): the expression names what `T r{x};` is bound to
+// ([expr.type.conv] 2). Null for any other expression.
+inline Expr* listByName(const Expr* e, const Ty* t)
+{
+  if (!e || e->kind != NodeKind::FunctionalCastExpr || !t || !t->isReference())
+    return nullptr;
+  auto* cast = static_cast<const FunctionalCastExpr*>(e);
+  return cast->braced && cast->args.size() == 1 && cast->args[0]->kind == NodeKind::BraceInitExpr ? cast->args[0] : nullptr;
+}
+
+inline Expr* listByName(const Expr* e) { return listByName(e, e ? e->ty : nullptr); }
 
 inline bool isLvalueExpression(const Expr* e)
 {
@@ -440,6 +491,8 @@ public:
   // given owner, one of owner's own (an instance's copy's, or one in an element of a `for constexpr` in owner: those its
   // emission reports): the code generator's failure on an expression holding it follows from that error.
   bool checkerErrorWithin(const ParsedFile* file, uint32_t from, uint32_t to, const FunctionDecl* owner = nullptr);
+  // The types of a construction's arguments as an error writes them, a list's in braces (Impl::listedArguments).
+  std::string listedArguments(Span<Expr*> args, const std::vector<const Ty*>& argTypes);
   // Whether the checker reported "'name' is not declared" or "'name' is private to ..." somewhere (a type the code
   // generator then meets in a layout or a parameter: its own error would only follow from that one).
   bool undeclaredReported(const std::string& name);
@@ -844,6 +897,8 @@ public:
   enum class Given : uint8_t { Lvalue, ConstLvalue, Ending, ConstEnding };
   // By an argument's type: a reference for an lvalue and an xvalue, the object's own for a prvalue.
   static Given givenAs(const Ty* argument);
+  // The type of an argument that is an object of t presenting itself so.
+  static const Ty* givenType(const Ty* t, Given given, TypeTable& types);
   // A part of an object that presents itself as whole does; constant: the part is declared const; isMutable: mutable, which
   // is not const in a const object either.
   static Given partGiven(Given whole, bool constant, bool isMutable = false);
@@ -1088,6 +1143,10 @@ public:
   // The underlying type of an enumeration type, under an instance's arguments (`enum : T`): the
   // fixed one, or one int cannot hold off Windows; null when it is int, unknown while dependent.
   const Ty* underlyingOf(const Ty* enumeration);
+  // Whether a C-style cast of a from to a reference to a to reads from's own bytes as one: integers, of which one is an
+  // enumeration that no implicit conversion makes or converts (`(const i32&)color` of an enum class, `(const Color&)number`), a
+  // reinterpret_cast ([expr.cast] 4), where they are alike. Of others the reference is bound to a temporary of the value converted.
+  bool readsAsInteger(const Ty* from, const Ty* to);
   // The value of an enumerator of the enumeration enumType, an instance's (`Tm<3>::value`).
   std::optional<ConstValue> evaluateEnumerator(Decl* enumerator, const Ty* enumType, const ConstHooks& hooks);
   std::optional<ConstValue> evaluateInitializer(const Ty* t, Expr* init, ParsedFile* file, Decl* context, const TemplateArgs& args,
@@ -1169,6 +1228,46 @@ public:
   FunctionDecl* chooseConstructor(const Ty* classType, const std::vector<const Ty*>& argTypes,
                                   const std::vector<bool>* nullConstants = nullptr, const Ty** inheritedFrom = nullptr, bool implicitOnly = false,
                                   bool* ambiguous = nullptr);
+  // What makes an object of class t of one other object (design.md 24): one overload resolution among the constructors of t,
+  // its implicit copy and move constructors included, and the conversion functions of the object's class.
+  struct ObjectFrom
+  {
+    enum class By : uint8_t
+    {
+      Nothing,
+      Ambiguous,   // two of them take the object equally well
+      Constructor, // function: one of t's own, or one it inherits (in: the base that declares it)
+      Object,      // the object is one of t, or of a class derived from it: copied or moved as objectCopy says
+      Conversion   // function: a conversion function (in: the class that declares it; args: what it is called with)
+    };
+    By by = By::Nothing;
+    FunctionDecl* function = nullptr;
+    const Ty* in = nullptr;
+    TemplateArgs args;
+    // What the conversion function gives, a reference kept. An object of t by value is the one made; of any other, a reference
+    // or an object of a class derived from t, it is made as conversionResultFrom says.
+    const Ty* result = nullptr;
+  };
+  // given: the object's type, an lvalue's a reference to it. copyInit: a copy-initialization (`T x = v;`, an argument by
+  // value, a return), which takes no explicit function, and for an object of another class none that converts it a second time.
+  ObjectFrom objectFrom(const Ty* t, const Ty* given, bool copyInit);
+  // The same of what a conversion function gave for it: after a copy-initialization any constructor of t may take it, after a
+  // direct one it is t's copy or move constructor's.
+  ObjectFrom conversionResultFrom(const Ty* t, const Ty* result, bool copyInit);
+  // What a reference to a T is bound to for one object of a class that is neither T nor derived from it ([dcl.init.ref] 5):
+  // first the lvalue that a conversion function gives, where the reference binds it; else, for a reference to const or an rvalue
+  // reference, what a conversion function gives as an rvalue or a temporary: of a class T one that a converting constructor of T
+  // makes, whichever takes the object better, of any other T one converted from what a conversion function gives (refersTo).
+  // By::Nothing where nothing converts it. given: as objectFrom's; direct: of a cast or a direct-initialization
+  // (`const T& r(s)`), which takes an explicit conversion function too that gives a T, but no explicit constructor.
+  ObjectFrom referenceFrom(const Ty* reference, const Ty* given, bool direct);
+  // Whether a reference of type reference is bound to the object that the conversion function chosen for it refers to, result
+  // being what it returns; else to a temporary, which holds what it gives, converted to the type referred to.
+  static bool refersTo(const Ty* reference, const Ty* result, TypeTable& types);
+  // What the parameter of the implicit copy or move assignment of class t is bound to for one object of a class that is
+  // neither t nor derived from it (`text = wrapper;`): referenceFrom's answer for the operator that takes it, whose parameter's
+  // type is reference. Ambiguous where each takes it, by two conversions. given: as objectFrom's.
+  ObjectFrom assignedFrom(const Ty* t, const Ty* given, const Ty*& reference);
   // [over.match.list] 1.1: the InitializerList constructor of class classType that a list-initialization by brace list `list`
   // (braceListType's) runs, the one rule for codegen, the interpreter and the checker. The candidates are the class's
   // InitializerList constructors ([dcl.init.list] 2: the first parameter an InitializerList<E> or a reference to one, each
@@ -1196,18 +1295,22 @@ public:
   // null. ToType: to `to` (implicit, or an explicit cast with explicitCast): the operator to `to`
   // itself first, else one to a class derived from `to`, else, for a scalar `to`, one to any scalar;
   // an explicit operator only for a bool or, in an explicit cast, to `to` or a derived class. A
-  // template `operator T()` takes T = to when its constraints hold. ToPointer: a non-explicit one to a
-  // pointer (`*object`, `delete object`). ToIntegral: a non-explicit one to an enumeration, integer,
-  // char or bool (a switch). foundIn: the class declaring it; opArgs: what it is called with.
+  // template `operator T()` takes T = to when its constraints hold. ToPointer (`delete object`), ToIntegral (a switch):
+  // contextual conversions ([conv] 5), to is null: a non-explicit one to the one pointer type, or the one enumeration, integer, char
+  // or bool, that the class converts to. foundIn: the class declaring it; opArgs: what it is called with.
   // ToValue: as ToType, no conversion function giving an lvalue reference (an rvalue reference to a
   // scalar bound to what a class object converts to: `int&& r(object);` never takes `operator int&()`).
   // ToLvalue: as ToType, only those giving a non-const lvalue reference (a non-const `int&` bound to what
   // it converts to: `operator int&()`, never `operator int()` beside it, [over.match.ref] 1.1).
+  // ToConstLvalue: as ToLvalue, and those giving a const lvalue reference (what a `const T&` binds itself).
+  // ToObject: only those that give an object of class `to` itself, no reference and no object of a class derived from it
+  // (what a direct-initialization of one weighs beside its constructors: objectFrom).
   // contextualBool: an explicit operator bool converts to bool (a condition, a direct-initialization);
   // false for a copy-initialization, which takes only implicit ones (C++ [class.conv.fct] 2).
-  enum class ConversionKind : uint8_t { ToType, ToPointer, ToIntegral, ToValue, ToLvalue };
+  enum class ConversionKind : uint8_t { ToType, ToPointer, ToIntegral, ToValue, ToLvalue, ToConstLvalue, ToObject };
+  // ambiguous, when given: two of them were equally good, or the context's type is not one (null returned).
   FunctionDecl* chooseConversion(const Ty* from, const Ty* to, ConversionKind kind, bool explicitCast = false, const Ty** foundIn = nullptr,
-                                 TemplateArgs* opArgs = nullptr, bool contextualBool = true);
+                                 TemplateArgs* opArgs = nullptr, bool contextualBool = true, bool* ambiguous = nullptr);
   // The free function `operator<punctuator>(lhs[, rhs])` visible from context (the namespaces of
   // the operand classes and enums and context's own), chosen by overload ranking; null if none.
   FunctionDecl* findFreeOperator(uint32_t punctuator, const Ty* lhs, const Ty* rhs, Decl* context);
@@ -1236,6 +1339,9 @@ public:
   // conversion operator to a non-class type, its own or inherited; null when it has none or
   // several. The resolver types such operators by this.
   const Ty* scalarConversionOf(const Ty* classType);
+  // The pointer that `*object` of a class with no operator* goes through: what the class's one conversion function to no
+  // class gives, else as a built-in subscript of the object has it (subscriptPointerOf, of an object as it takes it).
+  const Ty* dereferencedPointerOf(const Ty* object);
   // What a class object a built-in subscript takes converts to (`scoped[i]` of a class with no operator[], Recast's
   // rcScopedDelete): the pointer to an object its one implicit conversion operator gives, chosen for the object as
   // C++ chooses among the candidates `T& operator[](T*, std::ptrdiff_t)` ([over.match.oper] 3.3, [over.built] 14).
@@ -1251,7 +1357,8 @@ public:
   // rc: the parameter types of the candidate chosen, which each operand converts to. A comparison of
   // a class with a pointer, an array or (== and !=) nullptr ranks those of pointer types instead,
   // `bool operator==(T*, T*)`, which alone take a pointer ([over.built] 16, 19): the class converted
-  // by its operators to pointers, beside an `operator bool()` too. False when no candidate takes them,
+  // by its operators to pointers, beside an `operator bool()` too. A compound assignment (`l += r`) to
+  // no class: l as it is, r as the best R of `L& operator+=(L&, R)`. False when no candidate takes them,
   // when two are equally good (ambiguousOut), and where a class converts to a pointer or an
   // enumeration otherwise, whose candidates are not here.
   bool builtinOperands(uint32_t op, const Ty* l, const Ty* r, const Ty** lc, const Ty** rc, bool* ambiguousOut = nullptr);
@@ -1316,9 +1423,10 @@ private:
   // Types `nodes` (f itself, or an instantiation's copy of f's nodes) for one instantiation of f;
   // returns what the body's returns deduced (an `auto` function's return type), or null.
   // retypingElements: a type pack bound to one element (retypeFor), whose static_asserts are not
-  // checked again; keepBranches: retypeFor's packElement.
+  // checked again; keepBranches: retypeFor's packElement; checked: the errors that only the checker finds are kept with the
+  // instance too, said where code generation emits it (functionEmitted).
   const Ty* typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, const TemplateArgs& args, const Ty* objectType, bool retypingElements = false,
-                            bool keepBranches = false, const std::vector<Stmt*>* path = nullptr);
+                            bool keepBranches = false, const std::vector<Stmt*>* path = nullptr, bool checked = false);
   // The free function named symbol for these argument types, looked up from the namespaces of the
   // argument classes and enums and from context's (findFreeOperator, findFreeFunction).
   FunctionDecl* findFree(uint32_t symbol, const std::vector<const Ty*>& argTypes, Decl* context);

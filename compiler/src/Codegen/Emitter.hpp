@@ -250,6 +250,14 @@ namespace codegen
     const FoldExpr* foldAssignedAt = nullptr; // the fold of assignments just emitted and the object it gives (lvalue)
     std::string foldAssignedPlace;
     const Expr* evaluatedFirst = nullptr; // the stand-in for an assignment's right operand evaluated before its left
+    // The argument whose parameter is made already, and how a call passes it (argumentText): an assignment's right operand
+    // (madeParameter).
+    struct MadeArgument
+    {
+      const Expr* argument = nullptr;
+      std::string text;
+    };
+    MadeArgument madeArgument;
     // The `__range` of a range-for that calls free begin(__range) and end(__range): a variable of
     // the compiler's and the name of it passed to the calls (one each per such loop).
     std::deque<VariableDecl> rangeVariables;

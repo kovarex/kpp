@@ -141,6 +141,10 @@
     // to destroy or can throw; a parameter is only read.
     bool trivialExpression(Expr* e, FunctionDecl* def, int depth = 0);
 
+    // Whether the lvalue x may be a parameter itself: in parentheses, cast to a reference (`(i32&)n = 5`), or one of a
+    // conditional's two.
+    bool namesParameter(Expr* x);
+
     // The typed definition of the call's callee when it is trivial: one statement, `return E;` or
     // `E;`, with E a trivialExpression, the parameters and the result scalars, pointers or
     // references. Decided once per definition (it depends on the definition alone). Null otherwise.
@@ -358,23 +362,38 @@
     static Expr* bindingDesignator(Expr* e);
 
 
-    // makeSlot: where a temporary of the referenced type goes (a reference of static storage's lives
-    // as long as it, staticReferenceTarget), by default a slot of this function.
-    // listInit: `int&& r{object};`, `int&& r = {object};`, whose one element initializes a temporary of the referenced
-    // type ([dcl.init.list] 3.10), by any conversion function (`operator int&()` too); direct: `r{object}` or
-    // `r(object)`, a direct-initialization, which takes an explicit conversion function to the referenced type as well
-    // ([over.match.ref] 1.1, [dcl.init.list] 3.10).
-    std::string scalarReferenceTarget(const Ty* refTy, Expr* value, Node* at, const std::function<std::string(const Ty*)>& makeSlot = {}, bool listInit = false,
-                                      bool directList = false);
-    // The lvalue of `referenced` a class's conversion operator gives (`operator int&()`, [dcl.init.ref]
-    // 5.1.2), called on value, an object of the class `have`; none when no operator gives one.
-    // explicitCast: a direct-initialization's (`int& r(object);`), which takes an explicit `operator int&()` too.
-    std::optional<std::string> lvalueByConversion(Expr* value, const Ty* have, const Ty* referenced, Node* at, bool explicitCast = false);
+    // What a reference of type refTy, to no class, is bound to for value ([dcl.init.ref] 5): the object that value names or a
+    // conversion function of its class refers to, or a temporary of the value converted.
+    // direct: of `r{object}`, `r(object)` or a cast, a direct-initialization, which takes an explicit conversion function to the
+    // referenced type as well ([over.match.ref] 1.1, [dcl.init.list] 3.10). kept: as referenceTarget's.
+    std::string scalarReferenceTarget(const Ty* refTy, Expr* value, Node* at, bool direct, bool kept);
+    // The one element of a brace list, an object of a class; null for any other list or expression.
+    Expr* listedObject(Expr* init);
+    // Whether a reference to `referenced`, no class, refers to the object that e names, not to a temporary converted from it.
+    bool refersToOperand(const Ty* referenced, Expr* e);
     // What a conversion operator returns, in terms of the class that declares it (opArgs: an operator template's own
     // arguments with the class's, as conversionOperator gives them).
     const Ty* conversionReturns(FunctionDecl* op, const Ty* owner, const TemplateArgs* opArgs = nullptr);
 
-    // A temporary of class type cls built from a non-class value through a converting
-    // constructor, alive until the end of the full expression: what a reference parameter binds to.
-    std::string convertedTemporary(const Ty* cls, Expr* arg, Node* at);
+    // A temporary of class type cls built from a non-class value through a converting constructor: what a reference parameter binds
+    // to, alive until the end of the full expression, or, kept, as long as the variable being initialized (temporarySlot).
+    std::string convertedTemporary(const Ty* cls, Expr* arg, Node* at, bool kept = false);
+    // The address of what the cast of operand to a reference to another type names, as a reference declared of it (`T& r(operand);`,
+    // [expr.static.cast] 4) is bound to it; none for a cast to a base or a derived class, and for one that reinterprets. A temporary
+    // lives as long as the reference that the cast's result is bound to where the cast is one of extendingObjects.
+    std::optional<std::string> castToReference(Expr* cast, Expr* operand);
+    // The same of a C-style cast, `(const T&)x` or `T(x)` with T naming a reference type (castByName), which may read the operand's
+    // bytes as another type; and the value of what it names, always.
+    std::optional<std::string> namedByCast(Expr* cast, Expr* operand);
+    Value valueByCast(Expr* cast, Expr* operand);
+    // The address of what `T{x}` names, T a reference type (listByName).
+    std::string namedByList(Expr* cast, Expr* list);
+    // Whether the cast of operand, an object of no class, to the reference type `to` makes a temporary of the class referred to.
+    bool castConstructs(const Ty* to, Expr* operand, Node* at);
+    // The address that a reference of type t binds for e, an object of a class that is neither the type referred to nor derived
+    // from it (GlobalScope::referenceFrom), or, for a type that is no class, a brace list of such an object: of what a conversion
+    // function refers to, or of a temporary that one gives or a converting constructor makes, or of its part that is t's class.
+    // direct: of a cast or a direct-initialization. whole: the object bound, isTemporary where it is one: of the statement's, or,
+    // kept, one that lives as long as the variable being initialized (temporarySlot). None where nothing converts e.
+    std::optional<std::string> boundByConversion(const Ty* t, Expr* e, bool direct, Node* at, Value* whole = nullptr, bool kept = false);
 

@@ -2157,19 +2157,20 @@ namespace
         TypeTable& types = v.global.types();
         const Ty* left = types.unqualified(types.stripRef(b->lhs->ty));
         const Ty* right = types.unqualified(types.stripRef(b->rhs->ty));
-        bool defaulted = b->call == OperatorCall::Rewritten || (b->callee && (b->callee->flags & DF_Default));
+        const bool defaulted = b->callee ? (b->callee->flags & DF_Default) != 0 : b->call == OperatorCall::Rewritten;
         if (left == right && left->kind == TyKind::Class && defaulted)
           return memberwiseEquality(v, b, out);
       }
       if (b->callee && b->calleeMember && !b->isKeyword && (P(b->op) == P::EqEq || P(b->op) == P::NotEq) &&
           b->callee->name.last().special == 2 && P(b->callee->name.last().opToken) == P::EqEq)
       {
-        // a class's own operator== (an iterator's), inlined on the left with the right as its argument; `!=` its negation
+        // a class's own operator== (an iterator's), inlined on the left with the right as its argument (turned around where it
+        // is the right one's class's); `!=` its negation
         std::vector<Bound> arguments;
-        if (!bindArgument(v, b->rhs, nullptr, arguments))
+        if (!bindArgument(v, b->rewrittenReversed ? b->lhs : b->rhs, nullptr, arguments))
           return false;
         std::string equal;
-        if (!inlinedMember(v, e, b->callee, b->lhs, false, false, equal, nullptr, nullptr, &arguments))
+        if (!inlinedMember(v, e, b->callee, b->rewrittenReversed ? b->rhs : b->lhs, false, false, equal, nullptr, nullptr, &arguments))
           return false;
         out = P(b->op) == P::NotEq ? "!" + wrap(equal) : equal;
         return true;

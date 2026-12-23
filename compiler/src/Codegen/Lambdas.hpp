@@ -115,6 +115,10 @@
     // in them, never destroyed.
     void copyClosure(const std::string& dst, const std::string& src, const Ty* t, Node* at, Given given);
 
+    // What the init-capture by reference `[&r = init]` whose place in the closure is field refers to: what `auto& r = init;` is bound
+    // to, a temporary's part kept as long as the closure where that is a variable or part of one (extendingParts).
+    std::string capturedPlace(Expr* init, const std::string& field, LambdaExpr* l);
+
     // Initialises the closure at addr from init, a closure value: a lambda expression is built in
     // place, a temporary moved from (and destroyed with the statement), anything else copied (moved
     // for `move(f)`).

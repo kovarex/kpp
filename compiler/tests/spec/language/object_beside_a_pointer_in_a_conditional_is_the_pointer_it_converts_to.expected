@@ -1,0 +1,11 @@
+beside nullptr: 10, asked 1
+after nullptr: 0, asked 1
+beside nullptr: 0, asked 0
+after nullptr: 10, asked 1
+beside a const address: 10, asked 1
+beside an address: 10, asked 2
+dereferenced: 10, asked 3
+beside a const address: 2, asked 0
+beside an address: 1, asked 0
+dereferenced: 1, asked 0
+a function for a temporary alone: 5 7

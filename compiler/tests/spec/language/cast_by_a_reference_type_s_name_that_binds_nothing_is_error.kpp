@@ -1,0 +1,24 @@
+// spec: `T(...)` and `T{...}` with T naming a reference type take one object: no value and several values are errors, so is a non-const reference in braces to a value and a class's constructor that is not marked implicit; a requirement with one of them does not hold ([expr.type.conv] 2, [dcl.init.ref] 5)
+// factorio: none; until 2026-12-23 `T()` and `T(a, b)` held in a requirement and the errors were code generation's
+// error: cast_by_a_reference_type_s_name_that_binds_nothing_is_error.kpp:19: error: a int32& made of no value: a reference is bound to one object ([expr.type.conv] 2)
+// error: cast_by_a_reference_type_s_name_that_binds_nothing_is_error.kpp:20: error: a int32& made of 2 values: a reference is bound to one object ([expr.type.conv] 2)
+// error: cast_by_a_reference_type_s_name_that_binds_nothing_is_error.kpp:21: error: a reference (int32&) is bound to a value (int32), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: cast_by_a_reference_type_s_name_that_binds_nothing_is_error.kpp:22: error: copy-initialising Text from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Text(...) takes it
+class Text { public: Text(i32 number) : number(number) {} i32 number = 0; };
+using CountRef = i32&;
+using TextView = const Text&;
+template<typename T> concept MadeOfNothing = requires { T(); };
+template<typename T> concept MadeOfBraces = requires { T{}; };
+template<typename T> concept MadeOfTwo = requires (i32 a) { T(a, a); };
+static_assert(!MadeOfNothing<CountRef> && !MadeOfNothing<TextView> && !MadeOfBraces<CountRef> && MadeOfBraces<TextView> && MadeOfBraces<const i32&>);
+static_assert(!MadeOfTwo<CountRef> && !MadeOfTwo<TextView>);
+
+i32 main()
+{
+  i32 count = 8;
+  (void)CountRef();
+  (void)CountRef(count, 2);
+  (void)CountRef{5};
+  (void)TextView(5);
+  return count;
+}

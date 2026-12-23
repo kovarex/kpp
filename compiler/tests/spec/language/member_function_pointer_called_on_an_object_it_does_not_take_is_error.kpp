@@ -1,0 +1,58 @@
+// spec: a pointer to a member function is called on an object that the function takes: one that is not const on no const object, one declared `&` on no rvalue unless it is const, one declared `&&` on no lvalue, as a call by the function's name is ([expr.mptr.oper] 5, 6); a requirement with such a call does not hold
+// factorio: none; until 2026-12-23 `(fixed.*change)(1)` changed a const object, silently
+// error: member_function_pointer_called_on_an_object_it_does_not_take_is_error.kpp:52: error: the member function that .* gives is not const, and its object is a const Thing ([expr.mptr.oper] 5, 6)
+// error: member_function_pointer_called_on_an_object_it_does_not_take_is_error.kpp:53: error: the member function that ->* gives is not const, and its object is a const Thing ([expr.mptr.oper] 5, 6)
+// error: member_function_pointer_called_on_an_object_it_does_not_take_is_error.kpp:54: error: the member function that .* gives is declared & (for an lvalue object), and its object is an rvalue ([expr.mptr.oper] 5, 6)
+// error: member_function_pointer_called_on_an_object_it_does_not_take_is_error.kpp:55: error: the member function that .* gives is declared && (for an rvalue object), and its object is an lvalue ([expr.mptr.oper] 5, 6)
+// error: member_function_pointer_called_on_an_object_it_does_not_take_is_error.kpp:56: error: the member function that .* gives is not const, and its object is a const Thing ([expr.mptr.oper] 5, 6)
+struct Thing
+{
+  i32 count = 0;
+
+  void change(i32 by) { this.count += by; }
+  i32 read(i32 by) const { return this.count + by; }
+  i32 left(i32 by) & { return this.count + by; }
+  i32 constLeft(i32 by) const & { return this.count + by; }
+  i32 right(i32 by) && { return this.count + by; }
+  i32 steady(i32 by) const volatile { return this.count + by; }
+};
+
+using Change = void (Thing::*)(i32);
+using Read = i32 (Thing::*)(i32) const;
+using Left = i32 (Thing::*)(i32) &;
+using ConstLeft = i32 (Thing::*)(i32) const &;
+using Right = i32 (Thing::*)(i32) &&;
+using Steady = i32 (Thing::*)(i32) const volatile;
+
+Thing make() { return Thing{4}; }
+
+template<typename M, typename T>
+constexpr bool calls = requires (M member, T object) { (static_cast<T&&>(object).*member)(1); };
+
+static_assert(calls<Change, Thing&> && !calls<Change, const Thing&> && calls<Change, Thing> && !calls<Change, const Thing>);
+static_assert(calls<Read, Thing&> && calls<Read, const Thing&> && calls<Read, Thing> && calls<Read, const Thing>);
+static_assert(calls<Left, Thing&> && !calls<Left, const Thing&> && !calls<Left, Thing> && !calls<Left, const Thing>);
+static_assert(calls<ConstLeft, Thing&> && calls<ConstLeft, const Thing&> && calls<ConstLeft, Thing> && calls<ConstLeft, const Thing>);
+static_assert(!calls<Right, Thing&> && !calls<Right, const Thing&> && calls<Right, Thing> && !calls<Right, const Thing>);
+static_assert(calls<Steady, volatile Thing&> && calls<Steady, const Thing&> && !calls<Read, volatile Thing&>);
+
+i32 main()
+{
+  Thing thing;
+  const Thing fixed;
+  const Thing* pointer = &fixed;
+  Change change = &Thing::change;
+  Left left = &Thing::left;
+  ConstLeft constLeft = &Thing::constLeft;
+  Right right = &Thing::right;
+  (thing.*change)(1);
+  (make().*change)(1);
+  (void)(make().*constLeft)(1);
+  (void)(make().*right)(1);
+  (fixed.*change)(1);
+  (pointer->*change)(1);
+  (void)(make().*left)(1);
+  (void)(thing.*right)(1);
+  (void)(fixed.*left)(1);
+  return thing.count;
+}

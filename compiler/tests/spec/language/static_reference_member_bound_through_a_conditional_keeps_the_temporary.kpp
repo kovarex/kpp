@@ -1,0 +1,39 @@
+// spec: a reference member of an object of static storage bound through a conditional's operands to a part of a temporary keeps the temporary of the operand picked until the program ends ([class.temporary] 6), and the other operand's is never made
+// factorio: none; until 2026-12-23 an error, before it was bound to a copy of the part
+struct Text
+{
+  Text(i32 length) : length(length) {}
+
+  ~Text()
+  {
+    std::println("end of ", this.length);
+    this.length = -1;
+  }
+
+  i32 length = 0;
+};
+
+struct Line
+{
+  Text text;
+};
+
+struct Holder
+{
+  const Text& text;
+};
+
+Line makeLine(i32 length) { return Line{Text(length)}; }
+
+i32 picked(bool first)
+{
+  static Holder h = {first ? makeLine(3).text : makeLine(4).text};
+  return h.text.length;
+}
+
+i32 main()
+{
+  std::println("first ", picked(true));
+  std::println("again ", picked(false));
+  return 0;
+}

@@ -1,0 +1,52 @@
+// spec: a list of characters makes a std::String or WString of them and assigns them, `{}` no character at all, so `text = {}` empties it; `text = {other}` and `{"abc"}` are that text (docs/stdlib/string.md, [string.cons], [string.assign])
+// factorio: none; until 2026-12-23 `text = {}` left one character of value 0 in it and `std::String{5, 'a'}` had five characters, silently
+struct Named
+{
+  std::String name = "none";
+};
+
+constexpr usize emptied()
+{
+  std::String text = "a text longer than what a string holds in place";
+  text = {};
+  return text.size();
+}
+
+constexpr bool listed()
+{
+  std::String text = "abc";
+  text = {'x', 'y'};
+  return text == "xy" && text.size() == 2;
+}
+
+constexpr usize EMPTIED = emptied();
+constexpr bool LISTED = listed();
+
+i32 main()
+{
+  std::String text = "abc";
+  text = {};
+  std::println("emptied: ", text.empty(), " ", text.size(), " ", emptied(), " ", EMPTIED);
+  text = {'a', 'b', 'c'};
+  std::println("listed: ", text, " ", text.size(), " ", listed(), " ", LISTED);
+  const std::String other = "other";
+  text = {other};
+  std::println("another: ", text);
+  text = {"literal"};
+  std::println("a literal: ", text);
+  Named named;
+  named.name = {};
+  std::println("a member: ", named.name.size());
+  named = {};
+  std::println("its struct: ", named.name);
+  const std::String made{'a', 'b'};
+  const std::String twoCharacters{65, 'a'};
+  const std::String five(5, 'a');
+  std::println("made: ", made, " ", twoCharacters, " ", five);
+  std::WString wide = L"abc";
+  wide = {};
+  std::print("wide: ", wide.size(), " ");
+  wide = {L'x', L'y'};
+  std::println(wide.size(), " ", wide == L"xy");
+  return 0;
+}

@@ -1,0 +1,85 @@
+// spec: a requirement on `T{...}` or `new T[2]{...}` is met where every value, those of the lists inside it too, initializes what it stands for: not where one narrows, itself or after its conversion function, is one too many, names no member, or needs a constructor or conversion function that is not marked implicit ([expr.prim.req.simple], [dcl.init.list] 7)
+// factorio: none; until 2026-12-23 met by lists that a function's body refuses
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+struct Outer : Point
+{
+  i32 z = 0;
+};
+
+struct Row
+{
+  i32 cells[2] = {0, 0};
+  i32 more = 0;
+};
+
+struct Held
+{
+  Point point;
+  i32 more = 0;
+};
+
+struct Taker
+{
+  Taker(Point point, i32 more) : sum(point.x + point.y + more) {}
+
+  i32 sum;
+};
+
+struct Points
+{
+  implicit Points(std::InitializerList<Point> list) : count(i32(list.size())) {}
+
+  i32 count;
+};
+
+struct GivesHalf
+{
+  implicit operator f64() const { return 2.5; }
+};
+
+struct GivesCount
+{
+  implicit operator i32() const { return 2; }
+};
+
+struct GivesMeant
+{
+  operator i32() const { return 2; }
+};
+
+template<typename X> concept InBase = requires (X v) { Outer{{v, 1}, 2}; };
+template<typename X> concept WithoutBraces = requires (X v) { Outer{1, v, 2}; };
+template<typename X> concept InRow = requires (X v) { Row{{v, 1}, 2}; };
+template<typename X> concept InBraces = requires (X v) { Point{{v}, 1}; };
+template<typename X> concept InArgument = requires (X v) { Taker{{v, 1}, 2}; };
+template<typename X> concept InElement = requires (X v) { Points{{1, 2}, {v, 3}}; };
+template<typename X> concept Named = requires (X v) { Held{.point = {.y = v}}; };
+template<typename X> concept NamedDirectly = requires (X v) { Held{.more{v}}; };
+template<typename X> concept InNewArray = requires (X v) { new i32[2]{1, v}; };
+template<typename X> concept TooMany = requires (X v) { Outer{{v, 1, 2}, 3}; };
+template<typename X> concept TooManyInRow = requires (X v) { Row{{v, 1, 2}, 3}; };
+template<typename X> concept Misnamed = requires (X v) { Held{.point = {.z = v}}; };
+
+template<typename X> void show(const char* name)
+{
+  std::println(name, ": ", InBase<X>, " ", WithoutBraces<X>, " ", InRow<X>, " ", InBraces<X>, " ", InArgument<X>, " ", InElement<X>, ", ",
+               Named<X>, " ", NamedDirectly<X>, " ", InNewArray<X>, ", ", TooMany<X>, " ", TooManyInRow<X>, " ", Misnamed<X>);
+}
+
+i32 main()
+{
+  show<i32>("i32");
+  show<u8>("u8");
+  show<i64>("i64");
+  show<f64>("f64");
+  show<const char*>("text");
+  show<GivesHalf>("gives a half");
+  show<GivesCount>("gives a count");
+  show<GivesMeant>("gives a count where meant");
+  return 0;
+}

@@ -1,0 +1,91 @@
+// spec: each variable that one declaration declares is initialized in a full expression of its own ([intro.execution] 5): what its initializer makes and binds to no reference ends before the next variable is initialized, and what its references are bound to ends after it; a constant evaluation has the program's order
+// factorio: none; until 2026-12-23 a constant evaluation ended the temporaries of all of them with the declaration, silently
+struct Log
+{
+  i32 events[24] = {};
+  i32 count = 0;
+
+  constexpr void add(i32 event) { this.events[this.count++] = event; }
+};
+
+class Text
+{
+public:
+  constexpr Text(Log& log, i32 number) : log(&log), number(number) { log.add(number); }
+  constexpr Text(const Text& other) : log(other.log), number(other.number + 100) { this.log->add(this.number); }
+  constexpr ~Text() { this.log->add(-this.number); }
+
+  Log* log = nullptr;
+  i32 number = 0;
+};
+
+struct Holder
+{
+  const Text& text;
+};
+
+constexpr Log numbers()
+{
+  Log log;
+  {
+    i32 first = Text(log, 1).number, second = Text(log, 2).number;
+    log.add(first * 10 + second);
+  }
+  return log;
+}
+
+constexpr Log objects()
+{
+  Log log;
+  {
+    Text first(log, 1), second = static_cast<const Text&>(Text(log, 2)), third = first;
+    log.add(first.number + second.number + third.number);
+  }
+  return log;
+}
+
+constexpr Log references()
+{
+  Log log;
+  {
+    const Text &first = Text(log, 1), &second = Text(log, 2);
+    Holder third{Text(log, 3)}, fourth{second};
+    log.add(first.number + second.number * 10 + third.text.number * 100 + fourth.text.number * 1000);
+  }
+  return log;
+}
+
+constexpr Log loop()
+{
+  Log log;
+  for (i32 i = Text(log, 1).number, end = Text(log, 3).number; i < end; ++i)
+    log.add(10 + i);
+  return log;
+}
+
+struct Runs
+{
+  Log of[4];
+};
+
+constexpr Runs CONSTANT = Runs{{numbers(), objects(), references(), loop()}};
+
+void show(const char* name, const Log& log, const Log& constant)
+{
+  std::print(name, ":");
+  for (i32 i = 0; i < log.count; ++i)
+    std::print(" ", log.events[i]);
+  std::print(" | constant:");
+  for (i32 i = 0; i < constant.count; ++i)
+    std::print(" ", constant.events[i]);
+  std::println();
+}
+
+i32 main()
+{
+  show("numbers", numbers(), CONSTANT.of[0]);
+  show("objects", objects(), CONSTANT.of[1]);
+  show("references", references(), CONSTANT.of[2]);
+  show("loop", loop(), CONSTANT.of[3]);
+  return 0;
+}

@@ -1,0 +1,127 @@
+// spec: a member function called through a pointer runs on the object that the pointer names, however the pointer is given: `?->`, a call's result, a stepped or an indexed pointer, an array, a cast to the derived class, a pointer to a member; the same in a constant as in the program ([expr.ref] 2)
+// factorio: none; until 2026-12-23 a constant ran `counter?->add(5)` and `counter->self()->add(5)` on a copy, silently, and refused the forms from `last` on
+struct Counter
+{
+  i32 count = 0;
+
+  constexpr i32 add(i32 more)
+  {
+    this.count += more;
+    return this.count;
+  }
+
+  constexpr Counter* self() { return &this; }
+};
+
+struct Base
+{
+  i32 id = 7;
+};
+
+struct Derived : Base
+{
+  Counter counter;
+
+  constexpr void add(i32 more) { this.counter.add(more); }
+};
+
+struct Adder
+{
+  Counter* counter = nullptr;
+
+  constexpr i32 operator()(i32 more) const { return this.counter->add(more); }
+};
+
+struct Holder
+{
+  Adder adder;
+};
+
+constexpr i32 optional(bool given)
+{
+  Counter counter;
+  Counter* pointer = given ? &counter : nullptr;
+  pointer?->add(5);
+  const i32 sum = pointer?->add(1) ?: -1;
+  const i32 count = pointer?->self()?->count ?: -2;
+  return counter.count * 10000 + sum * 100 + count;
+}
+
+constexpr i32 returned()
+{
+  Counter counter;
+  counter.self()->add(5);
+  counter.self()->self()->add(20);
+  return counter.count;
+}
+
+constexpr i32 stepped()
+{
+  Counter counters[3];
+  Counter* at = counters;
+  at++->add(1);
+  (++at)->add(2);
+  Counter* pointers[2] = {&counters[1], &counters[0]};
+  Counter** next = pointers;
+  (*next++)->add(3);
+  (*next)->add(4);
+  pointers[0]->add(10);
+  return counters[0].count * 10000 + counters[1].count * 100 + counters[2].count;
+}
+
+constexpr i32 chosen(bool first)
+{
+  Counter one;
+  Counter two;
+  (first ? &one : &two)->add(5);
+  (first ? one : two).add(20);
+  return one.count * 100 + two.count;
+}
+
+constexpr i32 last()
+{
+  Counter counters[2];
+  counters->add(3);
+  Derived derived;
+  Base& base = derived;
+  static_cast<Derived&>(base).add(4);
+  static_cast<Derived*>(&base)->add(5);
+  return counters[0].count * 100 + derived.counter.count;
+}
+
+constexpr i32 members()
+{
+  Counter counter;
+  Counter* pointer = &counter;
+  i32 (Counter::*add)(i32) = &Counter::add;
+  (counter.*add)(1);
+  (pointer->*add)(2);
+  (counter.self()->*add)(3);
+  Holder holder{Adder{&counter}};
+  Holder* held = &holder;
+  held->adder(10);
+  Adder Holder::*adder = &Holder::adder;
+  (holder.*adder)(20);
+  (held->*adder)(30);
+  return counter.count * 100 + (Counter{4}.*add)(5);
+}
+
+constexpr i32 OPTIONAL = optional(true);
+constexpr i32 NOT_GIVEN = optional(false);
+constexpr i32 RETURNED = returned();
+constexpr i32 STEPPED = stepped();
+constexpr i32 CHOSEN = chosen(true) * 10000 + chosen(false);
+constexpr i32 LAST = last();
+constexpr i32 MEMBERS = members();
+
+i32 main()
+{
+  std::println(optional(true), " ", OPTIONAL);
+  std::println(optional(false), " ", NOT_GIVEN);
+  std::println(returned(), " ", RETURNED);
+  std::println(stepped(), " ", STEPPED);
+  std::println(chosen(true) * 10000 + chosen(false), " ", CHOSEN);
+  std::println(last(), " ", LAST);
+  std::println(members(), " ", MEMBERS);
+  return 0;
+}

@@ -25,6 +25,8 @@ public:
 
   WString() noexcept {}
   implicit WString(const wchar_t* text) { this.append(text, WString::lengthOf(text)); }
+  // The characters of a list, as String's.
+  implicit WString(InitializerList<wchar_t> chars) { this.append(chars.data(), chars.size()); }
   WString(const wchar_t* text, ContainerSize count) { this.append(text, count); }
   WString(const wchar_t* first, const wchar_t* last) { this.append(first, checkedSize(last - first, "string too long")); }
 
@@ -81,6 +83,14 @@ public:
   WString& operator=(const wchar_t* text)
   {
     WString copy(text); // text may point into this WString
+    this = move(copy);
+    return this;
+  }
+
+  // A list's characters as the whole text, as String's: `text = {};` empties it.
+  WString& operator=(InitializerList<wchar_t> chars)
+  {
+    WString copy(chars.data(), chars.size());
     this = move(copy);
     return this;
   }

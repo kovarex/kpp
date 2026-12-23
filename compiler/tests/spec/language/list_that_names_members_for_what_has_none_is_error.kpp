@@ -1,0 +1,115 @@
+// spec: a list that names members, `{.x = 2}`, is an aggregate's or a struct's alone: for a number, an enumeration, a pointer, an array, a reference to a number or a class with constructors it is an error wherever a list stands ([dcl.init.list] 3.1, design.md 30)
+// factorio: none; until 2026-12-23 the names were passed over, silently: `i32 n{.x = 2};` was 2, and a class's members were filled past its constructors
+// error: list_that_names_members_for_what_has_none_is_error.kpp:35: error: a list naming members for int32, which has none ([dcl.init.list] 3.1)
+// error: list_that_names_members_for_what_has_none_is_error.kpp:42: error: a list naming members for int32, which has none ([dcl.init.list] 3.1)
+// error: list_that_names_members_for_what_has_none_is_error.kpp:48: error: a list naming members for Color, which has none ([dcl.init.list] 3.1)
+// error: list_that_names_members_for_what_has_none_is_error.kpp:54: error: a list naming members for const int32*, which has none ([dcl.init.list] 3.1)
+// error: list_that_names_members_for_what_has_none_is_error.kpp:60: error: a list naming members for int32, which has none ([dcl.init.list] 3.1)
+// error: list_that_names_members_for_what_has_none_is_error.kpp:66: error: a list naming members for const int32[2], which has none ([dcl.init.list] 3.1)
+// error: list_that_names_members_for_what_has_none_is_error.kpp:72: error: a list naming members for int32, which has none ([dcl.init.list] 3.1)
+// error: list_that_names_members_for_what_has_none_is_error.kpp:78: error: a list naming members for int32, which has none ([dcl.init.list] 3.1)
+// error: list_that_names_members_for_what_has_none_is_error.kpp:84: error: a list naming members for a variable whose type is deduced: its braces hold one value alone ([dcl.type.auto.deduct] 2)
+// error: list_that_names_members_for_what_has_none_is_error.kpp:90: error: a list naming members for a variable whose type is deduced: its braces hold one value alone ([dcl.type.auto.deduct] 2)
+// error: list_that_names_members_for_what_has_none_is_error.kpp:96: error: a list naming members for int32, which has none ([dcl.init.list] 3.1)
+// error: list_that_names_members_for_what_has_none_is_error.kpp:100: error: a list naming members for int32, which has none ([dcl.init.list] 3.1)
+// error: list_that_names_members_for_what_has_none_is_error.kpp:101: error: a list naming members for int32, which has none ([dcl.init.list] 3.1)
+// error: list_that_names_members_for_what_has_none_is_error.kpp:105: error: a list naming members for Counted, which is no aggregate: a class's constructors take no names (design.md 30)
+enum class Color { Red, Green };
+
+struct Pair
+{
+  i32 first = 0;
+  i32 second = 0;
+};
+
+class Counted
+{
+public:
+  Counted(i32 count) : count(count * 2) {}
+
+  i32 count;
+};
+
+struct Holder
+{
+  Holder() : number{.x = 2} {}
+
+  i32 number;
+};
+
+i32 ofVariable()
+{
+  const i32 number{.x = 2};
+  return number;
+}
+
+i32 ofCopy()
+{
+  const Color color = {.x = Color::Green};
+  return i32(color);
+}
+
+i32 ofPointer()
+{
+  const i32* pointer{.x = nullptr};
+  return pointer ? 1 : 0;
+}
+
+i32 ofReference()
+{
+  const i32& reference{.x = 2};
+  return reference;
+}
+
+i32 ofArray()
+{
+  const i32 list[2] = {.x = 2, .y = 3};
+  return list[1];
+}
+
+i32 ofMember()
+{
+  const Pair pair{{.x = 2}, 1};
+  return pair.first;
+}
+
+i32 ofElement()
+{
+  const i32 list[2] = {1, {.x = 2}};
+  return list[1];
+}
+
+i32 ofDeduced()
+{
+  const auto number{.x = 2};
+  return number;
+}
+
+i32 ofCapture()
+{
+  auto held = [number{.x = 2}] { return number; };
+  return held();
+}
+
+i32 ofNew()
+{
+  const std::UniquePtr<i32> number(new i32{.x = 2});
+  return *number;
+}
+
+i32 ofCast() { return i32{.x = 2}; }
+i32 byDefault(i32 number = {.x = 2}) { return number; }
+
+i32 ofClass()
+{
+  const Counted counted{.count = 2};
+  return counted.count;
+}
+
+i32 main()
+{
+  i32 sum = ofVariable() + ofCopy() + ofPointer() + ofReference() + ofArray() + ofMember() + ofElement() + ofNew() + ofCast() + byDefault();
+  sum += ofClass() + Holder().number + ofDeduced() + ofCapture();
+  std::println("sum ", sum);
+  return 0;
+}

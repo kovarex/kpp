@@ -1,0 +1,123 @@
+// spec: an error in a function of a class template's instance is reported wherever code generation emits it, also where no call names the function: a conversion operator, a destructor, a constructor given an object that converts, `a != b` by its operator==, a range-for's begin and an implicit comparison's or assignment's of a member
+// factorio: none; until 2026-12-23 silent there, so `i32 whole{value}` of an f64 lost its fraction
+// error: error_in_an_instance_s_function_that_no_call_names_is_error.kpp:19: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Value = double)
+// error: error_in_an_instance_s_function_that_no_call_names_is_error.kpp:30: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Value = double)
+// error: error_in_an_instance_s_function_that_no_call_names_is_error.kpp:41: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Value = double)
+// error: error_in_an_instance_s_function_that_no_call_names_is_error.kpp:52: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Value = double)
+// error: error_in_an_instance_s_function_that_no_call_names_is_error.kpp:63: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Value = double)
+// error: error_in_an_instance_s_function_that_no_call_names_is_error.kpp:76: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Value = double)
+// error: error_in_an_instance_s_function_that_no_call_names_is_error.kpp:93: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Value = double)
+struct Half
+{
+  implicit operator f64() const { return 2.5; }
+};
+
+template<typename Value> struct Converting
+{
+  implicit operator i32() const
+  {
+    const i32 whole{this.value};
+    return whole;
+  }
+
+  Value value;
+};
+
+template<typename Value> struct Ending
+{
+  ~Ending()
+  {
+    const i32 whole{this.value};
+    std::println("ended ", whole);
+  }
+
+  Value value;
+};
+
+template<typename Value> struct Taking
+{
+  Taking(Value value)
+  {
+    const i32 taken{value};
+    this.whole = taken;
+  }
+
+  i32 whole = 0;
+};
+
+template<typename Value> struct Compared
+{
+  bool operator==(const Compared& other) const
+  {
+    const i32 whole{this.value};
+    return whole == i32(other.value);
+  }
+
+  Value value;
+};
+
+template<typename Value> struct Range
+{
+  const Value* begin() const
+  {
+    const i32 skipped{this.list[0]};
+    return this.list + skipped;
+  }
+
+  const Value* end() const { return this.list + 3; }
+
+  Value list[3];
+};
+
+template<typename Value> struct Matched
+{
+  bool operator==(const Matched& other) const
+  {
+    const i32 whole{this.value};
+    return whole == i32(other.value);
+  }
+
+  Value value;
+};
+
+struct Holder
+{
+  Matched<f64> part;
+  i32 id = 0;
+};
+
+template<typename Value> struct Assigned
+{
+  Assigned& operator=(const Assigned& other)
+  {
+    const i32 whole{other.value};
+    this.value = whole;
+    return this;
+  }
+
+  Value value;
+};
+
+struct Slot
+{
+  Assigned<f64> part;
+  i32 id = 0;
+};
+
+i32 main()
+{
+  const Converting<f64> converting{2.5};
+  const i32 converted = converting;
+  const Ending<f64> ending{2.5};
+  const Taking<f64> taking{Half()};
+  const Compared<f64> compared{2.5};
+  const bool differs = compared != Compared<f64>{1.5};
+  f64 sum = 0;
+  for (f64 value : Range<f64>{{1.5, 2.5, 3.5}})
+    sum = sum + value;
+  const bool same = Holder{{2.5}, 1} == Holder{{2.5}, 1};
+  Slot slot{{1.5}, 1};
+  slot = Slot{{2.5}, 2};
+  std::println("converted ", converted, " ", ending.value, " ", taking.whole, " ", differs, " ", sum, " ", same, " ", slot.part.value);
+  return 0;
+}

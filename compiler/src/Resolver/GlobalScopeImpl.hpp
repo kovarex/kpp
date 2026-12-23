@@ -635,6 +635,14 @@ namespace resolver_detail
     // TupleElement (OpenTTD's dispatch table: 46 s of checking, 2026-12-01).
     bool ofSpecialization = false;
   };
+  // The arguments of a query about one instantiation, as the resolver binds them.
+  inline Subst toSubst(const TemplateArgs& args)
+  {
+    Subst s;
+    for (const auto& [param, type] : args.pairs)
+      s.pairs.push_back({param, type});
+    return s;
+  }
 
   // The arguments written before each one of a template's, by their parameters, for a constant parameter whose type
   // names them (`u16 (*F)(const Tspec*)` of `template<typename Tspec, ...>`: GlobalScope::Impl::functionArgument); none

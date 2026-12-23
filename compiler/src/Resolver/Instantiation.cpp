@@ -2781,6 +2781,30 @@ auto GlobalScope::Impl::outsideTemplates(const Decl* d) -> bool
   return true;
 }
 
+auto GlobalScope::Impl::appliedParameter(Decl* param, const NamePart& part, const TypeContext& ctx, int depth) -> const Ty*
+{
+  std::vector<const Ty*> args;
+  for (Node* a : part.templateArgs)
+    args.push_back(templateArgument(a, nullptr, ctx, depth + 1));
+  const Ty* sub = ctx.subst ? ctx.subst->find(param) : nullptr;
+  if (!sub || sub->kind != TyKind::Class || !sub->decl)
+    return types.param(param, Span<const Ty*>{args.data(), uint32_t(args.size())});
+  if (sub->decl->kind == NodeKind::UsingAliasDecl)
+    return applyAliasTemplate(sub, args, depth, ctx.aliasUse); // `Predicate<T>` with Predicate bound to an alias template
+  if (!sub->args.empty())
+    return types.unknown(); // bound to an instance, not a template: what a template template parameter takes is
+                            // a template (an alias template's type was one until 2026-11-22)
+  // (`TT<Ts...>`: the pack's elements, as substitute gives them: Two<int, int>, not
+  // Two<{int, int}>, which codegen could not bind a Two<int, int> to.)
+  std::vector<const Ty*> spliced;
+  for (const Ty* a : args)
+    if (!spliceIfPack(a, spliced))
+      spliced.push_back(a);
+  if (!types.isDependent(types.classType(sub->decl, Span<const Ty*>{spliced.data(), uint32_t(spliced.size())})))
+    appendDefaultPatterns(sub->decl, spliced, depth + 1); // (its defaults for the parameters left: as substitute's)
+  return resolveSpecialization(types.classType(sub->decl, Span<const Ty*>{spliced.data(), uint32_t(spliced.size())}), depth + 1, true);
+}
+
 auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart& lastPart, const TypeContext& ctx, int depth,
                                        const TypeContext* writtenIn) -> const Ty*
 {
@@ -3578,36 +3602,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           return types.param(l.decl);
         }
         if (n->name.parts[0].hasTemplateArgs && !static_cast<TemplateParamDecl*>(l.decl)->innerParams.empty())
-        {
-          // `Container<T>` with Container a template template parameter: the parameter applied
-          // to the written arguments; under an instantiation that binds Container to a class
-          // template, that template with the arguments.
-          std::vector<const Ty*> args;
-          for (Node* a : n->name.parts[0].templateArgs)
-            args.push_back(templateArgument(a, nullptr, ctx, depth + 1));
-          Span<const Ty*> span{args.data(), uint32_t(args.size())};
-          if (ctx.subst)
-            if (const Ty* sub = ctx.subst->find(l.decl); sub && sub->kind == TyKind::Class && sub->decl && sub->decl->kind == NodeKind::UsingAliasDecl)
-              return applyAliasTemplate(sub, args, depth, ctx.aliasUse); // `Predicate<T>` with Predicate bound to an alias template
-          if (ctx.subst)
-            if (const Ty* sub = ctx.subst->find(l.decl); sub && sub->kind == TyKind::Class && sub->decl && !sub->args.empty())
-              return types.unknown(); // bound to an instance, not a template: what a template template parameter takes is
-                                      // a template (an alias template's type was one until 2026-11-22)
-          if (ctx.subst)
-            if (const Ty* sub = ctx.subst->find(l.decl); sub && sub->kind == TyKind::Class && sub->decl)
-            {
-              // (`TT<Ts...>`: the pack's elements, as substitute gives them: Two<int, int>, not
-              // Two<{int, int}>, which codegen could not bind a Two<int, int> to.)
-              std::vector<const Ty*> spliced;
-              for (const Ty* a : args)
-                if (!spliceIfPack(a, spliced))
-                  spliced.push_back(a);
-              if (!types.isDependent(types.classType(sub->decl, Span<const Ty*>{spliced.data(), uint32_t(spliced.size())})))
-                appendDefaultPatterns(sub->decl, spliced, depth + 1); // (its defaults for the parameters left: as substitute's)
-              return resolveSpecialization(types.classType(sub->decl, Span<const Ty*>{spliced.data(), uint32_t(spliced.size())}), depth + 1, true);
-            }
-          return types.param(l.decl, span);
-        }
+          return appliedParameter(l.decl, n->name.parts[0], ctx, depth);
         if (ctx.subst)
           if (const Ty* sub = ctx.subst->find(l.decl))
             return elementOf(l.decl, sub, ctx);
@@ -4810,6 +4805,8 @@ auto GlobalScope::Impl::mentionsUnknown(const Ty* t, int depth) -> bool
     return false;
   if (!t->isKnown() || (t->kind == TyKind::Class && t->decl && (t->decl->attributes & ATTR_Draft)))
     return true;
+  if (t->isBraceList() && t->inner && t->inner->args.empty())
+    return false; // (`{}`: a list of no elements, whose element's type is none)
   if (mentionsUnknown(t->inner, depth + 1))
     return true;
   for (const Ty* a : t->args)

@@ -1,0 +1,107 @@
+// spec: std::isConstructible, std::isConvertible, std::isInvocable and a requirement on `T(x)`, `T{x}` and `new T(x)` hold exactly where the initialization itself is taken: the best constructor deleted, a private destructor, a by-value parameter that cannot be copied, a second conversion inside a constructor's argument, and access from inside the class ([meta.unary.prop], [meta.rel])
+// factorio: none; until 2026-12-23 a deleted constructor, a private destructor and a parameter that cannot be copied counted as taken, and a class's own private constructor as not taken inside it
+class Chosen
+{
+public:
+  Chosen(i32) = delete;
+  Chosen(i64) {}
+};
+
+class Implied
+{
+public:
+  implicit Implied(i32) = delete;
+  implicit Implied(i64) {}
+};
+
+struct Number
+{
+  implicit operator i32() const { return 1; }
+};
+
+class Undying
+{
+public:
+  implicit Undying(i32) {}
+
+  void end() { delete &this; }
+
+private:
+  ~Undying() {}
+};
+
+class Reader
+{
+public:
+  implicit Reader(const Undying&) {}
+};
+
+class OfImplied
+{
+public:
+  OfImplied(Implied) {}
+};
+
+class NoCopy
+{
+public:
+  NoCopy() {}
+  NoCopy(const NoCopy&) = delete;
+};
+
+class MoveOnly
+{
+public:
+  MoveOnly() {}
+  MoveOnly(MoveOnly&&) {}
+};
+
+struct GivesNoCopy
+{
+  implicit operator NoCopy() const { return NoCopy(); }
+};
+
+struct Holder
+{
+  MoveOnly value;
+  i32 count = 0;
+};
+
+class Closed
+{
+  Closed(i32) {}
+
+public:
+  static bool madeInside() { return requires { Closed(5); }; }
+  static bool newedInside() { return requires { new Closed(5); }; }
+};
+
+using Copies = void (*)(NoCopy);
+using Moves = void (*)(MoveOnly);
+
+template<typename T, typename A>
+concept MadeOf = requires(A a) { T(a); };
+template<typename T, typename A>
+concept NewOf = requires(A a) { new T(a); };
+template<typename T, typename A>
+concept ListOf = requires(A a) { T{a}; };
+template<typename T, typename... A>
+constexpr bool madeOf = std::isConstructible<T, A...>;
+template<typename T, typename A>
+constexpr bool impliedBy = std::isConvertible<A, T>;
+
+i32 main()
+{
+  std::println("deleted: ", madeOf<Chosen, i32>, " ", madeOf<Chosen, i64>, " ", madeOf<Chosen, Number>, " ", madeOf<Chosen, i16>);
+  std::println("implied: ", impliedBy<Implied, i32>, " ", impliedBy<Implied, i64>, " ", impliedBy<Implied, Number>);
+  std::println("undying: ", madeOf<Undying, i32>, " ", impliedBy<Undying, i32>);
+  std::println("reader: ", madeOf<Reader, i32>, " ", madeOf<Reader, Undying&>);
+  std::println("nested: ", madeOf<OfImplied, i32>, " ", madeOf<OfImplied, i64>, " ", madeOf<OfImplied, Number>);
+  std::println("called: ", std::isInvocable<Copies, NoCopy&>, " ", std::isInvocable<Copies, GivesNoCopy>, " ",
+               std::isInvocable<Moves, MoveOnly&>, " ", std::isInvocable<Moves, MoveOnly>);
+  std::println("members: ", ListOf<Holder, MoveOnly>, " ", ListOf<Holder, MoveOnly&>);
+  std::println("inside: ", Closed::madeInside(), " ", Closed::newedInside());
+  std::println("outside: ", MadeOf<Closed, i32>, " ", NewOf<Closed, i32>, " ", ListOf<Closed, i32>);
+  std::println("in place: ", MadeOf<NoCopy, GivesNoCopy>, " ", NewOf<NoCopy, GivesNoCopy>, " ", ListOf<NoCopy, GivesNoCopy>);
+  return 0;
+}

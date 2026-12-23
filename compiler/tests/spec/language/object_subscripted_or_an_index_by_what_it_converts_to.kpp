@@ -1,0 +1,71 @@
+// spec: a built-in subscript converts its operands by their implicit conversion functions, the pointer's and the integer's, each run on the object itself, the operand written first evaluated first; a requirement holds for the operands it takes ([over.built] 14, [expr.sub] 1)
+// factorio: none; until 2026-12-23 a requirement held for every index, a fraction's too, silently
+enum class Color
+{
+  Red,
+  Green
+};
+
+enum Plain
+{
+  ONE,
+  TWO
+};
+
+struct Step
+{
+  implicit operator i32() { return ++this.count; }
+
+  i32 count = 0;
+};
+
+struct Cells
+{
+  implicit operator i32*() { return this.cells; }
+  implicit operator const i32*() const { return this.cells + 1; }
+
+  i32 cells[4] = {10, 20, 30, 40};
+};
+
+struct Half
+{
+  implicit operator f64() const { return 1.5; }
+};
+
+struct Named
+{
+  i32 value = 1;
+};
+
+template<typename T>
+bool indexes()
+{
+  return requires(T t, i32* list) { list[t]; };
+}
+
+template<typename T>
+bool isIndexed()
+{
+  return requires(T t) { t[1]; };
+}
+
+template<typename T>
+bool isAdded()
+{
+  return requires(T t, i32* list) { list + t; };
+}
+
+i32 main()
+{
+  Step step;
+  Cells cells;
+  const Cells constant;
+  std::println("by objects: ", cells[step], " ", constant[step], " ", 1[cells], " ", *(cells + step), " ", step.count);
+  cells[step = Step()] = 5;
+  std::println("written: ", cells[1], " ", step.count);
+  std::println("indexes: ", indexes<i32>(), " ", indexes<Plain>(), " ", indexes<Step&>(), " ", indexes<const Step&>(), " ", indexes<f64>(), " ",
+               indexes<Color>(), " ", indexes<Half>(), " ", indexes<Named>());
+  std::println("indexed: ", isIndexed<Cells>(), " ", isIndexed<const Cells&>(), " ", isIndexed<i32*>(), " ", isIndexed<Step&>(), " ", isIndexed<Named>());
+  std::println("added: ", isAdded<i32>(), " ", isAdded<Step&>(), " ", isAdded<f64>(), " ", isAdded<Half>(), " ", isAdded<Named>());
+  return 0;
+}

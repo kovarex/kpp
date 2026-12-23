@@ -1,0 +1,108 @@
+// spec: `One(object)`, `One one(object)` and `One one = object` of a struct One and an object of another class that converts to One make what its conversion function gives, before the struct's members are filled with the object; `One{object}` fills the members where the first of them takes it ([dcl.init] 17.6, [dcl.init.aggr], design.md 30)
+// factorio: none; until 2026-12-23 a constant filled the members, silently
+struct One
+{
+  i32 value = 0;
+};
+
+struct Source
+{
+  implicit constexpr operator One() const { return One(100); }
+  implicit constexpr operator i32() const { return 5; }
+};
+
+struct Marked
+{
+  constexpr operator One() const { return One(200); }
+  implicit constexpr operator i32() const { return 6; }
+};
+
+struct Based : One
+{
+  i32 more = 0;
+};
+
+struct ToDerived
+{
+  constexpr implicit operator Based() const
+  {
+    Based based;
+    based.value = 300;
+    return based;
+  }
+
+  implicit constexpr operator i32() const { return 7; }
+};
+
+struct Part;
+
+struct Whole;
+
+struct Part
+{
+  constexpr implicit operator Whole() const;
+
+  i32 x = 9;
+};
+
+struct Whole
+{
+  Part part;
+  i32 y = 1;
+};
+
+constexpr Part::operator Whole() const
+{
+  Whole whole;
+  whole.part.x = 3;
+  whole.y = 50;
+  return whole;
+}
+
+constexpr i32 cast() { return One(Source()).value; }
+constexpr i32 braces() { return One{Source()}.value; }
+
+constexpr i32 variable()
+{
+  const Source source;
+  One one(source);
+  return one.value;
+}
+
+constexpr i32 copied()
+{
+  const Source source;
+  One one = source;
+  return one.value;
+}
+
+constexpr i32 byUnmarked()
+{
+  const Marked marked;
+  return One(marked).value * 10 + One{marked}.value;
+}
+
+constexpr i32 byDerived()
+{
+  const ToDerived source;
+  return One(source).value * 10 + One{source}.value;
+}
+
+constexpr i32 ofItsPart()
+{
+  const Part part;
+  const Whole made(part);
+  const Whole filled{part};
+  return made.part.x * 100 + made.y + filled.part.x * 10000 + filled.y * 1000;
+}
+
+constexpr i32 CONSTANTS[7] = {cast(), braces(), variable(), copied(), byUnmarked(), byDerived(), ofItsPart()};
+
+i32 main()
+{
+  std::println("a cast: ", cast(), " ", CONSTANTS[0], ", braces: ", braces(), " ", CONSTANTS[1]);
+  std::println("a variable: ", variable(), " ", CONSTANTS[2], ", a copy: ", copied(), " ", CONSTANTS[3]);
+  std::println("by an unmarked function: ", byUnmarked(), " ", CONSTANTS[4], ", by a derived struct's: ", byDerived(), " ", CONSTANTS[5]);
+  std::println("of its own part: ", ofItsPart(), " ", CONSTANTS[6]);
+  return 0;
+}

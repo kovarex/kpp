@@ -1,0 +1,10 @@
+deleted: false true false false
+implied: false true false
+undying: false false
+reader: false true
+nested: false true false
+called: false true false true
+members: false false
+inside: true true
+outside: false false false
+in place: true true true

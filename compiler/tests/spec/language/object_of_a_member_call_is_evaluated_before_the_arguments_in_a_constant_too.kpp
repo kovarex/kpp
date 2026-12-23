@@ -1,0 +1,79 @@
+// spec: a member function call evaluates its object, then the arguments from left to right, then reads the object, which an argument may have changed; so does a call through a pointer to a member, whose object comes before the pointer ([expr.call] 8, [expr.mptr.oper] 4, design.md 11); constants alike
+// factorio: none; until 2026-12-23 a constant evaluated the arguments first, silently
+struct Log
+{
+  i32 events[16] = {};
+  i32 count = 0;
+
+  constexpr i32 note(i32 event)
+  {
+    this.events[this.count++] = event;
+    return event;
+  }
+
+  constexpr Log& same(i32 event)
+  {
+    this.note(event);
+    return this;
+  }
+
+  constexpr Log* self(i32 event)
+  {
+    this.note(event);
+    return &this;
+  }
+
+  constexpr i32 sum(i32 a, i32 b = 0) const { return this.count * 100 + a + b; }
+  constexpr i32 operator()(i32 a, i32 b) { return this.note(a + b); }
+};
+
+using Sum = i32 (Log::*)(i32, i32) const;
+
+constexpr Sum chosen(Log& log, i32 event)
+{
+  log.note(event);
+  return &Log::sum;
+}
+
+constexpr Log run(i32 way)
+{
+  Log log;
+  switch (way)
+  {
+    case 0:
+      log.note(log.same(1).sum(log.note(2), log.note(3)));
+    case 1:
+      log.note(log.self(1)->sum(log.note(2), log.note(3)));
+    case 2:
+      log.note(log.sum(log.note(1), log.note(2)));
+    case 3:
+      log.same(1)(log.note(2), log.note(3));
+    case 4:
+      log.note((log.same(1).*chosen(log, 2))(log.note(3), log.note(4)));
+    case 5:
+      log.note((log.self(1)->*chosen(log, 2))(log.note(3), log.note(4)));
+    default:
+      log.note(log.same(1).same(log.note(2)).sum(log.note(3)));
+  }
+  return log;
+}
+
+struct Runs
+{
+  Log of[7];
+};
+
+constexpr Runs CONSTANT = Runs{{run(0), run(1), run(2), run(3), run(4), run(5), run(6)}};
+
+i32 main()
+{
+  for (i32 way = 0; way < 7; ++way)
+  {
+    const Log log = run(way);
+    std::print(way, ":");
+    for (i32 i = 0; i < log.count; ++i)
+      std::print(" ", log.events[i], log.events[i] == CONSTANT.of[way].events[i] ? "" : " (another constant)");
+    std::println();
+  }
+  return 0;
+}

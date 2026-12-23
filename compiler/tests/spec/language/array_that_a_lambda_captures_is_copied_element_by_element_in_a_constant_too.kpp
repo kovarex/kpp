@@ -1,0 +1,74 @@
+// spec: a lambda that captures an array by copy holds a copy of each element, made by its class's copy constructor for the array as it is there (const or not), and a copy of the lambda copies them again; so does the constant, for a captured parameter pack's arrays and a lambda inside another too ([expr.prim.lambda.capture] 10, 15)
+// factorio: none; g++'s output (clang 19 copies the bytes of the const array at run time)
+struct Counter
+{
+  constexpr Counter(i32 value) : value(value) {}
+  constexpr Counter(Counter& other) : value(other.value + 10) {}
+  constexpr Counter(const Counter& other) : value(other.value + 100) {}
+
+  i32 value;
+};
+
+constexpr i32 ofArray()
+{
+  Counter counters[2] = {Counter(1), Counter(2)};
+  auto held = [counters]() { return counters[0].value * 1000 + counters[1].value; };
+  return held();
+}
+
+constexpr i32 ofConstArray()
+{
+  const Counter counters[2] = {Counter(1), Counter(2)};
+  auto held = [counters]() { return counters[0].value * 1000 + counters[1].value; };
+  return held();
+}
+
+constexpr i32 ofCopy()
+{
+  Counter counters[2] = {Counter(1), Counter(2)};
+  auto held = [=]() { return counters[0].value * 1000 + counters[1].value; };
+  auto copy = held;
+  return copy();
+}
+
+constexpr i32 ofRows()
+{
+  Counter counters[2][1] = {{Counter(1)}, {Counter(2)}};
+  auto held = [counters]() { return counters[0][0].value * 1000 + counters[1][0].value; };
+  return held();
+}
+
+template<typename... Arrays>
+constexpr i32 ofPack(Arrays&... arrays)
+{
+  auto held = [arrays...]() { return (arrays[1].value + ...); };
+  return held();
+}
+
+constexpr i32 ofParameters()
+{
+  Counter counters[2] = {Counter(1), Counter(2)};
+  const Counter fixed[2] = {Counter(3), Counter(4)};
+  return ofPack(counters, fixed);
+}
+
+constexpr i32 ofInnerLambda()
+{
+  Counter counters[2] = {Counter(1), Counter(2)};
+  auto outer = [counters]()
+  {
+    auto inner = [counters]() { return counters[0].value * 1000 + counters[1].value; };
+    return inner();
+  };
+  return outer();
+}
+
+constexpr i32 CONSTANTS[6] = {ofArray(), ofConstArray(), ofCopy(), ofRows(), ofParameters(), ofInnerLambda()};
+
+i32 main()
+{
+  std::println("array: ", ofArray(), " ", CONSTANTS[0], ", const: ", ofConstArray(), " ", CONSTANTS[1]);
+  std::println("copy: ", ofCopy(), " ", CONSTANTS[2], ", rows: ", ofRows(), " ", CONSTANTS[3]);
+  std::println("pack: ", ofParameters(), " ", CONSTANTS[4], ", inner: ", ofInnerLambda(), " ", CONSTANTS[5]);
+  return 0;
+}

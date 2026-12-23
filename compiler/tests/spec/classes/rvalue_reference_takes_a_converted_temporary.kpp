@@ -1,4 +1,4 @@
-// spec: given take(const T&) and take(T&&), an argument that converts to T makes a temporary, which T&& binds better than const T& (C++ [over.ics.rank] 3.2.3), however the conversion ranks: an Item* for T = const Item* (a qualification conversion), an int32 for T = int64, a float for T = double
+// spec: given take(const T&) and take(T&&), an argument that converts to T makes a temporary, which T&& binds better than const T& (C++ [over.ics.rank] 3.2.3), however the conversion ranks: an int32 for T = int64, a float for T = double; a variable of type Item* for T = const Item* is of a similar type, which const T& binds itself (CWG 2352), so take(const T&) takes it, as clang and g++ have it
 struct Item
 {
   int value = 1;

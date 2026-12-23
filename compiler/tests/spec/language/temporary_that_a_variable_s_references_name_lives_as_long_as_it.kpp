@@ -1,0 +1,179 @@
+// spec: a temporary lives as long as the reference it is bound to, however deep in the variable's initializer that reference is made and whatever names the temporary there: a member of an aggregate in a list, in braces of its own, in an array, a base or another aggregate, a lambda's capture or a member of one, through parentheses, a comma, a conditional, a cast that makes the temporary or passes it on, a part of an object ([class.temporary] 6); constants alike
+// factorio: none; until 2026-12-23 the longer forms destroyed it with the declaration and read the object after its destructor, silently
+struct Log
+{
+  i32 events[24] = {};
+  i32 count = 0;
+
+  constexpr void add(i32 event) { this.events[this.count++] = event; }
+};
+
+class Text
+{
+public:
+  constexpr Text(Log& log, i32 number) : log(&log), number(number) { log.add(number); }
+  constexpr Text(const Text& other) : log(other.log), number(other.number + 100) { this.log->add(this.number); }
+  constexpr ~Text() { this.log->add(-this.number); this.number = 999; }
+
+  Log* log = nullptr;
+  i32 number = 0;
+};
+
+struct Wrapper
+{
+  Log* log = nullptr;
+  i32 number = 0;
+
+  constexpr operator Text() const { return Text(*this.log, this.number); }
+};
+
+struct Holder
+{
+  const Text& text;
+};
+
+struct Outer
+{
+  Holder holder;
+  i32 last = 0;
+};
+
+struct Based : Holder
+{
+  i32 last = 0;
+};
+
+struct Pair
+{
+  Text first;
+  Text second;
+};
+
+constexpr i32 step(Log& log) { log.add(50); return 1; }
+
+constexpr Pair pair(Log& log, i32 number) { return Pair{Text(log, number), Text(log, number + 1)}; }
+
+const char* const NAMES[] =
+{
+  "variable", "parentheses", "comma", "conditional", "cast", "cast makes it", "cast through another", "part",
+  "part in parentheses", "braces", "own braces", "parenthesized", "copied", "list in list", "braces in braces", "reference",
+  "moved reference", "member of temporary", "base", "array", "conditional aggregate", "capture", "capture cast",
+  "capture aggregate", "closure in closure"
+};
+
+constexpr Log run(i32 way)
+{
+  Log log;
+  switch (way)
+  {
+    case 0:
+      const Text& text = Text(log, 1);
+      log.add(10 + text.number);
+    case 1:
+      Holder holder{(Text(log, 1))};
+      log.add(10 + holder.text.number);
+    case 2:
+      Holder holder{(step(log), Text(log, 1))};
+      log.add(10 + holder.text.number);
+    case 3:
+      Holder holder{log.count == 0 ? Text(log, 1) : Text(log, 2)};
+      log.add(10 + holder.text.number);
+    case 4:
+      Holder holder{static_cast<const Text&>(Text(log, 1))};
+      log.add(10 + holder.text.number);
+    case 5:
+      Wrapper wrapper{&log, 1};
+      Holder holder{static_cast<const Text&>(wrapper)};
+      log.add(10 + holder.text.number);
+    case 6:
+      Wrapper wrapper{&log, 1};
+      const Text& text = static_cast<const Text&>(static_cast<Text&&>(wrapper));
+      log.add(10 + text.number);
+    case 7:
+      Holder holder{pair(log, 1).second};
+      log.add(10 + holder.text.number);
+    case 8:
+      Holder holder{(step(log), (pair(log, 1).second))};
+      log.add(10 + holder.text.number);
+    case 9:
+      Outer outer{{Text(log, 1)}, 4};
+      log.add(10 + outer.holder.text.number);
+    case 10:
+      Outer outer{Holder{Text(log, 1)}, 4};
+      log.add(10 + outer.holder.text.number);
+    case 11:
+      Outer outer((Outer{Holder{Text(log, 1)}, 4}));
+      log.add(10 + outer.holder.text.number);
+    case 12:
+      Outer outer = Outer{Holder{Text(log, 1)}, 4};
+      log.add(10 + outer.holder.text.number);
+    case 13:
+      Outer outers[2] = {{{Text(log, 1)}, 4}, {Holder{Text(log, 2)}, 5}};
+      log.add(10 + outers[0].holder.text.number + outers[1].holder.text.number);
+    case 14:
+      Holder holder{{log, 1}};
+      log.add(10 + holder.text.number);
+    case 15:
+      const Outer& outer = Outer{Holder{Text(log, 1)}, 4};
+      log.add(10 + outer.holder.text.number);
+    case 16:
+      Outer&& outer = static_cast<Outer&&>(Outer{Holder{Text(log, 1)}, 4});
+      log.add(10 + outer.holder.text.number);
+    case 17:
+      const Holder& holder = Outer{Holder{Text(log, 1)}, 4}.holder;
+      log.add(10 + holder.text.number);
+    case 18:
+      Based based{Holder{Text(log, 1)}, 4};
+      log.add(10 + based.text.number);
+    case 19:
+      const Holder (&holders)[2] = {{Text(log, 1)}, Holder{Text(log, 2)}};
+      log.add(10 + holders[0].text.number + holders[1].text.number);
+    case 20:
+      Holder holder = log.count == 0 ? Holder{Text(log, 1)} : Holder{Text(log, 2)};
+      log.add(10 + holder.text.number);
+    case 21:
+      auto read = [&text = static_cast<const Text&>(Text(log, 1))] { return text.number; };
+      log.add(10 + read());
+    case 22:
+      Wrapper wrapper{&log, 1};
+      auto read = [&text = static_cast<const Text&>(wrapper), number = 4] { return text.number + number; };
+      log.add(6 + read());
+    case 23:
+      const auto& read = [outer = Outer{Holder{Text(log, 1)}, 4}] { return outer.holder.text.number; };
+      log.add(10 + read());
+    case 24:
+      auto read = [inner = [holder = Holder{Text(log, 1)}] { return holder.text.number; }] { return inner(); };
+      log.add(10 + read());
+    default:
+      log.add(0);
+  }
+  return log;
+}
+
+struct Runs
+{
+  Log of[25];
+};
+
+constexpr Runs allRuns()
+{
+  Runs runs;
+  for (i32 way = 0; way < 25; ++way)
+    runs.of[way] = run(way);
+  return runs;
+}
+
+constexpr Runs CONSTANT = allRuns();
+
+i32 main()
+{
+  for (i32 way = 0; way < 25; ++way)
+  {
+    const Log log = run(way);
+    std::print(NAMES[way]);
+    for (i32 i = 0; i < log.count; ++i)
+      std::print(" ", log.events[i], log.events[i] == CONSTANT.of[way].events[i] ? "" : " (another constant)");
+    std::println(log.count == CONSTANT.of[way].count ? "" : " (another number of them in the constant)");
+  }
+  return 0;
+}

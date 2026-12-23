@@ -90,9 +90,18 @@
   // A kpp enum that declares constructors (kovarex, 2026-11-11: `Direction() { this = None; }`): its definition; null for
   // any other type, and for an enum declaring none (GlobalScope::enumWithConstructors).
   EnumDecl* enumWithConstructors(const Ty* t);
-  // The one rule for which constructor a construction runs (design.md 24; GlobalScope::chooseConstructor).
+  // The one rule for which constructor a construction runs (design.md 24; GlobalScope::chooseConstructor). Of one object, null
+  // where the implicit copy or move constructor takes it better, or a conversion function of its class: from, when given,
+  // says which (GlobalScope::objectFrom).
+  // reference: the object made is a temporary for this reference to bind, so of the conversion functions only those are asked that
+  // give an rvalue it binds (explicitToo: explicit ones too).
   FunctionDecl* chooseConstructor(const Ty* classType, const std::vector<const Ty*>& argTypes, const std::vector<bool>* nullConstants,
-                                  const Ty** inheritedFrom, bool implicitOnly = false, bool* ambiguous = nullptr);
+                                  const Ty** inheritedFrom, bool implicitOnly = false, bool* ambiguous = nullptr,
+                                  GlobalScope::ObjectFrom* from = nullptr, const Ty* reference = nullptr, bool explicitToo = false);
+  GlobalScope::ObjectFrom objectFrom(const Ty* t, const Ty* given, bool copyInit);
+  GlobalScope::ObjectFrom conversionResultFrom(const Ty* t, const Ty* result, bool copyInit);
+  GlobalScope::ObjectFrom referenceFrom(const Ty* reference, const Ty* given, bool direct);
+  GlobalScope::ObjectFrom assignedFrom(const Ty* t, const Ty* given, const Ty*& reference);
   // [over.match.list] 1.1: the InitializerList constructor a list-initialization runs (GlobalScope::chooseListConstructor).
   FunctionDecl* chooseListConstructor(const Ty* classType, const Ty* list, const Ty** inheritedFrom = nullptr, bool* ambiguous = nullptr,
                                       const Ty** element = nullptr);
@@ -105,24 +114,62 @@
   // A class with a conversion operator, its own or a base's (any: it may make the class a construction takes).
   bool hasConversionOperator(const Ty* k, int level = 0);
   // Whether a value of type `from` copy-initialises class `to` by an ambiguous conversion ([over.match.copy] 1.1,
-  // [over.best.ics] 10): two of its converting constructors take the value equally well. A value of the class or a class
-  // derived from it, of a class with a conversion operator (a candidate too, 1.2), one that does not convert and a typed
-  // union's are not asked: false. nullConstants: as chooseConstructor's (the literal 0 a null pointer for a pointer).
+  // [over.best.ics] 10): two of its converting constructors, or one and a conversion function of the value's class, take the
+  // value equally well. A value of the class or a class derived from it, one that does not convert and a typed union's are
+  // not asked: false. nullConstants: as chooseConstructor's (the literal 0 a null pointer for a pointer).
   bool ambiguousCopy(const Ty* from, const Ty* to, const std::vector<bool>* nullConstants = nullptr);
+  // A conversion function that can give what a conversion asks for, with what C++ compares two of them by.
+  struct ConversionFunction
+  {
+    FunctionDecl* f;
+    const Ty* in;           // the class that declares it
+    Subst args;             // that class's arguments, and those deduced for its own parameters
+    const Ty* result;       // as declared, a reference kept
+    const Ty* to = nullptr; // the type asked for, no reference
+    int rank = NotViable;   // its result's conversion to the type asked for
+    int addedQualifiers = 0; // const and volatile it adds to the object's (fewer is better: a subset of the other's)
+    bool rvalueBinding = false; // its implicit object parameter an rvalue reference that binds the object
+
+    bool refQualified() const { return FunctionDecl::RefQualifier(this->f->refQualifier) != FunctionDecl::RefQualifier::None; }
+    bool isTemplate() const { return !this->f->templateParams.empty(); }
+  };
+  // The types that a contextual implicit conversion could make of an object of class `from` ([conv] 5: `delete object` a pointer,
+  // ToPointer; a switch's condition an integer or an enumeration, ToIntegral): what its conversion functions, and those it
+  // inherits, that are not explicit give, whatever object each of them is called on. The conversion is to the one there is.
+  std::vector<const Ty*> contextualTypes(const Ty* from, ConversionKind kind);
+  // Those of class `from`, its own and those it inherits, that a conversion to `to` may run (chooseConversion's parameters).
+  std::vector<ConversionFunction> conversionFunctions(const Ty* from, const Ty* to, ConversionKind kind, bool explicitCast, bool contextualBool);
+  // What makes the object where it is this one (GlobalScope::objectFrom).
+  static GlobalScope::ObjectFrom objectOf(const ConversionFunction& function);
+  // Whether of two functions that an object is as good for a gives class t itself and b one derived from it: a constructor given
+  // a's object is then the better, though two functions make them ([over.ics.rank] 3.3 has them alike; clang and g++ take a).
+  bool nearerConversion(const ConversionFunction& a, const ConversionFunction& b, const Ty* t);
+  // The conversion function of an object of another class by which class t's copy or move constructor takes it in a
+  // direct-initialization, `T t(object)`: each of the two takes what the best function for its parameter gives ([dcl.init.ref]
+  // 5: `const T&` what a function refers to before a temporary). Null where there is none, or two alike (ambiguous, with the
+  // functions between which it is).
+  const ConversionFunction* conversionToCopy(const Ty* t, ClassDecl* def, const Ty* object, std::vector<ConversionFunction>& functions, bool& ambiguous);
+  // The one of them that is better than every other; null where two are equally good (ambiguous) or there is none.
+  const ConversionFunction* bestConversion(const std::vector<ConversionFunction>& functions, bool& ambiguous);
+  // Which of two types converts better to the type `to` where both conversions have the rank of a conversion ([over.ics.rank]
+  // 3.2.1, 4): what is no pointer to a bool, a pointer that needs no qualification conversion besides, a `Middle*` to a
+  // `Base*` or a `void*` before a `Derived*`. -1: a, 1: b, 0: neither.
+  int compareSources(const Ty* a, const Ty* b, const Ty* to);
   // The one rule for which conversion operator a conversion runs (design.md 24; GlobalScope::chooseConversion).
   // contextualBool: a conversion to bool may use an explicit operator bool (a condition); false for a
   // copy-initialization, an argument (C++ [class.conv.fct] 2).
   // ambiguous, when given: two operators were equally good (null returned).
   FunctionDecl* chooseConversion(const Ty* from, const Ty* to, ConversionKind kind, bool explicitCast, const Ty** foundIn, Subst* opArgs,
                                  bool contextualBool = true, bool* ambiguous = nullptr);
-  // The conversion function whose result, a reference itself, a reference `type` refers to where it is given an object of
-  // another class ([dcl.init.ref] 5.1.2, 5.3.2; given: the object's type, an lvalue's a reference); null where the function
-  // gives a value or there is none.
-  FunctionDecl* referenceConversion(const Ty* type, const Ty* given, Subst& subst, bool explicitCast = false);
 
   // How brace list `list` (TypeTable::braceList) converts to p, a parameter's type without its reference ([over.ics.list]):
   // a conversion rank, NotViable, or 2 where that is not known.
   int listInitRank(const Ty* list, const Ty* p, int depth);
+  // The types of a construction's arguments as an error writes them, a list's in braces: `int32, {double, .b = int32}`.
+  std::string listedArguments(Span<Expr*> args, const std::vector<const Ty*>& argTypes);
+  // The type of the one element of `list` that a parameter of type `reference` refers to itself ([dcl.init.list] 3.9): of the type
+  // it refers to or of a class derived from it, so that the list converts as that element does. Null: it makes a temporary.
+  const Ty* boundListElement(const Ty* list, const Ty* reference);
   // A list naming members (`{.uri = path, .detached = true}`, names its TypeTable::designatorsOf), [over.ics.list] 2: only
   // an aggregate class takes it (aggregateClass: no class with constructors, nor a struct with them, though `S{.x = 1}` is
   // its member-wise construction, design.md 30), by a user-defined conversion (4): each value converting to the member its
@@ -298,6 +345,12 @@
     std::vector<const Ty*> params; // per rank: the parameter's type (null for a variadic tail)
     bool emptyText = false; // its Text parameter takes no pieces (design.md 14)
     bool zeroAsPointer = false; // it takes a literal 0 as a pointer, which kpp's own sources never do (design.md, "The core language")
+    // A conversion function beside constructors (chooseConstructor): its one parameter is its implicit object parameter, which
+    // without a ref-qualifier binds an object that ends as it does any other (plainObject, [over.ics.rank] 3.2.3), and of two
+    // the better result decides before their being templates does ([over.match.best] 2.2).
+    bool conversion = false;
+    bool plainObject = false;
+    int resultRank = 0;
     const Subst* subst = nullptr; // the class arguments it is typed with (chooseAmong's candidateSubsts)
     size_t index = 0;             // its place among the candidates
     Node* undecided = nullptr;    // a constant in its type that the compiler cannot evaluate (Formed::Undecided), which
@@ -716,8 +769,10 @@
   // C++ has the members two instances of one class template bring (`using Base<Ts>::size...;` over Base<i32> and
   // Base<f64>, the hidden friends of Compatible<i32>::mixin and Compatible<i64>::mixin): ranked each with its own, the
   // call ambiguous when they tie. chosenIndex gets the index of the candidate chosen. afterDeduction, when given, is asked
-  // of a function template once the arguments have deduced its parameters: false leaves it out.
-  FunctionDecl* chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit = nullptr, const std::vector<bool>* nullConstants = nullptr, std::vector<FunctionDecl*>* tiedOut = nullptr, const std::vector<const Ty*>* bitFieldPromotions = nullptr, const std::vector<const Subst*>* candidateSubsts = nullptr, size_t* chosenIndex = nullptr, const std::function<bool(FunctionDecl*, Subst&)>* afterDeduction = nullptr);
+  // of a function template once the arguments have deduced its parameters: false leaves it out. beside, when given, adds
+  // candidates that no declaration among them gives, or removes some, before they are compared. userDefined false: no
+  // argument converts by a constructor or a conversion function ([over.best.ics] 4).
+  FunctionDecl* chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit = nullptr, const std::vector<bool>* nullConstants = nullptr, std::vector<FunctionDecl*>* tiedOut = nullptr, const std::vector<const Ty*>* bitFieldPromotions = nullptr, const std::vector<const Subst*>* candidateSubsts = nullptr, size_t* chosenIndex = nullptr, const std::function<bool(FunctionDecl*, Subst&)>* afterDeduction = nullptr, const std::function<void(std::vector<Candidate>&)>* beside = nullptr, bool userDefined = true);
 
   // C++ ranks a class's member operator and the free ones together ([over.match.oper]); the checker
   // (Walker::operatorFunction) and the interpreter's own lookup rank them so: the member, unless a
@@ -738,11 +793,17 @@
                                        std::vector<const Ty*>* params = nullptr);
   // Whether member operator f takes the operands with no conversion (no free one can be better).
   bool memberOperatorExact(FunctionDecl* f, const Subst& subst, const Ty* lhs, const Ty* rhs, size_t arity);
-  // Whether class def's implicit copy or move assignment beats f, the operator= def declares that lookup chose for the right
-  // operand rhs (self: the left operand's class; subst: the arguments f is read under): taking rhs as it is, an exact match,
-  // against a non-template operator= that needs a conversion ([class.copy.assign] 1, 2, 4; [over.match.best]). The
-  // checker's choice (Walker::operatorFunction) and codegen's (GlobalScope::implicitAssignmentBeats) alike.
-  bool implicitAssignmentBeats(ClassDecl* def, const Ty* self, FunctionDecl* f, const Subst& subst, const Ty* rhs);
+  // How class def's implicit copy or move assignment compares with f, the operator= def declares that lookup chose for the
+  // right operand rhs, a list's type too (self: the left operand's class; subst: the arguments f is read under), as overload
+  // resolution ranks the two ([class.copy.assign] 1, 2, 4; [over.match.best]): 1 the implicit one is called, taking rhs as it
+  // is where f needs a conversion, or as well as f, a template; 0 neither is better, two user-defined conversions (`cell = {1,
+  // 2}` where a Cell and f's parameter are both made of two numbers); -1 f, or no implicit one takes rhs. The checker's choice
+  // (Walker::operatorFunction) and codegen's (GlobalScope::implicitAssignmentBeats) alike.
+  int compareImplicitAssignment(ClassDecl* def, const Ty* self, FunctionDecl* f, const Subst& subst, const Ty* rhs);
+  bool implicitAssignmentBeats(ClassDecl* def, const Ty* self, FunctionDecl* f, const Subst& subst, const Ty* rhs)
+  {
+    return compareImplicitAssignment(def, self, f, subst, rhs) == 1;
+  }
   // Whether free operator free (freeSubst: its class's arguments, a friend's) takes lhs and rhs
   // strictly better than member operator member: no worse for either operand, better for one, or as
   // well where the member is a template's specialization and the free one is not. rhs null, arity 1: a unary operator.

@@ -2,8 +2,13 @@
 // docs/stdlib/optional.md. The value lives in storage inside the Optional (a union's, so T's size
 // and alignment): it is constructed when the Optional gets one and destroyed when it gives it up,
 // and an empty Optional holds no T.
-struct NullOpt {};
-const NullOpt nullopt;
+// (Not made of `{}`, as C++'s nullopt_t is not: `optional = {};` is an empty Optional's assignment.)
+struct NullOpt
+{
+  struct Tag {};
+  NullOpt(Tag) {}
+};
+const NullOpt nullopt{NullOpt::Tag{}};
 
 // Whether T is an Optional (what Optional's comparisons with a value leave out).
 template<typename T>
@@ -224,37 +229,15 @@ struct Optional : OptionalValue<T>
     return this;
   }
 
-  Optional<T>& operator=(const T& v)
-  {
-    if (this.present)
-      *this.slot() = v;
-    else
-    {
-      ::new (this.slot()) T(v);
-      this.present = true;
-    }
-    return this;
-  }
-
-  Optional<T>& operator=(T&& v)
-  {
-    if (this.present)
-      *this.slot() = move(v);
-    else
-    {
-      ::new (this.slot()) T(move(v));
-      this.present = true;
-    }
-    return this;
-  }
-
-  // From a value of another type (std::optional's converting assignment, constrained as std's on T
+  // From a value, a T or one of another type (std::optional's converting assignment, constrained as std's on T
   // being built from it and assigned from it): assigned to the value when there is one, else the
   // value is built from it. `trainData.frontConnection = entity` assigns an Entity* to an
   // Optional<Targeter<Entity>> whose Targeter(Entity*) is explicit, as C++ does.
-  template<typename U = T>
+  // A list names no type: of a class T it makes the value (`place = {1, 2};`), where the Optional is not made of it as
+  // well (a template comes after it: `place = {};` empties), of a number the Optional (U is NullOpt, which is refused).
+  template<typename U = Conditional<isScalar<T>, NullOpt, T>>
   Optional<T>& operator=(U&& v)
-    requires(!IsOptional<RemoveCvRef<U>>::value && !isSame<RemoveCvRef<U>, T> && !isSame<RemoveCvRef<U>, NullOpt> &&
+    requires((isSame<RemoveCvRef<U>, T> || (!IsOptional<RemoveCvRef<U>>::value && !isSame<RemoveCvRef<U>, NullOpt>)) &&
              isConstructible<T, U> && requires(T& t, U&& u) { t = forward<U>(u); })
   {
     if (this.present)

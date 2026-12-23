@@ -688,9 +688,9 @@ Pinned make() { Pinned p; return p; }   // compiles: an error in C++
   where C++ takes `{}` as the default `U = T`), unless the parameter is an InitializerList (`std::max({a, b, c})`) or
   they are a container's list, which its InitializerList constructor marked `implicit` takes (`fill({1, 2, 3})` of a
   `const std::Vector<i32>&`: every std container's is marked); nested braces never need one. In `return {x, y};` and
-  `Color c = {1, 0, 0};` a list of two or more values takes any constructor, and `{a}` needs `implicit`. A default
-  constructor is never a conversion; `if (x)` takes an unmarked `operator bool`, a `switch` a marked conversion; `Box
-  b = 5;` deduces from marked constructors only.
+  `Color c = {1, 0, 0};` a list of two or more values takes any constructor, and `{a}` needs `implicit`, inside a list
+  too. A default constructor is never a conversion; `if (x)` takes an unmarked `operator bool`, a `switch` a marked
+  conversion; `Box b = 5;` deduces from marked constructors only.
 - **Status:** built, with every rule's error. An unmarked constructor converts only in the C++ that `--convert` reads.
 - **Why:** an implicit conversion should be something the author asked for, and a keyword that does nothing goes.
 - **See:** [design 6][d6] and its "Explicit by default" entry; specs `kpp/implicit_constructors`,
@@ -1577,6 +1577,18 @@ specs say which compiler's output they hold):
 - `const double& x(D{})` and `int&& x{a}` take an explicit conversion function to the referenced type
   (a direct-initialization, [over.match.ref] 1.1, [dcl.init.list] 3.10), as clang; g++ 13 takes only
   the implicit ones (spec `language/reference_to_a_scalar_bound_through_a_conversion_function`).
+- `T t(s)`, `T{s}` and `T(s)` where T has a constructor that takes s as it is (`T(const S&)`, a template) and s an
+  `operator T()`: the constructor runs, as the standard has it ([over.match.ctor]) and MSVC does; clang and g++ run
+  the conversion function from C++17 on (CWG2327 as they read it), the constructor before (spec
+  `language/constructor_that_takes_an_object_as_it_is_runs_before_the_object_s_conversion_to_the_class`).
+- `x = {s}` of a number x is `x = t` with `T t = {s}` (CWG2768): an explicit conversion function of s is not taken,
+  as in g++; clang takes it.
+- `Hold h = first ? Hold{Text(1)} : Hold{Text(2)};` of an aggregate with a member `const Text& text`, and
+  `Hold h = (count(), Hold{Text(5)});`: the Text that the object h refers to lives as long as h ([class.temporary] 6);
+  clang and g++ end it with the statement. So does the one of `Hold h(Text(5));`, which C++ ends there too
+  ([class.temporary] 6.10): kpp takes an aggregate's values in parentheses as those in braces.
+- Where a variable's initializer throws after a temporary was made that the variable's reference names, kpp destroys
+  the temporary; clang and g++ do not.
 
 [d2]: design.md#2-compilation-model
 [d3]: design.md#3-simple-templates

@@ -1,0 +1,108 @@
+// spec: a value inside a list, or in braces of its own there, is made an object by an implicit constructor alone, as `= value` and `= {value}` are: an aggregate's member, an array's element, an InitializerList argument's, a constructor's argument, a default argument ([dcl.init.aggr] 4.2, design.md "Explicit by default")
+// factorio: none; until 2026-12-23 taken inside a list
+// error: unmarked_constructor_inside_a_list_is_error.kpp:49: error: copy-list-initialising Length by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Length(...) takes it
+// error: unmarked_constructor_inside_a_list_is_error.kpp:55: error: copy-initialising Length from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Length(...) takes it
+// error: unmarked_constructor_inside_a_list_is_error.kpp:61: error: copy-initialising Length from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Length(...) takes it
+// error: unmarked_constructor_inside_a_list_is_error.kpp:67: error: copy-initialising Length from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Length(...) takes it
+// error: unmarked_constructor_inside_a_list_is_error.kpp:73: error: copy-list-initialising Length by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Length(...) takes it
+// error: unmarked_constructor_inside_a_list_is_error.kpp:79: error: copy-initialising Length from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Length(...) takes it
+// error: unmarked_constructor_inside_a_list_is_error.kpp:87: error: copy-list-initialising Length by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Length(...) takes it
+// error: unmarked_constructor_inside_a_list_is_error.kpp:91: error: copy-initialising Length from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Length(...) takes it
+// error: unmarked_constructor_inside_a_list_is_error.kpp:95: error: copy-list-initialising Length by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Length(...) takes it
+// error: unmarked_constructor_inside_a_list_is_error.kpp:99: error: copy-initialising Length from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Length(...) takes it
+// error: unmarked_constructor_inside_a_list_is_error.kpp:100: error: copy-list-initialising Length by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Length(...) takes it
+struct Length
+{
+  Length(i32 value) : value(value) {}
+
+  i32 value;
+};
+
+struct Box
+{
+  Length length = Length(0);
+  i32 count = 0;
+};
+
+struct Crate : Box
+{
+  i32 id = 0;
+};
+
+struct Taker
+{
+  Taker(Length length, i32 more) : sum(length.value + more) {}
+
+  i32 sum;
+};
+
+i32 total(std::InitializerList<Length> list)
+{
+  i32 sum = 0;
+  for (const Length& l : list)
+    sum += l.value;
+  return sum;
+}
+
+i32 ofMember()
+{
+  const Box box{{5}, 1};
+  return box.length.value;
+}
+
+i32 ofBase()
+{
+  const Crate crate{{5, 1}, 2};
+  return crate.length.value;
+}
+
+i32 withoutBraces()
+{
+  const Crate crate{5, 1, 2};
+  return crate.length.value;
+}
+
+i32 ofElement()
+{
+  const Length list[2] = {Length(4), 5};
+  return list[1].value;
+}
+
+i32 ofRow()
+{
+  const Length rows[2][1] = {{Length(4)}, {{5}}};
+  return rows[1][0].value;
+}
+
+i32 ofNewElement()
+{
+  const Length* list = new Length[2]{Length(4), 5};
+  const i32 value = list[1].value;
+  delete[] list;
+  return value;
+}
+
+i32 ofArgument()
+{
+  const Taker taker{{5}, 1};
+  return taker.sum;
+}
+
+i32 ofListArgument() { return total({Length(4), 5}); }
+
+i32 underName()
+{
+  const Box box{.length = {5}};
+  return box.length.value;
+}
+
+i32 byDefault(Length length = 5) { return length.value; }
+i32 byDefaultList(const Box& box = {{5}, 1}) { return box.length.value; }
+
+i32 main()
+{
+  i32 sum = ofMember() + ofBase() + withoutBraces() + ofElement() + ofRow() + ofNewElement() + ofArgument() + ofListArgument();
+  sum += underName() + byDefault() + byDefaultList();
+  std::println("sum ", sum);
+  return 0;
+}

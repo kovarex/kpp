@@ -18,7 +18,7 @@ struct Vector2
 struct Vector2D : Vector2
 {
   using Vector2::Vector2;
-  Vector2D(int both) : Vector2(both, both) {}
+  implicit Vector2D(int both) : Vector2(both, both) {}
 };
 int clampOf(std::Pair<Vector2D, Vector2D> clamp = { {}, {} }) { return int(clamp.first.x + clamp.second.y); }
 int pick(const std::String&) { return 2; }

@@ -1,0 +1,143 @@
+// spec: a value that narrows is an error at whatever depth of a list it stands: in the list of a base, of a member, of an element, of a constructor's argument, with the braces left out, under a member's name, in a default argument, in an instance of a template ([dcl.init.list] 7)
+// factorio: none; until 2026-12-23 seven of these thirteen lost the fraction silently
+// error: value_that_narrows_inside_a_list_s_list_is_error.kpp:71: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: value_that_narrows_inside_a_list_s_list_is_error.kpp:77: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: value_that_narrows_inside_a_list_s_list_is_error.kpp:83: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: value_that_narrows_inside_a_list_s_list_is_error.kpp:89: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: value_that_narrows_inside_a_list_s_list_is_error.kpp:95: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: value_that_narrows_inside_a_list_s_list_is_error.kpp:99: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: value_that_narrows_inside_a_list_s_list_is_error.kpp:103: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: value_that_narrows_inside_a_list_s_list_is_error.kpp:109: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: value_that_narrows_inside_a_list_s_list_is_error.kpp:115: error: a brace initialization narrows double to int32 ([dcl.init.list] 7), after Half's conversion function: C++ refuses it, a cast says it is meant
+// error: value_that_narrows_inside_a_list_s_list_is_error.kpp:121: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: value_that_narrows_inside_a_list_s_list_is_error.kpp:125: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: value_that_narrows_inside_a_list_s_list_is_error.kpp:129: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: value_that_narrows_inside_a_list_s_list_is_error.kpp:133: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Values = double, int32)
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+struct Outer : Point
+{
+  i32 z = 0;
+};
+
+struct Line
+{
+  Point from;
+  Point to;
+};
+
+struct Pair
+{
+  constexpr Pair(const char*) {} // (beside its members)
+
+  i32 first = 0;
+  i32 second = 0;
+};
+
+struct Named
+{
+  Pair pair;
+  i32 id = 0;
+};
+
+struct Taker
+{
+  Taker(Point point, i32 more) : sum(point.x + point.y + more) {}
+
+  i32 sum;
+};
+
+struct Half
+{
+  implicit operator f64() const { return this.value; }
+
+  f64 value = 2.5;
+};
+
+i32 total(std::InitializerList<Point> points)
+{
+  i32 sum = 0;
+  for (const Point& p : points)
+    sum += p.x + p.y;
+  return sum;
+}
+
+i32 ofBase(f64 half)
+{
+  const Outer outer{{half, 1}, 2};
+  return outer.x + outer.z;
+}
+
+i32 withoutBraces(f64 half)
+{
+  const Line line{1, 2, half, 4};
+  return line.to.x;
+}
+
+i32 ofElement(f64 half)
+{
+  const std::Vector<Point> points{{1, 2}, {3, half}};
+  return points[1].y;
+}
+
+i32 ofRow(f64 half)
+{
+  const i32 rows[2][2] = {{1, 2}, {half, 4}};
+  return rows[1][0];
+}
+
+i32 ofArgument(f64 half)
+{
+  const Taker taker{{half, 1}, 2};
+  return taker.sum;
+}
+
+i32 ofListArgument(f64 half) { return total({{1, 2}, {half, 4}}); }
+
+i32 underName(f64 half)
+{
+  const Line line{.to = {.y = half}};
+  return line.to.y;
+}
+
+i32 besideConstructor(f64 half)
+{
+  const Named named{{half, 1}, 2};
+  return named.pair.first;
+}
+
+i32 ofObject(const Half& half)
+{
+  const Line line{{1, 2}, {half, 4}};
+  return line.to.x;
+}
+
+i32 ofNewObject(f64 half)
+{
+  const std::UniquePtr<Line> line(new Line{{1, 2}, {half, 4}});
+  return line->to.x;
+}
+
+Line returned(f64 half) { return {{1, 2}, {half, 4}}; }
+
+f64 changing = 2.5;
+
+i32 byDefault(const Line& line = {{1, 2}, {changing, 4}}) { return line.to.x; }
+
+template<typename... Values> i32 ofInstance(Values... values)
+{
+  const Line line{{1, 2}, {values...}};
+  return line.to.x;
+}
+
+i32 main()
+{
+  i32 sum = ofBase(2.5) + withoutBraces(2.5) + ofElement(2.5) + ofRow(2.5) + ofArgument(2.5) + ofListArgument(2.5) + underName(2.5);
+  sum += besideConstructor(2.5) + ofObject(Half()) + ofNewObject(2.5) + returned(2.5).to.x + byDefault() + ofInstance(changing, 4);
+  std::println("sum ", sum);
+  return 0;
+}

@@ -1,0 +1,25 @@
+variable 1 11 -1
+parentheses 1 11 -1
+comma 50 1 11 -1
+conditional 1 11 -1
+cast 1 11 -1
+cast makes it 1 11 -1
+cast through another 1 11 -1
+part 1 2 12 -2 -1
+part in parentheses 50 1 2 12 -2 -1
+braces 1 11 -1
+own braces 1 11 -1
+parenthesized 1 11 -1
+copied 1 11 -1
+list in list 1 2 13 -2 -1
+braces in braces 1 11 -1
+reference 1 11 -1
+moved reference 1 11 -1
+member of temporary 1 11 -1
+base 1 11 -1
+array 1 2 13 -2 -1
+conditional aggregate 1 11 -1
+capture 1 11 -1
+capture cast 1 11 -1
+capture aggregate 1 11 -1
+closure in closure 1 11 -1

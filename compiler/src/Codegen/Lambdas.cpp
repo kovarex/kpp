@@ -710,6 +710,13 @@ auto codegen::Emitter::refuseBitFieldCapture(Expr* init, LambdaExpr* l) -> void
   fail(l, "a bit-field captured by reference: a non-const lvalue reference binds no bit-field (C++ refuses it, [dcl.init.ref] 5)");
 }
 
+auto codegen::Emitter::capturedPlace(Expr* init, const std::string& field, LambdaExpr* l) -> std::string
+{
+  const Ty* named = init->ty && init->ty->isKnown() && !types.isDependent(init->ty) ? types.lref(types.stripRef(init->ty)) : nullptr;
+  const bool kept = extendingParts.count(field) != 0;
+  return named ? referenceTarget(named, init, false, kept, l, "capture") : boundPlace(init, kept);
+}
+
 auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Value
 {
   const Ty* t = l->ty;
@@ -734,19 +741,20 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
   if (slots.size() != info.captured.size())
     unsupported(l, "a lambda whose captures differ from its closure's");
   std::string slot = into.empty() ? newObjectSlot(t, l) : into;
-  if (l == extendingObject)
-    extendingParts.insert(slot);
   InlineParts parts(*this, l); // (each capture made is destroyed if a later one's copy throws)
   for (size_t i = 0; i < info.captured.size(); ++i)
   {
     std::string field = gep(info.structName, slot, uint32_t(i));
-    partOf(field, slot); // (`[l = InitializerList<T>{a, b}]`: the array of a variable's closure lives as long as it)
+    partOf(field, slot); // (`[l = InitializerList<T>{a, b}]`, `[&r = make().name]`: what a variable's closure refers to lives as long as it)
     Decl* d = slots[i].decl;
     if (!d)
     {
       append(fn, "  store ptr ", thisPointer(l), ", ptr ", field, "\n");
       continue;
     }
+    // (`[x = v]` copy-initializes it, `[x(v)]` and `[x{v}]` directly)
+    auto* declared = slots[i].init && d->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(d) : nullptr;
+    const ConversionContext context = initializationContext(declared && (declared->bracedInit || declared->parenthesizedInit));
     if (slots[i].init && slots[i].element >= 0)
     {
       // An init-capture pack's fields (captureList): the pattern once for each element, in order.
@@ -763,11 +771,11 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
         if (slots[at].byRef)
         {
           refuseBitFieldCapture(slots[at].init, l);
-          append(fn, "  store ptr ", lvalue(slots[at].init), ", ptr ", elementField, "\n");
+          append(fn, "  store ptr ", capturedPlace(slots[at].init, elementField, l), ", ptr ", elementField, "\n");
         }
         else
         {
-          initializeFrom(elementField, info.fieldTypes[at], slots[at].init, l);
+          initializeFrom(elementField, info.fieldTypes[at], slots[at].init, l, context);
           parts.built(elementField, info.fieldTypes[at]);
         }
       });
@@ -781,15 +789,13 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
     if (slots[i].init && slots[i].byRef)
     {
       // `[&entities = this->entities]`: the field points at what the initializer names.
-      Expr* init = slots[i].init;
-      refuseBitFieldCapture(init, l);
-      std::string target = isClass(types.stripRef(init->ty)) ? rvalue(init).text : lvalue(init);
-      append(fn, "  store ptr ", target, ", ptr ", field, "\n");
+      refuseBitFieldCapture(slots[i].init, l);
+      append(fn, "  store ptr ", capturedPlace(slots[i].init, field, l), ", ptr ", field, "\n");
       continue;
     }
     if (slots[i].init)
     {
-      initializeFrom(field, info.fieldTypes[i], slots[i].init, l); // `[x = expr]`
+      initializeFrom(field, info.fieldTypes[i], slots[i].init, l, context); // `[x = expr]`
       parts.built(field, info.fieldTypes[i]);
       continue;
     }

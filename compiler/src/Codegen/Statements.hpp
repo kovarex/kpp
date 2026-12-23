@@ -69,54 +69,45 @@
     // module or piece), which names it too (staticLocalElsewhere); the guard stays the function's.
     void staticLocal(VariableDecl* v, const Ty* t);
 
-    // Variable v of class or array type t initialised from init at slot, a temporary that a reference member
-    // binds in its brace lists kept as long as v ([class.temporary] 6: `Holder h{T(1)}`, `= {...}`,
-    // nested, `= Holder{...}`: extendedElementsOf): a local's destroyed when v's scope ends, after v;
-    // one of a variable of static storage (staticName: v's global) an object of static storage of its
-    // own (staticTemporary).
-    // An array's initialization takes arrayContext (its caller's: a local's `T a[2]{...}` is direct).
+    // Variable v of class, closure or array type t initialised from init at slot, the temporaries that references in it are bound to
+    // kept as long as v ([class.temporary] 6: `Holder h{T(1)}`, `Outer o{{T(1)}, 4}`, `auto f = [h = Holder{T(1)}] {...}`): a
+    // local's destroyed when v's scope ends, after v; one of a variable of static storage (staticName: v's global) an object of
+    // static storage of its own (staticTemporary).
+    // context: as v is written, `T x{...}` direct, `T x = ...` a copy-initialization (initializationContext).
     void initializeExtending(const std::string& slot, const Ty* t, VariableDecl* v, Expr* init, const std::string& staticName, bool threadLocal,
-                             ConversionContext arrayContext = ConversionContext::Unknown);
-    // The elements of init's brace lists whose temporaries a reference member binds and that live as
-    // long as the object of class cls init initializes ([class.temporary] 6): its own list's
-    // (`Holder h{T(1)}`, `= {...}`), or those of a list naming cls, an aggregate (`Holder h =
-    // Holder{T(1)}`, `auto h = Holder{...}`, a reference's `const Holder& r = Holder{T(1)}`: the
-    // prvalue initializes the object itself, [dcl.init.general] 17.6.1); a nested list and its
-    // elements too (`Holder h{{1, 2}}`: the list a reference member binds), never those of a list
-    // inside an element (a call's argument `f(Holder{T(2)})`, whose temporary dies with the
-    // statement); those of both branches of a `?:` that makes the object. Empty for any other initializer.
-    std::vector<const Expr*> extendedElementsOf(Expr* init, const Ty* cls, Node* at);
-    // The temporary object that init, a reference's initializer or a range-for's range, makes or names a part of
-    // (`Lists{...}`, `Lists{...}.names`), where it holds InitializerLists, whose arrays then live as long as it does
-    // (extendingObject); null for any other.
-    const Expr* boundObjectWithLists(Expr* init, Node* at);
+                             ConversionContext context);
     // A variable's object at slot, of a class or an array, by its default construction, as initializeExtending: an
     // InitializerList that a default member initializer makes keeps its array.
     void defaultConstructVariable(const std::string& slot, const Ty* t, Node* at, const std::string& staticName, bool threadLocal);
-    // While an object is initialised from a list whose elements' temporaries live as long as it
-    // (extendedElementsOf): those elements (extendingElements), and how such a temporary of static
-    // storage is named (staticName's ".temp<n>", n from count on, thread_local for one per thread:
-    // staticTemporary); what was there before back at the end. keepInScope moves the temporaries a
-    // local's initializer made that live as long as it from the statement's to the scope's, where
-    // they are destroyed after whatever is pushed there next (the object itself). object: the address of the object where
-    // InitializerLists are among its parts (holdsList, extendingParts), else empty.
+    // While a variable's initializer is emitted: object, the variable's address, starts the objects that live as long as it
+    // (extendingParts), none for a reference, whose binding starts them (referenceTarget's kept); staticName names the variable
+    // where it is of static storage. What was there before is back at the end. keepInScope moves the temporaries so kept from the
+    // statement's to the scope's, where they are destroyed after whatever is pushed there next (the variable itself), the last made
+    // first.
     struct ExtendingScope
     {
-      ExtendingScope(Emitter& e, const std::vector<const Expr*>& elements, const std::string& staticName, bool threadLocal, uint32_t count,
-                     const std::string& object = std::string());
+      explicit ExtendingScope(Emitter& e, const std::string& object = std::string(), const std::string& staticName = std::string(), bool threadLocal = false);
       ~ExtendingScope();
+      ExtendingScope(const ExtendingScope&) = delete;
+      ExtendingScope& operator=(const ExtendingScope&) = delete;
       void keepInScope();
 
       Emitter& e;
-      const std::vector<const Expr*>* outerElements;
-      std::vector<std::string> outerExtended;
+      std::set<std::string> outerParts;
+      std::vector<const Expr*> outerObjects;
+      std::vector<std::string> outerTemporaries;
       std::string outerStatic;
       bool outerThreadLocal;
       uint32_t outerCount;
-      std::set<std::string> outerParts;
-      const Expr* outerObject;
+      bool outerInConstructor;
     };
-    // part is a part of the object at whole: of what a variable's initializer builds, where that is one (extendingParts).
+    // The place of a temporary of type t that a reference is bound to: a slot of the function, of static storage where it is kept
+    // as long as a variable of static storage (extendingStatic). kept: it lives as long as the variable being initialized, and so
+    // does what the references in it are bound to (extendingParts).
+    std::string temporarySlot(const Ty* t, bool kept, Node* at);
+    // That temporary is whole: destroyed with the statement, or, kept, after the variable.
+    void ownTemporary(const std::string& slot, const Ty* t, bool kept, Node* at);
+    // part is a part of the object at whole: it lives as long as the variable where the object does (extendingParts).
     void partOf(const std::string& part, const std::string& whole)
     {
       if (!extendingParts.empty() && extendingParts.count(whole))
@@ -128,29 +119,38 @@
     // An object of static storage for a temporary that a reference of static storage keeps
     // (extendingStatic's name and a number), zero-initialised, never destroyed.
     std::string staticTemporary(const Ty* type, Node* at);
-    // The address a reference of static storage (a global, a static member, a static local; name
-    // its global) is bound to, the initialization emitted, as a local's reference binds: a base's
-    // part, a conversion operator's lvalue, or a temporary of static storage of its own, which
-    // lives as long as the reference ([class.temporary] 6) and is never destroyed.
+    // The address that a reference of static storage (a global, a static member, a static local; name its global) is bound to, the
+    // initialization emitted, as a local's is bound (referenceTarget): a temporary is of static storage, destroyed at the exit.
     std::string staticReferenceTarget(VariableDecl* v, const std::string& name, const Ty* t, Expr* init, Node* at, bool perThread);
-    // The one value a reference's `(expr)` or `{expr}` initializer binds, as `= expr` does; refTy is
-    // the reference's type (a reference to an array keeps `{9}`, its array's first element).
+    // Whether v, a reference whose initializer is written and which init is bound to (referenceInitializer), is
+    // direct-initialized: `T& r{x}`, `T& r(x)`.
+    static bool initializesDirectly(const VariableDecl* v, const Expr* written, const Expr* init);
+    // The one value a reference's `(expr)` or `{expr}` initializer binds, as `= expr` does; refTy is the reference's type (one
+    // to a class or an array keeps a list that makes a temporary, boundListElement).
     Expr* referenceInitializer(VariableDecl* v, Expr* init, const Ty* refTy);
-    // The temporary of class type a reference bound to a subobject of it keeps alive
-    // ([class.temporary] 6): what `make().inner`, `make().items[1]` and
-    // `static_cast<const T&>(make().t)` designate a part of, through `.`, a built-in subscript of an
-    // array and a cast to a reference; null for an initializer that is no such part.
-    Expr* temporaryOfSubobject(Expr* init);
-    // The object that init designates, or a part of it (part) through those; no temporary where it is an lvalue.
-    Expr* designatedObject(Expr* init, bool& part);
-    // The temporaries that a reference bound to init keeps alive: temporaryOfSubobject's, and where a conditional gives the object,
-    // those of its operands, of which one is made (`first ? make().inner : other().inner`).
-    std::vector<const Expr*> temporariesOfSubobject(Expr* init);
-    void temporariesOfSubobject(Expr* init, std::vector<const Expr*>& objects);
-    // The operand of e where e is a cast to a reference (`static_cast<const T&>(x)`, a const_cast, `(const T&)x`); else null.
+    // The same of the initializer without its type, `(expr)`'s expr, `{expr}`.
+    Expr* boundInitializer(Expr* init, const Ty* refTy, Node* at);
+    // What a reference of type refTy is bound to where init is a list of one element: that element, an object of the class it
+    // refers to or of one derived from it, an array of its type, the value where it refers to neither ([dcl.init.list] 3.9);
+    // else init, a list that makes a temporary (3.10) or no list at all.
+    Expr* boundListElement(Expr* init, const Ty* refTy, Node* at);
+    // What a reference of type refTy that init initializes is bound to ([dcl.init.ref] 5): its address, the initialization emitted;
+    // the object that init names or its base's part, what a conversion function of its class refers to, or a temporary, which init
+    // makes (`make()`, `make().name`), a list initializes or a constructor converts. direct: `T& r(x)`, `T& r{x}`, a constructor's
+    // initializer. kept: the reference lives as long as the variable being initialized (it is that variable or a part of an object
+    // that does, extendingParts), and so does the temporary ([class.temporary] 6). whose: what the reference is, for an error
+    // ("variable", "member").
+    std::string referenceTarget(const Ty* refTy, Expr* init, bool direct, bool kept, Node* at, const char* whose);
+    // The expressions that make the temporary which a reference bound to init is bound to, or to a part of: init itself, or what it
+    // names a part of through `.member`, a subscript of an array, `.*`, a cast to a reference, a comma, the operands of a
+    // conditional that names one of them ([class.temporary] 6); and those casts, which may make a temporary themselves.
+    std::vector<const Expr*> boundObjects(Expr* init);
+    // e, one of extendingObjects that makes an object: emitted into a temporary that is kept (temporarySlot); none for another.
+    std::optional<Value> extendedTemporary(Expr* e);
+    // The address of what e names, for a reference bound to it: kept, a temporary that it names a part of lives as long.
+    std::string boundPlace(Expr* e, bool kept);
+    // The operand of e where e is a cast to a reference (`static_cast<const T&>(x)`, `(const T&)x`, castByName's); else null.
     static Expr* referenceCastOperand(Expr* e);
-    // Whether the cast to a reference names its operand's object, as it is or as its base part; no conversion of it.
-    bool castNamesOperand(Expr* cast, Expr* operand);
 
     // `auto [a, b] = e;` binding tuple-like: after the object, the hidden variables `auto&& a =
     // get<0>(e)` and so on that the bindings' names name (the resolver's tupleBindings).

@@ -1,0 +1,48 @@
+// spec: `optional = {}` empties a std::Optional, `optional = {5}`, `{"abc"}`, `{3, 4}` and `{{1, 2, 3}}` give it the value that the list makes, as std::optional's assignments (docs/stdlib/optional.md, [optional.assign]); a constant's too
+// factorio: none; until 2026-12-23 `optional = {}` of an Optional of a class gave it an empty value, silently
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+constexpr i32 constant()
+{
+  std::Optional<Point> point = Point(1, 2);
+  point = {};
+  const i32 emptied = point.has_value() ? 1 : 0;
+  point = {3, 4};
+  return emptied * 100 + point->x * 10 + point->y;
+}
+
+constexpr i32 CONSTANT = constant();
+
+i32 main()
+{
+  std::Optional<Point> point = Point(1, 2);
+  point = {};
+  std::print("a struct: ", point.has_value());
+  point = {3, 4};
+  std::println(" ", point->x, " ", point->y, ", ", constant(), " ", CONSTANT);
+  std::Optional<std::String> text = std::String("abc");
+  text = {};
+  std::print("a string: ", text.has_value());
+  text = {"abc"};
+  std::println(" ", *text);
+  std::Optional<i32> number = 4;
+  number = {};
+  std::print("a number: ", number.has_value());
+  number = {5};
+  std::println(" ", *number);
+  std::Optional<std::Vector<i32>> list = std::Vector<i32>{1};
+  list = {};
+  std::print("a vector: ", list.has_value());
+  list = {{1, 2, 3}};
+  std::println(" ", list->size());
+  std::Optional<Point> other = Point(5, 6);
+  point = {other};
+  std::print("another: ", point->x);
+  point = std::nullopt;
+  std::println(" ", point.has_value());
+  return 0;
+}

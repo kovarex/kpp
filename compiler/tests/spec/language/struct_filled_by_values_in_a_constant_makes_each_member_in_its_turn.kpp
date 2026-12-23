@@ -1,0 +1,126 @@
+// spec: a struct built member by member, in braces or in parentheses, beside a constructor it declares or without one, makes each member from its value before the next value is evaluated, a base's first; a value converts to its member's type, a reference member names what it is given; a constant as the program ([dcl.init.aggr] 7, [dcl.init] 17.6.2, design.md 30)
+// factorio: none; until 2026-12-23 a constant filled them without running their copy and move constructors (13 for 13112), silently, and `Derived{{next(n), next(n)}, next(n)}` was no constant
+struct Log
+{
+  constexpr i32 note(i32 step)
+  {
+    this.steps = this.steps * 10 + step;
+    return step;
+  }
+
+  i64 steps = 0;
+};
+
+struct Text
+{
+  constexpr Text(Log* log, i32 length) : log(log), length(length) { this.log?->note(1); }
+  constexpr Text(const Text& other) : log(other.log), length(other.length) { this.log?->note(2); }
+
+  constexpr Text(Text&& other) : log(other.log), length(other.length)
+  {
+    this.log?->note(3);
+    other.length = 0;
+  }
+
+  Log* log;
+  i32 length;
+};
+
+struct Pair
+{
+  constexpr Pair(const char*) : first(nullptr, 0), second(nullptr, 0) {} // (beside its members)
+
+  Text first;
+  Text second;
+};
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+struct Base
+{
+  constexpr Base(const char*) {} // (beside its members)
+
+  i32 a = 0;
+  i32 b = 0;
+};
+
+struct Derived : Base
+{
+  constexpr Derived(const char*) {} // (beside its members)
+
+  i32 c = 0;
+};
+
+struct Named
+{
+  const i32& number;
+};
+
+struct Outer
+{
+  i32 first = 0;
+  Named named;
+};
+
+constexpr i32 three() { return 3; }
+constexpr i32 next(i32& n) { return ++n; }
+
+constexpr i64 inBraces()
+{
+  Log log;
+  Text text(&log, 1);
+  const Pair pair{std::move(text), Text(&log, text.length + 2)};
+  return log.steps * 100 + pair.first.length * 10 + pair.second.length;
+}
+
+constexpr i64 inParentheses()
+{
+  Log log;
+  Text text(&log, 1);
+  const Pair pair(std::move(text), Text(&log, text.length + 2));
+  return log.steps * 100 + pair.first.length * 10 + pair.second.length;
+}
+
+constexpr i64 ofVariables()
+{
+  Log log;
+  Text text(&log, 1);
+  const Pair pair{text, text};
+  return log.steps * 100 + pair.first.length * 10 + pair.second.length;
+}
+
+constexpr i64 converted()
+{
+  const Point point(2.5, three());
+  return point.x * 10 + point.y;
+}
+
+constexpr i64 ofBase()
+{
+  i32 n = 0;
+  const Derived derived{{next(n), next(n)}, next(n)};
+  return derived.a * 100 + derived.b * 10 + derived.c;
+}
+
+constexpr i64 ofReference()
+{
+  i32 number = 5;
+  const Outer braces{1, {number}};
+  const Outer parentheses(2, Named{number});
+  number = 6;
+  return (braces.first * 10 + braces.named.number) * 100 + parentheses.first * 10 + parentheses.named.number;
+}
+
+constexpr i64 CONSTANTS[6] = {inBraces(), inParentheses(), ofVariables(), converted(), ofBase(), ofReference()};
+
+i32 main()
+{
+  std::println("in braces: ", inBraces(), " ", CONSTANTS[0], ", in parentheses: ", inParentheses(), " ", CONSTANTS[1]);
+  std::println("of variables: ", ofVariables(), " ", CONSTANTS[2], ", converted: ", converted(), " ", CONSTANTS[3]);
+  std::println("of a base: ", ofBase(), " ", CONSTANTS[4], ", of a reference: ", ofReference(), " ", CONSTANTS[5]);
+  return 0;
+}
