@@ -5944,19 +5944,22 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
     const Ty* p = types.unqualified(types.stripRef(pattern));
     if (p->kind == TyKind::Array)
     {
-      // P from each element as from a by-value parameter's argument, all of them alike (a list
-      // whose elements deduce two types deduces nothing: no call takes it); N the list's length.
+      // P from each element as from a by-value parameter's argument, an array a pointer (until 2026-12-23 not: `{"a", "bc"}`
+      // were two types), all of them alike (a list whose elements deduce two types deduces nothing: no call takes it), but
+      // for a parameter that has its argument, which no element deduces (`toArray<const char*>({"a", text})`); N the
+      // list's length.
       const Ty* elements = arg->inner && arg->inner->kind == TyKind::Pack ? arg->inner : nullptr;
       if (!elements || elements->args.empty())
         return;
+      auto given = [&](size_t i) { return p->inner->kind == TyKind::Array || !elements->args[i] ? elements->args[i] : types.decay(elements->args[i]); };
       Subst first;
-      deduce(p->inner, elements->args[0], first, depth + 1);
+      deduce(p->inner, given(0), first, depth + 1);
       for (size_t i = 1; i < elements->args.size(); ++i)
       {
         Subst each;
-        deduce(p->inner, elements->args[i], each, depth + 1);
+        deduce(p->inner, given(i), each, depth + 1);
         for (const Subst::Pair& q : each.pairs)
-          if (const Ty* had = first.find(q.param); had && had != q.type)
+          if (const Ty* had = first.find(q.param); had && had != q.type && !out.find(q.param))
             return;
       }
       for (const Subst::Pair& q : first.pairs)

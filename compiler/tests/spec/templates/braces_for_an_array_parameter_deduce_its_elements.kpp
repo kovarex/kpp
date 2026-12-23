@@ -1,0 +1,29 @@
+// spec: [temp.deduct.call] 1 — braces given to a parameter that is a reference to an array deduce its element type from each element as a parameter by value does (a string literal is a pointer), and only its length where the call gives the element type
+// found by converting Blender: `std::to_array<const char *>({"a", "bcd"})` of its PLY importer was "a local of unknown type"
+template<typename T, usize N> usize lengthOf(const T (&)[N]) { return N * 100 + sizeof(T); }
+template<typename T, usize N> usize taken(T (&&)[N]) { return N * 100 + sizeof(T); }
+template<typename T, typename U, usize N> usize two(const U (&)[N]) { return N * 100 + sizeof(T) * 10 + sizeof(U); }
+
+struct Name
+{
+  std::String text;
+  implicit Name(const char *p) : text(p) {}
+  implicit Name(const std::String& s) : text(s) {}
+};
+
+i32 main()
+{
+  auto names = std::toArray({"a", "bcd", "ef"});
+  std::println(names.size(), " ", names[1], names[2], " ", std::isSame<decltype(names), std::Array<const char *, 3>>);
+  auto given = std::toArray<const char *>({"gh", "i"});
+  std::println(given.size(), " ", given[0], given[1]);
+  std::String text = "second";
+  auto strings = std::toArray<std::String>({"first", text});
+  std::println(strings.size(), " ", strings[0], " ", strings[1]);
+  auto made = std::toArray<Name>({"one", text, "three"});
+  std::println(made.size(), " ", made[0].text, " ", made[1].text, " ", made[2].text);
+  i32 x = 1;
+  const i32 y = 2;
+  std::println(lengthOf({x, y, 3}), " ", taken({x, y}), " ", lengthOf<i64>({1, 2}), " ", two<i64>({'a', 'b', 'c'}), " ", taken<f64>({1, 2.5}));
+  return 0;
+}
