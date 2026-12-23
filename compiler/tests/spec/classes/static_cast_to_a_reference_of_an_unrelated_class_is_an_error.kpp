@@ -1,0 +1,23 @@
+// spec: a static_cast of an object to a reference to a class that is neither a base of its class nor derived from it, and that no conversion makes of it, is an error ([expr.static.cast] 2-4), as g++ and clang++ have it
+// found by a test of the bases that a specialization decides: only code generation refused it
+// error: 13: error: static_cast<const Own&> does not convert Alone: neither class derives from the other, and no constructor or conversion function makes the one of the other
+// error: 14: error: static_cast<Own&> does not convert Item: neither class derives from the other
+struct Own { i32 a = 1; };
+struct Alone { i32 c = 3; };
+struct Other { i32 b = 2; };
+template<typename T> struct Impl : Own {};
+template<> struct Impl<i32> : Other {};
+struct Item : Impl<i32> {};
+struct Plain : Impl<f64> {};
+
+i32 refused(Alone &alone) { return static_cast<const Own &>(alone).a; }
+i32 other(Item &item) { return static_cast<Own &>(item).a; }
+i32 taken(Plain &plain) { return static_cast<Own &>(plain).a; }
+
+i32 main()
+{
+  Alone alone;
+  Item item;
+  Plain plain;
+  return refused(alone) + other(item) + taken(plain);
+}

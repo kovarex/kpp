@@ -1384,24 +1384,21 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
   auto declaredConstructors = [&](const Ty* t, ClassDecl* def, size_t arguments, Subst& s, std::vector<FunctionDecl*>& ctors)
   {
     for (Decl* m : membersRead(def))
-    {
       if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !(m->flags & DF_Delete))
         ctors.push_back(static_cast<FunctionDecl*>(m));
-      if (m->kind != NodeKind::UsingNameDecl)
+    // `using Vector2::Vector2;`: the base's constructors are the class's too, under the base's arguments (`using
+    // BaseType::TFutureBase;` through an alias too), but its copy and move ones given the base alone ([over.match.funcs] 8),
+    // and so are those the base inherits by its own. Until
+    // 2026-12-23 not the last ones, nor those of a base that the class's arguments make another one than the general
+    // template's: a class was then constructible from nothing they take.
+    std::vector<const Ty*> bases;
+    inheritedConstructorSources(def, t, bases, 0);
+    for (const Ty* bt : bases)
+    {
+      ClassDecl* base = classDefinition(bt);
+      if (!base)
         continue;
-      // `using Vector2::Vector2;`: the base's constructors are the class's too, under the base's arguments (`using
-      // BaseType::TFutureBase;` through an alias too), but its copy and move ones given the base alone ([over.match.funcs] 8).
-      const QualifiedName& q = static_cast<UsingNameDecl*>(m)->name;
-      if (!inheritsConstructors(static_cast<UsingNameDecl*>(m), def))
-        continue;
-      QualifiedName baseName = q;
-      baseName.parts.count -= 1;
-      const LocalStack ofDeclaration(m);
-      Lookup bl = lookupQualified(baseName, def->ownScope, &ofDeclaration, 0);
-      if (!bl.scope || bl.scope == def->ownScope || !bl.scope->owner || bl.scope->owner->kind != NodeKind::ClassDecl)
-        continue;
-      auto* base = static_cast<ClassDecl*>(bl.scope->owner);
-      for (const Subst::Pair& p : memberSubst(t, bl.scope, 0).pairs)
+      for (const Subst::Pair& p : substFor(bt).pairs)
         if (!s.find(p.param))
           s.pairs.push_back(p);
       for (Decl* bm : membersRead(base))

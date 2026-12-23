@@ -1,0 +1,28 @@
+// spec: a requirement that casts an object to a reference to another class by static_cast holds where the one class derives from the other or a constructor or conversion function gives it, an explicit one's operator too, and not of two unrelated classes ([expr.static.cast] 2-4)
+// found by a test of the bases that a specialization decides: `requires { static_cast<const Own &>(x); }` held for any two classes
+struct Own { i32 a = 1; };
+struct Alone { i32 c = 3; };
+struct Der : Alone { i32 d = 4; };
+struct Made { i32 m = 5; implicit Made(const Alone &from) : m(from.c * 10) {} Made(const Own &from) : m(from.a) {} };
+struct Gives { Alone held; implicit operator Alone &() { return this.held; } };
+struct GivesExplicitly { Alone held; operator Alone &() { return this.held; } operator Own() const { return Own{8}; } };
+struct Both : Own, Alone {};
+template<typename A, typename B> constexpr bool casts = requires(B &b) { static_cast<A>(b); };
+template<typename T> i32 kind(T &x)
+{
+  if constexpr (requires { static_cast<const Own &>(x); })
+    return static_cast<const Own &>(x).a;
+  else if constexpr (requires { static_cast<const Alone &>(x); })
+    return static_cast<const Alone &>(x).c * 10;
+  else
+    return -1;
+}
+i32 main()
+{
+  std::println(casts<const Own &, Alone>, " ", casts<Own *, Alone *>, " ", casts<Alone &, Der>, " ", casts<Der &, Alone>, " ", casts<Der *, Alone *>, " ", casts<Der &, const Alone>, " ", casts<i32 &, Alone>, " ", casts<i32, Alone>, " ", casts<Own, Alone>);
+  std::println(casts<const Made &, Alone>, " ", casts<Made &, Alone>, " ", casts<Made &&, Alone>, " ", casts<const Made &, Own>, " ", casts<Made, Own>, " ", casts<const Made &, Der>);
+  std::println(casts<Alone &, Gives>, " ", casts<const Alone &, Gives>, " ", casts<Alone &, const Gives>, " ", casts<Own &, Gives>, " ", casts<Alone &, GivesExplicitly>, " ", casts<const Alone &, GivesExplicitly>, " ", casts<const Own &, GivesExplicitly>, " ",
+               casts<Own &, GivesExplicitly>, " ", casts<Own &, Both>, " ", casts<Both &, Own>, " ", casts<Own &&, Both>);
+  Own own; Alone alone; Der der; Made made(alone); Both both; Gives gives;
+  std::println(kind(own), " ", kind(alone), " ", kind(der), " ", kind(made), " ", kind(both), " ", kind(gives));
+}

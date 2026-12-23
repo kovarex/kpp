@@ -2085,8 +2085,9 @@
     // where it does ([expr.static.cast]): `static_cast<i32*>(n)` of an integer, `static_cast<i64>(p)` of a pointer, a
     // pointer to a class to one to an unrelated class, a pointer to a function to a void*, `static_cast<f64>(nullptr)`,
     // each reinterpret_cast's or no cast's. Rules on scalars (numbers, enumerations, std::nullptr_t, pointers and pointers
-    // to members; an array or a function as its pointer); empty for a reference, a class, a vector, a closure, a dependent
-    // or unknown type, and where classes are not both defined or a base is not known. operand: a literal 0, and a C
+    // to members; an array or a function as its pointer) and on a reference to a class from an object of another; empty for a
+    // class, any other reference, a vector, a closure, a dependent or unknown type, and where classes are not both defined or
+    // a base is not known. operand: a literal 0, and a C
     // header's constant of one, is a null pointer constant. A cast that casts away const is checkCastConst's.
     std::string staticCastRefused(Expr* operand, const Ty* from, const Ty* to);
     // Whether two pointers (or arrays or functions, as the pointers they decay to) have a composite pointer type ([expr.type]

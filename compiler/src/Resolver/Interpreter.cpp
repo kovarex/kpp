@@ -3117,9 +3117,10 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   if (called->kind == NodeKind::LambdaExpr)
   {
     auto* l = static_cast<LambdaExpr*>(called);
-    if (l->captures.empty() && !l->defaultCapture)
+    if (l->captures.empty() && !l->defaultCapture && l->templateParams.empty())
       return constCallLambda(l, c, ctx, depth, returnPlace); // `[]() -> Shape { ... }()`
-    // `[&]() { ... }()`: its closure made here, then called.
+    // `[&]() { ... }()`, and a generic one, `[](auto x) { ... }(5)`, whose body is run typed for the arguments' types: its closure
+    // made here, then called. (Until 2026-12-23 a generic one without captures was no constant.)
     // (a temporary of the full expression, which destroys its captures by copy, and where a lambda inside captures them by reference)
     std::optional<ConstValue> closure = constClosure(l, called->ty, ctx, depth);
     std::optional<ConstPlace> made = closure && closure->parts && !closure->parts->empty() ? constMaterialize(*closure, closure->type) : std::nullopt;

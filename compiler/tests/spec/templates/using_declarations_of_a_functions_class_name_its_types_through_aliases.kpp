@@ -1,0 +1,24 @@
+// spec: a using-declaration in a class that a function's body declares names a member type of its base through the aliases that the function and the class declare, in every instance
+// found by a test of the names of a function's classes for the conversion of Eigen ("codegen does not support this sizeof", "a local of unknown type")
+template<typename X> struct Shape { struct Part { X x; i32 more; }; using Alias = X; i32 whole = 1; };
+template<typename Dest> i32 usings()
+{
+  using Mine = Shape<Dest>;
+  struct Based : Mine
+  {
+    using Base = Mine;
+    using typename Base::Part;
+    using typename Base::Alias;
+    i32 all() const { return i32(sizeof(Part)) * 10 + i32(sizeof(Alias)); }
+    i32 made() const { Part p{Dest(3), 4}; Alias a = Dest(2); return i32(p.x) * 100 + p.more * 10 + i32(a); }
+  };
+  return Based().all() * 1000 + Based().made();
+}
+template<typename Dest> struct Outside : Shape<Dest>
+{
+  using Base = Shape<Dest>;
+  using typename Base::Part;
+  using typename Base::Alias;
+  i32 all() const { return i32(sizeof(Part)) * 10 + i32(sizeof(Alias)); }
+};
+i32 main() { std::println(usings<f64>(), " ", usings<i32>(), " ", Outside<f64>().all(), " ", Outside<i8>().all()); }

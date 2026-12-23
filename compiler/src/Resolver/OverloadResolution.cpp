@@ -1009,7 +1009,7 @@ auto GlobalScope::Impl::inheritedConstructorBase(ClassDecl* def, const Ty* p, Us
   written.token = u->token;
   written.name = u->name;
   written.name.parts.count -= 1;
-  LocalStack params(u);
+  LocalStack params = namesAround(u);
   for (Decl* tp : def->templateParams)
     params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
   ParsedFile* file = def->file;
