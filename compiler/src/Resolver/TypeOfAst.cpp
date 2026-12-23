@@ -1103,6 +1103,9 @@ auto GlobalScope::Impl::compositePointer(const Ty* a, const Ty* b) -> const Ty*
 {
   if (a->kind != TyKind::Pointer || b->kind != TyKind::Pointer || !a->inner || !b->inner)
     return nullptr;
+  // (until 2026-12-23 none of `f32 (*)[4]` and `const f32 (*)[4]`, nor of `i32**` and `const i32* const*`)
+  if (const Ty* pointee = cvCombined(a->inner, b->inner))
+    return types.pointer(pointee);
   const Ty* pa = types.unqualified(a->inner);
   const Ty* pb = types.unqualified(b->inner);
   const Ty* pointee = nullptr;
@@ -1115,6 +1118,31 @@ auto GlobalScope::Impl::compositePointer(const Ty* a, const Ty* b) -> const Ty*
   if (!pointee)
     return nullptr;
   return types.pointer(types.qualified(pointee, a->inner->isConst || b->inner->isConst, a->inner->isVolatile || b->inner->isVolatile));
+}
+
+auto GlobalScope::Impl::cvCombined(const Ty* a, const Ty* b) -> const Ty*
+{
+  if (a == b)
+    return a;
+  if (!a || !b || a->kind != b->kind)
+    return nullptr;
+  if (a->kind == TyKind::Array)
+  {
+    if (types.arrayLike(a, b->inner) != b)
+      return nullptr; // (of another bound)
+    const Ty* element = cvCombined(a->inner, b->inner);
+    return element ? types.arrayLike(a, element) : nullptr;
+  }
+  const Ty* ua = types.unqualified(a), *ub = types.unqualified(b);
+  const Ty* made = ua;
+  if (ua != ub)
+  {
+    const Ty* inner = a->kind == TyKind::Pointer ? cvCombined(a->inner, b->inner) : nullptr;
+    if (!inner)
+      return nullptr;
+    made = types.qualified(types.pointer(inner), true, false);
+  }
+  return types.qualified(made, a->isConst || b->isConst, a->isVolatile || b->isVolatile);
 }
 
 auto GlobalScope::Impl::derivesFrom(const Ty* derived, const Ty* base, int depth) -> bool
