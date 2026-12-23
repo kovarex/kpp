@@ -250,6 +250,9 @@
   // that name's qualifier names, or that the code is in for a bare one, a specialization's where they pick one. named: that
   // class's type, null where the arguments here name none; the lookup is empty where it declares no such member.
   Lookup usingDeclaredMember(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth, const Ty*& named);
+  // Whether a class's own function hides base, a function that a using-declaration of the class names: of its parameter types,
+  // qualifiers and template head, each in its instance.
+  bool hidesFunctionOfBase(FunctionDecl* own, const Subst* ownArgs, FunctionDecl* base, const Subst* baseArgs);
   // l, name's lookup, with the using-declarations it found replaced by what they name: a class's or a namespace's functions
   // (kept in functions), a class's one variable. As it is where it found none, or where they name something else.
   Lookup namedThroughUsings(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth, std::vector<Entry>& functions);

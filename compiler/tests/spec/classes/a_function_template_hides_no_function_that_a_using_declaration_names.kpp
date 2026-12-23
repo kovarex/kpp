@@ -1,0 +1,35 @@
+// spec: [namespace.udecl] 14: a function template of a class hides no plain function of a base that `using Base::make;` names, whatever its parameters are: `&Derived::make` for an `i32 (*)()` is the base's make, as a template argument, a constant and in a template's instance, for static and other member functions; a plain function of the class hides it
+// found 2026-12-23 by the test suite, when an instance of a function template became a template argument: "codegen does not support emitting the function template calls without its argument F yet"
+struct Base { static i32 make() { return 200; } i32 get() const { return 100; } };
+struct Templates : Base
+{
+  using Base::make;
+  template<typename U> static i32 make() { return 610 + i32(sizeof(U)); }
+  using Base::get;
+  template<typename U> i32 get() const { return 600 + i32(sizeof(U)); }
+};
+struct Plain : Base
+{
+  using Base::make;
+  static i32 make() { return 300; }
+  using Base::get;
+  i32 get() const { return 400; }
+};
+struct Both
+{
+  static i32 make() { return 210; }
+  template<typename U> static i32 make() { return 710 + i32(sizeof(U)); }
+};
+template<i32 (*F)()> i32 calls() { return F(); }
+template<typename C, i32 (C::*F)() const> i32 gets() { C c{}; return (c.*F)(); }
+template<typename T> i32 inner() { return calls<&T::make>(); }
+template<typename T> i32 innerGet() { return gets<Base, &T::get>(); }
+constexpr i32 (*held)() = &Templates::make;
+constexpr i32 (Base::*heldGet)() const = &Templates::get;
+i32 main()
+{
+  std::println(calls<&Templates::make>(), " ", inner<Templates>(), " ", calls<held>(), " ", held());
+  std::println(gets<Base, &Templates::get>(), " ", innerGet<Templates>(), " ", (Templates().*heldGet)());
+  std::println(calls<&Plain::make>(), " ", inner<Plain>(), " ", gets<Plain, &Plain::get>(), " ", calls<&Both::make>(), " ", inner<Both>());
+  return 0;
+}

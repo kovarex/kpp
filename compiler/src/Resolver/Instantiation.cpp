@@ -1069,6 +1069,71 @@ auto GlobalScope::Impl::usingDeclaredMember(const QualifiedName& name, const Loo
   }
 }
 
+auto GlobalScope::Impl::hidesFunctionOfBase(FunctionDecl* own, const Subst* ownArgs, FunctionDecl* base, const Subst* baseArgs) -> bool
+{
+  // C++ [namespace.udecl] 14: ArtilleryTurret's `getInventory(uint8) override` beside `using super::getInventory;` is one
+  // candidate. A type that names a template parameter of the class is compared in the instance, as C++ instantiates both
+  // declarations: TargeterWithCallback<T>'s `operator=(T*)` hides Targeter<TargetType>'s `operator=(TargetType*)`, and
+  // Derived<T>'s `g(T)` the base's `g(i32)` in Derived<i32> only (until 2026-11-30 such types were never the same, and a call
+  // of either function was ambiguous: classes/using_declaration_of_a_dependent_base_hidden_in_the_instance). A function
+  // template hides the base's function template whose parameters are its own with the base's template parameters read as its
+  // own, by position, of the same kinds, as g++ and clang have it (neither compares the result types nor the defaults), and no
+  // function that is no template: Eigen's Map, whose `template<typename OtherDerived> Map& operator=(const
+  // DenseBase<OtherDerived>&)` stands beside `using Base::operator=;` of MatrixBase's `Derived& operator=(const
+  // DenseBase<OtherDerived>&)`. Not where either is constrained (a requires-clause or a concept's parameter), whose template
+  // heads C++ compares: overload resolution chooses there. Until 2026-12-13 only plain functions hid, and a call of such a
+  // template was ambiguous: classes/using_declaration_of_a_base_function_template_hidden_by_the_class_s_own.
+  const uint32_t quals = DF_Const | DF_Volatile | DF_RefQual | DF_Static | DF_Variadic;
+  if (own->templateParams.size() != base->templateParams.size() || own->params.size() != base->params.size() || (own->flags & quals) != (base->flags & quals) ||
+      own->refQualifier != base->refQualifier || (!own->templateParams.empty() && (constrained(own) || constrained(base))))
+    return false;
+  // The base's template parameters as the class's function's, by position (`OtherDerived` of each).
+  Subst asOwn;
+  for (size_t k = 0; k < own->templateParams.size(); ++k)
+  {
+    auto* op = static_cast<TemplateParamDecl*>(own->templateParams[k]);
+    auto* bp = static_cast<TemplateParamDecl*>(base->templateParams[k]);
+    if (op->isType != bp->isType || op->isPack != bp->isPack || op->innerParams.size() != bp->innerParams.size())
+      return false;
+    asOwn.pairs.push_back({bp, types.param(op)});
+  }
+  auto inInstance = [&](FunctionDecl* f, const Subst* args)
+  {
+    const Ty* ft = declaredTypeOf(f, nullptr, 0);
+    if (ft && ft->kind == TyKind::Function && args && !args->pairs.empty() && types.isDependent(ft))
+      ft = declaredTypeOf(f, args, 0);
+    return ft && ft->kind == TyKind::Function ? ft : nullptr;
+  };
+  const Ty* bt = inInstance(base, baseArgs);
+  if (!bt)
+    return false;
+  // (A constant parameter of another type, `template<i64 N>` beside `template<i32 N>`: the template heads differ, which g++ and
+  // clang ignore where the parameter types do not name it, `g(W<i32>)`, and not where they do, `f(A<N>)`, an A<i32(N)> in C++.)
+  auto names = [](auto& self, const Ty* x, const Decl* param, int level) -> bool
+  {
+    return x && level <= 16 && (x->decl == param || self(self, x->inner, param, level + 1) ||
+                                std::any_of(x->args.begin(), x->args.end(), [&](const Ty* a) { return self(self, a, param, level + 1); }));
+  };
+  for (size_t k = 0; k < own->templateParams.size(); ++k)
+  {
+    auto* op = static_cast<TemplateParamDecl*>(own->templateParams[k]);
+    auto* bp = static_cast<TemplateParamDecl*>(base->templateParams[k]);
+    if (op->isType || !op->valueType || !bp->valueType)
+      continue;
+    const Ty* ov = valueParamTypeIn(own->templateParams, k, ownArgs ? *ownArgs : Subst{}, 0);
+    const Ty* bv = valueParamTypeIn(base->templateParams, k, baseArgs ? *baseArgs : Subst{}, 0);
+    if ((!ov || !bv || ov != substitute(bv, asOwn)) && std::any_of(bt->args.begin(), bt->args.end(), [&](const Ty* a) { return names(names, a, bp, 0); }))
+      return false;
+  }
+  const Ty* ot = inInstance(own, ownArgs);
+  if (!ot || ot->args.size() != bt->args.size())
+    return false;
+  for (size_t a = 0; a < ot->args.size(); ++a)
+    if (ot->args[a] != (asOwn.empty() ? bt->args[a] : substitute(bt->args[a], asOwn)))
+      return false;
+  return true;
+}
+
 auto GlobalScope::Impl::namedThroughUsings(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth, std::vector<Entry>& functions)
   -> Lookup
 {
@@ -1083,17 +1148,11 @@ auto GlobalScope::Impl::namedThroughUsings(const QualifiedName& name, const Look
     if (e.decl && e.decl->kind == NodeKind::FunctionDecl)
       functions.push_back(e);
   const size_t own = functions.size();
-  // The class's own function hides a base's of its parameters and qualifiers ([namespace.udecl] 14).
   auto hidden = [&](Decl* base)
   {
-    const Ty* bt = declaredTypeOf(base, nullptr, depth + 1);
-    const uint32_t quals = DF_Const | DF_Volatile | DF_RefQual | DF_Static;
-    for (size_t i = 0; i < own; ++i)
-      if (const Ty* ot = declaredTypeOf(functions[i].decl, nullptr, depth + 1);
-          bt && ot && bt->kind == TyKind::Function && ot->kind == TyKind::Function && (functions[i].decl->flags & quals) == (base->flags & quals) &&
-          ot->args.size() == bt->args.size() && std::equal(ot->args.begin(), ot->args.end(), bt->args.begin()))
-        return true;
-    return false;
+    return std::any_of(functions.begin(), functions.begin() + own, [&](const Entry& e) {
+      return hidesFunctionOfBase(static_cast<FunctionDecl*>(e.decl), nullptr, static_cast<FunctionDecl*>(base), nullptr);
+    });
   };
   Lookup out = l;
   for (const Entry& e : entries)
