@@ -1721,10 +1721,10 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       }
       if (noValue)
         return constConverted(ConstValue::integer(0), t); // `int()`, `T{}`: zero
-      Expr* arg = f->args.size() == 1 ? f->args[0] : nullptr;
-      if (arg && arg->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(arg)->args.size() == 1)
-        arg = static_cast<BraceInitExpr*>(arg)->args[0]; // `int{x}`
-      return arg ? constCastOf(arg, t, ctx, depth) : std::nullopt;
+      Span<Expr*> values = f->args;
+      if (values.size() == 1 && values[0] && values[0]->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(values[0])->args.size() == 1)
+        values = static_cast<BraceInitExpr*>(values[0])->args; // `int{x}`
+      return constCastOf(values, t, ctx, depth);
     }
     case NodeKind::RequiresExpr:
     {
@@ -3989,7 +3989,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     const Ty* to = typeTrait(*traitPart, ctx, depth + 1);
     to = to && to->isKnown() ? types.unqualified(to) : nullptr;
     if (to && (to->isArithmetic() || to->kind == TyKind::Enum) && c->args.size() <= 1 && !(c->args.empty() && enumWithConstructors(to)))
-      return c->args.empty() ? constConverted(ConstValue::integer(0), to) : constCastOf(c->args[0], to, ctx, depth);
+      return constCastOf(c->args, to, ctx, depth);
     if (to && to->kind == TyKind::Class && !isUndeducedClassTemplate(to))
     {
       // `Conditional<wide, Size, Small>(3, 4)`: the object the constructor the arguments choose makes, as below.
@@ -4068,7 +4068,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
       return constEnumConstruct(to, {}, depth + 1); // `Dir()` of a kpp enum with constructors: its default one (kovarex, 2026-11-11)
     // `Data()` of an alias of a (member) pointer type is the null one, `Data(p)` the cast of p, as `T(x)` of a number's type is
     if (to && (to->isArithmetic() || to->kind == TyKind::Enum || to->kind == TyKind::Pointer || to->kind == TyKind::MemberPointer))
-      return c->args.empty() ? constConverted(ConstValue::integer(0), to) : constCastOf(c->args[0], to, ctx, depth);
+      return constCastOf(c->args, to, ctx, depth);
     if (d && d->kind == NodeKind::EnumDecl)
       return std::nullopt; // an enumeration the checker cannot convert
   }
@@ -5419,6 +5419,25 @@ auto GlobalScope::Impl::constBuiltinTypes(P op, const Ty* l, const Ty* r, int de
   if ((!lc || !rc) && !builtinOperands(op, conversionObject(l), conversionObject(r), &lc, &rc, nullptr))
     return {nullptr, nullptr};
   return {lc, rc};
+}
+
+auto GlobalScope::Impl::constCastOf(Span<Expr*> args, const Ty* t, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
+{
+  if (args.empty())
+    return constConverted(ConstValue::integer(0), t);
+  if (std::none_of(args.begin(), args.end(), constIsExpansion))
+    return args.size() == 1 ? constCastOf(args[0], t, ctx, depth) : std::nullopt;
+  std::vector<ConstValue> values;
+  std::vector<std::optional<ConstPlace>> places;
+  std::vector<uint8_t> categories;
+  if (!constArguments(args, ctx, depth, values, &places, &categories))
+    return std::nullopt;
+  if (values.size() != 1)
+    return enumWithConstructors(t) ? constEnumConstruct(t, values, depth + 1) : values.empty() ? constConverted(ConstValue::integer(0), t) : std::nullopt;
+  const Ty* own = constObjectClass(values[0]);
+  if (own && own->kind == TyKind::Class && t && !t->isReference() && types.unqualified(t)->isScalar())
+    return constScalarFrom(ConstObject{values[0], categories[0], places[0]}, t, depth, true);
+  return constConverted(values[0], t);
 }
 
 auto GlobalScope::Impl::constCastOf(Expr* e, const Ty* t, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
