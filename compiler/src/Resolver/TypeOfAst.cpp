@@ -841,8 +841,10 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
       const Ty* retyped = templateArgument(written[i], param, dctx, 0, earlier.get());
       ok = ok && retyped && retyped->isKnown() && !types.isDependent(retyped) && sameArgumentFor(param, retyped, args[i]);
     }
+    // (A constant named alone is no type to form: until 2026-12-23 `template<> constexpr i32 value<limit> = 2;` was asked for
+    // the type limit, so that value<5> with a `constexpr i32 limit = 5;` was the primary's, silently.)
     for (size_t i = 0; i < fixed; ++i)
-      ok = ok && wellFormedArgument(written[i], dctx);
+      ok = ok && ((m.patterns[i] && m.patterns[i]->kind == TyKind::Value) || wellFormedArgument(written[i], dctx));
     // (and so must what they write, as a class's partial specialization's: matchPatterns)
     if (ok && (writes(v) & WRITES_Forming))
     {
