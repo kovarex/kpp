@@ -278,10 +278,10 @@
   KeptShard<WrittenAnswer> writtenShard;
 
   // The specialisation of a variable template a use with these arguments (one per parameter of
-  // the primary) takes its value from, as C++ chooses it: the matching partial and full
-  // specialisations, the most specialised of them (its parameters bound in out); the primary
-  // when none matches. Null when the matches are ambiguous.
-  VariableDecl* variableSpecialization(VariableDecl* primary, const std::vector<const Ty*>& args, Subst& out);
+  // the primary, a pack's elements each its own) takes its value from, as C++ chooses it
+  // (chooseSpecialization; its parameters bound in out); the primary when none matches. enclosing: of
+  // a member template, its class's arguments. Null where those are not known and may decide it.
+  VariableDecl* variableSpecialization(VariableDecl* primary, const std::vector<const Ty*>& args, Subst& out, const Subst* enclosing);
   // Whether variable template v's constrained template parameters' constraints and its requires clause hold
   // under s: nullopt when they cannot be evaluated yet.
   std::optional<bool> variableConstraintsHold(VariableDecl* v, const Subst& s);

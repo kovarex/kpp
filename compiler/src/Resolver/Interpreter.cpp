@@ -9581,11 +9581,11 @@ auto GlobalScope::Impl::constVariableInstance(const ConstTarget& t, Subst& s) ->
   Subst bound;
   for (const auto& [param, arg] : t.args)
     bound.pairs.push_back({param, arg});
-  VariableDecl* source = variableInstanceSource(static_cast<VariableDecl*>(t.decl), bound, s);
+  Subst outer = t.owner ? substFor(t.owner) : Subst{};
+  VariableDecl* source = variableInstanceSource(static_cast<VariableDecl*>(t.decl), bound, s, &outer);
   // (a member variable template of a class template's instance: its classes' parameters too, as variableTemplateValue's)
   if (source && t.owner)
   {
-    Subst outer = substFor(t.owner);
     for (Decl* p = source->parent; p; p = p->parent)
       for (Decl* tp : p->templateParams)
         if (const Ty* a = outer.find(tp); a && !s.find(tp))

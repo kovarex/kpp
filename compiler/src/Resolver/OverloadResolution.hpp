@@ -470,7 +470,7 @@
   // The same for v's parameters bound already (variableTemplateSource's primaryArgs, an Address of the
   // instance's: constDesignated): the specialisation they pick, or v, and its arguments in out.
   // Null while one is unknown or dependent.
-  VariableDecl* variableInstanceSource(VariableDecl* v, const Subst& bound, Subst& out);
+  VariableDecl* variableInstanceSource(VariableDecl* v, const Subst& bound, Subst& out, const Subst* enclosing);
 
   // The value of variable template v for the arguments part writes, read under ctx: the
   // initializer of the specialisation they pick, evaluated with them bound. nullopt while an

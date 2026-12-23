@@ -1,0 +1,38 @@
+// spec: the partial specializations of a member template are ordered with the arguments of its class's instance in place of the class's parameters: `S<List<V, Vs...>, i32(sizeof(O))>` is more specialized than `S<V, 4>` in Own<i32> ([temp.spec.partial.order], [temp.mem])
+// found 2026-12-23: a table of random specializations beside clang; the two were "ambiguous", and of `S<Pair<V, O>, W>` and `S<Pair<Box<V>, W>>`, which are ambiguous in Own<i16>, one was taken, silently
+template<typename... Ts> struct List { };
+template<typename T> struct Box { };
+template<typename A, typename B> struct Pair { };
+template<typename O> struct Own
+{
+  template<typename T, i32 N = 4> struct S { static constexpr i32 v = 1; };
+  template<typename V, typename... Vs> struct S<List<V, Vs...>, i32(sizeof(O))> { static constexpr i32 v = 3; };
+  template<typename... Vs> struct S<List<Box<Vs>...>> { static constexpr i32 v = 4; };
+  template<typename V> struct S<V, 4> { static constexpr i32 v = 5; };
+  template<typename T, bool B = (sizeof(Box<T>*) > 4)> struct R { static constexpr i32 v = 1; };
+  template<typename V> struct R<V*, (sizeof(O) > 1)> { static constexpr i32 v = 3; };
+  template<typename V> struct R<V, (sizeof(O) > 1)> { static constexpr i32 v = 4; };
+  template<typename V, typename... Vs> struct R<List<V, Vs...>, (sizeof(O) > 1)> { static constexpr i32 v = 5; };
+};
+template<typename O> struct Var
+{
+  template<typename T, typename U = O> static constexpr i32 w = 1;
+  template<typename V> static constexpr i32 w<Pair<V, O>> = 2;
+  template<typename V, typename W> static constexpr i32 w<Pair<V, W>, i16> = 3;
+  template<typename V> static constexpr i32 w<Pair<V, O>, i16> = 4;
+};
+template<typename O> struct Two
+{
+  template<typename T, i32 N = 4> struct S { static constexpr i32 v = 1; };
+  template<typename V> struct S<V, i32(sizeof(O))> { static constexpr i32 v = 2; };
+  template<typename V, typename W> struct S<V (*)(W), 4> { static constexpr i32 v = 3; };
+  template<typename V, i32 N> struct S<V*, N> { static constexpr i32 v = 4; };
+};
+i32 main()
+{
+  std::println(+Own<i32>::S<List<i8>>::v, " ", +Own<i32>::S<List<>>::v, " ", +Own<i16>::S<List<i8>>::v, " ", +Own<i16>::S<List<i8>, 2>::v, " ", +Own<i8>::S<List<Box<i8>>>::v);
+  std::println(+Own<i32>::R<List<i8, i8>>::v, " ", +Own<i32>::R<i8 (*)(i16)>::v, " ", +Own<i32>::R<i8>::v, " ", +Own<i8>::R<i8>::v, " ", +Own<i8>::R<i8, false>::v, " ", +Own<i8>::R<i8*, false>::v);
+  std::println(i32(Var<i8>::w<Pair<i32, i8>>), " ", i32(Var<i8>::w<Pair<i32, i8>, i16>), " ", i32(Var<i8>::w<Pair<i8, i32>, i16>), " ", i32(Var<i8>::w<Pair<i8, i32>>));
+  std::println(+Two<i32>::S<i8 (*)(i8)>::v, " ", +Two<i32>::S<i8>::v, " ", +Two<i8>::S<i8*>::v);
+  return 0;
+}

@@ -636,13 +636,19 @@
   // The primary template's parameter that template argument i is for: its pack takes the rest.
   static Decl* parameterFor(Decl* primary, size_t i);
 
+  // The name that a specialization of a class or a variable template is declared with, `Describe<T*>`: the arguments it writes.
+  static const NamePart& specializationName(const Decl* c);
+
   static bool isPackParam(const Ty* t);
 
   // A partial specialisation's patterns (`<T, T, R...>`) as types, its own parameters standing for
-  // themselves; a pack expansion is its pack parameter. False when one does not convert.
+  // themselves; a pack expansion is its pack parameter. False when one does not convert. (Of a class or a variable template,
+  // as in the functions below.)
   // valueDependent, when given, takes the positions of those that hold a value the parameters decide, which no type has yet:
-  // `EnableIfT<(sizeof(T) > 2)>`, `Num<sizeof(T)>`, `i8[sizeof(T)]`.
-  bool specializationPatterns(ClassDecl* c, Decl* primary, std::vector<const Ty*>& out, int depth, std::vector<size_t>* valueDependent = nullptr);
+  // `EnableIfT<(sizeof(T) > 2)>`, `Num<sizeof(T)>`, `i8[sizeof(T)]`, or a default of the primary's that is one, `i32 N = sizeof(T)`.
+  // enclosing: of a member template, its class's arguments, which the patterns then have in place of the class's parameters.
+  bool specializationPatterns(Decl* c, Decl* primary, std::vector<const Ty*>& out, int depth, std::vector<size_t>* valueDependent = nullptr,
+                              const Subst* enclosing = nullptr);
 
   // A specialisation written with fewer arguments than its primary has parameters
   // (`is_optional<Optional<T>>` of `template<typename T, typename Enable = void>`): the rest are
@@ -667,23 +673,41 @@
   // among the patterns (the last one, as C++ requires) takes the rest of the arguments. An
   // argument that is itself a pack parameter (the patterns of another specialisation, when
   // ordering them) matches only a pack expansion. False when c does not match.
-  // (enclosing: a member template's enclosing instance's arguments, bound to its parameters before c's own are deduced)
-  bool matchPatterns(ClassDecl* c, Decl* primary, const std::vector<const Ty*>& args, std::vector<const Ty*>& deduced, int depth,
-                     const Subst* enclosing = nullptr);
+  // (enclosing: a member template's enclosing instance's arguments, bound to its parameters before c's own are deduced;
+  // defaultsFrom: in ordering two specializations, the place from which on the other's arguments are the primary's defaults for
+  // those before them, as c's own are where it leaves them out)
+  bool matchPatterns(Decl* c, Decl* primary, const std::vector<const Ty*>& args, std::vector<const Ty*>& deduced, int depth,
+                     const Subst* enclosing = nullptr, size_t defaultsFrom = SIZE_MAX);
 
   // t, argument `argument` of a partial specialization, for the ordering of two ([temp.func.order] 3): each value in it that
   // the specialization's parameters decide (`Num<sizeof(T)>`) is a type of its own there, as the parameters are.
   const Ty* undecidedAsOwn(const Ty* t, Decl* specialization, Decl* primary, size_t argument);
 
   // Whether partial specialisation a is at least as specialised as b: b's patterns match a's,
-  // a's parameters standing for unique types (`<T, T, R...>` is, `<T, F, R...>` is not, either way).
-  bool atLeastAsSpecialized(ClassDecl* a, ClassDecl* b, Decl* primary, int depth);
+  // a's parameters standing for unique types (`<T, T, R...>` is, `<T, F, R...>` is not, either way). enclosing: matchPatterns'.
+  bool atLeastAsSpecialized(Decl* a, Decl* b, Decl* primary, int depth, const Subst* enclosing);
 
   // The parameters of partial specialisation c that no argument it writes deduces: each one only in a non-deduced context
   // (a value it decides, `F<BoolConstant<isInt<T>>>`; a qualified name, `F<typename T::Type>`) or in none. Such a
   // specialization never matches ([temp.spec.partial.match] 3 makes it ill-formed): the checker's error. Empty when every
   // parameter is deduced, or when the patterns do not convert (their own errors).
-  std::vector<Decl*> undeducedParams(ClassDecl* c, Decl* primary, int depth);
+  std::vector<Decl*> undeducedParams(Decl* c, Decl* primary, int depth);
+
+  // The specialization of a class or a variable template that its arguments choose, with those deduced for its own parameters
+  // (none for an explicit one).
+  struct ChosenSpecialization
+  {
+    Decl* decl = nullptr; // (null: none takes them)
+    std::vector<const Ty*> deduced;
+  };
+  // Among declared, the specializations of primary, the one for args (one for each parameter, a pack's elements each on its
+  // own; all known): the explicit one whose arguments are exactly those, or else the most specialized partial one whose
+  // patterns deduce from them. enclosing: of a member template, its class's arguments.
+  // tied: when no matching partial specialization is more specialized than every other (C++: ambiguous,
+  // [temp.spec.partial.match] 1), those no other is more specialized than; the first declared of them is still the result, for the
+  // checker to report at the name (checkSpecializationTie); asked without tied, it reports the tie itself, at the first of them.
+  ChosenSpecialization chooseSpecialization(Decl* primary, const std::vector<Decl*>& declared, const std::vector<const Ty*>& args, int depth,
+                                            std::vector<Decl*>* tied, const Subst* enclosing);
 
   bool argsDependent(const std::vector<const Ty*>& args);
   // Arguments of which one is no type or constant the checker could work out (an argument whose constant it could not
@@ -694,15 +718,12 @@
   // one whose arguments are exactly `args` (its own class, without arguments), or else the most
   // specialised partial one (`template<typename T> struct Describe<T*>`) whose patterns deduce
   // from them (its class with the deduced arguments of its own parameters). A pack among `args`
-  // stands for its elements. Null when there is none or an argument is still dependent.
-  // tied: when no matching partial specialization is more specialized than every other (C++:
-  // ambiguous, [temp.spec.partial.match] 1), those no other is more specialized than; the first
-  // declared of them is still the result, for the checker to report at the name (checkSpecializationTie); asked without
-  // tied, it reports the tie itself, at the first of them.
-  const Ty* matchSpecialization(const Lookup& l, const std::vector<const Ty*>& written, int depth, std::vector<ClassDecl*>* tied = nullptr,
+  // stands for its elements. Null when there is none or an argument is still dependent. tied: chooseSpecialization's.
+  const Ty* matchSpecialization(const Lookup& l, const std::vector<const Ty*>& written, int depth, std::vector<Decl*>* tied = nullptr,
                                 const Subst* enclosing = nullptr);
-  // The partial specializations that tie, as an error names them: `S<T, int32> (a.kpp:3) and S<Box<T>, U> (a.kpp:4)`.
-  std::string tiedSpecializationsText(const std::vector<ClassDecl*>& tied, Decl* primary, int depth);
+  // The error of named, whose specializations tie: `the partial specializations of S<Box<int8>, int32> are ambiguous: S<T, int32>
+  // (a.kpp:3) and S<Box<T>, U> (a.kpp:4)`.
+  std::string tiedSpecializationsText(const std::string& named, const std::vector<Decl*>& tied, Decl* primary, int depth);
 
   // A name as written, found from context: what lookupWritten finds, a using-declaration of an
   // enumerator taken for that enumerator (usingEnumerator). elementPacks, elementIndex: the name is in

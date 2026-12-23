@@ -1,0 +1,29 @@
+// spec: a partial specialization that leaves out a parameter whose default its arguments compute, `S<Box<V>>` of `template<typename T, i32 N = sizeof(T)>`, is more specialized than `S<Box<V>, M>`, and less than `S<Box<V*>>` ([temp.spec.partial.order])
+// found 2026-12-23: beside Unreal's Lyra; the first two were "ambiguous", and a function template that takes S<T, N> deduced no N from S<i8*>
+template<typename T> struct Box { };
+template<typename... Ts> struct List { };
+template<typename T, i32 N = i32(sizeof(T))> struct S { static constexpr i32 v = 1; };
+template<typename V> struct S<V*> { static constexpr i32 v = 2; };
+template<typename V> struct S<V**> { static constexpr i32 v = 3; };
+template<typename V> struct S<Box<V>> { static constexpr i32 v = 4; };
+template<typename V> struct S<Box<V*>> { static constexpr i32 v = 5; };
+template<typename V, i32 M> struct S<Box<V>, M> { static constexpr i32 v = 6; };
+template<typename V> struct S<Box<V>, 7> { static constexpr i32 v = 7; };
+template<typename T, i32 N> i32 given(S<T, N>) { return i32(sizeof(T)) * 10 + N; }
+template<typename T, i32 N> i32 boxed(const Box<S<T, N>>&) { return i32(sizeof(T)) * 10 + N; }
+
+template<typename T, i32 N = i32(sizeof(Box<T>*))> constexpr i32 value = 1;
+template<i32 M, typename... Vs> constexpr i32 value<List<Box<Vs>...>, M> = 2;
+template<typename... Vs> constexpr i32 value<List<Box<Vs>...>> = 5;
+template<i32 M, typename V> constexpr i32 value<Box<V>, M> = 3;
+template<typename V> constexpr i32 value<Box<V>> = 6;
+
+i32 main()
+{
+  std::println(+S<i8*>::v, " ", +S<i8**>::v, " ", +S<i8*, 8>::v, " ", +S<i8*, 7>::v, " ", +S<i8>::v);
+  std::println(+S<Box<i8>>::v, " ", +S<Box<i8*>>::v, " ", +S<Box<i8>, 1>::v, " ", +S<Box<i8>, 2>::v, " ", +S<Box<i8*>, 2>::v, " ", +S<Box<i8>, 7>::v);
+  std::println(given(S<i8*>()), " ", given(S<i8**>()), " ", given(S<i8*, 7>()), " ", given(S<Box<i16>>()), " ", given(S<Box<i16>, 3>()), " ", given(S<i64>()));
+  std::println(boxed(Box<S<i8*>>()), " ", boxed(Box<S<Box<i16>>>()), " ", boxed(Box<S<i16>>()));
+  std::println(i32(value<List<Box<i8>>>), " ", i32(value<List<Box<i8>>, 7>), " ", i32(value<Box<i8>>), " ", i32(value<Box<i8>, 7>), " ", i32(value<List<i8>>));
+  return 0;
+}

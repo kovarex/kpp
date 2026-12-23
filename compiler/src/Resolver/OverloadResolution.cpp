@@ -4044,8 +4044,6 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
   Subst bound;
   for (size_t i = 0; i < given.size(); ++i)
     bound.pairs.push_back({v->templateParams[i], given[i]});
-  if (lastParam->isPack)
-    bound.pairs.push_back({lastParam, types.pack(Span<const Ty*>{packElements.data(), uint32_t(packElements.size())})});
   LocalStack own(v); // (each of its own parameters once its argument is made: a default sees those before it)
   pushEnclosingTemplateParams(v->parent, own);
   for (const Subst::Pair& p : bound.pairs)
@@ -4060,7 +4058,8 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
       within.pairs.push_back(p);
     return &within;
   };
-  for (size_t i = bound.pairs.size(); i < n; ++i)
+  // (a pack after a parameter with a default: `v<i8>` of `template<typename T, typename U = void, typename... Rest>`)
+  for (size_t i = bound.pairs.size(), named = n - (lastParam->isPack ? 1 : 0); i < named; ++i)
   {
     auto* p = static_cast<TemplateParamDecl*>(v->templateParams[i]);
     TypeContext dctx = contextOf(v, own, withClasses());
@@ -4069,7 +4068,10 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
       return nullptr; // `isX<A>` naming fewer arguments than the template has, and no default
     bound.pairs.push_back({p, t});
     own.push(p->name, p);
+    given.push_back(t);
   }
+  if (lastParam->isPack)
+    bound.pairs.push_back({lastParam, types.pack(Span<const Ty*>{packElements.data(), uint32_t(packElements.size())})});
   // A value in its parameter's type where that names an earlier parameter (`typed<u8, 1>` of `template<class T, T V>`).
   if (withClasses() == &bound)
     normalizeValueSubst(v->templateParams, bound, depth + 1);
@@ -4089,7 +4091,7 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
   // (a pack last: its elements flat, as a partial specialization's own parameters take them)
   std::vector<const Ty*> flat = given;
   flat.insert(flat.end(), packElements.begin(), packElements.end());
-  VariableDecl* source = variableSpecialization(v, lastParam->isPack ? flat : args, specialised);
+  VariableDecl* source = variableSpecialization(v, lastParam->isPack ? flat : args, specialised, &around);
   // The primary for arguments all known: its constraints must hold (`template<class T> requires Big<T> constexpr int
   // v = ...;` named as v<char> is an error, [temp.names] 8; until 2026-11-10 the requires clause was dropped).
   if (source == v && std::all_of(args.begin(), args.end(), [&](const Ty* a) { return a && a->isKnown() && !types.isDependent(a) && !mentionsUnknown(a); }))
@@ -4111,7 +4113,7 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
   return source;
 }
 
-auto GlobalScope::Impl::variableInstanceSource(VariableDecl* v, const Subst& bound, Subst& out) -> VariableDecl*
+auto GlobalScope::Impl::variableInstanceSource(VariableDecl* v, const Subst& bound, Subst& out, const Subst* enclosing) -> VariableDecl*
 {
   size_t n = v->templateParams.size();
   if (n == 0 || bound.pairs.size() != n)
@@ -4129,7 +4131,7 @@ auto GlobalScope::Impl::variableInstanceSource(VariableDecl* v, const Subst& bou
       flat.push_back(q.type);
   }
   Subst specialised;
-  VariableDecl* source = variableSpecialization(v, lastParam->isPack ? flat : args, specialised);
+  VariableDecl* source = variableSpecialization(v, lastParam->isPack ? flat : args, specialised, enclosing);
   if (source)
     out = source == v ? bound : specialised;
   return source;

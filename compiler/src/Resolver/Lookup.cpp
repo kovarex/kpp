@@ -3130,15 +3130,21 @@ auto GlobalScope::Impl::parameterFor(Decl* primary, size_t i) -> Decl*
   return static_cast<TemplateParamDecl*>(last)->isPack ? last : nullptr;
 }
 
+auto GlobalScope::Impl::specializationName(const Decl* c) -> const NamePart&
+{
+  return c->kind == NodeKind::VariableDecl ? static_cast<const VariableDecl*>(c)->name.last() : static_cast<const ClassDecl*>(c)->name.last();
+}
+
 auto GlobalScope::Impl::isPackParam(const Ty* t) -> bool
 {
   return t && t->kind == TyKind::Param && !t->count && t->args.empty() && t->decl && t->decl->kind == NodeKind::TemplateParamDecl &&
          static_cast<TemplateParamDecl*>(t->decl)->isPack;
 }
 
-auto GlobalScope::Impl::specializationPatterns(ClassDecl* c, Decl* primary, std::vector<const Ty*>& out, int depth, std::vector<size_t>* valueDependent) -> bool
+auto GlobalScope::Impl::specializationPatterns(Decl* c, Decl* primary, std::vector<const Ty*>& out, int depth, std::vector<size_t>* valueDependent,
+                                                const Subst* enclosing) -> bool
 {
-  const NamePart& part = c->name.last();
+  const NamePart& part = specializationName(c);
   LocalStack own(c);
   Subst ownParams; // (each parameter as itself: what a written argument names of them, mentionsBound)
   for (Decl* p : c->templateParams)
@@ -3146,7 +3152,9 @@ auto GlobalScope::Impl::specializationPatterns(ClassDecl* c, Decl* primary, std:
     own.push(static_cast<TemplateParamDecl*>(p)->name, p);
     ownParams.pairs.push_back({p, types.param(p)});
   }
-  TypeContext sctx = contextOf(c, own, nullptr);
+  for (Decl* p : classParamsOf(c)) // (`Sized<U, sizeof(T)>` in Outer<T>. Until 2026-12-23 it matched nothing, silently.)
+    ownParams.pairs.push_back({p, types.param(p)});
+  TypeContext sctx = contextOf(c, own, enclosing);
   for (size_t i = 0; i < part.templateArgs.size(); ++i)
   {
     Node* a = part.templateArgs[i];
@@ -3165,11 +3173,18 @@ auto GlobalScope::Impl::specializationPatterns(ClassDecl* c, Decl* primary, std:
   bool expansion = !part.templateArgs.empty() && part.templateArgs[part.templateArgs.size() - 1] &&
                    part.templateArgs[part.templateArgs.size() - 1]->kind == NodeKind::PackType;
   if (!expansion)
-    appendDefaultPatterns(primary, out, depth);
-  // (and so a default of the primary's, `typename U = Num<sizeof(T)>`)
+    appendDefaultPatterns(primary, out, depth, enclosing);
+  // (and so a default of the primary's, `typename U = Num<sizeof(T)>`, `i32 N = sizeof(T)`)
   for (size_t i = part.templateArgs.size(); valueDependent && i < out.size(); ++i)
     if (mentionsUnknown(out[i]))
       valueDependent->push_back(i);
+  if (valueDependent && !expansion && primary)
+    for (size_t i = out.size(); i < primary->templateParams.size() && !static_cast<TemplateParamDecl*>(primary->templateParams[i])->isPack &&
+                                templateDefaultHolder(primary, i); ++i)
+    {
+      valueDependent->push_back(i);
+      out.push_back(types.unknown());
+    }
   return true;
 }
 
@@ -3353,23 +3368,21 @@ auto GlobalScope::Impl::expansionMatches(PackType* written, Span<const Ty* const
   return forEachElement(written->pattern, ctx, matches) && same && at == args.size();
 }
 
-auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::vector<const Ty*>& args, std::vector<const Ty*>& deduced, int depth,
-                                       const Subst* enclosing) -> bool
+auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<const Ty*>& args, std::vector<const Ty*>& deduced, int depth,
+                                       const Subst* enclosing, size_t defaultsFrom) -> bool
 {
-  const NamePart& part = c->name.last();
+  const NamePart& part = specializationName(c);
   size_t written = part.templateArgs.size();
   bool expansion = written > 0 && part.templateArgs[written - 1] && part.templateArgs[written - 1]->kind == NodeKind::PackType;
   std::vector<const Ty*> patterns;
   std::vector<size_t> valueDependent;
-  if (!specializationPatterns(c, primary, patterns, depth, &valueDependent))
+  if (!specializationPatterns(c, primary, patterns, depth, &valueDependent, enclosing))
     return false;
-  size_t n = patterns.size(); // the written ones, then the primary's defaults
-  // The primary's defaults that name the specialization's parameters (`int N = sizeof(U)` for
-  // `N3<T, T>`) form only once those are deduced: fewer patterns than arguments, the rest checked
-  // after the loop. Until 2026-11-07 such a specialization matched nothing (N3<int, int> took the
-  // primary).
-  bool defaultsLater = !expansion && args.size() > n;
-  if (expansion ? args.size() < n - 1 : args.size() != n && !defaultsLater)
+  // the written ones, then the primary's defaults. (Of those, a value that the specialization's parameters decide, `int N =
+  // sizeof(U)` for `N3<T, T>`, forms only once they are deduced: valueDependent. Until 2026-11-07 such a specialization matched
+  // nothing: N3<int, int> took the primary.)
+  size_t n = patterns.size();
+  if (expansion ? args.size() < n - 1 : args.size() != n)
     return false;
   // (A member template's specialization may name the enclosing class's parameters, `Pick<T, R>` in Outer<R>: they are the
   // enclosing instance's arguments, as if deduced already, so that Outer<i32>::Pick<f64, f64> is no Pick<T, R>.)
@@ -3427,23 +3440,6 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
     else if (!sameArgumentFor(parameterFor(primary, i), pattern, args[i]))
       return false;
   }
-  if (defaultsLater)
-  {
-    std::vector<const Ty*> full;
-    for (const Ty* pattern : patterns)
-    {
-      const Ty* t = substitute(pattern, s);
-      if (!t || !t->isKnown() || types.isDependent(t))
-        return false;
-      full.push_back(t);
-    }
-    appendDefaultPatterns(primary, full, depth, enclosing);
-    if (full.size() != args.size())
-      return false;
-    for (size_t i = n; i < args.size(); ++i)
-      if (!sameArgumentFor(parameterFor(primary, i), full[i], args[i]))
-        return false;
-  }
   for (Decl* p : c->templateParams)
   {
     const Ty* t = s.find(p);
@@ -3472,7 +3468,11 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
     {
       if (i >= written)
       {
-        // (a default of the primary's, `typename U = Num<sizeof(T)>`, of the instance's arguments before it)
+        // (a default of the primary's, `typename U = Num<sizeof(T)>`, of the instance's arguments before it; two specializations
+        // that both leave it out have the same for the same arguments before it: until 2026-12-23 `S<Box<V>>` was not more
+        // specialized than `S<Box<V>, M>`, an error)
+        if (i >= defaultsFrom)
+          continue;
         std::vector<const Ty*> full(args.begin(), args.begin() + std::min(i, args.size()));
         appendDefaultPatterns(primary, full, depth, enclosing);
         if (full.size() <= i || !sameArgumentFor(parameterFor(primary, i), full[i], args[i]))
@@ -3482,12 +3482,14 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
       if (expansion && i == n - 1)
       {
         // (`Sized<List<Ts...>, Num<sizeof(Ts)>...>`: one of the remaining arguments for each element)
-        if (!expansionMatches(static_cast<PackType*>(part.templateArgs[i]), Span<const Ty* const>{args.data(), uint32_t(args.size())}, i, primary, sctx, depth + 1))
+        const Span<const Ty* const> all{args.data(), uint32_t(args.size())};
+        if (!expansionMatches(static_cast<PackType*>(part.templateArgs[i]), all, i, primary, sctx, depth + 1))
           return false;
         continue;
       }
       // (the earlier parameters' arguments the instance's, which the patterns before matched)
-      EarlierArguments earlier = EarlierArguments::of(primary ? primary->templateParams : Span<Decl*>{}, Span<const Ty* const>{args.data(), uint32_t(std::min(i, args.size()))});
+      EarlierArguments earlier = EarlierArguments::of(primary ? primary->templateParams : Span<Decl*>{},
+                                                      Span<const Ty* const>{args.data(), uint32_t(std::min(i, args.size()))});
       const Ty* retyped = templateArgument(part.templateArgs[i], parameterFor(primary, i), sctx, depth + 1, earlier.get());
       if (!retyped || !retyped->isKnown() || mentionsUnknown(retyped))
       {
@@ -3556,7 +3558,7 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
 auto GlobalScope::Impl::specializationForms(Decl* c, Decl* primary, size_t first, size_t last, Span<const Ty* const> args, const TypeContext& ctx,
                                             int depth) -> bool
 {
-  const NamePart& part = c->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(c)->name.last() : static_cast<ClassDecl*>(c)->name.last();
+  const NamePart& part = specializationName(c);
   Subst names;
   for (Decl* p : c->templateParams)
     names.pairs.push_back({p, nullptr});
@@ -3592,9 +3594,8 @@ auto GlobalScope::Impl::specializationForms(Decl* c, Decl* primary, size_t first
 
 // The number of arguments a partial specialization writes when the last is a pack expansion
 // (`V<T*, Ts...>`: 2), else 0.
-static size_t trailingExpansionAt(ClassDecl* c)
+static size_t trailingExpansionAt(const NamePart& part)
 {
-  const NamePart& part = c->name.last();
   size_t written = part.templateArgs.size();
   return written > 0 && part.templateArgs[written - 1] && part.templateArgs[written - 1]->kind == NodeKind::PackType ? written : 0;
 }
@@ -3650,11 +3651,11 @@ auto GlobalScope::Impl::undecidedAsOwn(const Ty* t, Decl* specialization, Decl* 
   return own(own, t, 0);
 }
 
-auto GlobalScope::Impl::atLeastAsSpecialized(ClassDecl* a, ClassDecl* b, Decl* primary, int depth) -> bool
+auto GlobalScope::Impl::atLeastAsSpecialized(Decl* a, Decl* b, Decl* primary, int depth, const Subst* enclosing) -> bool
 {
   std::vector<const Ty*> patterns;
   std::vector<size_t> valueDependent;
-  if (!specializationPatterns(a, primary, patterns, depth, &valueDependent))
+  if (!specializationPatterns(a, primary, patterns, depth, &valueDependent, enclosing))
     return false;
   // a's argument that its parameters decide by value (`EnableIfT<(O == 0)>`) is, as a's parameters are, a type of its own
   // that no other argument names ([temp.func.order] 3): b's parameter written there deduces it, and anything else b writes
@@ -3668,24 +3669,25 @@ auto GlobalScope::Impl::atLeastAsSpecialized(ClassDecl* a, ClassDecl* b, Decl* p
   // `V<T>`): it is ignored ([temp.deduct.type] 9), so `V<T*, Ts...>` is at least as specialized as
   // `V<T>` (and more: V<int**> takes it, as clang has it; g++ calls it ambiguous). Until 2026-11-08
   // neither was at least as specialized as the other and the first declared was taken.
-  if (size_t at = trailingExpansionAt(a); at && at == patterns.size() && !trailingExpansionAt(b))
+  if (size_t at = trailingExpansionAt(specializationName(a)); at && at == patterns.size() && !trailingExpansionAt(specializationName(b)))
   {
     std::vector<const Ty*> own;
-    if (specializationPatterns(b, primary, own, depth) && own.size() == at - 1)
+    if (specializationPatterns(b, primary, own, depth, nullptr, enclosing) && own.size() == at - 1)
     {
       patterns.pop_back();
       std::vector<const Ty*> deduced;
-      return matchPatterns(b, primary, patterns, deduced, depth);
+      return matchPatterns(b, primary, patterns, deduced, depth, enclosing);
     }
   }
   // (An expansion of a's stands for any number of arguments, so only one of b's matches it, `V<Box<Us>...>` against `V<Ts...>`
   // and `V<Box<Ts>...>`, and none of b's fixed arguments: `V<T, Ts...>` and `V<Box<Us>...>` stay unordered. matchPatterns.)
   std::vector<const Ty*> deduced;
-  return matchPatterns(b, primary, patterns, deduced, depth);
+  return matchPatterns(b, primary, patterns, deduced, depth, enclosing, specializationName(a).templateArgs.size());
 }
 
-auto GlobalScope::Impl::undeducedParams(ClassDecl* c, Decl* primary, int depth) -> std::vector<Decl*>
+auto GlobalScope::Impl::undeducedParams(Decl* c, Decl* primary, int depth) -> std::vector<Decl*>
 {
+  const NamePart& part = specializationName(c);
   std::vector<const Ty*> patterns;
   std::vector<size_t> valueDependent;
   if (c->templateParams.empty() || !specializationPatterns(c, primary, patterns, depth, &valueDependent))
@@ -3693,7 +3695,7 @@ auto GlobalScope::Impl::undeducedParams(ClassDecl* c, Decl* primary, int depth) 
   // Each written pattern deduced from itself, the parameters standing for themselves: those it binds are deduced from it
   // (the primary's defaults after the written ones deduce nothing, matchPatterns compares them).
   std::vector<Decl*> deduced;
-  size_t written = std::min(patterns.size(), c->name.last().templateArgs.size());
+  size_t written = std::min(patterns.size(), part.templateArgs.size());
   for (size_t i = 0; i < written; ++i)
   {
     const Ty* pattern = patterns[i];
@@ -3708,7 +3710,7 @@ auto GlobalScope::Impl::undeducedParams(ClassDecl* c, Decl* primary, int depth) 
     }
     Subst one;
     one.ofSpecialization = true;
-    if (Node* a = c->name.last().templateArgs[i]; a && a->kind == NodeKind::PackType)
+    if (Node* a = part.templateArgs[i]; a && a->kind == NodeKind::PackType)
       deduceExpansion(pattern, Span<const Ty*>{&pattern, 1}, one, 1); // (`V<Box<Ts>...>`: each element deduces its packs)
     else
       deduceArgument(pattern, pattern, one, 1);
@@ -3758,7 +3760,7 @@ auto GlobalScope::Impl::undecidedClass(const Lookup& l, const NamePart& part, co
   return argsUndecided(args) ? types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())}) : nullptr;
 }
 
-auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<const Ty*>& written, int depth, std::vector<ClassDecl*>* tied,
+auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<const Ty*>& written, int depth, std::vector<Decl*>* tied,
                                              const Subst* enclosing) -> const Ty*
 {
   // (No arguments written is a list too: `Helper<>` of a `template<typename... Ts>` is the explicit specialization
@@ -3790,6 +3792,31 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
   for (const Ty* a : args)
     if (!a || !a->isKnown() || types.isDependent(a))
       return nullptr;
+  std::vector<Decl*> declared;
+  for (const Entry& e : *l.overloads)
+    if (e.decl && e.decl->kind == NodeKind::ClassDecl && (e.decl->flags & DF_Specialization) && static_cast<ClassDecl*>(e.decl)->isDefinition &&
+        !static_cast<ClassDecl*>(e.decl)->name.empty())
+      declared.push_back(e.decl);
+  const ChosenSpecialization chosen = chooseSpecialization(primary, declared, args, depth, tied, enclosing);
+  if (!chosen.decl)
+    return nullptr;
+  // A member template's specialization: the enclosing instance's arguments, then its own (ClassDecl::instanceParams).
+  std::vector<const Ty*> own;
+  Span<Decl*> params = effectiveParams(chosen.decl);
+  for (size_t i = 0, outer = enclosingParamCount(chosen.decl); i < outer && i < params.size(); ++i)
+  {
+    const Ty* a = enclosing ? enclosing->find(params[i]) : nullptr;
+    own.push_back(a ? a : types.param(params[i]));
+  }
+  own.insert(own.end(), chosen.deduced.begin(), chosen.deduced.end());
+  return types.classType(chosen.decl, Span<const Ty*>{own.data(), uint32_t(own.size())});
+}
+
+auto GlobalScope::Impl::chooseSpecialization(Decl* primary, const std::vector<Decl*>& declared, const std::vector<const Ty*>& args, int depth,
+                                             std::vector<Decl*>* tied, const Subst* enclosing) -> ChosenSpecialization
+{
+  if (declared.empty())
+    return {};
   // A specialisation whose pattern names the class being matched (Unreal Engine's IsUECoreType.h:
   // `TIsUECoreVariant<T, TC, enable_if<TIsUECoreVariant<T>::Value && ...>::type>`): that class is incomplete
   // while it is matched, which C++ takes as a substitution failure. Matched again within, it recursed to
@@ -3804,54 +3831,71 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
   static thread_local std::vector<BeingMatched> beingMatched;
   std::vector<const void*> matchKey{primary};
   matchKey.insert(matchKey.end(), args.begin(), args.end());
+  if (enclosing)
+    for (const Subst::Pair& q : enclosing->pairs)
+      matchKey.push_back(q.type);
   for (const BeingMatched& m : beingMatched)
     if (m.key == matchKey)
     {
       cycleCutAt = std::min(cycleCutAt, m.level);
-      return nullptr;
+      return {};
     }
   beingMatched.push_back({std::move(matchKey), cachedLevels});
   struct Done
   {
     ~Done() { beingMatched.pop_back(); }
   } done;
-  struct Candidate
+  // A tie is C++'s error ([temp.spec.partial.match] 1) wherever the name is met: also where only an instance names it (a
+  // class template's member, base, data member or default argument, an alias or variable template, a requires clause),
+  // which no walk of written code reports (checkSpecializationTie, which reports at the name, the asker with tied).
+  // Reported at the first of them, as the instance's arguments say which name it was. Until 2026-12-20 such a name was
+  // the first declared, silently (sizeof and layout included).
+  auto tie = [&](std::vector<Decl*> among)
   {
-    ClassDecl* decl;
-    std::vector<const Ty*> deduced;
-  };
-  std::vector<Candidate> partials;
-  for (const Entry& e : *l.overloads)
-  {
-    if (!e.decl || e.decl->kind != NodeKind::ClassDecl || !(e.decl->flags & DF_Specialization))
-      continue;
-    auto* c = static_cast<ClassDecl*>(e.decl);
-    if (!c->isDefinition || c->name.empty())
-      continue;
-    const NamePart& part = c->name.last();
-    if (c->templateParams.empty())
+    if (tied)
+      *tied = std::move(among);
+    else if (among.size() >= 2 && among[0]->file)
     {
-      // `template<> struct is_optional<int>`: the written arguments, then the primary's defaults.
-      LocalStack own(c);
-      TypeContext sctx = contextOf(c, own, nullptr);
-      std::vector<const Ty*> full;
-      EarlierArguments earlier; // (`template<> struct S<int, special>` of `template<class T, void (*F)(T)>`)
-      for (size_t i = 0; i < part.templateArgs.size(); ++i)
-      {
-        full.push_back(templateArgument(part.templateArgs[i], parameterFor(primary, i), sctx, depth, earlier.get()));
-        earlier.add(parameterFor(primary, i), full.back());
-      }
-      appendDefaultPatterns(primary, full, depth);
-      if (full.size() != args.size())
-        continue;
-      bool same = true;
-      for (size_t i = 0; i < args.size() && same; ++i)
-        same = sameArgumentFor(parameterFor(primary, i), full[i], args[i]);
-      if (same)
-        return types.classType(c, {});
-      continue;
+      std::vector<const Ty*> given = args;
+      std::string named;
+      for (const Ty* a : given)
+        named += (named.empty() ? "" : ", ") + types.toString(a, &symbols);
+      named = primary->kind == NodeKind::ClassDecl ? types.toString(types.classType(primary, Span<const Ty*>{given.data(), uint32_t(given.size())}), &symbols)
+                                                   : debugName(specializationName(primary).symbol) + "<" + named + ">";
+      reportCheckerError(among[0]->file, among[0]->token, tiedSpecializationsText(named, among, primary, depth));
     }
-    Candidate m{c, {}};
+  };
+  // `template<> struct is_optional<int>`: the written arguments, then the primary's defaults. (Of a member template,
+  // `template<> struct In<Pair<T, i8>>` in Outer<T>, for the enclosing instance's arguments. Until 2026-12-23 without them,
+  // so that one which names T, itself or by a default of In's, was never taken, silently.)
+  for (Decl* c : declared)
+  {
+    if (!c->templateParams.empty())
+      continue;
+    const NamePart& part = specializationName(c);
+    LocalStack own(c);
+    TypeContext sctx = contextOf(c, own, enclosing);
+    std::vector<const Ty*> full;
+    EarlierArguments earlier; // (`template<> struct S<int, special>` of `template<class T, void (*F)(T)>`)
+    for (size_t i = 0; i < part.templateArgs.size(); ++i)
+    {
+      full.push_back(templateArgument(part.templateArgs[i], parameterFor(primary, i), sctx, depth, earlier.get()));
+      earlier.add(parameterFor(primary, i), full.back());
+    }
+    appendDefaultPatterns(primary, full, depth, enclosing);
+    bool same = full.size() == args.size();
+    for (size_t i = 0; i < args.size() && same; ++i)
+      same = sameArgumentFor(parameterFor(primary, i), full[i], args[i]);
+    if (same)
+      return {c, {}};
+  }
+  std::vector<ChosenSpecialization> partials;
+  for (Decl* c : declared)
+  {
+    if (c->templateParams.empty())
+      continue;
+    const NamePart& part = specializationName(c);
+    ChosenSpecialization m{c, {}};
     if (!matchPatterns(c, primary, args, m.deduced, depth, enclosing))
       continue;
     // Its constrained template parameters' constraints, for the deduced arguments ([temp.spec.partial.match]
@@ -3882,15 +3926,16 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
     }
     // Its requires clause (`template<class T> requires Small<T> struct S<T>`), which C++ conjoins after
     // them ([temp.constr.decl] 3); until 2026-11-08 it was never checked: S<double> took it.
-    if (satisfied && c->requiresClause)
+    Expr* clause = c->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(c)->requiresClause : static_cast<ClassDecl*>(c)->requiresClause;
+    if (satisfied && clause)
     {
-      std::optional<bool> holds = constraintValue(c->requiresClause, c, own);
+      std::optional<bool> holds = constraintValue(clause, c, own);
       if (holds && !*holds)
         satisfied = false;
       else if (!holds && !argsDependent(m.deduced))
       {
-        reportCheckerError(c->file, c->requiresClause->token, "the requires clause of a partial specialization of " + debugName(c->name.last().symbol) +
-                                                                   " cannot be evaluated for its arguments");
+        reportCheckerError(c->file, clause->token, "the requires clause of a partial specialization of " + debugName(part.symbol) +
+                                                       " cannot be evaluated for its arguments");
         satisfied = false;
       }
     }
@@ -3898,25 +3943,27 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
       partials.push_back(std::move(m));
   }
   if (partials.empty())
-    return nullptr;
+    return {};
   // At least as specialised: by the patterns, and where the patterns are the same both ways, by the
   // constraints, the one whose constraints subsume the other's ([temp.func.order] 6.2.2 as
   // [temp.spec.partial.order] applies it: `template<Signed T>` over `template<Integral T>`).
-  auto atLeastAsSpecialized = [&](ClassDecl* a, ClassDecl* b, Decl* p, int d) -> bool
+  // (Of a member template, for the enclosing instance's arguments: `S<List<V>, i32(sizeof(O))>` is more specialized than
+  // `S<V, 4>` in Own<i32>. Until 2026-12-23 the two were ambiguous.)
+  auto atLeastAsSpecialized = [&](Decl* a, Decl* b) -> bool
   {
-    bool ab = this->atLeastAsSpecialized(a, b, p, d);
-    if (!ab || !this->atLeastAsSpecialized(b, a, p, d))
+    bool ab = this->atLeastAsSpecialized(a, b, primary, depth, enclosing);
+    if (!ab || !this->atLeastAsSpecialized(b, a, primary, depth, enclosing))
       return ab;
     // Each at least as specialized as the other: the one without a trailing pack expansion, when
     // the other has one ([temp.func.order] 5 as clang and g++ apply it to partial specializations:
     // A<int> takes `A<T>` over `A<T, Ts...>`), then the constraints.
-    bool aExpands = trailingExpansionAt(a) != 0;
-    if (aExpands != (trailingExpansionAt(b) != 0))
+    bool aExpands = trailingExpansionAt(specializationName(a)) != 0;
+    if (aExpands != (trailingExpansionAt(specializationName(b)) != 0))
       return !aExpands;
     return constraintsSubsume(a, b);
   };
   // The most specialised: at least as specialised as every other match (`<T, T, R...>` over
-  // `<T, F, R...>` for <B, B, C>). When none is, the first (declaration order).
+  // `<T, F, R...>` for <B, B, C>). When none is, the first (declaration order), and an error.
   size_t best = 0;
   bool found = partials.size() == 1;
   if (partials.size() > 1)
@@ -3924,7 +3971,7 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
     {
       bool all = true;
       for (size_t k = 0; k < partials.size() && all; ++k)
-        all = k == i || atLeastAsSpecialized(partials[i].decl, partials[k].decl, primary, depth);
+        all = k == i || atLeastAsSpecialized(partials[i].decl, partials[k].decl);
       if (all)
       {
         best = i;
@@ -3934,54 +3981,28 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
     }
   if (!found)
   {
-    std::vector<ClassDecl*> own;
-    std::vector<ClassDecl*>& among = tied ? *tied : own;
+    std::vector<Decl*> among;
     for (size_t i = 0; i < partials.size(); ++i)
     {
       bool beaten = false;
       for (size_t k = 0; k < partials.size() && !beaten; ++k)
-        beaten = k != i && atLeastAsSpecialized(partials[k].decl, partials[i].decl, primary, depth) &&
-                 !atLeastAsSpecialized(partials[i].decl, partials[k].decl, primary, depth);
+        beaten = k != i && atLeastAsSpecialized(partials[k].decl, partials[i].decl) && !atLeastAsSpecialized(partials[i].decl, partials[k].decl);
       if (!beaten)
         among.push_back(partials[i].decl);
     }
-    // A tie is C++'s error ([temp.spec.partial.match] 1) wherever the name is met: also where only an instance names it (a
-    // class template's member, base, data member or default argument, an alias or variable template, a requires clause),
-    // which no walk of written code reports (checkSpecializationTie, which reports at the name, the asker with tied).
-    // Reported at the first of them, as the instance's arguments say which name it was. Until 2026-12-20 such a name was
-    // the first declared, silently (sizeof and layout included).
-    if (!tied && among.size() >= 2 && among[0]->file)
-    {
-      const Ty* named = types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())});
-      reportCheckerError(among[0]->file, among[0]->token, "the partial specializations of " + types.toString(named, &symbols) +
-                                                             " are ambiguous: " + tiedSpecializationsText(among, primary, depth));
-    }
+    tie(std::move(among));
   }
-  Candidate& m = partials[best];
-  // A member template's specialization: the enclosing instance's arguments, then its own (ClassDecl::instanceParams).
-  if (size_t outer = enclosingParamCount(m.decl))
-  {
-    Span<Decl*> params = effectiveParams(m.decl);
-    std::vector<const Ty*> all;
-    for (size_t i = 0; i < outer && i < params.size(); ++i)
-    {
-      const Ty* a = enclosing ? enclosing->find(params[i]) : nullptr;
-      all.push_back(a ? a : types.param(params[i]));
-    }
-    all.insert(all.end(), m.deduced.begin(), m.deduced.end());
-    return types.classType(m.decl, Span<const Ty*>{all.data(), uint32_t(all.size())});
-  }
-  return types.classType(m.decl, Span<const Ty*>{m.deduced.data(), uint32_t(m.deduced.size())});
+  return std::move(partials[best]);
 }
 
-auto GlobalScope::Impl::tiedSpecializationsText(const std::vector<ClassDecl*>& tied, Decl* primary, int depth) -> std::string
+auto GlobalScope::Impl::tiedSpecializationsText(const std::string& named, const std::vector<Decl*>& tied, Decl* primary, int depth) -> std::string
 {
   std::string between;
-  for (ClassDecl* c : tied)
+  for (Decl* c : tied)
   {
     std::vector<const Ty*> patterns;
     std::vector<size_t> valueDependent;
-    std::string written = debugName(c->name.last().symbol) + "<";
+    std::string written = debugName(specializationName(c).symbol) + "<";
     if (specializationPatterns(c, primary, patterns, depth, &valueDependent))
       for (size_t i = 0; i < patterns.size(); ++i)
       {
@@ -3990,7 +4011,7 @@ auto GlobalScope::Impl::tiedSpecializationsText(const std::vector<ClassDecl*>& t
       }
     between += (between.empty() ? "" : " and ") + written + "> (" + locationOf(c->file, c->token) + ")";
   }
-  return between;
+  return "the partial specializations of " + named + " are ambiguous: " + between;
 }
 
 auto GlobalScope::Impl::lookupQualified(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, const Subst* subst,

@@ -4329,13 +4329,12 @@ auto GlobalScope::Impl::Walker::checkSpecializationTie(NamedType* t, const Looku
   // constraint, a chain of classes whose constraints ask one another took twice as long for each)
   if (probing || substituting)
     return;
-  std::vector<ClassDecl*> tied;
+  std::vector<Decl*> tied;
   impl.matchSpecialization(l, args, 0, &tied, enclosing);
   if (tied.size() < 2)
     return;
   const Ty* named = types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())});
-  impl.reportCheckerError(file, t->token, "the partial specializations of " + types.toString(named, &symbols) + " are ambiguous: " +
-                                              impl.tiedSpecializationsText(tied, primary, 0));
+  impl.reportCheckerError(file, t->token, impl.tiedSpecializationsText(types.toString(named, &symbols), tied, primary, 0));
 }
 
 auto GlobalScope::Impl::Walker::checkSpecializationDeducible(ClassDecl* c) -> void
@@ -4380,37 +4379,7 @@ auto GlobalScope::Impl::Walker::checkVariableSpecializationDeducible(VariableDec
   });
   if (!primary)
     return;
-  LocalStack own(v);
-  for (Decl* p : v->templateParams)
-    own.push(static_cast<TemplateParamDecl*>(p)->name, p);
-  TypeContext sctx = impl.contextOf(v, own, nullptr);
-  Span<Node*> written = v->name.last().templateArgs;
-  std::vector<const Ty*> patterns;
-  std::vector<Decl*> deduced;
-  for (size_t i = 0; i < written.size(); ++i)
-  {
-    Node* a = written[i];
-    Decl* param = primary->templateParams[std::min(i, primary->templateParams.size() - 1)];
-    EarlierArguments earlier = EarlierArguments::of(primary->templateParams, Span<const Ty* const>{patterns.data(), uint32_t(patterns.size())});
-    const Ty* pattern = impl.templateArgument(a, param, sctx, 0, earlier.get());
-    patterns.push_back(pattern);
-    if (!pattern || !pattern->isKnown())
-      continue; // (a value its parameters decide, `v<BoolConstant<isInt<T>>>`: a non-deduced context)
-    Subst one;
-    one.ofSpecialization = true;
-    if (a && a->kind == NodeKind::PackType)
-      impl.deduceExpansion(pattern, Span<const Ty*>{&pattern, 1}, one, 1); // (`count<T, Ts...>`, `count<Box<Ts>...>`)
-    else
-      impl.deduceArgument(pattern, pattern, one, 1);
-    for (const Subst::Pair& q : one.pairs)
-      deduced.push_back(q.param);
-  }
-  impl.addNamedByConstants(deduced, 0);
-  std::vector<Decl*> undeduced;
-  for (Decl* p : v->templateParams)
-    if (std::find(deduced.begin(), deduced.end(), p) == deduced.end())
-      undeduced.push_back(p);
-  if (!undeduced.empty())
+  if (std::vector<Decl*> undeduced = impl.undeducedParams(v, primary, 0); !undeduced.empty())
     reportUndeduced(v, v->name.last().symbol, undeduced);
 }
 
