@@ -1215,6 +1215,9 @@ public:
   // closure), as that copy's walk typed it, or null when `in` is in no copy: what a closure
   // capturing a parameter pack lays out, whichever function needs the closure first.
   const Ty* typeInInstanceOf(Decl* d, const Decl* in);
+  // As that, under the arguments of the template instances that a closure type was made in, those of a generic lambda's call
+  // operator too: `[](auto... xs) { return all([xs] { ... }...); }`.
+  const Ty* typeInInstanceOfClosure(Decl* d, const Ty* closure);
   const Ty* typeOfAstIn(Type* t, Decl* context, const TemplateArgs& args);
   // The type the qualifier of a destructor call's name names (`Base` of `object.Base::~Base()`), looked up in the class of
   // the object (its type) first, then as typeOfAstIn does.

@@ -2983,6 +2983,12 @@ const Ty* GlobalScope::typeInInstanceOf(Decl* d, const Decl* in)
   return s ? impl->declaredTypeOf(d, s, 0) : nullptr;
 }
 
+const Ty* GlobalScope::typeInInstanceOfClosure(Decl* d, const Ty* closure)
+{
+  std::optional<Subst> s = impl->lambdaInstanceSubst(closure);
+  return s ? impl->declaredTypeOf(d, &*s, 0) : nullptr;
+}
+
 std::vector<Decl*> GlobalScope::packsNamedIn(Node* written, const TemplateArgs& args)
 {
   std::vector<Decl*> packs;
