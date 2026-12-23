@@ -2354,6 +2354,14 @@
     // `auto make() -> Thing` under `using namespace shapes;` took another file's global Thing (cppinput
     // a_trailing_return_type_names_the_type_cpp_finds).
     bool afterMemberArrow(uint32_t i) const { return i > 0 && toks[i - 1].is(P::Arrow) && !trailingReturnTypes.count(i); }
+    // Whether the name at token i is looked up in a class or a scope that is written before it: after `.`, `->` or `::`, with
+    // the word `template` between them or not (`rightmost_.template get<0>()`: until 2026-12-23 std's `get`, where a header
+    // says `using std::get;`, 105 errors in abseil's trees and hash tables).
+    bool foundInWrittenScope(uint32_t i) const
+    {
+      const uint32_t name = i > 1 && toks[i - 1].is(Kw::template_) ? i - 1 : i;
+      return name > 0 && (toks[name - 1].is(P::Dot) || afterMemberArrow(name) || toks[name - 1].is(P::ColonColon));
+    }
     // Whether the name that starts at token i is an argument of a conjunction, disjunction or negation (std's, or one a
     // namespace takes from std by name, abseil's `conjunction<std::is_integral<T>, ...>` in namespace absl): the name before
     // the `<` that encloses it, back over the template arguments before it (no `;` or braces between).
@@ -2488,7 +2496,7 @@
       if (stdDirectiveRanges.empty() && !headerStdNames)
         return false;
       if (toks[i].getKind() != TokenKind::Identifier ||
-          (i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Tilde))))
+          foundInWrittenScope(i) || (i > 0 && toks[i - 1].is(P::Tilde)))
         return false;
       return stdFoundAt(std::string(spelling(i)), toks[i].offset, i + 1 < toks.size() && toks[i + 1].is(P::ColonColon), i);
     }
@@ -2547,7 +2555,7 @@
     bool streamBaseNameAt(uint32_t i) const
     {
       if (streamClassRanges.empty() || toks[i].getKind() != TokenKind::Identifier || spelling(i) != "ios_base" ||
-          (i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Tilde))))
+          foundInWrittenScope(i) || (i > 0 && toks[i - 1].is(P::Tilde)))
         return false;
       if (!std::any_of(streamClassRanges.begin(), streamClassRanges.end(), [&](const auto& r) { return r.first <= i && i < r.second; }))
         return false;
@@ -2639,7 +2647,7 @@
     uint32_t stdFoundQualified(uint32_t i) const
     {
       if (!headerStdNames || headerStdNames->empty() || toks[i].getKind() != TokenKind::Identifier ||
-          (i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Tilde))))
+          foundInWrittenScope(i) || (i > 0 && toks[i - 1].is(P::Tilde)))
         return UINT32_MAX;
       if (spelling(i) == "std")
         return UINT32_MAX;
@@ -2704,7 +2712,7 @@
     std::string namespaceAsTranslationUnitFinds(uint32_t i) const
     {
       if (!nestedNamespaces || !visibleNamespaces || !scopeNames || in.c || toks[i].getKind() != TokenKind::Identifier ||
-          (i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Tilde))))
+          foundInWrittenScope(i) || (i > 0 && toks[i - 1].is(P::Tilde)))
         return {};
       bool qualifier = i + 1 < toks.size() && toks[i + 1].is(P::ColonColon);
       bool directive = i >= 2 && toks[i - 1].is(Kw::namespace_) && toks[i - 2].is(Kw::using_);
@@ -2781,8 +2789,7 @@
     {
       if (removedDirectivesIn.empty() || !scopeNames || toks[i].getKind() != TokenKind::Identifier || i + 2 >= toks.size() ||
           !toks[i + 1].is(P::ColonColon) || toks[i + 2].getKind() != TokenKind::Identifier || spelling(i) == "std" ||
-          (i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Tilde) ||
-                     toks[i - 1].is(Kw::namespace_) || toks[i - 1].is(Kw::template_))))
+          foundInWrittenScope(i) || (i > 0 && (toks[i - 1].is(P::Tilde) || toks[i - 1].is(Kw::namespace_) || toks[i - 1].is(Kw::template_))))
         return {};
       const uint32_t offset = toks[i].offset;
       const std::string first(spelling(i));
@@ -5691,7 +5698,7 @@
         // `typedef int (*CompareFn)(...)` under `#define CompareFn _BLI_LIST_SORT_PREFIX(CompareFn)`, a name of its own,
         // linklist_sort_fn_CompareFn, for each sort.)
         if (t.getKind() == TokenKind::Identifier && !fileAliasRenames.empty() &&
-            !(i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon))))
+            !foundInWrittenScope(i))
           if (auto rename = fileAliasRenames.find(std::string(spelling(i)));
               rename != fileAliasRenames.end() && (in.c || !objectMacroUseAt(rename->first, t.offset)) &&
               !fileAliasHiddenAt(rename->first, t.offset, i + 1 < toks.size() && toks[i + 1].is(P::ColonColon)))
@@ -5956,7 +5963,7 @@
             continue;
           }
         if (t.getKind() == TokenKind::Identifier && headerAliases && !headerAliases->empty() &&
-            !(i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon))))
+            !foundInWrittenScope(i))
           // (a known macro's spelling stands for every platform's: SDL_stdinc.h's alloca is
           // `__builtin_alloca` on Linux and `_alloca` on Windows, `__builtin_alloca` on both)
           if (auto alias = headerAliases->find(std::string(spelling(i)));
@@ -6195,7 +6202,7 @@
           continue;
         }
         if (i < chronoUsingEnd && t.getKind() == TokenKind::Identifier &&
-            !(i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon))))
+            !foundInWrittenScope(i))
           if (auto c = chronoNames().find(spelling(i)); c != chronoNames().end())
           {
             // A name `using namespace std::chrono;` finds: std::chrono's, unless the block declares one of its own
@@ -6214,7 +6221,7 @@
             }
           }
         if (t.getKind() == TokenKind::Identifier && !stdUsingNames.empty() &&
-            !(i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon))) &&
+            !foundInWrittenScope(i) &&
             !(i > 1 && toks[i - 1].is(P::Tilde) && (toks[i - 2].is(P::Dot) || toks[i - 2].is(P::Arrow)))) // (`s->~string()`: below)
           if (auto used = stdUsingNames.find(std::string(spelling(i)));
               used != stdUsingNames.end() && i < used->second.end && !declaredNameAt(i) &&
@@ -6302,7 +6309,7 @@
           }
         }
         if (t.getKind() == TokenKind::Identifier && (!readRanges.empty() || laterNames().count(std::string(spelling(i)))) &&
-            !(i > 0 && (toks[i - 1].is(P::ColonColon) || afterMemberArrow(i) || toks[i - 1].is(P::Dot) || toks[i - 1].is(Kw::template_))) &&
+            !foundInWrittenScope(i) &&
             !memberAccessAt(i) && !offsetofMemberAt(i) && (!declaredNameAt(i) || elaboratedTypeUseAt(i)) && !declarationTypeQualifiers.count(i) &&
             !enumeratorTokens.count(i) &&
             !(i > 1 && toks[i - 1].is(P::Tilde) && (toks[i - 2].is(P::ColonColon) || toks[i - 2].is(P::Dot) || toks[i - 2].is(P::Arrow))))
@@ -6444,9 +6451,7 @@
               continue;
           }
         }
-        if (t.getKind() == TokenKind::Identifier && i + 2 < toks.size() &&
-            !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon) || toks[i - 1].getKind() == TokenKind::Identifier ||
-                        toks[i - 1].is(Kw::template_))) && // (`settings.template get<0>()`, `Info::template get<T>()`: a member's)
+        if (t.getKind() == TokenKind::Identifier && i + 2 < toks.size() && !foundInWrittenScope(i) && !(i > 0 && toks[i - 1].getKind() == TokenKind::Identifier) &&
             !shadowedAt(std::string(spelling(i)), t.offset, true))
         {
           // What C++ finds by its argument and kpp's std would too only for a class: `begin(cells)` of an array,
@@ -6618,7 +6623,7 @@
             continue;
           }
         if (!leakedRanges.empty() && t.getKind() == TokenKind::Identifier && nameExprTokens.count(i) &&
-            !(i > 0 && (toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::Dot) || toks[i - 1].is(Kw::template_))) &&
+            !foundInWrittenScope(i) &&
             !(i + 1 < toks.size() && toks[i + 1].is(P::ColonColon)) && !memberAccessAt(i) && !offsetofMemberAt(i))
         {
           // A name in an expression (a call's, a value's: the parse's names, not a declaration's, nor one in code the parse
