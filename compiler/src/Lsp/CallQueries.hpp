@@ -632,8 +632,11 @@ struct CallQueries
           {
             if (graph.nameOf(pair.first) != param)
               return false;
-            std::string written = this->q.typeText(pair.second);
-            return written == type || written.ends_with("::" + type);
+            // (as the error below writes them, with or without the spaces)
+            std::string written = this->q.typeText(pair.second), wanted = type;
+            std::erase(written, ' ');
+            std::erase(wanted, ' ');
+            return written == wanted || written.ends_with("::" + wanted);
           });
         if (fits)
         {
@@ -648,7 +651,12 @@ struct CallQueries
           asked += (asked.empty() ? "" : ", ") + param + " = " + type;
         error = "instantiation: " + this->qualified(unit.function) + (instances.empty() ? " has no instances" : " has no instance with " + asked + "; its instances:");
         for (size_t k = 0; k < instances.size() && k < 30; ++k)
-          error += "\n  " + graph.argumentsText(instances[k]);
+        {
+          std::string line;
+          for (const auto& pair : instances[k].args.pairs)
+            line += (line.empty() ? "" : ", ") + graph.nameOf(pair.first) + " = " + this->q.typeText(pair.second);
+          error += "\n  " + line;
+        }
         if (instances.size() > 30)
           error += "\n  ... " + std::to_string(instances.size() - 30) + " more";
         return false;
@@ -1014,6 +1022,25 @@ struct CallQueries
         if (k++ == 20)
         {
           text += "\n  ... " + std::to_string(bodiless.size() - 20) + " more";
+          break;
+        }
+        text += "\n  " + n;
+      }
+    }
+    // (what a cut function writes is not among the above)
+    std::set<std::string> cut;
+    for (const Node& n : walk.order)
+      if (walk.steps[n].cut)
+        cut.insert(this->qualified(n.function));
+    if (!cut.empty())
+    {
+      text += "\nfunctions cut, not entered (" + std::to_string(cut.size()) + "):";
+      size_t k = 0;
+      for (const std::string& n : cut)
+      {
+        if (k++ == 20)
+        {
+          text += "\n  ... " + std::to_string(cut.size() - 20) + " more";
           break;
         }
         text += "\n  " + n;
@@ -1608,8 +1635,12 @@ struct CallQueries
       }
       // (a class that is a base part of others lives in them)
       for (ClassDecl* x : this->server.derivedOf(this->program, c))
-        if (Decl* in = this->server.canonical(this->q.global(), x); c != found[0] && seen.insert(in).second)
-          pending.push_back({in, depth}), any = true;
+        if (Decl* in = this->server.canonical(this->q.global(), x); c != found[0])
+        {
+          any = true; // (whether or not the walk met the derived class before)
+          if (seen.insert(in).second)
+            pending.push_back({in, depth});
+        }
       if (!any)
         unowned.push_back(c);
     }
@@ -1786,15 +1817,24 @@ struct CallQueries
     {
       std::vector<std::pair<std::string, Decl*>> code, links, made, classes, gone;
       std::map<std::string, std::pair<std::string, std::string>> then;
+      bool whole = false;
       for (size_t from = before.find('\n') + 1; from < before.size();)
       {
         size_t end = std::min(before.find('\n', from), before.size());
         std::string line = before.substr(from, end - from);
         if (!line.empty() && line.back() == '\r')
           line.pop_back();
-        if (line.size() > 34)
+        if (line.starts_with("end "))
+          whole = line == "end " + std::to_string(then.size());
+        else if (line.size() > 34)
           then[line.substr(34)] = {line.substr(0, 16), line.substr(17, 16)};
         from = end + 1;
+      }
+      // (a stamp ends with the number of its lines: one cut short would call the rest new)
+      if (!whole)
+      {
+        error = "changed: the stamp in " + since + " is not whole (its last line does not count its lines): write it again with stamp";
+        return std::string();
       }
       for (const auto& [id, m] : now)
       {
@@ -1842,6 +1882,7 @@ struct CallQueries
       std::string written = std::string(STAMP) + "\n";
       for (const auto& [id, m] : now)
         written += hex(m.text) + " " + hex(m.links) + " " + id + "\n";
+      written += "end " + std::to_string(now.size()) + "\n";
       // (a file that is no stamp is never written over: a source file given by mistake)
       if (FILE* old = fopen(stamp.c_str(), "rb"))
       {

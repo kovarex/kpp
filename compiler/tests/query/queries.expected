@@ -2022,6 +2022,24 @@ owned by no data member or global (1): Tray
 graph: no function of the program is in a file under src/Doub
 [exit 1]
 
+> effects Laboratory::update --cut "Pass::*,std::*"
+Laboratory::update writes 6 data members and globals, itself and the 13 functions it can call (a virtual call: every override; the destructors it runs too)
+globals: alertsShown
+Laboratory: sent, stopped
+Machine: active, worked
+Pass: progress
+functions cut, not entered (4):
+  Pass::defer
+  std::FunctionImpl::FunctionImpl
+  std::FunctionImpl::~FunctionImpl
+  std::Vector::push_back
+
+> callees Passes::mustWait --instantiation T=Nothing
+instantiation: Passes::mustWait has no instance with T = Nothing; its instances:
+  T = Laboratory
+  T = Miner
+[exit 1]
+
 > graph --under src/Doubling.kpp --format jsonl --max-chars 300
 {"record":"function","id":"twice(i32)","name":"twice","kind":"function","file":"src/Doubling.kpp","line":2,"endLine":5}
 {"record":"function","id":"quadruple(i32)","name":"quadruple","kind":"function","file":"src/Doubling.kpp","line":7,"endLine":10}

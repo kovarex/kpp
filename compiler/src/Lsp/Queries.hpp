@@ -3730,9 +3730,11 @@ struct Queries
         break;
       if (this->server.canonical(this->global(), t->decl) == target)
         note();
-      bool owns = how == 0 && t->kind == TyKind::Class && declarationName(t->decl, *this->program.symbols) == "UniquePtr";
+      const std::string name = t->kind == TyKind::Class ? declarationName(t->decl, *this->program.symbols) : std::string();
+      bool owns = how == 0 && name == "UniquePtr";
+      // (a function's parameters are no elements of it)
       for (const Ty* a : t->args)
-        this->holds(a, target, owns ? 3 : how, depth + 1, out, element || (how == 0 && !owns));
+        this->holds(a, target, owns ? 3 : how, depth + 1, out, element || (how == 0 && !owns && !name.starts_with("Function")));
       break;
     }
     default:

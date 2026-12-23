@@ -4203,15 +4203,17 @@ struct CallGraph
       }
       if (this->throughArgument(callee))
         return;
-      Decl* value = nullptr;
-      valueOf(this->file, callee, [&](Decl* d) { value = value ? value : d; }, [](Stored) {});
+      // (each variable the callee can be: `(which ? this.onA : this.onB)()`)
+      std::vector<Decl*> values;
+      valueOf(this->file, callee, [&](Decl* d) { if (std::find(values.begin(), values.end(), d) == values.end()) values.push_back(d); }, [](Stored) {});
+      Decl* value = values.empty() ? nullptr : values[0];
       if (!this->g.isFunctionValue(t) && !(value && this->g.isFunctionValue(this->g.typeIn(value, this->args))))
         return;
       uint32_t token = nameTokenOf(this->file, callee);
       this->out.unfollowed.push_back({this->file, token});
       // (Without lambdas of their own, one written in a function is that function's code, and a function named in one its callee.)
-      if (value)
-        for (const Stored& s : this->g.valuesIn(value))
+      for (Decl* one : values)
+        for (const Stored& s : this->g.valuesIn(one))
           if (this->g.rules.lambdas || !enclosingFunction(s.file->decls, s.at))
             this->stored(s, callee);
     }

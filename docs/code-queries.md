@@ -197,7 +197,8 @@ hold the same object is asked of that start and of `owners`.
   others.
 - `--without-lambdas-passed-to NAME,NAME...`: a lambda written as an argument of these functions is not followed (it runs
   later); the answer counts them.
-- `--cut WHAT`, `--cut-file FILE` (one a line, `#` before a comment): functions that are listed and not entered, by name,
+- `--cut WHAT`, `--cut-file FILE` (one a line, `#` before a comment): functions that are listed (by `effects` after its
+  writes, as `functions cut, not entered`) and not entered, by name,
   by a pattern (`*::getDump`) or by a path (`src/Gui/`). A comma inside parentheses is an id's own (`Ledger::add(i32, i32)`),
   and an operator's `/` and `*` are its name (`Ratio::operator/`).
 
@@ -348,7 +349,7 @@ whose text is the same and whose calls now run another overload or override.
 data members and bases. `changed --since FILE` with such a file gives the functions whose code changed, those whose
 calls, reads or writes resolve otherwise with their code as it was, the classes changed, and what is new and gone;
 comments and moved lines change nothing. With `--stamp` too, it writes the next one. A file that holds something else
-than a stamp is not written over.
+than a stamp is not written over, and a stamp that is cut short is refused.
 
 ### Records
 
