@@ -1,5 +1,4 @@
 // spec: a pack expansion whose pattern names a static member of each element of a template's type pack (`sum(Ts::size...)`) or of the class each function parameter's decltype names (`sum(decltype(args)::size...)`), and a fold over the latter, expand once per element; clang and g++ print the same
-// pending: codegen does not support a pack expansion that does not name a parameter pack yet, the pack named only in the name's qualifier (a fold over `Ts::size` works); `decltype(args)::size` in an instance is "'size' is not declared"
 // found writing language/decltype_qualified_name_in_an_expression_takes_operators, as kpp's parser now reads `decltype(args)::size...`
 template <i32 N>
 struct Sized
