@@ -3525,6 +3525,7 @@
       if (in.c)
         cCollectMacroPacked(in.parsed->decls);
       convertBlanked();
+      collectMacroLocals();
       convertTokens();
       convertDecls(in.parsed->decls, true);
       if (!in.c)
@@ -4981,9 +4982,12 @@
     const std::map<std::string, std::set<std::string>>* nestedNamespaces = nullptr;
     const std::set<std::string>* visibleNamespaces = nullptr;
     // The token after the block that has a `using namespace std::chrono;` (0: none), where std::chrono's names are
-    // found bare, and the names of chrono's that block declares itself (a local `hours`), which are not chrono's.
+    // found bare.
     uint32_t chronoUsingEnd = 0;
-    std::set<std::string> chronoLocals;
+    // The variables that each macro declares by its parameters (macroLocalsOf), and the tokens of the arguments that name
+    // them (collectMacroLocals).
+    std::map<const LocalMacro*, std::vector<MacroLocal>> macroLocals;
+    std::unordered_set<uint32_t> macroDeclaredTokens;
     // Every function-like macro's name (callsFunction): an object-like macro that calls something else
     // is written out at its uses.
     const std::set<std::string>* functionMacroNames = nullptr;
