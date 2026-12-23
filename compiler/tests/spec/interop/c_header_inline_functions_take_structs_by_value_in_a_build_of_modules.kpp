@@ -1,0 +1,29 @@
+// spec: an inline function of an imported C header that takes or returns a struct by value has the target's C convention in its definition and in the declaration of every other module of the build (C11 6.7.4, the psABI's 3.2.3)
+// found by Blender's debug build with FFmpeg's rational.h (AVRational in av_make_q, av_inv_q and av_q2d): "codegen: module 3's program piece handed to the back end at level 0's barrier is not the end's", each build ended so
+// kpp: --modules 4
+extern "C" import "c_header_inline_functions_take_structs_by_value_in_a_build_of_modules.h";
+double ratios()
+{
+  Ratio r = inverseOf(makeRatio(3, 4));
+  return valueOf(r) * 3 + r.num;
+}
+double spans(i32 by)
+{
+  Span s = around(makeRatio(by, 2), 0.25);
+  return widthOf(s, -4, 200) + s.low;
+}
+i64 blocks(i64 from)
+{
+  Block b = shifted(Block{from, from * 2, from * 3}, makeRatio(5, 7));
+  return b.first * 10000 + b.second * 100 + b.third;
+}
+i32 small(i32 a)
+{
+  return smallest(makeRatio(a, 0), -3) * 10 + smallest(makeRatio(a, 100), 9);
+}
+i32 main()
+{
+  const auto inverse = inverseOf;
+  std::println(ratios(), " ", spans(3), " ", blocks(2), " ", small(-5), " ", inverse(makeRatio(1, 9)).num);
+  return 0;
+}
