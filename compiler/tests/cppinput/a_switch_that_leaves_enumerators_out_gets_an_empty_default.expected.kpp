@@ -1,0 +1,176 @@
+// cppinput: a switch without a default over an enumeration that leaves enumerators out, whose values C++ lets fall out of it, gets an empty default, since a kpp enum's names every value or has one and an unscoped enumeration's is a likely slip; a switch that names every value, one of them by another enumerator of it, one that has a default, one whose labels a macro writes and one over a number whose cases are enumerators stay as they are
+enum class Phase { None, Start, Run, Stop, Count, First = Start };
+enum class Level : u8 { Low, High, Lowest = Low, Highest = High };
+enum Size { Small, Medium = 4, Large, Biggest = Large };
+
+namespace inner
+{
+struct Holder
+{
+  enum class Kind { A, B, C };
+  Kind kind = Kind::C;
+};
+}
+using Kind = inner::Holder::Kind;
+
+private i32 stepOf(Phase p)
+{
+  i32 step = 100;
+  switch (p)
+  {
+    case Phase::Start:
+      step = 1;
+    case Phase::Run, Phase::Stop:
+      step = 2;
+    default:
+  }
+  return step;
+}
+
+private i32 levelOf(Level l)
+{
+  switch (l)
+  {
+    case Level::Low: return 1;
+    case Level::High: return 2;
+  }
+  return 3;
+}
+
+private i32 kindOf(const inner::Holder& h)
+{
+  i32 n = 5;
+  switch (h.kind) { case Kind::A: n = 1; case (inner::Holder::Kind::B): n = 2; default: }
+  return n;
+}
+
+private i32 runs(Phase p)
+{
+  using enum Phase;
+  switch (p)
+  {
+    case Run:
+      return 7;
+    default:
+  }
+  return 8;
+}
+
+private i32 both(Phase p, Level l)
+{
+  i32 n = 0;
+  switch (p)
+  {
+    case Phase::Run:
+      switch (l)
+      {
+        case Level::High:
+          n = 5;
+        default:
+      }
+      n += 10;
+    default:
+      n = 3;
+  }
+  return n;
+}
+
+private i32 sizeOf(const Size& s)
+{
+  switch ((s))
+  {
+    case Small:
+      return 1;
+    case Size::Medium:
+      return 2;
+    default:
+  }
+  return 3;
+}
+
+private i32 allSizes(Size s)
+{
+  switch (s)
+  {
+    case Small: return 1;
+    case Medium: return 2;
+    case Biggest: return 3;
+  }
+  return 4;
+}
+
+private i32 numberOf(Size s)
+{
+  switch (i32(s))
+  {
+    case Small: return 1;
+    case 5: return 2;
+  }
+  return 3;
+}
+
+private Phase after(Phase p) { return p == Phase::Start ? Phase::Run : Phase::None; }
+
+private i32 following(Phase p)
+{
+  switch (Phase q = after(p))
+  {
+    case Phase::Run:
+      return q == Phase::Run ? 1 : 0;
+    default:
+  }
+  return 2;
+}
+
+// (a macro that writes labels, by another's too, may name the rest; one that writes none is none)
+// macro written out at its uses: REST_OF_SIZES
+
+private i32 levelByMacro(Level l)
+{
+  switch (l)
+  {
+    case Level::Low: return 4; case Level::High: return 6;
+  }
+  return 0;
+}
+
+private bool anySize(Size s)
+{
+  switch (s)
+  {
+    case Small, Medium, Large:
+      return true;
+  }
+  return false;
+}
+
+private i32 added(Phase p)
+{
+  i32 sum = 1;
+  switch (p)
+  {
+    case Phase::Run:
+      sum += (2);
+    default:
+  }
+  return sum;
+}
+
+i32 main()
+{
+  if (stepOf(Phase::First) != 1 || stepOf(Phase::Stop) != 2 || stepOf(Phase::Count) != 100 || stepOf(Phase::None) != 100)
+    return 1;
+  if (levelOf(Level::Lowest) != 1 || levelOf(Level::Highest) != 2)
+    return 2;
+  if (kindOf(inner::Holder{}) != 5 || kindOf(inner::Holder{Kind::B}) != 2)
+    return 3;
+  if (runs(Phase::Run) != 7 || runs(Phase::Stop) != 8)
+    return 4;
+  if (sizeOf(Small) != 1 || sizeOf(Medium) != 2 || sizeOf(Large) != 3 || allSizes(Medium) != 2 || allSizes(Large) != 3)
+    return 5;
+  if (numberOf(Small) != 1 || numberOf(Large) != 2 || numberOf(Medium) != 3 || following(Phase::Start) != 1 || following(Phase::Stop) != 2)
+    return 6;
+  if (levelByMacro(Level::Low) != 4 || levelByMacro(Level::High) != 6 || !anySize(Large) || added(Phase::Run) != 3 || added(Phase::Stop) != 1)
+    return 8;
+  return both(Phase::Run, Level::Low) == 10 && both(Phase::Run, Level::High) == 15 && both(Phase::Stop, Level::Low) == 3 ? 0 : 7;
+}

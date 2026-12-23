@@ -5603,6 +5603,11 @@ The converter writes C++'s switches by these rules (FileConverterBodies.inl's wa
   labels stay apart, the first given `fallthrough;`, beside a `default` (`case A: fallthrough; default:`, as
   `default: fallthrough; case B:`), where a macro's use writes the next, for a range (`case 1 ... 5:`), and where a
   preprocessor line is between them (an `#if` the conversion may drop with what follows).
+- A switch without a `default` whose cases leave enumerators of its enumeration out gets an empty `default:` after
+  its last case (defaultForEnumeratorsLeftOut). C++ lets their values fall out of the switch, where a kpp enum's names
+  every value (8.4) and an unscoped enumeration's is a likely slip (section 7, item 8). One that names every value
+  gets none: a value outside the enumeration stops the program there if it is a kpp enum, as in kpp's own code. Nor
+  does one with a range, or with a label that a macro writes or that is nested in a statement.
 
 ### Explicit by default
 

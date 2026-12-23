@@ -194,6 +194,145 @@
       removeTrailingBreak(last, beforeLast); // (the last group's)
     }
 
+    // A switch without a `default` over an enumeration some of whose enumerators its cases leave out: C++ lets their values
+    // fall out of it, where a kpp enum's switch names every value or has a `default` (design.md 8.4), and one of an unscoped
+    // enumeration is a likely slip (design.md 7, item 8), so it gets an empty one after its last case. (Until 2026-12-23 it was
+    // left, "switch on E does not handle X", 429 of Lyra's.) One that names every value gets none: a value outside them stops
+    // the program there if the enumeration is a kpp enum, as in kpp's own code.
+    void defaultForEnumeratorsLeftOut(SwitchStmt* sw)
+    {
+      auto* b = sw->body && sw->body->kind == NodeKind::BlockStmt ? static_cast<BlockStmt*>(sw->body) : nullptr;
+      if (!b || !b->endToken || b->endToken >= toks.size() || macrosWriteLabels(b))
+        return;
+      EnumDecl* e = nullptr;
+      std::set<const Decl*> named;
+      const Stmt* first = nullptr;
+      for (Stmt* s : b->stmts)
+      {
+        if (s->kind != NodeKind::CaseStmt)
+        {
+          // (labels nested in a statement: what they name, a `default` among it, is not looked for)
+          bool label = s->kind == NodeKind::DefaultStmt;
+          if (!label)
+            forEachNodeExcept(
+                s, [&](Node* n) { label = label || n->kind == NodeKind::CaseStmt || n->kind == NodeKind::DefaultStmt; },
+                [](Node* n) { return n->kind == NodeKind::SwitchStmt; });
+          if (label)
+            return;
+          continue;
+        }
+        first = first ? first : s;
+        Expr* value = static_cast<CaseStmt*>(s)->value;
+        while (value && value->kind == NodeKind::ParenExpr)
+          value = static_cast<ParenExpr*>(value)->inner;
+        Decl* d = value && value->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(value)->resolved : nullptr;
+        if (static_cast<CaseStmt*>(s)->rangeEnd)
+          return;
+        if (!d || d->kind != NodeKind::EnumeratorDecl || !d->parent || d->parent->kind != NodeKind::EnumDecl)
+          continue;
+        e = static_cast<EnumDecl*>(d->parent);
+        named.insert(d);
+      }
+      if (!e || !e->file || !e->file->tokens)
+        return;
+      // (an unscoped enumeration's cases name numbers of another type's switch as well: `switch (int(p)) { case One: … }`)
+      if (!e->isClass)
+      {
+        Node* c = sw->cond;
+        while (c && c->kind == NodeKind::ParenExpr)
+          c = static_cast<ParenExpr*>(c)->inner;
+        const Ty* t = c && uint8_t(c->kind) >= uint8_t(NodeKind::NameExpr) ? static_cast<Expr*>(c)->ty : nullptr;
+        t = t && t->isReference() ? t->inner : t;
+        if (!t || t->kind != TyKind::Enum || t->decl != e)
+          return;
+      }
+      // (an enumerator is named by a case of its value too, `First = Start` by `case Phase::Start:`)
+      std::map<std::string, int64_t> values;
+      std::set<int64_t> namedValues;
+      std::vector<std::pair<const Decl*, std::optional<int64_t>>> all;
+      std::optional<int64_t> next = 0;
+      for (Decl* v : e->enumerators)
+      {
+        if (v->kind != NodeKind::EnumeratorDecl)
+          return; // (what a macro writes among them)
+        auto* enumerator = static_cast<EnumeratorDecl*>(v);
+        if (enumerator->value)
+          next = cIntegerConstant(enumerator->value, *e->file->tokens, e->file->text, values);
+        all.push_back({v, next});
+        if (!next)
+          continue;
+        values.emplace(std::string(symbols.name(enumerator->name)), *next);
+        if (named.count(v))
+          namedValues.insert(*next);
+        ++*next;
+      }
+      if (std::all_of(all.begin(), all.end(), [&](const auto& v) { return named.count(v.first) || (v.second && namedValues.count(*v.second)); }))
+        return;
+      // On a line of its own, indented as the first label, where the closing brace begins its line.
+      auto lineStart = [&](uint32_t at)
+      {
+        while (at > 0 && text[at - 1] != '\n')
+          --at;
+        return at;
+      };
+      uint32_t close = toks[b->endToken].offset, line = lineStart(close), label = toks[first->token].offset;
+      std::string indent(text.substr(lineStart(label), label - lineStart(label)));
+      if (text.substr(line, close - line).find_first_not_of(" \t") == std::string_view::npos && indent.find_first_not_of(" \t") == std::string::npos)
+        insert(line, indent + "default:\n");
+      else
+        insert(close, "default: ");
+      counts.add("empty default added to a switch that leaves enumerators out");
+    }
+
+    // Whether a macro used in a switch's block, outside of the switches in it, writes labels (`FOREACH_OP(CASE)`, `case
+    // EXPRESSION_TOKENS:` whose text goes on with `: case Colon`), by its own text or by that of a macro it uses, or a file
+    // included there does.
+    bool macrosWriteLabels(const BlockStmt* b)
+    {
+      auto writes = [&](auto& self, const std::string& name, uint32_t offset, int depth) -> bool
+      {
+        const LocalMacro* m = localMacroAt(name, offset);
+        const std::string* body = m ? &m->body : objectMacroUseAt(name, offset);
+        if (!body && in.c && cWrittenOutMacros && cWrittenOutMacros->count("*")) // (C: the file's own, cOwnObjectAt)
+          body = cOwnObjectAt(name, offset);
+        for (size_t i = 0; body && i < body->size();)
+        {
+          if (!isIdentChar((*body)[i]))
+          {
+            ++i;
+            continue;
+          }
+          size_t end = i;
+          while (end < body->size() && isIdentChar((*body)[end]))
+            ++end;
+          std::string word = body->substr(i, end - i);
+          if (word == "case" || word == "default" || (depth < 8 && word != name && self(self, word, offset, depth + 1)))
+            return true;
+          i = end;
+        }
+        return false;
+      };
+      std::vector<std::pair<uint32_t, uint32_t>> inner; // (the blocks of the switches in it)
+      for (Stmt* s : b->stmts)
+        forEachNode(s,
+                    [&](Node* n)
+                    {
+                      if (n->kind != NodeKind::SwitchStmt)
+                        return;
+                      if (Stmt* body = static_cast<SwitchStmt*>(n)->body; body && body->kind == NodeKind::BlockStmt)
+                        inner.push_back({body->token, static_cast<BlockStmt*>(body)->endToken});
+                    });
+      for (uint32_t k = b->token; k < b->endToken; ++k)
+        if (toks[k].getKind() == TokenKind::Identifier && writes(writes, std::string(spelling(k)), toks[k].offset, 0) &&
+            std::none_of(inner.begin(), inner.end(), [&](const auto& range) { return range.first <= k && k < range.second; }))
+          return true;
+      std::string_view between = text.substr(toks[b->token].offset, toks[b->endToken].offset - toks[b->token].offset);
+      for (size_t at = between.find('#'); at != std::string_view::npos; at = between.find('#', at + 1))
+        if (size_t word = between.find_first_not_of(" \t", at + 1); word != std::string_view::npos && between.substr(word, 7) == "include")
+          return true;
+      return false;
+    }
+
     // Whether the statement runs nothing: an empty one, or one declaring only names (a using-declaration, `using enum`, a
     // using-directive, an alias, a class or an enumeration, a static_assert), not a variable.
     static bool runsNothing(const Stmt* s)
@@ -1564,6 +1703,7 @@
           walkStmt(sw->init, owner);
           walkNode(sw->cond, owner);
           walkSwitchBody(sw->body, owner);
+          defaultForEnumeratorsLeftOut(sw);
           noteNestedCaseLabels(sw);
           break;
         }
