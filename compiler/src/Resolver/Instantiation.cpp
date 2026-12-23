@@ -4762,10 +4762,10 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
             return x->ty;
           return typeOfSignatureExpression(x, ctx);
         };
-        size_t count = elementsFromValues(t->inner, values, typeOf, ctx.subst);
+        size_t count = elementsFromValues(t->inner, values, typeOf, ctx.subst, ctx.locals);
         // (none known: every value an expansion of an empty pack, `T[0]`, as clang has it, whose size is 0)
         bool none = count == 0 && !values.empty() && std::all_of(values.begin(), values.end(), [&](Expr* x) {
-          Decl* pack = constIsExpansion(x) && ctx.subst ? packNamedIn(static_cast<UnaryExpr*>(x)->operand, *ctx.subst) : nullptr;
+          Decl* pack = constIsExpansion(x) && ctx.subst ? packNamedIn(static_cast<UnaryExpr*>(x)->operand, *ctx.subst, 0, ctx.locals) : nullptr;
           const Ty* bound = pack ? ctx.subst->find(pack) : nullptr;
           return bound && bound->kind == TyKind::Pack && bound->args.empty();
         });

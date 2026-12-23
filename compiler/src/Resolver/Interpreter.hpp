@@ -307,8 +307,8 @@
   std::optional<ConstValue> constValueIn(Expr* e, const TypeContext& ctx, int depth);
 
   // A template parameter pack s binds that n names (`Ts` in `isFundamental<RemoveReference<Ts>>`,
-  // `Ns` in `Ns * 2`), or null.
-  Decl* packNamedIn(Node* n, const Subst& s, int depth = 0);
+  // `Ns` in `Ns * 2`), or null. A function parameter pack's name, where no walk has bound it, is looked up in locals.
+  Decl* packNamedIn(Node* n, const Subst& s, int depth = 0, const LocalStack* locals = nullptr);
   // Required `this.` (design.md 23c, Q10) of a bare name lookup found as l, from scope: l unless the name carries the mark
   // (QualifiedName::requiresThis) and l is a data member, a member function or a static member of a class around the code;
   // then what the name finds outside every class around it, or l with *onlyMember set to the member when that is nothing
@@ -1029,7 +1029,8 @@
   // `In a[] = {1, 2, 3, 4}` two of `struct In { int a; int b; }`. A pack expansion among them
   // (`int a[] = {0, v..., 100}`) is an element for each of the pack's elements under subst (its
   // values' braces elided around none of them); unknown without one (0).
-  size_t elementsFromValues(const Ty* et, Span<Expr*> values, const std::function<const Ty*(Expr*)>& typeOf, const Subst* subst = nullptr);
+  size_t elementsFromValues(const Ty* et, Span<Expr*> values, const std::function<const Ty*(Expr*)>& typeOf, const Subst* subst = nullptr,
+                            const LocalStack* locals = nullptr);
 
   // `T{...}` and `T x = {...}` for a class: an aggregate's members in order (designators
   // naming them), or the arguments of the constructor they choose.
