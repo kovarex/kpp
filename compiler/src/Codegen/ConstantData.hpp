@@ -28,6 +28,8 @@
     std::optional<std::string> constantText(const ConstValue& v, const Ty* t, Node* at, int depth = 0);
 
     std::optional<std::string> classConstant(const ConstValue& v, const Ty* t, Node* at, int depth);
+    // A closure of the type t as constant data: what it holds, in its fields' order. Its call operator is the caller's to make.
+    std::optional<std::string> closureConstant(const ConstValue& v, const Ty* t, Node* at);
 
     // The zero of type t as static storage holds it before any initialization: zeroinitializer, but -1 at each pointer
     // to a data member it holds (holdsDataMemberPointer), as C++'s zero-initialization makes it null.

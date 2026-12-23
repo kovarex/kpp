@@ -463,6 +463,23 @@ auto codegen::Emitter::constantText(const ConstValue& v, const Ty* t, Node* at, 
   }
 }
 
+auto codegen::Emitter::closureConstant(const ConstValue& v, const Ty* t, Node* at) -> std::optional<std::string>
+{
+  const ClosureInfo& info = closureFor(t, at);
+  if (v.kind != ConstValue::Kind::Object || !v.parts || v.parts->size() != info.fieldTypes.size())
+    return std::nullopt;
+  std::string out;
+  for (size_t i = 0; i < info.fieldTypes.size(); ++i)
+  {
+    const Ty* field = info.byRef[i] ? types.pointer(info.fieldTypes[i]) : info.fieldTypes[i];
+    std::optional<std::string> held = constantText((*v.parts)[i], field, at, 1);
+    if (!held)
+      return std::nullopt;
+    append(out, (i ? ", " : "{ "), llType(field, at), " ", *held);
+  }
+  return out.empty() ? std::string("zeroinitializer") : out + " }";
+}
+
 auto codegen::Emitter::zeroImage(const Ty* t, Node* at) -> std::string
 {
   if (!t || t->isReference() || !holdsDataMemberPointer(t, at))

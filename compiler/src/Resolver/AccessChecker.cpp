@@ -1467,11 +1467,14 @@ auto GlobalScope::Impl::constDeducedType(VariableDecl* v, const Ty* written, Exp
   // `auto b = a;` of a class: the class the walk deduced (else the initializer's), so that b is made
   // as `T b = a;` makes it, by T's copy constructor; as `auto` it was a copy of a's value with the
   // constructor skipped (a counting copy constructor counted 0 at compile time, 1 at run time, D
-  // 2026-11-06). A closure's type the same (`auto g = f;`, copied with what it holds). Not a brace list's (`auto x = {1, 2}`)
-  // or a reference's.
+  // 2026-11-06). A closure's type the same (`auto g = f;`, copied with what it holds), that of the copy evaluated where it is a
+  // class template's instance's, whose lambdas have closures of their own. Not a brace list's (`auto x = {1, 2}`) or a
+  // reference's.
   if (written && !written->isReference() && containsAuto(written) && v->init && v->init->kind != NodeKind::BraceInitExpr)
   {
-    const Ty* deduced = concrete(cached) ? cached : concrete(v->init->ty) ? types.qualified(types.unqualified(types.stripRef(v->init->ty)), written->isConst, written->isVolatile) : nullptr;
+    const bool own = walked && walked != v->init && concrete(walked->ty);
+    const Ty* from = own ? walked->ty : v->init->ty;
+    const Ty* deduced = !own && concrete(cached) ? cached : concrete(from) ? types.qualified(types.unqualified(types.stripRef(from)), written->isConst, written->isVolatile) : nullptr;
     if (deduced && !deduced->isReference() && isObjectType(types.unqualified(deduced)))
       return deduced;
     if (deduced && types.unqualified(written)->kind == TyKind::Pointer && types.unqualified(deduced)->kind == TyKind::Pointer)

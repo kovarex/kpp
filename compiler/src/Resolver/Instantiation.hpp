@@ -520,6 +520,9 @@
 
   // wholePacks: subst binds packs to an element's (boundToElement); this binds them whole.
   const Ty* computeDeclaredType(Decl* d, const Subst* subst, int depth, const Subst* wholePacks = nullptr);
+  // The arguments among s that name an instance of the variable v: its own parameters', then those of the classes around it. By
+  // them the copy of its initializer is kept that the instance's type, its value and its code are made from (constInitializerOf).
+  Subst argumentsOfInitializer(const VariableDecl* v, const Subst& s);
   // `auto operator<=>(...)` as written: its return type a plain `auto` (no constraint, not decltype(auto)).
   static bool autoThreeWay(const FunctionDecl* f);
   // A class's defaulted `auto operator<=>` (a member or friend defaulted in it, or a member defaulted after it), whose type

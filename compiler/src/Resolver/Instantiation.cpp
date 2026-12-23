@@ -4540,6 +4540,19 @@ auto GlobalScope::Impl::deducedFromInitializer(const Ty* t, VariableDecl* v, con
   return deduced;
 }
 
+auto GlobalScope::Impl::argumentsOfInitializer(const VariableDecl* v, const Subst& s) -> Subst
+{
+  Subst out;
+  for (Decl* p : v->templateParams)
+    if (const Ty* a = s.find(p))
+      out.pairs.push_back({p, a});
+  if (v->parent && (v->parent->kind == NodeKind::ClassDecl || v->parent->kind == NodeKind::EnumDecl))
+    for (Decl* p : effectiveParams(v->parent))
+      if (const Ty* a = s.find(p))
+        out.pairs.push_back({p, a});
+  return out;
+}
+
 auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int depth, const Subst* wholePacks) -> const Ty*
 {
   DeclContext dc;
@@ -4668,13 +4681,27 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
               if (const Ty* deduced = deduceVariable(v, t, list, walked); deduced && deduced->isKnown() && !containsAuto(deduced))
                 return (v->flags & DF_Constexpr) && !deduced->isReference() ? types.qualified(deduced, true, false) : deduced;
       }
-      if (containsAuto(t) && v->init && subst && !subst->empty() && v->parent && v->parent->kind == NodeKind::ClassDecl &&
-          (v->flags & DF_Static))
+      if (containsAuto(t) && v->init && subst && !subst->empty() &&
+          ((v->parent && v->parent->kind == NodeKind::ClassDecl && (v->flags & DF_Static)) || (!v->templateParams.empty() && hasLambda(v->init))))
       {
         // `static constexpr auto FOLD = fold;` in a class template: the initializer's type under
-        // this instance's arguments (the walker deduces it only for the template itself).
-        if (const Ty* init = typeOfSignatureExpression(v->init, ctx); init && init->isKnown() && !types.isDependent(init))
-          if (const Ty* deduced = deduceVariable(v, t, init, v->init); deduced && deduced->isKnown() && !containsAuto(deduced))
+        // this instance's arguments (the walker deduces it only for the template itself). One that holds a lambda: that of the
+        // instance's own copy of it, which constant evaluation and code generation read, whose closure is the one closure of the
+        // instance. (Until 2026-12-22 of a copy typed for the type alone, whose closure was another: `static constexpr auto
+        // size = [] { return sizeof(T); };` was "a closure initialised from another lambda's closure" wherever it was used, and a
+        // variable template so written had the template's own closure in every instance.)
+        Expr* written = v->init;
+        const Ty* init = nullptr;
+        if (hasLambda(v->init))
+        {
+          const Subst ofInstance = argumentsOfInitializer(v, *subst);
+          written = constInitializerOf(v, &ofInstance);
+          init = written != v->init ? written->ty : nullptr;
+        }
+        else
+          init = typeOfSignatureExpression(v->init, ctx);
+        if (init && init->isKnown() && !types.isDependent(init))
+          if (const Ty* deduced = deduceVariable(v, t, init, written); deduced && deduced->isKnown() && !containsAuto(deduced))
             return (v->flags & DF_Constexpr) && !deduced->isReference() ? types.qualified(deduced, true, false) : deduced;
       }
       // (Also when its own file's walk typed the initializer as unknown: that walk came before

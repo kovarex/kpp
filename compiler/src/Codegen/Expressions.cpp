@@ -736,8 +736,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         }
         if (!d->templateParams.empty() && variableInstance(n, static_cast<VariableDecl*>(d), e).isConst) // (another is an object, read as one: variableTemplateObject)
         {
-          // (a class object or an array: its constant object, whose address is its value)
-          if (const Ty* object = withCurrentArgs(types.unqualified(types.stripRef(e->ty))); object && (isClass(object) || object->kind == TyKind::Array))
+          // (a class object, a closure or an array: its constant object, whose address is its value)
+          if (const Ty* object = withCurrentArgs(types.unqualified(types.stripRef(e->ty))); object && (isAggregate(object) || object->kind == TyKind::Array))
             return load(variableTemplateObject(n, static_cast<VariableDecl*>(d), e), object, e);
           if (getenv("KPP_DEBUG_VT"))
             fprintf(stderr, "DEBUG vt file=%s ctx=%s args=%d constContext=%s\n", currentFile ? currentFile->path.c_str() : "null",

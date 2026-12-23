@@ -3192,13 +3192,15 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
   if (object && object->kind != TyKind::Class && object->kind != TyKind::Array)
     object = nullptr;
   // A lambda in the initializer is a type of each instance's own, which a copy typed under the arguments has, as a class
-  // template's static member's (constInitializerOf). Until 2026-12-22 it was the template's own for all of them: the pointer
+  // template's static member's (constInitializerOf), the one that the instance's type is made from too
+  // (computeDeclaredType). Until 2026-12-22 it was the template's own for all of them: the pointer
   // to its function in `template<typename T> constexpr Handler handler{[](i32 v) -> i32 { return v + i32(sizeof(T)); }};`
   // was one instance's for every T, silently. (Any other's stays the declaration's: the copy's reads are an instance's, which
   // a compile server's edit cannot check again.)
   bool lambda = false;
   forEachNode(source->init, [&](Node* n) { lambda = lambda || n->kind == NodeKind::LambdaExpr; });
-  Expr* init = lambda ? constInitializerOf(source, &sourceSubst) : source->init;
+  const Subst ofInstance = lambda ? argumentsOfInitializer(source, sourceSubst) : Subst{};
+  Expr* init = lambda ? constInitializerOf(source, &ofInstance) : source->init;
   std::optional<ConstValue> value;
   if (VariableDecl* concept_ = conceptOf(source))
     value = conceptInstanceValue(concept_, sourceSubst);
