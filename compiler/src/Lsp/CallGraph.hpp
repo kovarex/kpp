@@ -364,9 +364,34 @@ struct CallGraph
   const std::vector<ClassDecl*>& derivedOf(ClassDecl* c)
   {
     auto [it, fresh] = this->derived.try_emplace(c);
-    if (fresh)
-      it->second = this->server.derivedOf(this->program, this->canonical(c));
-    return it->second;
+    if (!fresh)
+      return it->second;
+    std::vector<ClassDecl*> list = this->server.derivedOf(this->program, this->canonical(c));
+    // (a class template whose base is its parameter derives from the class where an instance of it does: those known
+    // by a function of theirs)
+    for (ClassDecl* x : this->server.cache.dependentBases)
+    {
+      auto known = this->shared->objects.find(x);
+      if (known == this->shared->objects.end() || x == c || std::find(list.begin(), list.end(), x) != list.end())
+        continue;
+      bool derives = false;
+      for (const Ty* t : known->second)
+      {
+        TemplateArgs args = this->global.classArgsOf(t);
+        for (const ClassDecl::Base& b : x->bases)
+          if (const Ty* type = b.type ? this->global.typeOfAstIn(b.type, x, args) : nullptr)
+            if (ClassDecl* base = this->classOf(type))
+              derives = derives || base == c || std::find(list.begin(), list.end(), base) != list.end();
+      }
+      if (derives)
+      {
+        list.push_back(x);
+        for (ClassDecl* further : this->server.derivedOf(this->program, this->canonical(x)))
+          if (std::find(list.begin(), list.end(), further) == list.end())
+            list.push_back(further);
+      }
+    }
+    return this->derived[c] = std::move(list);
   }
 
   // Whether a class is another one or derives from it.
@@ -2118,6 +2143,24 @@ struct CallGraph
       return nullptr;
     }
 
+    // Every base of a class that is an instance of the declaring template: a class of two (`Cell<A>, Cell<B>`) has a call
+    // of that template's function on either.
+    void basesDeclaring(ClassDecl* c, const Ty* t, ClassDecl* declaring, std::vector<const Ty*>& out, int depth = 0)
+    {
+      TemplateArgs own = this->argumentsOf(t, c);
+      if (depth > 12 || (own.empty() && !instanceParamsOf(c).empty()))
+        return;
+      for (const ClassDecl::Base& b : c->bases)
+        if (const Ty* type = !b.type ? nullptr : own.empty() ? this->g.global.typeOfAst(b.type, c) : this->g.global.typeOfAstIn(b.type, c, own))
+          if (ClassDecl* base = this->g.classOf(type))
+          {
+            if (base == declaring)
+              out.push_back(type);
+            else
+              this->basesDeclaring(base, type, declaring, out, depth + 1);
+          }
+    }
+
     // The template arguments a function takes from its arguments' types, by its parameters' order, null where not known.
     // classArgs: those of the class it is a member of.
     std::vector<const Ty*> deduced(Decl* function, const std::vector<const Ty*>& types, TemplateArgs classArgs)
@@ -2174,9 +2217,13 @@ struct CallGraph
         return t ? this->g.types.unqualified(t) : nullptr;
       };
       const Ty* cls = plain(wanted);
+      std::vector<const Ty*> others; // (the other bases that are instances of the callee's class)
       if (ClassDecl* declaring = this->g.ownerOf(callee); declaring && !(callee->flags & DF_Static))
         if (ClassDecl* c = onThis ? this->owner : this->g.classOf(cls); c && c != declaring)
         {
+          this->basesDeclaring(c, cls, declaring, others);
+          for (const Ty*& other : others)
+            other = plain(other);
           const Ty* base = this->baseDeclaring(c, cls, declaring);
           if (!base && cls && cls->kind == TyKind::Class && !cls->args.empty()) // (an owning pointer's object: `box->grow()` of a Box^)
             if (ClassDecl* pointee = this->g.classOf(cls->args[0]))
@@ -2190,12 +2237,17 @@ struct CallGraph
                    ? defined->templateParams
                    : params;
       bool byArguments = std::any_of(given.begin(), given.end(), [](const Ty* t) { return t != nullptr; });
-      bool byClass = std::any_of(list.begin(), list.end(), [&](const Instance& i) { return cls && plain(i.thisType) == cls; });
+      auto ofClass = [&](const Instance& i)
+      {
+        const Ty* of = plain(i.thisType);
+        return cls && (of == cls || std::find(others.begin(), others.end(), of) != others.end());
+      };
+      bool byClass = std::any_of(list.begin(), list.end(), ofClass);
       if (!byArguments && !byClass)
         return {nullptr};
       for (const Instance& i : list)
       {
-        if (byClass && plain(i.thisType) != cls)
+        if (byClass && !ofClass(i))
           continue;
         bool fits = true;
         if (byArguments)
@@ -2402,7 +2454,9 @@ struct CallGraph
       if (d && (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::ParamDecl) && isLocal(d) && !(d->flags & DF_Static) && to && !to->isReference())
         if (const Ty* t = this->g.typeIn(d, this->args); this->usable(t) && t->kind != TyKind::LRef)
         {
-          this->takes(to, this->g.types.rref(this->bare(t)), value->token);
+          // (a const local cannot be moved from: it is copied)
+          const Ty* object = strippedOf(t);
+          this->takes(to, object && object->isConst ? this->g.types.lref(object) : this->g.types.rref(this->bare(t)), value->token);
           return;
         }
       this->initialized(to, value, value->token);

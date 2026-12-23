@@ -290,7 +290,9 @@ too.
 
 `callees FUNCTION` (CallQueries::called over CallGraph::read) gives the functions it calls, each once with the
 place of its first call: those its code names, those it runs without naming them, and what a virtual call can run: the
-function, and its overrides in the classes derived from the object's static class (marked `an override of`). A call
+function, and its overrides in the classes derived from the object's static class (marked `an override of`): through a
+base written by an alias too, and through a base that is a template's parameter where an instance of the template
+derives from the class. A call
 written with its class (`super::update()`, `Base::update()`) and one of a function that is not virtual run that function
 alone. A lambda's code is part of the function's it is written in, unless `--lambdas`. A template's code is that of its
 instances: of the one a call's arguments and object say, else of all of them. The body of a `for constexpr` and the

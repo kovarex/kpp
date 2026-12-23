@@ -89,7 +89,7 @@ private i32 twice(i32 x)
 nothing is named Doubling.kpp@00000000::twice in the program of <project> (branch query-tests); names like it:
   function twice  src/Doubling.kpp:2
   suite Twice  src/ShapeTests.kpp:68
-  function countsTwice  src/Kept.kpp:123
+  function countsTwice  src/Kept.kpp:134
 [exit 1]
 
 > declaration tilesOf
@@ -1922,47 +1922,48 @@ cut: nothing is named nothing in the program of <project> (branch query-tests)
 
 > callees Keeper::afterLoop Keeper::throughConstructor Keeper::afterAnyBig Keeper::afterNever --assume "!Keeper::ready"
 Keeper::afterLoop calls 3 functions in its own code (a virtual call: every override; the destructors it runs too)
-  alsoKept  src/Kept.kpp:5  (called at src/Kept.kpp:170)
-  kept  src/Kept.kpp:4  (called at src/Kept.kpp:174)
-  undecided  src/Kept.kpp:6  (called at src/Kept.kpp:165)
+  alsoKept  src/Kept.kpp:5  (called at src/Kept.kpp:181)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:185)
+  undecided  src/Kept.kpp:6  (called at src/Kept.kpp:176)
 note: no code reached asks `!Keeper::ready`: the assumption left nothing out
 
 Keeper::throughConstructor calls 3 functions in its own code (a virtual call: every override; the destructors it runs too)
-  Switch::Switch  src/Kept.kpp:18  (called at src/Kept.kpp:181)
-  Switch::flip  src/Kept.kpp:19  (called at src/Kept.kpp:182)
-  kept  src/Kept.kpp:4  (called at src/Kept.kpp:184)
+  Switch::Switch  src/Kept.kpp:18  (called at src/Kept.kpp:192)
+  Switch::flip  src/Kept.kpp:19  (called at src/Kept.kpp:193)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:195)
 note: no code reached asks `!Keeper::ready`: the assumption left nothing out
 
 Keeper::afterAnyBig calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
-  Keeper::anyBig  src/Kept.kpp:207  (called at src/Kept.kpp:219)
-  kept  src/Kept.kpp:4  (called at src/Kept.kpp:220)
+  Keeper::anyBig  src/Kept.kpp:218  (called at src/Kept.kpp:230)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:231)
 note: no code reached asks `!Keeper::ready`: the assumption left nothing out
 
 Keeper::afterNever calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
-  Keeper::never  src/Kept.kpp:224  (called at src/Kept.kpp:228)
-  kept  src/Kept.kpp:4  (called at src/Kept.kpp:229)
+  Keeper::never  src/Kept.kpp:235  (called at src/Kept.kpp:239)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:240)
 note: no code reached asks `!Keeper::ready`: the assumption left nothing out
 
 > callees Keeper::pointedTo --assume "Keeper::flag != nullptr"
 Keeper::pointedTo calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
-  alsoKept  src/Kept.kpp:5  (called at src/Kept.kpp:194)
-  kept  src/Kept.kpp:4  (called at src/Kept.kpp:192)
+  alsoKept  src/Kept.kpp:5  (called at src/Kept.kpp:205)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:203)
 note: no code reached asks `Keeper::flag != nullptr`: the assumption left nothing out
 
 > callees Keeper::twoNames --assume "Keeper::heading == Heading::West"
 Keeper::twoNames calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
-  kept  src/Kept.kpp:4  (called at src/Kept.kpp:201)
+  kept  src/Kept.kpp:4  (called at src/Kept.kpp:212)
 
 > reach Keeper::fires --cut "std::*"
-Keeper::fires can run 12 functions at any depth (a virtual call: every override; the destructors it runs too)
+Keeper::fires can run 13 functions at any depth (a virtual call: every override; the destructors it runs too)
 depth 1 (3):
-  Signal::Signal  src/Kept.kpp:48  (called at src/Kept.kpp:234)
-  Signal::fire  src/Kept.kpp:50  (called at src/Kept.kpp:235)
-  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called at src/Kept.kpp:234)  cut
-depth 2 (7):
+  Signal::Signal  src/Kept.kpp:48  (called at src/Kept.kpp:245)
+  Signal::fire  src/Kept.kpp:50  (called at src/Kept.kpp:246)
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called at src/Kept.kpp:245)  cut
+depth 2 (8):
   LoudSignal::changed  src/Kept.kpp:58  (called in Signal::Signal at src/Kept.kpp:48, an override of Signal::changed)
   QuietSignal::changed  src/Kept.kpp:66  (called in Signal::Signal at src/Kept.kpp:48, an override of Signal::changed)
   Signal::changed  src/Kept.kpp:49  (called in Signal::Signal at src/Kept.kpp:48)
+  Wrapped::changed  src/Kept.kpp:73  (called in Signal::Signal at src/Kept.kpp:48, an override of Signal::changed)
   std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:39  (called in Signal::Signal at src/Kept.kpp:48)  cut
   std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:50  (called in Signal::Signal at src/Kept.kpp:48)  cut
   std::FunctionImpl::operator()  <std>/core/Function.kpp:128  (called in Signal::fire at src/Kept.kpp:50)  cut
@@ -1974,11 +1975,15 @@ calls it cannot follow (1): through a function pointer or a std::Function, whose
   Signal::fire  src/Kept.kpp:50: void fire() { this.onChange(); }
 
 > callers LoudSignal::changed QuietSignal::changed --runs
-1 function runs LoudSignal::changed
-Signal::Signal  src/Kept.kpp:48
+2 functions run LoudSignal::changed
+src/Kept.kpp
+  48 Signal::Signal
+  78 changeIt
 
-1 function runs QuietSignal::changed
-Signal::Signal  src/Kept.kpp:48
+2 functions run QuietSignal::changed
+src/Kept.kpp
+  48 Signal::Signal
+  78 changeIt
 
 > callees Tray::Tray
 Tray::Tray calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
@@ -2002,21 +2007,21 @@ Switch: flag (2)
 
 > callees mixed
 mixed calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
-  operator+  src/Kept.kpp:142  (called at src/Kept.kpp:146)
-  operator+  src/Kept.kpp:143  (called at src/Kept.kpp:146)
+  operator+  src/Kept.kpp:153  (called at src/Kept.kpp:157)
+  operator+  src/Kept.kpp:154  (called at src/Kept.kpp:157)
 
 > callees readThrough --depth 2
 readThrough calls 2 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
 depth 1 (1):
-  Handle::operator->  src/Kept.kpp:108  (called at src/Kept.kpp:115)
+  Handle::operator->  src/Kept.kpp:119  (called at src/Kept.kpp:126)
 depth 2 (1):
-  Handle::seen  src/Kept.kpp:110  (called in Handle::operator-> at src/Kept.kpp:108)
+  Handle::seen  src/Kept.kpp:121  (called in Handle::operator-> at src/Kept.kpp:119)
 
 > owners Latch
 2 data members and globals own Latch, or what owns it, by value or by an owning pointer
 depth 1 (2):
   Tray::latch  src/Kept.kpp:41  (Latch, by value)
-  latchNiche  src/Kept.kpp:102  (Latch, by value, global)
+  latchNiche  src/Kept.kpp:113  (Latch, by value, global)
 owned by no data member or global (1): Tray
 
 > graph --under src/Doub --format jsonl
@@ -2037,7 +2042,15 @@ functions cut, not entered (4):
 
 > effects countsBoth
 countsBoth writes 2 data members and globals, itself and the 2 functions it can call (a virtual call: every override; the destructors it runs too)
-globals: n [static] (src/Kept.kpp:119), n [static] (src/Kept.kpp:125)
+globals: n [static] (src/Kept.kpp:130), n [static] (src/Kept.kpp:136)
+
+> callees changeIt
+changeIt calls 4 functions in its own code (a virtual call: every override; the destructors it runs too)
+  LoudSignal::changed  src/Kept.kpp:58  (called at src/Kept.kpp:78, an override of Signal::changed)
+  QuietSignal::changed  src/Kept.kpp:66  (called at src/Kept.kpp:78, an override of Signal::changed)
+  Signal::changed  src/Kept.kpp:49  (called at src/Kept.kpp:78)
+  Wrapped::changed  src/Kept.kpp:73  (called at src/Kept.kpp:78, an override of Signal::changed)
+calls deeper than depth 1, not followed (3)
 
 > callees Passes::mustWait --instantiation T=Nothing
 instantiation: Passes::mustWait has no instance with T = Nothing; its instances:
@@ -3017,7 +3030,7 @@ function Ledger::add  src/Ledger.kpp:80-84
   }
 
 > changed --stamp stamp.txt
-note: the stamp of 292 functions and classes is written to <project>/stamp.txt
+note: the stamp of 295 functions and classes is written to <project>/stamp.txt
 
 > changed --since stamp.txt
 functions whose code changed (0)

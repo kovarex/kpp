@@ -1305,6 +1305,7 @@ namespace
       ScopesByName scopes;
       std::unordered_map<const Decl*, Decl*> staticDeclarations;
       std::unordered_map<const Decl*, std::vector<ClassDecl*>> derived; // direct derived classes, by the base's canonical declaration
+      std::vector<ClassDecl*> dependentBases; // the class templates with a base that is a template parameter (`class Wrapped : public B`)
       // The classes written in functions, and by function the member functions of its own.
       bool localsKnown = false;
       std::vector<ClassDecl*> localClasses;
@@ -3704,6 +3705,8 @@ namespace
           if (t && t->kind == NodeKind::NamedType)
           {
             Decl* base = static_cast<NamedType*>(t)->resolved;
+            if (base && base->kind == NodeKind::TemplateParamDecl && std::find(cache.dependentBases.begin(), cache.dependentBases.end(), c) == cache.dependentBases.end())
+              cache.dependentBases.push_back(c);
             // (a base written by an alias, `using Base = Machine;`, is the class the alias names)
             for (int depth = 0; base && base->kind == NodeKind::UsingAliasDecl && depth < 8; ++depth)
             {

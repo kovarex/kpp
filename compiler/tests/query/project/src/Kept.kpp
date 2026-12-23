@@ -66,6 +66,17 @@ public:
   virtual void changed() override {}
 };
 
+template<class Base>
+class Wrapped : public Base
+{
+public:
+  virtual void changed() override { alsoKept(); }
+};
+
+Wrapped<Signal> wrappedSignal;
+
+void changeIt(Signal& signal) { signal.changed(); }
+
 class Gauge
 {
 public:
