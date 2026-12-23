@@ -471,8 +471,10 @@
     const QualifiedName& name = static_cast<NamedType*>(p->valueType)->name;
     if (name.empty())
       return;
-    // `template<typename T, T V>`: an earlier type parameter of the same list.
-    if (name.parts.size() == 1 && !name.last().hasTemplateArgs)
+    // `template<typename T, T V>`: an earlier type parameter of the same list. So is its member, `template<typename Seq,
+    // Seq::value_type V>`, [temp.res.general] 4: no class has a concept ([temp.pre] 3). Until 2026-12-23 V stayed a type
+    // parameter, "a template argument for V, a type parameter, is a value" (Ceres' RemoveValue).
+    if (name.parts.size() > 1 ? !name.global : !name.last().hasTemplateArgs)
       for (Decl* sibling : siblings)
       {
         if (sibling == p)
@@ -486,6 +488,19 @@
       }
     const LocalStack ofParameter(p); // (its file's private names first, design.md 15: `template<Kind K>` with a private Kind)
     Lookup l = lookupQualified(name, scope, &ofParameter, 0);
+    // (a member of a class whose arguments name the parameters, `template<typename T, Traits<T>::Kind K>`, too)
+    if (name.parts.size() > 1 && !conceptOf(l.decl))
+    {
+      QualifiedName qualifier = name;
+      qualifier.parts.count -= 1;
+      if (Decl* q = lookupQualified(qualifier, scope, &ofParameter, 0).decl;
+          q && (q->kind == NodeKind::ClassDecl || q->kind == NodeKind::UsingAliasDecl || q->kind == NodeKind::TemplateParamDecl ||
+                (q->kind == NodeKind::VariableDecl && (q->flags & DF_Typedef))))
+      {
+        p->isType = false;
+        return;
+      }
+    }
     Decl* d = l.decl;
     if (d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
               (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))

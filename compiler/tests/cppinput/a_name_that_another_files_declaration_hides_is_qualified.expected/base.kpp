@@ -1,0 +1,10 @@
+namespace geo
+{
+enum Kind { Line, Curve, Round };
+struct Style
+{
+  static const i32 count = 9;
+  i32 width = 5;
+};
+const i32 limit = 10;
+}

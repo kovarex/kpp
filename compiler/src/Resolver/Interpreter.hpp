@@ -1265,7 +1265,7 @@
     Decl* decl; // an init-capture's variable
     bool isPack = false; // `[...xs = e]`
   };
-  bool constClosureCaptures(LambdaExpr* l, std::vector<ConstCapture>& out);
+  bool constClosureCaptures(LambdaExpr* l, const Ty* closure, std::vector<ConstCapture>& out);
   // A capture of a parameter pack of the run (`[args...]`, `[&args...]`): a part of Pack type with its elements, a
   // copy of each or each one's address; nullopt when c names none.
   std::optional<ConstValue> constCapturedPack(const ConstCapture& c, const TypeContext& ctx, int depth);

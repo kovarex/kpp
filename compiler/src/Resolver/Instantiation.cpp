@@ -2663,9 +2663,7 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
   // The class's arguments from what d deduced: what it does not say takes its default, a pack is empty.
   auto argumentsFrom = [&](Subst& d, std::vector<const Ty*>& args)
   {
-    LocalStack own(cls); // the parameters by name, for defaults that name earlier ones
-    for (Decl* p : cls->templateParams)
-      own.push(static_cast<TemplateParamDecl*>(p)->name, p);
+    LocalStack own(cls); // the parameters by name, for defaults that name earlier ones: each once its default is made
     bool all = true;
     for (Decl* p : cls->templateParams)
     {
@@ -2690,6 +2688,7 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
         all = false;
       else if (!spliceIfPack(t, args)) // `Box(M&... values)`: Box<int, double>, its elements
         args.push_back(t);
+      own.push(static_cast<TemplateParamDecl*>(p)->name, p);
     }
     return all;
   };
@@ -3206,17 +3205,17 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         if (const Subst* around = classPacksWhole(whole))
           for (const Subst::Pair& p : around->pairs)
             s.pairs.push_back(p);
-        LocalStack own(u); // the alias's parameters, found by name while its defaults and type are converted
-        for (Decl* p : params)
-          own.push(static_cast<TemplateParamDecl*>(p)->name, p);
-        for (size_t i = args.size(); i < params.size(); ++i)
+        LocalStack own(u); // the alias's parameters, found by name while its type is converted, by a default those before it
+        for (Decl* written : params)
         {
-          auto* p = static_cast<TemplateParamDecl*>(params[i]);
-          if (!p->defaultArg)
-            break;
-          TypeContext dctx = contextOf(u, own, &s);
-          args.push_back(defaultArgument(p, u, dctx, depth + 1)); // `= Less<K>`: K is an earlier parameter, bound in s
-          s.pairs.push_back({params[i], args.back()});
+          auto* p = static_cast<TemplateParamDecl*>(written);
+          if (args.size() < params.size() && params[args.size()] == p && p->defaultArg)
+          {
+            TypeContext dctx = contextOf(u, own, &s);
+            args.push_back(defaultArgument(p, u, dctx, depth + 1)); // `= Less<K>`: K is an earlier parameter, bound in s
+            s.pairs.push_back({p, args.back()});
+          }
+          own.push(p->name, p);
         }
         TypeContext actx = contextOf(u, own, &s);
         // An argument that does not form, the arguments otherwise known, leaves the alias none, though its type may not

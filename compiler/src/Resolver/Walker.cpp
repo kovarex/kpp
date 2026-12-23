@@ -1658,15 +1658,8 @@ auto GlobalScope::Impl::Walker::checkUnusedNames(FunctionDecl* f) -> void
   // capture's error alone.
   for (LambdaExpr* l : lambdas)
     for (const LambdaCapture& c : l->captures)
-      if (!c.isThis && !c.init && c.symbol != UINT32_MAX)
-      {
-        for (VariableDecl* v : locals)
-          if (!v->name.empty() && v->name.last().symbol == c.symbol)
-            ++uses[v].reads;
-        for (Decl* p : f->params)
-          if (static_cast<ParamDecl*>(p)->name == c.symbol)
-            ++uses[p].reads;
-      }
+      if (c.variable)
+        ++uses[c.variable].reads;
   for (VariableDecl* v : locals)
   {
     if (v->name.empty() || v->name.last().symbol == UINT32_MAX || (v->attributes & ATTR_MaybeUnused) || v->when || condition.count(v) ||
@@ -1755,16 +1748,17 @@ auto GlobalScope::Impl::Walker::checkUnusedNames(FunctionDecl* f) -> void
       if (c.isThis || c.init || c.isPack || c.symbol == UINT32_MAX || named.count(c.symbol))
         continue;
       // By copy, a class whose copy or ending does something keeps that alive (a SharedPtr): used by being there. (A
-      // parameter's too, until 2026-12-23 refused, and a range-for's variable, `for (TSharedPtr<FTask>& Task : Tasks)`:
-      // Unreal's task tests capture each Task to keep it alive, and the check said to remove it, which would end the task's
-      // last reference.)
+      // parameter's too and a structured binding's, until 2026-12-23 refused, and a range-for's variable, `for
+      // (TSharedPtr<FTask>& Task : Tasks)`: Unreal's task tests capture each Task to keep it alive, and the check said to
+      // remove it, which would end the task's last reference.)
       bool kept = false;
       if (!c.byRef && c.variable)
       {
-        const Ty* t = c.variable->cachedType.load(std::memory_order_acquire);
+        auto* v = c.variable->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(c.variable) : nullptr;
+        const Ty* t = v && !v->structuredBindings.empty() ? bindingType(v, c.symbol) : c.variable->cachedType.load(std::memory_order_acquire);
         if (!t)
           t = impl.declaredTypeOf(c.variable, nullptr, 0);
-        kept = !t || !t->isKnown() || types.isDependent(t) || !plain(types.stripRef(t), 0); // (what a reference names)
+        kept = !t || !t->isKnown() || types.isDependent(t) || impl.containsAuto(t) || !plain(types.stripRef(t), 0); // (what a reference names)
       }
       if (!kept)
         report(l->token, "the lambda captures " + std::string(symbols.name(c.symbol)) + " and never uses it: remove it from the captures");

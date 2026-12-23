@@ -3133,8 +3133,10 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
     bound.pairs.push_back({v->templateParams[i], given[i]});
   if (lastParam->isPack)
     bound.pairs.push_back({lastParam, types.pack(Span<const Ty*>{packElements.data(), uint32_t(packElements.size())})});
-  LocalStack own(v);
-  pushEnclosingTemplateParams(v, own);
+  LocalStack own(v); // (each of its own parameters once its argument is made: a default sees those before it)
+  pushEnclosingTemplateParams(v->parent, own);
+  for (const Subst::Pair& p : bound.pairs)
+    own.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
   Subst within; // (bound, and the class instance's arguments after it)
   auto withClasses = [&]() -> const Subst*
   {
@@ -3153,6 +3155,7 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
     if (!t || !t->isKnown() || (types.isDependent(t) && !dependent))
       return nullptr; // `isX<A>` naming fewer arguments than the template has, and no default
     bound.pairs.push_back({p, t});
+    own.push(p->name, p);
   }
   // A value in its parameter's type where that names an earlier parameter (`typed<u8, 1>` of `template<class T, T V>`).
   if (withClasses() == &bound)
@@ -3450,8 +3453,8 @@ auto GlobalScope::Impl::conceptHolds(VariableDecl* concept_, const std::vector<c
       if (!param->defaultArg)
         return std::nullopt;
       LocalStack own(concept_);
-      for (Decl* p : concept_->templateParams)
-        own.push(static_cast<TemplateParamDecl*>(p)->name, p);
+      for (const Subst::Pair& p : cs.pairs)
+        own.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
       TypeContext dctx = contextOf(concept_, own, &cs);
       const Ty* t = templateArgument(param->defaultArg, param, dctx, depth + 1);
       if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))

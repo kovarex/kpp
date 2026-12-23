@@ -1,0 +1,5 @@
+enum Axis { AxisX = 0, AxisY = 1 };
+struct Limits { i32 most = 10; };
+struct Handle { i32 number = 3; };
+
+i32 limitOf(Axis axis) { return axis == AxisY ? 100 : 200; }

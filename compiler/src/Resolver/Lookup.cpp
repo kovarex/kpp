@@ -3034,12 +3034,15 @@ auto GlobalScope::Impl::appendDefaultPatterns(Decl* primary, std::vector<const T
     auto* p = holder ? static_cast<TemplateParamDecl*>(named[i]) : nullptr;
     if (!p || !p->defaultArg || p->isPack)
       return;
+    // (the parameters before it alone are in its scope, [basic.scope.temp] 2, where all were until 2026-12-23: Eigen's `template
+    // <typename Packet, bool is_scalar = is_scalar<Packet>::value> struct pselect_impl;` took itself for the class it names)
     LocalStack own(holder);
     Subst s;
-    for (size_t k = 0; k < named.size(); ++k)
-      own.push(static_cast<TemplateParamDecl*>(named[k])->name, named[k]);
     for (size_t k = 0; k < i; ++k)
+    {
+      own.push(static_cast<TemplateParamDecl*>(named[k])->name, named[k]);
       s.pairs.push_back({named[k], out[k]});
+    }
     if (enclosing)
       for (const Subst::Pair& p : enclosing->pairs)
         s.pairs.push_back(p);

@@ -1,0 +1,35 @@
+namespace geo
+{
+i32 scaled(i32 value) { return value * 2; }
+namespace shapes
+{
+using Function = i32 (*)(i32);
+i32 applied(Function function) { return function(5); }
+struct Frame
+{
+  struct Style { i32 width = 6; };
+  Style own;
+  i32 limit;
+  Frame() : limit(8) {}
+  i32 wide() const
+  {
+    Style style;
+    return style.width + this->own.width + this->limit;
+  }
+  struct Inner
+  {
+    i32 both() const { return Style().width + 1; }
+  };
+};
+template <class Style> i32 widthOf(Style style) { return style.width; }
+i32 capped(i32 limit) { return limit; }
+i32 counted()
+{
+  geo::Style style;
+  struct geo::Style other;
+  std::print(style.width, " ", other.width, " ", geo::limit, " ", geo::Style::count, " ", applied(geo::scaled), "\n");
+  std::print(Frame().wide(), " ", Frame::Inner().both(), " ", widthOf(style), " ", capped(3), " ", i32(geo::Style().width), "\n");
+  return i32(sizeof("Style"));
+}
+}
+}

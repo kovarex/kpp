@@ -1,0 +1,5 @@
+i32 main()
+{
+  std::print(app::first(), " ", app::second(), " ", app::third(), "\n");
+  return 0;
+}

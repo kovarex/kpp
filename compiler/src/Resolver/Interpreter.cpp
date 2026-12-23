@@ -9135,7 +9135,7 @@ auto GlobalScope::Impl::constAddressArith(P op, const ConstValue& l, const Const
   return std::nullopt;
 }
 
-auto GlobalScope::Impl::constClosureCaptures(LambdaExpr* l, std::vector<ConstCapture>& out) -> bool
+auto GlobalScope::Impl::constClosureCaptures(LambdaExpr* l, const Ty* closure, std::vector<ConstCapture>& out) -> bool
 {
   out.clear();
   for (const LambdaCapture& cap : l->captures)
@@ -9155,48 +9155,26 @@ auto GlobalScope::Impl::constClosureCaptures(LambdaExpr* l, std::vector<ConstCap
   }
   if (!l->defaultCapture)
     return true;
-  // `[=]`, `[&]`: the variables of the functions around that the body names (not the lambda's own
-  // parameters and locals, nor a global), each once in the order the body first names them, and
-  // `this` where the body uses it (a member named alone too), as codegen's captureList has them.
-  std::unordered_set<const Decl*> inner(l->params.begin(), l->params.end());
-  std::unordered_set<uint32_t> seen;
-  bool usesThis = false;
-  for (const ConstCapture& c : out)
+  // `[=]`, `[&]`: the variables of the functions around that the body names, each once in the order the body first names
+  // them, and `this` where it uses it, as codegen's captureList has them. (Until 2026-12-23 the names found by a search of
+  // its own, which had not what a nested lambda captures and does not name, `[guard]` kept alive.)
+  bool thisCaptured = std::any_of(out.begin(), out.end(), [](const ConstCapture& c) { return c.isThis; });
+  auto capture = [&](uint32_t symbol)
   {
-    if (c.decl)
-      inner.insert(c.decl);
-    if (c.isThis)
-      usesThis = true;
+    if (std::none_of(out.begin(), out.end(), [&](const ConstCapture& c) { return !c.isThis && c.symbol == symbol; }))
+      out.push_back({symbol, l->defaultCapture == 2, false, nullptr, nullptr});
+  };
+  const GlobalScope::LambdaNames names = closureNames(l, closure);
+  for (const Decl* d : names.used)
+    if (d->kind == NodeKind::ParamDecl)
+      capture(static_cast<const ParamDecl*>(d)->name);
+    else if (const auto* v = static_cast<const VariableDecl*>(d); v->structuredBindings.empty())
+      capture(v->name.last().symbol);
     else
-      seen.insert(c.symbol);
-  }
-  bool thisCaptured = usesThis;
-  std::vector<uint32_t> names;
-  forEachNode(l->body, [&](Node* n) {
-    if (n->kind == NodeKind::VariableDecl || n->kind == NodeKind::ParamDecl)
-      inner.insert(static_cast<Decl*>(n)); // (the body's own: a nested lambda's parameters too)
-    else if (n->kind == NodeKind::ThisExpr)
-      usesThis = true;
-    else if (n->kind == NodeKind::NameExpr)
-    {
-      auto* x = static_cast<NameExpr*>(n);
-      Decl* d = x->resolved;
-      if (!d || x->name.parts.size() != 1 || x->name.global)
-        return;
-      if (d->kind == NodeKind::VariableDecl && d->parent && d->parent->kind == NodeKind::ClassDecl && !(d->flags & (DF_Static | DF_Typedef)))
-      {
-        usesThis = true; // `count` alone: this->count
-        return;
-      }
-      bool local = d->kind == NodeKind::ParamDecl ||
-                   (d->kind == NodeKind::VariableDecl && !(d->flags & (DF_Static | DF_Typedef)) && d->parent && d->parent->kind == NodeKind::FunctionDecl);
-      if (local && !inner.count(d) && seen.insert(x->name.parts[0].symbol).second)
-        names.push_back(x->name.parts[0].symbol);
-    }
-  });
-  for (uint32_t s : names)
-    out.push_back({s, l->defaultCapture == 2, false, nullptr, nullptr});
-  if (usesThis && !thisCaptured)
+      for (const GlobalScope::BindingUse& b : names.bindingUses)
+        if (b.object == d)
+          capture(b.name);
+  if (names.usesThis && !thisCaptured)
     out.push_back({UINT32_MAX, true, true, nullptr, nullptr});
   return true;
 }
@@ -9246,7 +9224,7 @@ auto GlobalScope::Impl::constClosure(LambdaExpr* l, const Ty* type, const TypeCo
 {
   const Ty* t = type ? types.unqualified(types.stripRef(type)) : nullptr;
   std::vector<ConstCapture> captures;
-  if (!t || t->kind != TyKind::Lambda || !l->body || !constClosureCaptures(l, captures) || !constMayMake(captures.size()))
+  if (!t || t->kind != TyKind::Lambda || !l->body || !constClosureCaptures(l, t, captures) || !constMayMake(captures.size()))
     return std::nullopt;
   // An address of a place the run holds (by reference): what a reference capture keeps, to const where the code here names a
   // const object by it.
@@ -9446,8 +9424,8 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
       l = typed;
   std::vector<ConstCapture> captures;
   bool variadic = !l->params.empty() && l->params[l->params.size() - 1]->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(l->params[l->params.size() - 1])->isPack;
-  if (!l->body || (c->args.size() > l->params.size() && !variadic) || !closure.isObject() || !closure.parts || !constClosureCaptures(l, captures) ||
-      captures.size() != closure.parts->size())
+  if (!l->body || (c->args.size() > l->params.size() && !variadic) || !closure.isObject() || !closure.parts ||
+      !constClosureCaptures(l, closure.type, captures) || captures.size() != closure.parts->size())
     return std::nullopt;
   // A generic lambda (`[](auto a, auto b) { return a + b; }`): the instance of its call operator
   // for the template arguments the walk deduced for this call, as code generation calls it
