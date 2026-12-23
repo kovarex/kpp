@@ -1,0 +1,196 @@
+// spec: a lambda in the initializer of a static data member defined outside its class is code of that class, as the initializer is ([basic.lookup.unqual], [class.static.data]): a type's name in it, in a class or an enumeration that it declares and in a lambda inside it is the class's, not the namespace's of the same name, and it calls the private members; also for a class template's member and its explicit specialization, and for a variable of a namespace defined outside of it
+// found the Lyra server's conversion, 2026-12-23: RHIBreadcrumbs.kpp's member was "is private, named in …"; `using Cell = Inner;` in such a lambda named the namespace's Inner, silently
+struct Inner
+{
+  i8 a;
+};
+enum class Mode : i32 { one = 1 };
+
+class Holder
+{
+  struct Inner
+  {
+    i64 a;
+  };
+  enum class Mode : i32 { one = 7 };
+
+  static i32 half(i32 n) { return n / 2; }
+
+public:
+  static const i32 aliased;
+  static const i32 aggregate;
+  static i32 nested;
+  static i32 enumerated;
+  static i32 looped;
+  static i32 generic;
+  static i32 pair[2];
+  static i32 (*const later)(i32);
+};
+const i32 Holder::aliased = []
+{
+  using Cell = Inner;
+  return i32(sizeof(Cell)) + Holder::half(200);
+}();
+const i32 Holder::aggregate = []
+{
+  struct Base
+  {
+    Inner first;
+  };
+  struct Local : Base
+  {
+    Inner second;
+  };
+  return i32(sizeof(Local));
+}();
+i32 Holder::nested = []
+{
+  return []
+  {
+    struct Local
+    {
+      Inner one;
+      struct Deep
+      {
+        Inner two[2];
+      };
+    };
+    return i32(sizeof(Local)) * 100 + i32(sizeof(Local::Deep));
+  }();
+}();
+i32 Holder::enumerated = []
+{
+  enum class Own : i32 { x = i32(Mode::one) + 1, y = i32(sizeof(Inner)) };
+  return i32(Own::x) * 100 + i32(Own::y);
+}();
+i32 Holder::looped = []
+{
+  i32 n = 0;
+  for (i32 i = 0; i < 2; ++i)
+  {
+    struct Local
+    {
+      Inner one;
+    };
+    n += i32(sizeof(Local));
+  }
+  if (n > 3)
+  {
+    struct Local
+    {
+      Inner three[3];
+    };
+    n = n * 100 + i32(sizeof(Local));
+  }
+  return n;
+}();
+i32 Holder::generic = [](auto n)
+{
+  using Cell = Inner;
+  return i32(sizeof(Cell)) + Holder::half(n);
+}(100);
+i32 Holder::pair[2] = {[]
+{
+  struct Local
+  {
+    Inner one;
+  };
+  return i32(sizeof(Local));
+}(), []
+{
+  struct Local
+  {
+    Inner two[2];
+  };
+  return i32(sizeof(Local));
+}()};
+i32 (*const Holder::later)(i32) = [](i32 n) -> i32
+{
+  struct Local
+  {
+    Inner one;
+
+    i32 get(i32 k)
+    {
+      Inner cell{k};
+      return i32(sizeof(cell)) + i32(cell.a);
+    }
+  };
+  return Local().get(n);
+};
+
+namespace area
+{
+  struct Inner
+  {
+    i32 a;
+  };
+  extern i32 value;
+  extern i32 (*const call)();
+}
+i32 area::value = []
+{
+  struct Local
+  {
+    Inner one;
+  };
+  return i32(sizeof(Local));
+}();
+i32 (*const area::call)() = []
+{
+  struct Local
+  {
+    Inner one;
+  };
+  using Cell = Inner;
+  return i32(sizeof(Local)) * 10 + i32(sizeof(Cell));
+};
+
+template<typename T>
+struct Box
+{
+  struct Inner
+  {
+    T a[3];
+  };
+  static i32 made;
+  static i32 (*const call)();
+};
+template<typename T>
+i32 Box<T>::made = []
+{
+  struct Local
+  {
+    Inner one;
+    T two;
+  };
+  return i32(sizeof(Local));
+}();
+template<typename T>
+i32 (*const Box<T>::call)() = []
+{
+  struct Local
+  {
+    Inner one;
+    T two;
+  };
+  using Cell = Inner;
+  return i32(sizeof(Local)) * 100 + i32(sizeof(Cell));
+};
+template<>
+i32 Box<i64>::made = []
+{
+  struct Local
+  {
+    Inner one;
+  };
+  return i32(sizeof(Local)) * 100;
+}();
+
+i32 main()
+{
+  std::println(Holder::aliased, " ", Holder::aggregate, " ", Holder::nested, " ", Holder::enumerated, " ", Holder::looped, " ", Holder::generic);
+  std::println(Holder::pair[0], " ", Holder::pair[1], " ", Holder::later(1), " ", area::value, " ", area::call());
+  std::println(Box<i8>::made, " ", Box<i32>::made, " ", Box<i64>::made, " ", Box<i8>::call(), " ", Box<i64>::call());
+  return 0;
+}

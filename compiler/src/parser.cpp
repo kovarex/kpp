@@ -4386,9 +4386,11 @@ namespace
         v->requiresClause = templ.requiresClause;
         adoptRequiresParams(v->requiresClause, v);
         // A variable template's initializer belongs to it, as a concept's does: the parameters of
-        // a requires-expression in it (`requires (T& t) { t.begin(); }`) name its parameters.
+        // a requires-expression in it (`requires (T& t) { t.begin(); }`) name its parameters. And that of a static member
+        // defined outside its class, whose lambdas are code of the class: until 2026-12-23 `Node* const Node::first = []() {
+        // return new Crumb(1); }();` had "Crumb::Crumb is private, named in __lambda_..." of a Crumb that has the friend Node.
         Decl* savedParent = currentParent;
-        if (templ.present && !templ.params.empty())
+        if ((templ.present && !templ.params.empty()) || v->name.parts.size() > 1)
           currentParent = v;
         parseInitializer(v);
         currentParent = savedParent;

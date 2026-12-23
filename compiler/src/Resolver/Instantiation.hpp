@@ -500,9 +500,10 @@
   // (at: a token of d's code whose names are asked for, so that what the functions around it, d too when it is one, declare
   // before it is in sight as well)
   void declContextFor(Decl* d, DeclContext& out, uint32_t at = UINT32_MAX);
-  // The class (or the kpp enum) whose member f, defined outside it, is: what f's parameters and body are in. Null for a
-  // function defined in its class and for a namespace's.
-  Scope* classAroundCode(FunctionDecl* f);
+  // The class (or the kpp enum) whose member d, a function or a static data member defined outside it, is: what f's
+  // parameters and body, or the member's initializer, are in. Null for one defined in its class, for a namespace's and for
+  // any other declaration.
+  Scope* classAroundCode(Decl* d);
 
   // Declared type of a declaration, seen through an optional substitution (for members of
   // template instantiations). Non-dependent results are cached on the declaration, and one under a substitution in

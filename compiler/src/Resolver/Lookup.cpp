@@ -473,10 +473,12 @@ auto GlobalScope::Impl::lexicalScopeOf(Decl* d) -> Scope*
     // What a member function defined outside its class declares, its parameters too, is in the class ([basic.lookup.unqual]
     // 7): `using Cell = Inner;` in `i32 Holder::size() {...}` is of Holder's Inner. Its template parameters are written before
     // the class's name. Until 2026-12-22 it was in the namespace the definition is written in: a using-declaration in such a
-    // body brought the namespace's functions of the name, silently, where the class declares its own.
-    if (p->kind == NodeKind::FunctionDecl && inside->kind != NodeKind::TemplateParamDecl)
+    // body brought the namespace's functions of the name, silently, where the class declares its own. So is what a lambda in
+    // the initializer of a static member defined outside its class names and declares: until 2026-12-23 `sizeof(Inner)` in
+    // `i32 Holder::size = [] { ... }();` was that of the namespace's Inner, silently.
+    if ((p->kind == NodeKind::FunctionDecl || p->kind == NodeKind::VariableDecl) && inside->kind != NodeKind::TemplateParamDecl)
     {
-      if (Scope* cls = classAroundCode(static_cast<FunctionDecl*>(p)))
+      if (Scope* cls = classAroundCode(p))
         return cls;
     }
     else if (p->ownScope)

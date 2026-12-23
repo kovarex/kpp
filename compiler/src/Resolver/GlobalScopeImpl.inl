@@ -208,7 +208,9 @@
   // Each guide that names a class template, and the function made of it, with that template, whose code it is.
   std::unordered_map<const Decl*, Decl*> guideClasses;
   std::vector<std::unique_ptr<FunctionDecl>> guideFunctions;
-  std::unordered_map<FunctionDecl*, std::vector<Scope*>> localTypesOfOutOfLine; // Scopes of classes and enums declared in their bodies.
+  // The scopes of classes and enums that the body of a function defined outside its class or namespace declares, or a lambda
+  // that initializes a variable defined so (attachLocalTypes).
+  std::unordered_map<Decl*, std::vector<Scope*>> localTypesOfOutOfLine;
   std::vector<Scope*> scopesWithUsingEnums; // `using enum E;` in them: resolved once by finishIndex, before parallel lookups
   std::unordered_map<Decl*, VariableDecl*> variableDefinitions;    // Static data member -> its `T C::x = ...;` definition.
   // A class template's static data member -> its explicit specialisations for single instances

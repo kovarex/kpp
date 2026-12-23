@@ -130,6 +130,15 @@ auto GlobalScope::Impl::checkDefinedAround(Decl* d, const QualifiedName& name, c
                        ", which is not around " + home + " (a definition outside its namespace or class stands in a namespace around it)");
 }
 
+auto GlobalScope::Impl::attachLocalTypes(Decl* d, Scope* scope) -> void
+{
+  // `void A::f() { struct Local { Inner i; }; }`, `const int A::size = [] { struct Local { Inner i; }; ... }();`: A's Inner
+  // (until 2026-12-23 the namespace's in a variable's, silently).
+  if (auto it = localTypesOfOutOfLine.find(d); it != localTypesOfOutOfLine.end())
+    for (Scope* local : it->second)
+      local->parent = scope;
+}
+
 auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached, std::vector<std::pair<FunctionDecl*, Scope*>>& ownerless) -> void
 {
   for (auto& [f, context] : deferredFunctions)
@@ -174,9 +183,7 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached, st
     if (l.scope && (member || l.scope->kind == ScopeKind::Namespace))
     {
       checkDefinedAround(f, f->name, context, l.scope);
-      if (auto it = localTypesOfOutOfLine.find(f); it != localTypesOfOutOfLine.end())
-        for (Scope* local : it->second)
-          local->parent = l.scope; // a class declared in `void A::f() {...}` sees A's members
+      attachLocalTypes(f, l.scope);
     }
     // A kpp enum's method defined outside the enum (`i32 Dir::code(i32 k) const {...}`) is its member as a class's is: its
     // declaration's `static` and the enum's `this` (owningClassOf). Until 2026-12-13 it was attached to nothing and
@@ -207,7 +214,7 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached, st
       ownerless.emplace_back(f, context);
   }
   deferredFunctions.clear();
-  localTypesOfOutOfLine.clear();
+  std::erase_if(localTypesOfOutOfLine, [](const auto& entry) { return entry.first->kind == NodeKind::FunctionDecl; }); // (finishIndex attaches the variables)
 }
 
 auto GlobalScope::Impl::declareElaborated(ParsedFile& file, ParsedFile::ElaboratedName& e) -> void
@@ -1319,10 +1326,12 @@ auto GlobalScope::Impl::indexLocalTypes(Stmt* s, Scope* scope, FunctionDecl* f, 
               ahead->ownScope = own;
             forward->erase(it);
           }
-        if (own && f->name.parts.size() > 1)
+        // (f the function that a lambda's body in a variable's initializer has: the variable's code, LambdaExpr::ownFunction)
+        auto* v = f->parent && f->parent->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(f->parent) : nullptr;
+        if (own && (f->name.parts.size() > 1 || (v && v->name.parts.size() > 1)))
         {
           std::lock_guard lock(deferredMutex);
-          localTypesOfOutOfLine[f].push_back(own);
+          localTypesOfOutOfLine[f->name.parts.size() > 1 ? static_cast<Decl*>(f) : v].push_back(own);
         }
         lambdasOf(d);
       }

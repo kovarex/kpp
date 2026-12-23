@@ -18,6 +18,8 @@
   // file's front, not of space's (which it was, silently, until 2026-12-23).
   std::unordered_map<const FunctionDecl*, Scope*> nameWrittenIn;
   void attachOutOfLine(std::vector<FunctionDecl*>& attached, std::vector<std::pair<FunctionDecl*, Scope*>>& ownerless);
+  // d, a definition outside its class or namespace, is code of scope: the classes and enums declared in it see its names.
+  void attachLocalTypes(Decl* d, Scope* scope);
   // The out-of-line definition d of name, a member of nothing that context sees: an error, as in C++ ([dcl.meaning] 1).
   void reportNoOwner(const Decl* d, const QualifiedName& name, Scope* context);
   // The definition d, written in context, of a member of the namespace, class or enumeration `of` by its qualified name: an

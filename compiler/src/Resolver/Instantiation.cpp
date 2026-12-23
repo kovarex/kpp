@@ -4745,24 +4745,26 @@ auto GlobalScope::Impl::elementOfParameter(ParamDecl* pd, const Ty* pattern, std
   return expansion && expansion->kind == TyKind::Expansion ? elementForm(expansion, packs) : nullptr;
 }
 
-auto GlobalScope::Impl::classAroundCode(FunctionDecl* f) -> Scope*
+auto GlobalScope::Impl::classAroundCode(Decl* d) -> Scope*
 {
-  if (f->name.parts.size() < 2)
+  auto* f = d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
+  auto* v = d->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(d) : nullptr;
+  if ((!f && !v) || (f ? f->name : v->name).parts.size() < 2)
     return nullptr;
   // `int Flag<true>::f(Inner i)`: the specialisation's scope
-  if (auto it = specializationMembers.find(f); it != specializationMembers.end())
+  if (auto it = specializationMembers.find(d); it != specializationMembers.end())
     return it->second;
-  if (auto it = outOfLineScope.find(f); it != outOfLineScope.end())
+  if (auto it = f ? outOfLineScope.find(f) : outOfLineScope.end(); it != outOfLineScope.end())
     return it->second; // (as finishIndex attached it)
-  QualifiedName qualifier = f->name;
+  QualifiedName qualifier = f ? f->name : v->name;
   qualifier.parts.count -= 1;
-  LocalStack params(f);
-  for (Decl* tp : f->templateParams)
+  LocalStack params(d);
+  for (Decl* tp : d->templateParams)
     params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
-  Lookup l = lookupQualified(qualifier, lexicalScopeOf(f), &params, 0);
+  Lookup l = lookupQualified(qualifier, lexicalScopeOf(d), &params, 0);
   // An instance's copy of a specialisation's member: that specialisation's scope too, whose members the body reads
   // (`R r;` in `template <typename T> usize P<T, bool>::g()` is P<T, bool>'s R, never the primary template's).
-  Scope* cls = copiedSpecializationScope(f, qualifier, l, params);
+  Scope* cls = f ? copiedSpecializationScope(f, qualifier, l, params) : nullptr;
   if (!cls)
     cls = l.scope;
   return cls && (cls->kind == ScopeKind::Class || cls->kind == ScopeKind::Enum) ? cls : nullptr; // (a kpp enum's method: the enum's)
@@ -4781,17 +4783,8 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out, uint32_t at) -
   {
     // `const PositionFunction Belt::functions[2][2] = {...}` outside its class: the class scope,
     // as C++ has it for what follows the name (the initializer's `AlignTo::Begin`).
-    auto* v = static_cast<VariableDecl*>(d);
-    QualifiedName qualifier = v->name;
-    qualifier.parts.count -= 1;
-    LocalStack params(v);
-    for (Decl* tp : v->templateParams)
-      params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
-    Lookup l = lookupQualified(qualifier, out.scope, &params, 0);
-    if (auto it = specializationMembers.find(d); it != specializationMembers.end())
-      out.scope = it->second; // `template<class T> int Box<T*>::made = 20;`: the partial specialisation's scope
-    else if (l.scope && l.scope->kind == ScopeKind::Class)
-      out.scope = l.scope;
+    if (Scope* cls = classAroundCode(d))
+      out.scope = cls;
   }
   for (Decl* p = d; p; p = p->parent)
     if (p != d && (p->kind == NodeKind::ClassDecl || p->kind == NodeKind::EnumDecl) && p->ownScope)
@@ -4800,7 +4793,7 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out, uint32_t at) -
     {
       // `int Box::f(const Terminal t) const` outside its class: the class scope, as C++ has it,
       // for the function and everything declared inside it.
-      if (Scope* cls = classAroundCode(static_cast<FunctionDecl*>(p)))
+      if (Scope* cls = classAroundCode(p))
       {
         if (p->flags & DF_Friend)
           out.params.befriending = out.scope;

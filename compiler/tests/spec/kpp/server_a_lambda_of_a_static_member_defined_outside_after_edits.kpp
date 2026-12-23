@@ -1,0 +1,195 @@
+// spec: a compile server's builds follow edits of a lambda that initializes a static data member outside its class, of a class it declares and of the class whose names it reads: a member's type, a nested class taken out so that the namespace's is meant, one put back
+// found 2026-12-23, with such lambdas
+//--- step: the program
+i32 main()
+{
+  std::println(Holder::size, " ", Holder::call(1));
+  return 0;
+}
+// expect: 8 1009
+//--- file: holder.kpp
+struct Inner
+{
+  i8 a;
+};
+struct Holder
+{
+  struct Inner
+  {
+    i64 a;
+  };
+  static const i32 size;
+  static i32 (*const call)(i32);
+};
+const i32 Holder::size = []
+{
+  struct Local
+  {
+    Inner one;
+  };
+  return i32(sizeof(Local));
+}();
+//--- file: call.kpp
+i32 (*const Holder::call)(i32) = [](i32 n) -> i32
+{
+  struct Local
+  {
+    Inner one;
+
+    i32 get() const { return i32(sizeof(Inner)); }
+  };
+  return n * 1000 + Local().get() + 1;
+};
+//--- step: the nested class is smaller
+i32 main()
+{
+  std::println(Holder::size, " ", Holder::call(1));
+  return 0;
+}
+// expect: 4 1005
+//--- file: holder.kpp
+struct Inner
+{
+  i8 a;
+};
+struct Holder
+{
+  struct Inner
+  {
+    i32 a;
+  };
+  static const i32 size;
+  static i32 (*const call)(i32);
+};
+const i32 Holder::size = []
+{
+  struct Local
+  {
+    Inner one;
+  };
+  return i32(sizeof(Local));
+}();
+//--- file: call.kpp
+i32 (*const Holder::call)(i32) = [](i32 n) -> i32
+{
+  struct Local
+  {
+    Inner one;
+
+    i32 get() const { return i32(sizeof(Inner)); }
+  };
+  return n * 1000 + Local().get() + 1;
+};
+//--- step: the lambda's class has two
+i32 main()
+{
+  std::println(Holder::size, " ", Holder::call(1));
+  return 0;
+}
+// expect: 4 1009
+//--- file: holder.kpp
+struct Inner
+{
+  i8 a;
+};
+struct Holder
+{
+  struct Inner
+  {
+    i32 a;
+  };
+  static const i32 size;
+  static i32 (*const call)(i32);
+};
+const i32 Holder::size = []
+{
+  struct Local
+  {
+    Inner one;
+  };
+  return i32(sizeof(Local));
+}();
+//--- file: call.kpp
+i32 (*const Holder::call)(i32) = [](i32 n) -> i32
+{
+  struct Local
+  {
+    Inner two[2];
+
+    i32 get() const { return i32(sizeof(Local)); }
+  };
+  return n * 1000 + Local().get() + 1;
+};
+//--- step: the class has none, the namespace's is meant
+i32 main()
+{
+  std::println(Holder::size, " ", Holder::call(1));
+  return 0;
+}
+// expect: 1 1003
+//--- file: holder.kpp
+struct Inner
+{
+  i8 a;
+};
+struct Holder
+{
+  static const i32 size;
+  static i32 (*const call)(i32);
+};
+const i32 Holder::size = []
+{
+  struct Local
+  {
+    Inner one;
+  };
+  return i32(sizeof(Local));
+}();
+//--- file: call.kpp
+i32 (*const Holder::call)(i32) = [](i32 n) -> i32
+{
+  struct Local
+  {
+    Inner two[2];
+
+    i32 get() const { return i32(sizeof(Local)); }
+  };
+  return n * 1000 + Local().get() + 1;
+};
+//--- step: an alias in one lambda, and the nested class again
+i32 main()
+{
+  std::println(Holder::size, " ", Holder::call(1));
+  return 0;
+}
+// expect: 2 1005
+//--- file: holder.kpp
+struct Inner
+{
+  i8 a;
+};
+struct Holder
+{
+  struct Inner
+  {
+    i16 a;
+  };
+  static const i32 size;
+  static i32 (*const call)(i32);
+};
+const i32 Holder::size = []
+{
+  using Cell = Inner;
+  return i32(sizeof(Cell));
+}();
+//--- file: call.kpp
+i32 (*const Holder::call)(i32) = [](i32 n) -> i32
+{
+  struct Local
+  {
+    Inner two[2];
+
+    i32 get() const { return i32(sizeof(Local)); }
+  };
+  return n * 1000 + Local().get() + 1;
+};
