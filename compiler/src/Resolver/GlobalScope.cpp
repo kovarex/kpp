@@ -4204,6 +4204,34 @@ void GlobalScope::forEachInstanceCopy(const std::function<void(Node* copy, const
   }
 }
 
+void GlobalScope::forEachFunctionInstance(const std::function<void(const FunctionInstance& instance)>& visit)
+{
+  for (Impl::InstanceShard& shard : impl->instanceShards)
+  {
+    std::lock_guard lock(shard.mutex);
+    for (auto& [key, record] : shard.map)
+    {
+      if (!record->body && !record->lambda)
+        continue;
+      // (the key: the declaration, the type of `this`, then each parameter with its argument: claimInstance)
+      FunctionInstance instance;
+      instance.body = record->body;
+      instance.lambda = record->lambda;
+      instance.source = record->recheck && record->recheck->source ? record->recheck->source : record->of;
+      if (key.size() >= 16)
+        memcpy(&instance.thisType, key.data() + 8, 8);
+      for (size_t at = 16; at + 16 <= key.size(); at += 16)
+      {
+        std::pair<Decl*, const Ty*> pair;
+        memcpy(&pair.first, key.data() + at, 8);
+        memcpy(&pair.second, key.data() + at + 8, 8);
+        instance.args.pairs.push_back(pair);
+      }
+      visit(instance);
+    }
+  }
+}
+
 void GlobalScope::forEachListedName(const ParsedFile& file, const std::function<void(const QualifiedName& name, uint32_t token, const std::vector<Decl*>& named)>& visit) const
 {
   for (const ParsedFile::AudienceList& list : file.audienceLists)

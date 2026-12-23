@@ -214,6 +214,9 @@ reading its files. Ask it before grep and before reading whole files (`kpp query
 | the data members and containers that hold a type, and the lambdas that capture it | `kpp query references Inserter --as field` |
 | what a function can write: the fields and globals it and everything it calls change, by class; which function writes each | `kpp query effects Inserter::update [--reads] [--depth 1] [--functions]` |
 | what a function calls; how one function reaches another | `kpp query callees Inserter::update [--depth 2]`, `kpp query path Inserter::update Inserter::moveHandTo` |
+| everything it can run, given what is known of the state and its object (effects, callees and path take these too) | `kpp query reach Lab::update --as Lab --assume "CausalGroups::running != nullptr" [--effects]` |
+| what owns the objects of a class, up to what nothing owns | `kpp query owners FluidSegment` |
+| the functions and classes changed since a revision | `kpp query changed --since master` |
 | the types and chosen overloads on a line, or an expression's type | `kpp query type src/Entity/Inserter.kpp:120 [hand.position()]` |
 | a class's size, offsets and padding | `kpp query layout Inserter` |
 | its code at another revision (a branch, without a checkout), or what changed in it since | `kpp query body Inserter::update --rev master`, `--diff master` (`--rev`: also members, outline, find) |

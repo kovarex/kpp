@@ -1286,6 +1286,18 @@ public:
   void forEachInstanceCopy(const ParsedFile& file, const std::function<void(Node* copy, const Decl* source)>& visit);
   // The same for every file at once, with the file each copy's tokens index (`kpp --lsp`'s rename).
   void forEachInstanceCopy(const std::function<void(Node* copy, const Decl* source, const ParsedFile& file)>& visit);
+  // The instances' own copies of functions and of generic lambdas' bodies, each with what it is an instance of: its template's
+  // arguments and its class's (args), and the class instance it is a member of (thisType, null for none). `kpp query`'s calls
+  // of one instance.
+  struct FunctionInstance
+  {
+    FunctionDecl* body = nullptr;
+    LambdaExpr* lambda = nullptr; // a generic lambda's call operator's (body is null then)
+    const Decl* source = nullptr;
+    const Ty* thisType = nullptr;
+    TemplateArgs args;
+  };
+  void forEachFunctionInstance(const std::function<void(const FunctionInstance& instance)>& visit);
   // The names in a file's lists of functions and classes as audiences (design.md 15, `private(Inserter::update, Belt)`), each
   // with its first token and the declarations it names, every overload's of a function: `kpp --lsp`'s references of them.
   void forEachListedName(const ParsedFile& file, const std::function<void(const QualifiedName& name, uint32_t token, const std::vector<Decl*>& named)>& visit) const;

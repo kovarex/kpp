@@ -1,0 +1,197 @@
+// Machines updated in passes on several threads: what a pass can run, given what is known in one.
+class Pass
+{
+public:
+  // Puts work off to the end of the pass; false outside one, where the caller does it at once.
+  static bool defer(std::Function<void()>&& action)
+  {
+    if (!Pass::current)
+      return false;
+    Pass::current->actions.push_back(std::move(action));
+    return true;
+  }
+
+  static bool owns(i32 id) { return Pass::current && Pass::current->first == id; }
+
+  void finish()
+  {
+    for (std::Function<void()>& action : this.actions)
+      action();
+  }
+
+  static thread_local Pass* current = nullptr;
+  std::Vector<std::Function<void()>> actions;
+  std::Vector<i32> progress;
+  i32 first = 0;
+  bool isPlatform = false;
+};
+
+i32 alertsShown = 0;
+
+void showAlert() { ++alertsShown; }
+
+struct Tank
+{
+  i32& level() { return this.amount; }
+
+  i32 amount = 0;
+};
+
+class Machine
+{
+public:
+  virtual void update() { this.work(); }
+  virtual void onStop() {}
+
+  void stop()
+  {
+    this.active = false;
+    this.onStop();
+  }
+
+  void work() { ++this.worked; }
+
+  bool active = true;
+  i32 worked = 0;
+  Tank tank;
+  Machine* target = nullptr;
+};
+
+enum class Mode : u8
+{
+  Idle,
+  Busy
+};
+
+class Laboratory : public Machine
+{
+public:
+  virtual void update() override
+  {
+    super::update();
+    this.addProgress(1);
+    this.transmit(2);
+    if (this.worked > 10)
+      this.stop();
+  }
+
+  virtual void onStop() override { this.stopped = true; }
+
+  void addProgress(i32 by)
+  {
+    if (Pass* pass = Pass::current)
+    {
+      pass->progress.push_back(by);
+      return;
+    }
+    showAlert();
+  }
+
+  void transmit(i32 value)
+  {
+    if (Pass::defer([&this, value] { this.transmit(value); }))
+      return;
+    this.sent += value;
+  }
+
+  // Runs once the pass is over, unless the pass owns it.
+  void hand(i32 id)
+  {
+    if (!Pass::owns(id) && Pass::defer([&this, id] { this.hand(id); }))
+      return;
+    showAlert();
+  }
+
+  void outside()
+  {
+    assert(!Pass::current);
+    showAlert();
+  }
+
+  void platformWork()
+  {
+    if (Pass::current->isPlatform || Pass::current == nullptr)
+      showAlert();
+    this.active ? this.work() : showAlert();
+  }
+
+  void act()
+  {
+    switch (this.mode)
+    {
+      case Mode::Idle:
+        showAlert();
+      case Mode::Busy:
+        this.work();
+    }
+  }
+
+  void drain()
+  {
+    i32& level = this.target->tank.amount;
+    level -= 1;
+    this.tank.level() = 0;
+    static i32 drains = 0;
+    if (++drains > 100)
+      drains = 0;
+  }
+
+  Mode mode = Mode::Idle;
+  bool stopped = false;
+  i32 sent = 0;
+};
+
+class Miner : public Machine
+{
+public:
+  virtual void onStop() override { showAlert(); }
+};
+
+class Slot
+{
+public:
+  ~Slot() { showAlert(); }
+};
+
+class SlotRow
+{
+public:
+  ~SlotRow() = default;
+
+  Slot slot;
+};
+
+class Factory
+{
+public:
+  void run()
+  {
+    for (Machine^& machine : this.machines)
+      machine->update();
+    if (this.onDone)
+      this.onDone();
+  }
+
+  void watch() { this.setDone([] { showAlert(); }); }
+  void setDone(std::Function<void()> done) { this.onDone = std::move(done); }
+
+  std::Vector<Machine^> machines;
+  std::Function<void()> onDone;
+};
+
+Factory mainFactory;
+
+struct Passes
+{
+  // Whether a machine waits for the main thread, by its type.
+  template<class T>
+  static bool mustWait(T& machine)
+  {
+    if constexpr (std::isSame<T, Laboratory>)
+      return machine.mode == Mode::Busy;
+    machine.onStop();
+    return machine.active;
+  }
+
+  static bool any(Laboratory& laboratory, Miner& miner) { return Passes::mustWait(laboratory) || Passes::mustWait(miner); }
+};

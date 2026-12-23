@@ -33,20 +33,30 @@ files. `kpp query --help` lists the tools:
 | `replace NAME [--text TEXT] [--from FILE] [--line N]` | writes the declaration's file with a new text in its place, and answers the new lines' range ("Edits by name") |
 | `insertAfter NAME [--text TEXT] [--from FILE] [--line N]` | writes the declaration's file with a new text after its last line ("Edits by name") |
 | `edit NAME [--old TEXT] [--new TEXT] [--old-from FILE] [--new-from FILE] [--line N]` | writes the declaration's file with the one place its lines hold `--old` changed to `--new` ("Edits by name") |
-| `effects NAME... [--line N] [--limit N] [--reads] [--depth N] [--functions]` | the data members and globals a function and everything it can call write, a line per class with each one's number of writing functions; `--functions`: each with the first function found to write it ("What a function can write") |
-| `callees NAME... [--line N] [--limit N] [--depth N]` | the functions a function calls, each once with its first call's place, by depth ("Calls") |
-| `path FROM TO` | one shortest chain of calls from a function to another, or that there is none ("Calls") |
+| `effects NAME... [--line N] [--limit N] [--reads] [--depth N] [--functions] [--sites] [RULES]` | the data members and globals a function and everything it can call write, a line per class with each one's number of writing functions; `--functions`: each with the first function found to write it; `--sites`: every write, with the path of what it writes ("What a function can write") |
+| `callees NAME... [--line N] [--limit N] [--depth N] [--sites] [RULES]` | the functions a function calls, each once with its first call's place, by depth; `--sites`: every call, with its object ("Calls") |
+| `path FROM TO [RULES]` | one shortest chain of calls from a function to another, or that there is none ("Calls") |
+| `reach NAME... [--line N] [--limit N] [--depth N] [--effects] [--reads] [RULES]` | every function that some functions can run, as one walk from all of them, each once with the call that reaches it first ("What can run") |
+| `graph [--under PATH] [--limit N] [--lambdas] --format jsonl` | the calls, reads and writes of every function of the program, or of the files under a path ("Records") |
+| `owners NAME... [--line N] [--limit N]` | the data members and globals that hold a class by value or by an owning pointer, then what holds theirs, up to what nothing owns ("What owns a class") |
+| `changed --since REV\|FILE [--stamp FILE] [--limit N]` | the functions and classes changed against a revision or a stamp ("What changed") |
 | `type FILE:LINE [EXPRESSION]` | the types of the `auto` locals declared on the line and of the calls made there, each call with the overload it resolved to; with an expression, its type ("Types and layouts") |
 | `layout NAME...` | a class's or struct's size and alignment and each part's offset, size and padding ("Types and layouts") |
 | `outline FILE... [--depth N] [--rev REV]` | a file's declarations nested as they are, each with its line and declaration (its kind too where the text does not show it: none for a function, a variable, an enumerator or an alias); `--depth N` those nested N deep or less, a namespace's contents as deep as itself (0: the file's classes and functions; 1: their members too, not their nested types'), a declaration cut so with the number in it; `--rev`: the file's at a revision |
 | `check [--since-last] [--client NAME]` | what was checked (the target when one, the configuration, with tests), the project's folder by its name and its git branch, and its errors and warnings: one of a message `path:line:column: severity: message`, several of one message that message once with their count and their places by file, at most 5 a file, the project's files first; `--since-last`: only what changed since this client's last such check ("What a check changed") |
 
-Every tool that writes no file takes `--max-chars N` and `--cursor CURSOR` ("Long answers").
+Every tool that writes no file takes `--max-chars N` and `--cursor CURSOR` ("Long answers"). RULES are what `effects`,
+`callees`, `path` and `reach` take as known: `--assume`, `--as`, `--types`, `--types-under`, `--instantiation`,
+`--lambdas`, `--without-lambdas-passed-to`, `--cut` and `--cut-file` ("What can run"). These, `references`, `body`, `implementations`,
+`outline`, `owners`, `changed` and `graph` answer `--format jsonl` with an object a line ("Records"; `path` does not).
+`body --only function` (`class`, `variable`) refuses a name, a place too, that is anything else.
 
 A name is written as code writes it, and the tail of a qualified name is enough (`grow`, `Box::grow`,
 `geometry::Shape::grow`); a class's member that only a base declares is found there, as C++ finds it. A file's
 private declaration is named as code writes it, without the file's tag the IR gives it (`Doubling.kpp@7435d6d3::`),
-since an answer's place names the file; a name with that tag is taken too, of that file's declarations alone. `--line N`, or
+since an answer's place names the file; a name with that tag is taken too, of that file's declarations alone. A function's
+id, its qualified name with its parameters' types (`Box::grow(i32)`, `Box::volume() const`), picks that overload and
+stays as it is when lines move; parentheses that are no overload's parameters are a call's and pick none. `--line N`, or
 `NAME:LINE` for one name of several, picks one of several declarations so named (overloads): the one whose name is
 on that line, as `find` and `declaration` give it (`Box::grow:14`), else the one whose text holds it, so a use's
 line from `references` names the function it is in. A place, `FILE.kpp:LINE`, is a name too, in every tool that
@@ -123,8 +133,8 @@ functions with a write, or a read, among their uses. The language server's highl
 
 `references TYPE --as field` (Queries::holders) answers what holds a class, a struct or an enum instead of where its
 name is used: the data members whose types have it, each marked how (`by value`, `pointer`, `reference`, `owning
-pointer` for `T^` and `std::UniquePtr<T>`), also as a template's argument at any depth (`std::Vector<T*>`,
-`std::HashMap<ID, T^>`), through aliases, by file and line with the member's declaration; then the lambdas that
+pointer` for `T^` and `std::UniquePtr<T>`), also as a template's argument at any depth (`std::Vector<T*>`, marked
+`elements: pointer`, `std::HashMap<ID, T^>`), through aliases, by file and line with the member's declaration; then the lambdas that
 capture it by a capture written out (`[box]`, `[&box]`, `[&this]` in a member function of the class), with the
 function each is in. What a default capture (`[&]`, `[=]`) takes is not listed, and the answer says so. The type is
 the one named: a member that holds a base or a derived class of it is not listed. A function's parameter and result
@@ -133,21 +143,58 @@ query, and nothing of it is kept.
 
 ### What a function can write
 
-`effects FUNCTION` (Queries::effects) gives the data members and globals written by the function and by every
+`effects FUNCTION` (CallQueries::effects) gives the data members and globals written by the function and by every
 function it can call, at any depth, a line per class (globals first): its members written, each with the number of
 functions that write it when more than one (`Depot: boxes (2), last`); `--functions` lists each on a line of its own
 with the first function found to write it and that write's place. `--reads` adds those that are only read (after
-`reads` on the class's line). It walks from the function over the uses in each
-function's text ("Reads and writes" says which use is a write): a call adds the function called, a call of a virtual
-function every override in the derived classes too, a written operator its operator function, a construction the
-constructor overload resolution gives it; a lambda written in a function is part of its text. The functions visited
-are freed with the answer. What the walk cannot see is said, never left out: calls through a function pointer or a
-`std::Function` are listed as "calls it cannot follow (N)" with their places, since their target may write anything;
-the functions reached that have no body in the program (imported C, built in) are listed by name. The destructors a
-function runs are calls too: a local's or a temporary's at its scope's end, a member's and a base's after a
-destructor's body, and an owning pointer's (`T^`, `std::UniquePtr<T>`), whose destructor deletes what it owns. The answer stops at `--limit` (200)
-data members and globals and counts the rest; `--depth N` follows no more than N calls from the function (0: its own
-code) and counts the calls beyond.
+`reads` on the class's line). A `thread_local` one and a function's static local are marked (`drains [static]`). The
+walk is that of "Calls", over the uses in each function's code ("Reads and writes" says which use is a write). A write
+through the reference a function returns (`tank.level() = 0`) writes what that function's returns name. The functions
+visited are freed with the answer. What the walk cannot see is said, never left out: calls through a function pointer
+or a `std::Function` are listed as "calls it cannot follow (N)" with their places, since their target may write
+anything; the functions reached that have no body in the program (imported C, built in) are listed by name. The answer
+stops at `--limit` (200) data members and globals and counts the rest; `--depth N` follows no more than N calls from
+the function (0: its own code) and counts the calls beyond.
+
+`--sites` lists every write (and read) with its line and column and the path of what it writes from the first thing
+named: `amount  written in Laboratory::drain  src/Passes.kpp:131:36  through this.target->tank.amount`. A local
+reference, or a pointer nothing changes, is what it was given; a range for's variable is `[]` of its range. The path
+starts at `this`, a parameter, a local, a global, a `thread_local` or what a function gives: whether two passes can
+hold the same object is asked of that start and of `owners`.
+
+### What can run
+
+`effects`, `callees`, `path` and `reach` leave out what these rules exclude:
+
+- `--assume EXPRESSION` (repeatable): the expression is true wherever the code asks it, and what that makes unreachable
+  is left out. It is names joined by `->` and `.` (`CausalGroups::running->owner->platformPass`), a call without its
+  arguments (`Pass::owns()`: whatever they are), `!`, a comparison with `nullptr`, `true`, `false` or an enumerator, and
+  several of those joined by `&&`. A data member's name (`Machine::active`) is that of any object. The compiler's tree is
+  followed in the order it runs: an `if` and `if` with a declaration, `!`, `&&`, `||`, `?:`, loops, a `switch` on an
+  enumerator, what follows a `return`, `break`, `continue`, `throw`, a failing `assert` or `release_assert` and a call
+  that cannot come back. A local that keeps its first value is that value, and a call of a function that is not
+  virtual is what its returns give when they agree, so `if (Pass::defer(...)) return;` ends the function where
+  `defer` gives true. Nothing is left out of a function with a label or inside a `for constexpr`. The answer notes an
+  assumption no code reached asks, and code reached that writes what it is of.
+- `--as CLASS`: the function runs on an object of that class, exactly. A virtual call on `this` runs that class's
+  function, also in the functions called on `this` in turn. In a constructor and a destructor, the object is of the
+  constructor's class with no `--as`.
+- `--types CLASS,CLASS...`: the objects there are, exactly of these classes (`+CLASS`: of it or any derived from it). A
+  virtual call and a `delete` run what an object of one of them would; `--types-under BASE,BASE...`: only where the
+  object's static class is one of these or derives from one, any other call running every override. A call none can receive is listed.
+- `--instantiation T=Inserter`: a template function's instances with that argument alone.
+- `--lambdas`: a lambda is a function of its own, `FUNCTION::lambda#N` (the Nth written in it), listed with where it goes
+  (`passed to Pass::defer (argument 1)`, `stored in this.onDone`, `called here`, `returned`). A call through a
+  `std::Function` or a function pointer then also runs the lambdas and functions the program is known to put into that
+  variable, through parameters, assignments and lists; it stays among the calls that cannot be followed, as there may be
+  others.
+- `--without-lambdas-passed-to NAME,NAME...`: a lambda written as an argument of these functions is not followed (it runs
+  later); the answer counts them.
+- `--cut WHAT`, `--cut-file FILE` (one a line, `#` before a comment): functions that are listed and not entered, by name,
+  by a pattern (`*::getDump`) or by a path (`src/Gui/`).
+
+`reach NAME...` gives every function that any of the names can run, by depth, each with the call that reached it first;
+`--effects` its writes too, and those of the functions named (`--reads`: and reads).
 
 ### Another revision
 
@@ -231,17 +278,68 @@ too.
 
 ### Calls
 
-`callees FUNCTION` (Queries::walkCalls, the walk `effects` makes) gives the functions it calls, each once with the
-place of its first call: those its code names, the operators and constructors it calls without naming them, the
-destructors it runs, and every override of a virtual function it calls (marked `an override of`). `--depth N`
-follows N calls from it (default 1, its own code's), each function under the depth it is first reached at with the
-function and place of that call; the calls beyond the depth are counted, and those through a function pointer or a
-`std::Function` are listed apart. `--limit` (200) cuts each list.
+`callees FUNCTION` (CallQueries::called over CallGraph::read) gives the functions it calls, each once with the
+place of its first call: those its code names, the operators, conversions and constructors it calls without naming them
+(a data member's or a base's too, where its class writes no constructor), a range for's `begin` and `end`, the
+destructors it runs, and what a virtual call can run: the function, and its overrides in the classes derived from the
+object's static class (marked `an override of`). A call written with its class (`super::update()`, `Base::update()`) and
+one of a function that is not virtual run that function alone. The destructors are a local's or a temporary's at its
+scope's end, a member's and a base's after a destructor's body, and an owning pointer's (`T^`, `std::UniquePtr<T>`)
+object's; a `delete` through a pointer to a class with virtual functions also runs those of its derived classes (marked
+`a delete of`). A lambda's code is part of the function's it is written in, unless `--lambdas`. A template's code is that
+of its instances: of the one a call's arguments and object say, else of all of them. Not listed: the member-wise
+assignment the compiler makes for a class, and what a `std::Text` parameter's pieces run.
+
+`--depth N` follows N calls from it (default 1, its own code's), each function under the depth it is first reached at with
+the function and place of that call; the calls beyond the depth are counted, and those through a function pointer or a
+`std::Function` are listed apart. `--limit` (200) cuts each list. `--sites` lists every call instead, with its line and
+column and its object's path (`on this.machines[]`).
 
 `path FROM TO` gives one shortest chain of calls from the first function to the second, by the same walk: each function
 under its file with its line and the line it makes the next call at (`calls at 907`; with the file when that is
-another), in order, a file heading each run of them; a virtual call reaches every override. When there is none, the answer says so and how many functions
+another), in order, a file heading each run of them; a virtual call reaches every override. A chain goes through one instance of each template, whose arguments follow
+its name (`std::makeUnique [T = Simulation]`). When there is none, the answer says so and how many functions
 the walk reached; a chain through a call it cannot follow is not looked for.
+
+### What owns a class
+
+`owners CLASS` gives the data members and globals that hold it by value or by an owning pointer (`T^`,
+`std::UniquePtr`, `std::SharedPtr`; a library container's elements too), then those that hold their classes, by depth, up
+to the classes no data member or global owns, which it names. An owning pointer to a base owns an object of any class
+derived from it (`Laboratory as Machine`). `references CLASS --as field` lists what merely points to it. One pass over the
+program finds every class's holders, so several names in one call cost as one.
+
+### What changed
+
+`changed --since REV` gives the functions whose code, and the classes whose own lines, the files as they are now change
+against a revision, and the lines changed outside both. A revision's files are not resolved, so it cannot tell a function
+whose text is the same and whose calls now run another overload or override.
+
+`changed --stamp FILE` writes a mark of each function's tokens, of what it calls, reads and writes, and of each class's
+data members and bases. `changed --since FILE` with such a file gives the functions whose code changed, those whose
+calls, reads or writes resolve otherwise with their code as it was, the classes changed, and what is new and gone;
+comments and moved lines change nothing. With `--stamp` too, it writes the next one.
+
+### Records
+
+`--format jsonl` answers with one JSON object a line, every item and no `--limit`, for a script: a changed sentence in
+an answer breaks nothing. `record` says what an object is, `of` which name it answers when the query has several, `id` is
+a declaration's stable id, `file`, `line` and `column` a place:
+
+- `function` (`effects`, `callees`, `reach`, `graph`): `id`, `name`, `kind` (`lambda` with `in` too), `file`, `line`,
+  `endLine`, `depth`, `from` (the caller that reached it first), `cut`, `body` false for one without a body here,
+  `builtin` for one no file declares. A template's instances are one function: a chain of `from` may join two of them,
+  so ask `path` for a chain that runs
+- `call` (`callees`, `graph`): `from`, `to`, its place, `how` (`call`, `operator`, `construction`, `conversion`,
+  `destruction`, `lambda`, `stored`, `named` for a function named without a call), `overrides`, `deletes`,
+  `receiverClass` (the object's static class), `object` (its path) and `root` (`this`, `parameter`, `local`, `global`,
+  `thread_local`, `result`, `other`), `goes` (a lambda's)
+- `write`, `read` (`effects`, `reach --effects`, `graph`): `in`, `variable`, `storage` (`member`, `static`, `global`,
+  `thread_local`), its place, `path` and `root`
+- `unfollowed`: `in`, its place, `why` (`function value`, `no type`)
+- `declaration` (`body` with `text`, `outline`), `use`, `unresolved`, `field`, `capture` (`references`), `derived`,
+  `override` (`implementations`), `owner`, `unowned` (`owners`), `changed`
+- `note`, `error` (of one name of several), and `end` with the counts after a walk
 
 ### Types and layouts
 
@@ -347,7 +445,8 @@ JSON Schema, each in a phrase with its default, with kpp query's option names:
 `texts`, `names` and `paths`, lists of strings, of which one string is taken as one, and one string that is a JSON list
 of strings (`"[\"Box\"]"`) as that list; rename's `name` and `to`;
 replace's and insertAfter's `name`, `text` and `from`; `line`, `limit`, `what`, `inherited`, `filter`, `full`,
-`access`, `as`, `rev`, `diff`, `reads`, `functions`, `depth` and `changed`; edit's `name`, `old`, `new`, `oldFrom` and `newFrom`;
+`access`, `as`, `rev`, `diff`, `only`, `format`, `reads`, `functions`, `sites`, `depth` and `changed`; the rules `assume`, `types`,
+`typesUnder`, `instantiation`, `lambdas` and `withoutLambdasPassedTo`; reach's `effects`, `cut` and `cutFile`; graph's `under`; `since` and `stamp`; edit's `name`, `old`, `new`, `oldFrom` and `newFrom`;
 type's `place`; check's `sinceLast` and `client`; `maxChars` and `cursor` on every tool that writes no file. A parameter
 is also taken by the names agents guess before they read the schema: `name` for `names`, `path`, `file` and `files` for
 outline's `paths`, `query`, `text`, `name` and `names` for find's `texts` (kpp query's `--file` too). On every tool,
@@ -381,7 +480,8 @@ and an edit made then, the release configuration, several names in one query, a 
 filter that matches none, letters at words' starts, a template with two specializations and aliases of it, a member
 another class has, a variable's writes beside a place that resolved nothing, operator functions of each kind,
 what a function writes through its calls, what holds a type, a revision's text and a diff against it (`commit TAG`
-makes the copy a git repository), edits by name, the tests of a change, callees and paths, types and layouts, a
+makes the copy a git repository), edits by name, the tests of a change, callees and paths, what can run in a pass
+(Passes.kpp: each rule), records, owners, types and layouts, a
 cut answer and its cursor,
 the requests the command line refuses), each answer as `queries.expected` has it. `run_query.py` runs it through the
 compile servers and again with `--no-server` (each query in a copy of its own), and both must answer alike
