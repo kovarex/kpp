@@ -2368,6 +2368,23 @@ struct CallGraph
         if (!decided || this->g.isOrDerives(x, c))
           if (this->destroyed.insert({x, this->g.rules.sites ? token : 0u}).second)
           {
+            // (a class template's members are its instances': those known by a function of theirs; where none is, the
+            // place is one whose types are not known)
+            if (!instanceParamsOf(x).empty())
+            {
+              auto known = this->g.shared->objects.find(x);
+              if (known == this->g.shared->objects.end())
+                this->untyped(token);
+              else
+              {
+                std::map<std::string, const Ty*> named; // (by name: they are kept in the order of addresses)
+                for (const Ty* instance : known->second)
+                  named.emplace(this->g.types.toString(instance, this->g.program.symbols), instance);
+                for (const auto& [name, instance] : named)
+                  this->destroys(instance, token, depth + 1, x == c ? nullptr : c);
+                continue;
+              }
+            }
             bool written = false;
             for (Decl* m : x->members)
               if (m->kind == NodeKind::FunctionDecl && isDestructor(m))
@@ -2511,6 +2528,9 @@ struct CallGraph
     // A class's member function of a name that takes arguments, or its nearest base's; in: the type it was found in.
     FunctionDecl* memberTaking(const Ty* t, std::string_view name, const Types& given, const Ty*& in, int depth = 0)
     {
+      // (a const object's call takes the const overload)
+      const Ty* object = strippedOf(t);
+      const bool isConst = object && object->isConst;
       t = this->bare(t);
       ClassDecl* c = this->g.classOf(t);
       if (!c || depth > 12)
@@ -2521,14 +2541,14 @@ struct CallGraph
           candidates.push_back(static_cast<FunctionDecl*>(m));
       TemplateArgs own = this->argumentsOf(t, c);
       if (!candidates.empty())
-        if (FunctionDecl* chosen = this->g.global.chooseOverload(candidates, given, own, this->g.types.lref(t)))
+        if (FunctionDecl* chosen = this->g.global.chooseOverload(candidates, given, own, this->g.types.lref(isConst ? this->g.types.qualified(t, true, false) : t)))
         {
           in = t;
           return chosen;
         }
       for (const ClassDecl::Base& b : c->bases)
         if (const Ty* type = this->baseType(b, c, own))
-          if (FunctionDecl* chosen = this->memberTaking(type, name, given, in, depth + 1))
+          if (FunctionDecl* chosen = this->memberTaking(isConst ? this->g.types.qualified(type, true, false) : type, name, given, in, depth + 1))
             return chosen;
       return nullptr;
     }
@@ -2592,12 +2612,19 @@ struct CallGraph
     void defaults(FunctionDecl* f, size_t i, uint32_t token, const TemplateArgs& args)
     {
       if (i < f->params.size() && f->params[i] && f->params[i]->kind == NodeKind::ParamDecl && f->file)
-        if (auto* p = static_cast<ParamDecl*>(f->params[i]); p->defaultValue && !this->again(Done::Default, p, nullptr, 0))
+        if (auto* p = static_cast<ParamDecl*>(f->params[i]); p->defaultValue)
         {
-          this->elsewhere(p->defaultValue, f->file);
+          // (once for each type the parameter has: a template's instances have defaults of their own)
           const Ty* to = args.empty() ? this->g.typeIn(p, this->args) : this->g.global.typeOfDeclIn(p, args);
+          if (this->again(Done::Default, p, to, 0))
+            return;
+          this->elsewhere(p->defaultValue, f->file);
           if (const Ty* from = this->typeOf(p->defaultValue))
             this->takes(to, from, token);
+          else if (Expr* value = unparenthesized(p->defaultValue); value && value->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(value)->args.empty() && this->usable(to))
+            this->constructs(this->bare(to), {}, false, token); // (`T value = T()`, whose type the template's text does not say)
+          else if (!args.empty())
+            this->untyped(token);
           if (i + 1 < f->params.size())
             this->destroys(to, token);
         }
@@ -2981,6 +3008,10 @@ struct CallGraph
       ++this->nesting;
       this->writesOf(v->init);
       this->read(v->init);
+      // (a class template's initializer is read as written: what depends on its parameters is not known here)
+      if (v->init && v->parent && v->parent->kind == NodeKind::ClassDecl && !instanceParamsOf(static_cast<ClassDecl*>(v->parent)).empty() &&
+          (!v->init->ty || !v->init->ty->isKnown() || this->g.types.isDependent(v->init->ty)))
+        this->untyped(v->token);
       this->variable(v, type);
       --this->nesting;
       this->otherObject = other;

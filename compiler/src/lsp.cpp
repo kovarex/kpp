@@ -6176,8 +6176,12 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
   if (next < lines.size())
   {
     std::string written = std::to_string(next) + "@" + markAt(next);
-    cut += "\nnext: " + written + " (" + std::to_string(lines.size() - next) + (lines.size() - next == 1 ? " more line" : " more lines") +
-           "; the same query with cursor " + written + " gives them)";
+    // (records stay records: an object a line to the end)
+    if (lines[first].starts_with("{\"record\":"))
+      cut += "\n{\"record\":\"next\",\"cursor\":\"" + written + "\",\"more\":" + std::to_string(lines.size() - next) + "}";
+    else
+      cut += "\nnext: " + written + " (" + std::to_string(lines.size() - next) + (lines.size() - next == 1 ? " more line" : " more lines") +
+             "; the same query with cursor " + written + " gives them)";
   }
   answer = std::move(cut);
   return 0;

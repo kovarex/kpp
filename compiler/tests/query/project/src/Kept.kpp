@@ -93,6 +93,27 @@ void fillGauge(Gauge& gauge)
   gauge.slot() = 2;
 }
 
+template<class T>
+struct Niche
+{
+  T item;
+};
+
+Niche<Latch> latchNiche;
+
+class Handle
+{
+public:
+  Gauge* operator->() { return this.changed(); }
+  const Gauge* operator->() const { return this.seen(); }
+  Gauge* changed() { return &this.gauge; }
+  const Gauge* seen() const { return &this.gauge; }
+
+  Gauge gauge;
+};
+
+i32 readThrough(const Handle& handle) { return handle->amount; }
+
 struct Ink
 {
   i32 n = 0;

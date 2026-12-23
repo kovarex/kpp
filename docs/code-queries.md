@@ -37,7 +37,7 @@ files. `kpp query --help` lists the tools:
 | `callees NAME... [--line N] [--limit N] [--depth N] [--sites] [RULES]` | the functions a function calls, each once with its first call's place, by depth; `--sites`: every call, with its object ("Calls") |
 | `path FROM TO [RULES]` | one shortest chain of calls from a function to another, or that there is none ("Calls") |
 | `reach NAME... [--line N] [--limit N] [--depth N] [--effects] [--reads] [RULES]` | every function that some functions can run, as one walk from all of them, each once with the call that reaches it first ("What can run") |
-| `graph [--under PATH] [--limit N] [--lambdas] --format jsonl` | the calls, reads and writes of every function of the program, or of the files under a path ("Records") |
+| `graph [--under PATH] [--limit N] [--lambdas] --format jsonl` | the calls, reads and writes of every function of the program's own files (the standard library's with `--under` its folder), or of the files under a path ("Records") |
 | `owners NAME... [--line N] [--limit N]` | the data members and globals that hold a class by value or by an owning pointer, then what holds theirs, up to what nothing owns ("What owns a class") |
 | `changed --since REV\|FILE [--stamp FILE] [--limit N]` | the functions and classes changed against a revision or a stamp ("What changed") |
 | `type FILE:LINE [EXPRESSION]` | the types of the `auto` locals declared on the line and of the calls made there, each call with the overload it resolved to; with an expression, its type ("Types and layouts") |
@@ -332,7 +332,8 @@ the walk reached; a chain through a call it cannot follow is not looked for.
 ### What owns a class
 
 `owners CLASS` gives the data members and globals that hold it by value or by an owning pointer (`T^`,
-`std::UniquePtr`, `std::SharedPtr`; a library container's elements too), then those that hold their classes, by depth, up
+`std::UniquePtr`, `std::SharedPtr`; a library container's elements too, and what a template's instance holds in its data
+members, `Slot<Gem>`'s `T item`), then those that hold their classes, by depth, up
 to the classes no data member or global owns, which it names. An owning pointer to a base owns an object of any class
 derived from it (`Laboratory as Machine`). `references CLASS --as field` lists what merely points to it. One pass over the
 program finds every class's holders, so several names in one call cost as one.
@@ -369,7 +370,8 @@ a declaration's stable id, `file`, `line` and `column` a place:
   known), `no type` (a virtual call no object of the types given receives)
 - `declaration` (`body` with `text`, `outline`), `use`, `unresolved`, `field`, `capture` (`references`), `derived`,
   `override` (`implementations`), `owner`, `unowned` (`owners`), `changed`
-- `note`, `error` (of one name of several), and `end` with the counts after a walk
+- `note`, `error` (of one name of several), `end` with the counts after a walk, and `next` with the `cursor` of a cut
+  answer's rest
 
 ### Types and layouts
 

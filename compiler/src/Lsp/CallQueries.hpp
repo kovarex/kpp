@@ -232,6 +232,12 @@ struct CallQueries
     std::set<std::string> names;
     for (Decl* d : kept)
       names.insert(this->qualified(d));
+    // (the whole name of one of them picks it: `Item` beside `Widths::Item`)
+    if (const std::string whole = name.starts_with("::") ? name.substr(2) : name; names.size() > 1 && names.count(whole))
+    {
+      std::erase_if(kept, [&](Decl* d) { return this->qualified(d) != whole; });
+      names = {whole};
+    }
     if (kept.empty())
       error = std::string(what) + ": " + name + " is " + (classes ? "no class" : "no variable, data member, function or enumerator") + " but " + this->q.title(found[0]) + "  " +
               this->q.place(found[0]);
@@ -449,6 +455,18 @@ struct CallQueries
     return out;
   }
 
+  // Whether a file's path is the path given or under it as a folder (`src/Map` is not `src/MapGen/`); the path given with
+  // either slash and with `./` before it.
+  static bool isUnder(const std::string& path, std::string given)
+  {
+    std::replace(given.begin(), given.end(), '\\', '/');
+    while (given.starts_with("./"))
+      given.erase(0, 2);
+    if (given.empty() || path == given)
+      return true;
+    return path.starts_with(given.back() == '/' ? given : given + "/");
+  }
+
   ClassDecl* classMeant(const char* what, const std::string& name, std::string& error)
   {
     std::vector<Decl*> found = this->meant(what, name, true, error);
@@ -571,7 +589,7 @@ struct CallQueries
     {
       std::string path = this->q.pathOf(this->codeFile(f));
       for (const std::string& p : this->cutPaths)
-        if (path.starts_with(p))
+        if (isUnder(path, p))
           return true;
     }
     if (this->cutPatterns.empty())
@@ -1289,7 +1307,7 @@ struct CallQueries
       if (!f->tokens || f->path.empty() || f->path[0] == '<' || f->isImported || isGeneratedSource(f->path))
         continue;
       std::string path = this->q.pathOf(f);
-      if (under.empty() ? library || !f->isLibrary : path.starts_with(under))
+      if (under.empty() ? library || !f->isLibrary : isUnder(path, under))
         files.push_back({path, f});
     }
     std::sort(files.begin(), files.end());
@@ -1301,7 +1319,10 @@ struct CallQueries
       {
         if (d->kind == NodeKind::FunctionDecl && (static_cast<FunctionDecl*>(d)->body || (d->flags & DF_Default)) && Queries::hasTokens(d))
         {
-          if (Decl* c = this->server.canonical(this->q.global(), d); seen.insert(c).second)
+          // (once, by its definition: a declaration in the class and a definition outside it are one function)
+          Decl* c = this->server.canonical(this->q.global(), d);
+          Decl* defined = this->q.global().definitionOf(c);
+          if (seen.insert(defined ? defined : c).second)
             out.push_back(c);
         }
         else if (lambdas && d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->init && Queries::hasTokens(d))
@@ -1470,8 +1491,21 @@ struct CallQueries
       return;
     out.push_back({this->server.canonical(this->q.global(), t->decl), owning});
     std::string name = declarationName(t->decl, *this->program.symbols);
-    if (!t->decl->file || !t->decl->file->isLibrary || name.starts_with("Function"))
-      return; // (a program's own template says itself what it does with its argument: its members are held where they are)
+    if (!t->decl->file || !t->decl->file->isLibrary)
+    {
+      // (a program's own template says itself what it does with its argument: an instance holds what its data members are
+      // in it, `Slot<Gem>`'s `T item` a Gem)
+      if (!t->args.empty() && t->decl->kind == NodeKind::ClassDecl)
+      {
+        TemplateArgs args = this->q.global().classArgsOf(t);
+        for (Decl* m : static_cast<ClassDecl*>(t->decl)->members)
+          if (m->kind == NodeKind::VariableDecl && !(m->flags & DF_Static))
+            this->held(this->q.global().typeOfDeclIn(m, args), owning, depth + 1, out);
+      }
+      return;
+    }
+    if (name.starts_with("Function"))
+      return;
     // (the library's templates that point to their argument's objects or only name its type)
     for (const char* other : {"WeakPtr", "Span", "ReferenceWrapper", "Hash", "Less", "Greater", "EqualTo", "Allocator", "DefaultDelete", "InitializerList"})
       if (name == other)
