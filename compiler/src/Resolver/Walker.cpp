@@ -9503,6 +9503,11 @@ auto GlobalScope::Impl::Walker::checkParenthesizedArray(Span<Expr*> args, const 
     if (!a || (a->kind == NodeKind::UnaryExpr && static_cast<UnaryExpr*>(a)->postfix && P(static_cast<UnaryExpr*>(a)->op) == P::Ellipsis))
       return; // (a pack's elements: counted where they are expanded)
   const Ty* element = array->inner;
+  // `char text[8]("abc")`, `: text("abc")`: the literal is the array's own value ([dcl.init.general] 16.3; until 2026-12-23
+  // refused, as an element's)
+  if (args.size() == 1 && args[0]->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(args[0])->literalKind == TokenKind::String && element &&
+      (element->kind == TyKind::Char || element->kind == TyKind::Int))
+    return;
   std::string elementName = types.toString(element, &symbols);
   if (array->count != 0 && args.size() > array->count)
   {
