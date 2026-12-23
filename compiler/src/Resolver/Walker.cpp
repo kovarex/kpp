@@ -6012,7 +6012,9 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
     case NodeKind::TemplateParamDecl:
     {
       const Ty* t = impl.declaredTypeOf(d, activeSubst, 0);
-      return t && t->kind == TyKind::Value && t->inner ? t->inner : t; // `M == Mode::Fast`: the value's type
+      if (t && t->kind == TyKind::Value && t->inner)
+        t = t->inner; // `M == Mode::Fast`: the value's type
+      return isTemplateObject(d, t) && t->kind == TyKind::Class ? types.qualified(t, true, false) : t; // (the object given is const)
     }
     case NodeKind::NamespaceDecl:
       return unknown(Why::Unsupported);
@@ -6032,8 +6034,8 @@ auto GlobalScope::Impl::Walker::dependentNameType(Decl* d, const QualifiedName& 
   const Ty* element = Impl::elementOf(d, t, ctx());
   if (element != t && element && element->kind == TyKind::Value && d->kind == NodeKind::TemplateParamDecl &&
       !static_cast<TemplateParamDecl*>(d)->isType && element->inner)
-    return element->inner; // a constant's element, as declaredTypeOf gives a constant parameter's type
-  return element;
+    element = element->inner; // a constant's element, as declaredTypeOf gives a constant parameter's type
+  return isTemplateObject(d, element) && element->kind == TyKind::Class ? types.qualified(element, true, false) : element;
 }
 
 auto GlobalScope::Impl::Walker::nameThrough(Node* n, Decl* d, const Ty* cls) -> void
