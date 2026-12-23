@@ -1189,7 +1189,15 @@ struct CallQueries
       auto made = std::make_shared<CallsTo>();
       std::vector<Unit> starts; // (the lambdas in variables outside functions beside them)
       const std::vector<Decl*> functions = this->functionsUnder(std::string(), &starts, true);
-      starts.insert(starts.begin(), functions.begin(), functions.end());
+      {
+        // (the functions, then the lambdas; each made a unit here: a range of declarations is none to libstdc++'s insert)
+        std::vector<Unit> all;
+        all.reserve(functions.size() + starts.size());
+        for (Decl* function : functions)
+          all.push_back(Unit{function});
+        all.insert(all.end(), starts.begin(), starts.end());
+        starts = std::move(all);
+      }
       CallGraph graph(this->server, this->program, {});
       std::vector<std::vector<std::pair<Decl*, CallsTo::Row>>> read(starts.size());
       graph.forEach(starts.size(), [&](size_t i, CallGraph& g)
@@ -1436,7 +1444,15 @@ struct CallQueries
     size_t calls = 0, accesses = 0;
     std::unordered_set<Node, NodeHash> done;
     std::string text;
-    starts.insert(starts.begin(), functions.begin(), functions.end());
+    {
+      // (the functions, then the lambdas; each made a unit here: a range of declarations is none to libstdc++'s insert)
+      std::vector<Unit> all;
+      all.reserve(functions.size() + starts.size());
+      for (Decl* function : functions)
+        all.push_back(Unit{function});
+      all.insert(all.end(), starts.begin(), starts.end());
+      starts = std::move(all);
+    }
     // (each thread's own: what it keeps of ids, names and places)
     std::unordered_map<CallGraph*, std::unique_ptr<CallQueries>> writers;
     std::mutex writersMutex;
