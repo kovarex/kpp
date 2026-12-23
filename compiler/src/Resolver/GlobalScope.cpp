@@ -5826,6 +5826,41 @@ bool GlobalScope::indexClasses(const std::vector<ClassDecl*>& added)
   return whole;
 }
 
+GlobalScope::Overrides GlobalScope::overridesInInstances(FunctionDecl* f, const std::vector<const Ty*>& instances, std::vector<ClassDecl*>& introducedBy)
+{
+  introducedBy.clear();
+  Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
+  std::vector<std::pair<const Ty*, bool>> asked; // (each instance, as checkInstanceStaticAsserts takes them, and whether f overrides in it)
+  bool named = true;
+  for (const Ty* t : instances)
+  {
+    if (t->isConst || t->isVolatile || !t->isKnown() || impl->types.isDependent(t) || Impl::mentionsUnknown(t) || impl->resolveSpecialization(t, 0) != t)
+      continue;
+    const std::string key = impl->overrideKey(f, t);
+    std::optional<bool> overrides = impl->overridesVirtual(t, key);
+    if (!overrides)
+      return Overrides::No;
+    asked.push_back({t, *overrides});
+    std::vector<std::pair<FunctionDecl*, const Ty*>> functions;
+    if (*overrides)
+      impl->overriddenFunctions(t, key, functions);
+    for (const auto& [function, base] : functions)
+      if (ClassDecl* c = impl->classDefinition(base); c && base == impl->selfType(c) && !isTemplateContext(c))
+      {
+        if (std::find(introducedBy.begin(), introducedBy.end(), c) == introducedBy.end())
+          introducedBy.push_back(c);
+      }
+      else
+        named = false;
+  }
+  const size_t overriding = std::count_if(asked.begin(), asked.end(), [](const auto& a) { return a.second; });
+  for (const auto& [t, overrides] : asked)
+    named = named && overrides == std::any_of(introducedBy.begin(), introducedBy.end(), [&](ClassDecl* c) { return impl->isBaseClass(impl->selfType(c), t); });
+  if (!named || overriding == asked.size())
+    introducedBy.clear();
+  return !overriding ? Overrides::No : overriding == asked.size() ? Overrides::Yes : Overrides::Some;
+}
+
 bool GlobalScope::overriddenFunctions(FunctionDecl* f, ClassDecl*& owner, std::vector<FunctionDecl*>& out, std::string& why)
 {
   out.clear();

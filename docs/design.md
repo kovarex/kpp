@@ -3206,6 +3206,11 @@ public:
 - It goes on a member function where its class declares it. On any other function, a constructor, a destructor
   (virtual with its class, below), a member function template or a definition outside the class it is a parse error,
   as a second `override` is.
+- The conversion writes it, as C++ says nothing of such a function (FileConverter::overrideOfInstances). Where a base
+  is a template's parameter or chosen by one, the instances the program names tell whether the function overrides: in
+  each of them, `override`; in some alone, `override(std::isBaseOf<Collector, This>)` with the classes that declare
+  the function, if an instance derives from one exactly where the function overrides. Otherwise nothing is written,
+  and the compiler's error names the instance.
 
 `final` closes as in C++. A function overriding one a base says `final` is an error, whatever it says itself, a class
 template's at its instance ([class.virtual] 4): "f overrides Base's, which is final (line 9): rename it, or remove

@@ -3872,6 +3872,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   ScopeNames usingDeclarationNames; // (each namespace's names of using-declarations: FileConverter::usingDeclaredAt)
   UsingDeclarationTargets usingDeclarationTargets; // (and what they name: the anonymous variants', FileConverter::hiddenFunctionFinding)
   std::set<std::string> opaqueKept;
+  std::unordered_map<const Decl*, std::vector<const Ty*>> classInstances; // (FileConverter::overrideOfInstances)
+  for (const Ty* t : global.types().classInstances())
+    if (t->decl)
+      classInstances[t->decl].push_back(t);
   // The classes the program names, by the resolver's reading of each type (a template's argument too), and the
   // last names of the types it did not resolve (a template's dependent code), which keep a class of the name.
   ProgramNames programNames;
@@ -5457,6 +5461,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.libraryTypes = &libraryTypes;
     fc.opaqueKept = &opaqueKept;
     fc.programNames = &programNames;
+    fc.classInstances = &classInstances;
     fc.callerLocations = &callerLocations;
     if (auto overloads = privateOverloads.find(&in); overloads != privateOverloads.end())
       fc.privateOverloads = overloads->second;

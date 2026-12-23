@@ -4632,6 +4632,8 @@
     const std::map<std::string, std::vector<const FunctionDecl*>>* namespaceFunctionDecls = nullptr;
     const std::set<std::string>* libraryTypes = nullptr; // the library's global classes and aliases (libraryTypeNames)
     const ProgramNames* programNames = nullptr; // what the program's types name (convertToKpp)
+    // The instances of each class template that the program names, by its definition (overrideOfInstances).
+    const std::unordered_map<const Decl*, std::vector<const Ty*>>* classInstances = nullptr;
     const std::set<std::string>* callerLocations = nullptr; // the program's aliases of std::source_location (callerLocationAliases)
     std::set<std::string>* opaqueKept = nullptr; // classes declared and defined nowhere, kept as declarations (once in the program)
     const std::set<std::string>* macroClasses = nullptr; // the classes ENUM and BITFIELD define (collectMacroClasses)

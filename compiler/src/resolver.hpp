@@ -1024,6 +1024,12 @@ public:
   // them, not the value its last typing left on the shared node. nullopt when it cannot be told.
   std::optional<bool> requirementsHold(RequiresExpr* r, Decl* owner, const TemplateArgs& args);
   Decl* owningClass(Decl* d);                    // The class a member (possibly defined out of line) belongs to.
+  // Whether member function f, which says no `override`, overrides a virtual function in none, in some or in each of these
+  // instances of its class template (none where a base of one is not known): for --convert, which writes the `override` that kpp
+  // requires. introducedBy: for some of them, the classes that declare the functions it overrides, where an instance derives from
+  // one of them exactly if f overrides there; else empty.
+  enum class Overrides { No, Some, Yes };
+  Overrides overridesInInstances(FunctionDecl* f, const std::vector<const Ty*>& instances, std::vector<ClassDecl*>& introducedBy);
   // A program's own global allocation and deallocation functions (design.md, "Allocation functions"):
   // whether it declares any (new and delete then call the global ones, not malloc and free); whether
   // f, one of the library's, is replaced by a program definition of the same parameters (not

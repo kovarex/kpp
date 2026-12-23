@@ -655,17 +655,19 @@
             // (before markInlineBody: `override` goes before the mark on the declaration's `;`, which must
             // stay right before it for the body to move in)
             if (!(f->flags & (DF_Override | DF_Final | DF_Static | DF_Constructor | DF_Destructor | DF_Conversion)) && f->templateParams.empty())
-              if (Decl* owner = global.owningClass(f); owner && owner->kind == NodeKind::ClassDecl && overridesBaseVirtual(f, owner))
+              if (Decl* owner = global.owningClass(f); owner && owner->kind == NodeKind::ClassDecl)
               {
-                if (uint32_t at = overrideToken(f); at != UINT32_MAX)
+                bool open = false;
+                std::string text = overridesBaseVirtual(f, owner, open) ? " override" : open ? overrideOfInstances(f, owner) : std::string();
+                if (uint32_t at = text.empty() ? UINT32_MAX : overrideToken(f); at != UINT32_MAX)
                 {
                   if (!overrideByMacro(f, at))
                   {
-                    insert(endOffset(at - 1), " override");
-                    counts.add("override added");
+                    insert(endOffset(at - 1), text);
+                    counts.add(text == " override" ? "override added" : "override(condition) added, for a function that overrides in some instances alone");
                   }
                 }
-                else
+                else if (!text.empty())
                   todo(toks[f->token].offset, "a function that overrides a virtual one, whose place for override was not found");
               }
             markInlineBody(f);
@@ -3868,8 +3870,9 @@
     // the compiler's error. A base that is an instance of a class template declares its functions with the
     // template's parameters (re2's `class Compiler : public Regexp::Walker<Frag>`, whose Walker has `virtual T
     // PreVisit(Regexp* re, T parent_arg, bool* stop)`): its parameter types are compared as the base clause's
-    // arguments make them, each type parameter written as its argument is (writtenTemplateArguments).
-    bool overridesBaseVirtual(FunctionDecl* f, Decl* cls)
+    // arguments make them, each type parameter written as its argument is (writtenTemplateArguments). open: whether it is
+    // false and a base on the way is none this knows, one a template's parameter names or chooses (overrideOfInstances).
+    bool overridesBaseVirtual(FunctionDecl* f, Decl* cls, bool& open)
     {
       // (a name or an operator's: freestyle's `int operator()(Interface0DIterator &iter);` in each class derived from
       // UnaryFunction0D<T>, whose operator() is virtual, was left without override until 2026-12-15, "this operator
@@ -3886,9 +3889,10 @@
         auto* c = static_cast<ClassDecl*>(def);
         for (const ClassDecl::Base& b : c->bases)
         {
+          const Ty* bt = b.type && b.type->kind == NodeKind::NamedType ? global.typeOfAst(b.type, c) : nullptr;
+          open = open || !bt || !bt->decl || bt->decl->kind != NodeKind::ClassDecl;
           if (!b.type || b.type->kind != NodeKind::NamedType)
             continue;
-          const Ty* bt = global.typeOfAst(b.type, c);
           if (!bt || !bt->decl)
           {
             // (std::exception and its family, which the conversion's resolve does not know: their
@@ -3922,6 +3926,60 @@
         return false;
       };
       return inBases(cls, 0);
+    }
+
+    // Class c's name as f's declaration writes it: its namespaces' and classes' before it, and from the global scope where a
+    // closer declaration hides the first of them; empty for a class of a function or one without a name.
+    std::string classNameIn(const ClassDecl* c, FunctionDecl* f)
+    {
+      const std::string qualifier = absoluteQualifierOf(c);
+      if (qualifier.empty() || c->name.empty())
+        return std::string();
+      std::vector<NamePart> parts(c->name.parts.begin(), c->name.parts.end());
+      for (const Decl* p = c->parent; p; p = p->parent)
+        if (const QualifiedName* around = p->kind == NodeKind::ClassDecl ? &static_cast<const ClassDecl*>(p)->name : &static_cast<const NamespaceDecl*>(p)->nested;
+            !around->empty())
+          parts.insert(parts.begin(), around->parts.begin(), around->parts.end());
+        else if (p->kind == NodeKind::NamespaceDecl && static_cast<const NamespaceDecl*>(p)->name != UINT32_MAX)
+          parts.insert(parts.begin(), NamePart{.symbol = static_cast<const NamespaceDecl*>(p)->name});
+      NamedType written{};
+      written.kind = NodeKind::NamedType;
+      written.token = f->token;
+      written.name.parts = {parts.data(), uint32_t(parts.size())};
+      const Ty* found = global.typeOfAst(&written, f);
+      const bool finds = found && found->decl && global.definitionOf(found->decl) == c;
+      return (finds ? qualifier.substr(2) : qualifier) + nameText(c->name, symbols);
+    }
+
+    // The override that f, a member of a class template with a base that a parameter names or chooses, needs in the instances that
+    // the program names: ` override` where it overrides a virtual function in each of them, and where in some alone the classes
+    // that declare those functions, ` override(std::isBaseOf<Collector, This>)`. C++ says nothing either way, and kpp asks each
+    // instance (design.md 23b): Unreal's SListView<ItemType>, one of whose bases the item's traits choose, has two functions of
+    // FGCObject's where they choose that one. None where no such classes tell the instances apart, as an instance of a class
+    // template does not: then it is the compiler's error, which names the instance.
+    std::string overrideOfInstances(FunctionDecl* f, Decl* owner)
+    {
+      Decl* def = global.definitionOf(owner);
+      auto known = classInstances && def ? classInstances->find(def) : decltype(classInstances->end())();
+      if (!classInstances || !def || known == classInstances->end())
+        return std::string();
+      std::vector<ClassDecl*> introducedBy;
+      GlobalScope::Overrides overrides = global.overridesInInstances(f, known->second, introducedBy);
+      if (overrides == GlobalScope::Overrides::Yes)
+        return " override";
+      if (overrides == GlobalScope::Overrides::No || introducedBy.empty())
+        return std::string();
+      std::vector<std::string> names;
+      for (const ClassDecl* c : introducedBy)
+        if (std::string name = classNameIn(c, f); !name.empty())
+          names.push_back("std::isBaseOf<" + name + ", This>");
+        else
+          return std::string();
+      std::sort(names.begin(), names.end()); // (no order of the instances, which the threads make)
+      std::string condition;
+      for (const std::string& name : names)
+        condition += (condition.empty() ? "" : " || ") + name;
+      return " override(" + condition + ")";
     }
 
     // What each type parameter of a class template stands for in an instance that a base clause names, as the
