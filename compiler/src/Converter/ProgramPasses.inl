@@ -2504,16 +2504,6 @@ static std::string resolveInlineBodies(std::string text, Counts& counts)
 // definition in another file, parameters named otherwise than the declaration names them.
 // (InlineBodies: at the file's start)
 
-static bool sameOutputFile(const ParsedFile* a, const ParsedFile* b)
-{
-  if (a == b)
-    return true;
-  if (!a || !b)
-    return false;
-  std::filesystem::path pa(a->path), pb(b->path);
-  return pa.parent_path() == pb.parent_path() && pa.stem() == pb.stem();
-}
-
 // A parameter type as written, for comparing a declaration's with its definition's (the resolver's
 // match of the two is not taken alone: two overloads whose types are aliases it cannot tell apart,
 // LogisticSupply's sumCounts of ItemWithQualityCountsDouble& and of ItemWithQualityCountsBig&).
@@ -2932,6 +2922,197 @@ static std::set<const Decl*> collectOwnFunctions(const std::vector<ConvertInput>
       out.insert(candidate->definitions.begin(), candidate->definitions.end());
   }
   return out;
+}
+
+// The names that a namespace declares and a namespace around it, or the global one, declares too, or has by a using-declaration:
+// what a bare use of one finds may be another in kpp than in C++ (FileConverter::hiddenNameFinding).
+static std::unordered_set<std::string> collectNamesDeclaredAround(const std::unordered_map<std::string, std::vector<uint32_t>>& namespaceNameFiles,
+                                                                  const std::unordered_map<std::string, std::vector<uint32_t>>& globalFunctionFiles,
+                                                                  const UsingDeclarationTargets& usingDeclarationTargets)
+{
+  std::unordered_set<std::string> out;
+  for (const auto& [qualified, files] : namespaceNameFiles)
+  {
+    size_t cut = qualified.rfind("::");
+    if (cut == std::string::npos || out.count(qualified.substr(cut + 2)))
+      continue; // (a global one, "(global)Layer")
+    const std::string name = qualified.substr(cut + 2);
+    for (std::string scope = qualified.substr(0, cut + 2); !scope.empty();)
+    {
+      cut = scope.size() < 3 ? std::string::npos : scope.rfind("::", scope.size() - 3);
+      scope = cut == std::string::npos ? std::string() : scope.substr(0, cut + 2);
+      const std::string key = scope.empty() ? std::string("(global)") : scope;
+      auto named = usingDeclarationTargets.find(key);
+      if (namespaceNameFiles.count(key + name) || (scope.empty() && globalFunctionFiles.count(name)) ||
+          (named != usingDeclarationTargets.end() && named->second.count(name)))
+      {
+        out.insert(name);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+// Of those names, the ones that a source file declares in a namespace and the conversion writes private there, a `static` one, a
+// constant or a type of its own: by the namespace's ScopeNames key and the name, those files.
+static PrivateNames collectPrivateNames(const std::vector<ConvertInput>& inputs, const std::unordered_set<std::string>& names, const std::set<const Decl*>& ownTypes,
+                                        const std::set<const Decl*>& ownConstants, const SymbolTable& symbols)
+{
+  PrivateNames out;
+  std::set<std::pair<uint32_t, std::string>> shared; // (what a file declares otherwise too)
+  auto collect = [&](auto& self, Span<Decl*> decls, const std::string& scope, uint32_t k, const Decl* around) -> void
+  {
+    for (Decl* d : decls)
+    {
+      if (d->kind == NodeKind::NamespaceDecl)
+      {
+        auto* n = static_cast<NamespaceDecl*>(d);
+        const std::string own = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
+        if (!own.empty())
+          self(self, n->decls, namespaceKey(scope, own), k, n);
+        continue;
+      }
+      if (scope.empty())
+        continue;
+      ScopeNames declared;
+      collectScopeNames(Span<Decl*>{&d, 1}, scope, symbols, declared, nullptr, nullptr, around);
+      const bool own = ownTypes.count(d) || ownConstants.count(d) || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Static));
+      if (auto here = declared.find(scope); here != declared.end())
+        for (const std::string& name : here->second)
+        {
+          if (!names.count(name))
+            continue;
+          if (own)
+            out[scope + name].insert({k, inputs[k].parsed});
+          else
+            shared.insert({k, scope + name});
+        }
+    }
+  };
+  for (size_t k = 0; k < inputs.size(); ++k)
+    if (const std::string ext = inputs[k].path.extension().string();
+        !inputs[k].c && inputs[k].parsed && !inputs[k].parsed->isImported && (ext == ".cpp" || ext == ".cc" || ext == ".cxx"))
+      collect(collect, inputs[k].parsed->decls, "", uint32_t(k), nullptr);
+  for (const auto& [k, name] : shared)
+    if (auto files = out.find(name); files != out.end())
+    {
+      files->second.erase(k);
+      if (files->second.empty())
+        out.erase(files);
+    }
+  return out;
+}
+
+// The source files' classes and enumerations that hide another file's declaration in the rest of the program: C++ finds a
+// type of a source file in its translation unit only, kpp in every file of its namespace, before what a namespace around it
+// or the global one declares under the name, and so an enumeration's enumerators, silently where the values differ.
+// Blender's itasc_plugin.cc has `enum IK_SegmentAxis { IK_X = 0, ... };` in namespace blender, IK_solver.h the same at global
+// scope, and until 2026-12-23 iksolver_plugin.cc, of that namespace too, took itasc_plugin.cc's. Such a type is written
+// private (FileConverter::ownTypes), its file's own as in C++ (design.md 15), unless another file may mean it: one that
+// declares the name in that namespace, that names it as a friend, or that says `struct Name` and declares none itself.
+static void collectHidingTypes(const std::vector<ConvertInput>& inputs, const std::vector<std::vector<size_t>>& includedInputs,
+                               const NamespaceFiles& namespaceFiles, const std::unordered_map<std::string, std::vector<uint32_t>>& namespaceNameFiles,
+                               const std::unordered_map<std::string, std::vector<uint32_t>>& globalFunctionFiles, const SymbolTable& symbols,
+                               std::set<const Decl*>& ownTypes)
+{
+  std::vector<char> included(inputs.size());
+  for (const std::vector<size_t>& files : includedInputs)
+    for (size_t k : files)
+      included[k] = 1;
+  // Whether a file that fits declares the name in the namespace of the ScopeNames key, "" the global one.
+  auto declared = [&](const std::string& scope, const std::string& name, auto&& fits)
+  {
+    auto names = namespaceNameFiles.find((scope.empty() ? std::string("(global)") : scope) + name);
+    if (names != namespaceNameFiles.end() && std::any_of(names->second.begin(), names->second.end(), fits))
+      return true;
+    auto functions = scope.empty() ? globalFunctionFiles.find(name) : globalFunctionFiles.end();
+    return functions != globalFunctionFiles.end() && std::any_of(functions->second.begin(), functions->second.end(), fits);
+  };
+  auto declaredAround = [&](std::string scope, const std::string& name, auto&& fits)
+  {
+    while (!scope.empty())
+    {
+      size_t cut = scope.size() < 3 ? std::string::npos : scope.rfind("::", scope.size() - 3);
+      scope = cut == std::string::npos ? std::string() : scope.substr(0, cut + 2);
+      if (declared(scope, name, fits))
+        return true;
+    }
+    return false;
+  };
+  struct Candidate
+  {
+    const Decl* decl = nullptr;
+    uint32_t file = 0;
+    std::string scope;
+  };
+  std::multimap<std::string, Candidate, std::less<>> candidates; // (by the type's name, "" for an enumeration without one)
+  auto collect = [&](auto& self, Span<Decl*> decls, const std::string& scope, uint32_t k, bool othersOpenIt) -> void
+  {
+    auto another = [&](uint32_t file) { return file != k; };
+    for (const Decl* d : decls)
+    {
+      if (d->kind == NodeKind::NamespaceDecl)
+      {
+        auto* n = static_cast<const NamespaceDecl*>(d);
+        const std::string own = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
+        const std::string inner = namespaceKey(scope, own);
+        if (own.empty() || inner.compare(0, 5, "std::") == 0)
+          continue; // (an unnamed one's are private already)
+        auto files = namespaceFiles.find(inner);
+        self(self, n->decls, inner, k,
+             (n->isInline && othersOpenIt) || (files != namespaceFiles.end() && std::any_of(files->second.begin(), files->second.end(), another)));
+        continue;
+      }
+      const bool enumeration = d->kind == NodeKind::EnumDecl;
+      if (!othersOpenIt || (!enumeration && d->kind != NodeKind::ClassDecl) || (d->flags & (DF_ExternC | DF_Friend)))
+        continue;
+      const QualifiedName& name = enumeration ? static_cast<const EnumDecl*>(d)->name : static_cast<const ClassDecl*>(d)->name;
+      if (!(enumeration ? static_cast<const EnumDecl*>(d)->isDefinition : static_cast<const ClassDecl*>(d)->isDefinition) || name.parts.size() > 1 ||
+          (!name.empty() && name.last().hasTemplateArgs))
+        continue;
+      std::string type = name.empty() || name.last().symbol == UINT32_MAX ? std::string() : std::string(symbols.name(name.last().symbol));
+      std::vector<std::string> names;
+      if (!type.empty())
+        names.push_back(type);
+      if (enumeration && !static_cast<const EnumDecl*>(d)->isClass)
+        for (const Decl* e : static_cast<const EnumDecl*>(d)->enumerators)
+          if (uint32_t symbol = static_cast<const EnumeratorDecl*>(e)->name; symbol != UINT32_MAX)
+            names.push_back(std::string(symbols.name(symbol)));
+      if (std::none_of(names.begin(), names.end(), [&](const std::string& n) { return declared(scope, n, another); }) &&
+          std::any_of(names.begin(), names.end(), [&](const std::string& n) { return declaredAround(scope, n, another); }))
+        candidates.insert({std::move(type), {d, k, scope}});
+    }
+  };
+  for (size_t k = 0; k < inputs.size(); ++k)
+  {
+    const ConvertInput& in = inputs[k];
+    const std::string ext = in.path.extension().string();
+    if (!in.c && in.parsed && !in.parsed->isImported && !included[k] && (ext == ".cpp" || ext == ".cc" || ext == ".cxx"))
+      collect(collect, in.parsed->decls, "", uint32_t(k), false);
+  }
+  if (candidates.empty())
+    return;
+  std::set<const Decl*> meant; // (by another file)
+  for (size_t k = 0; k < inputs.size(); ++k)
+    if (const ConvertInput& in = inputs[k]; !in.c && in.tokens)
+      for (size_t i = 1; i + 1 < in.tokens->size(); ++i)
+      {
+        const Token &t = (*in.tokens)[i], &before = (*in.tokens)[i - 1], &after = (*in.tokens)[i + 1];
+        const bool isFriend = before.is(Kw::friend_) || (i > 1 && (*in.tokens)[i - 2].is(Kw::friend_));
+        if (t.getKind() != TokenKind::Identifier ||
+            !(isFriend || before.is(Kw::struct_) || before.is(Kw::class_) || before.is(Kw::union_) || before.is(Kw::enum_)))
+          continue;
+        // (a declaration, or a template's parameter, says what it declares)
+        if (!isFriend && (after.is(P::LBrace) || after.is(P::Colon) || after.is(P::Semi) || after.is(P::Greater) || after.is(P::Assign)))
+          continue;
+        for (auto [c, end] = candidates.equal_range(in.text.substr(t.offset, t.length)); c != end; ++c)
+          if (c->second.file != k && (isFriend || !declaredAround(c->second.scope, c->first, [&](uint32_t file) { return file == k; })))
+            meant.insert(c->second.decl);
+      }
+  for (const auto& [name, c] : candidates)
+    if (!meant.count(c.decl))
+      ownTypes.insert(c.decl);
 }
 
 // Whether alias names the class template instance base does, its template arguments written out to

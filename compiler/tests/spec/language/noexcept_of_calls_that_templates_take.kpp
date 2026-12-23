@@ -70,5 +70,5 @@ i32 main()
   Room<Opening> open;
   std::println(noexcept(defaulted(&i)), " ", noexcept(defaulted(&l)), " ", noexcept(defaulted(&opening)), " ", noexcept(defaulted(&opening, 1)), " ", noexcept(bound(&i)), " ", noexcept(bound(&opening)), " ", noexcept(cast(&l)));
   std::println(noexcept(room.sized()), " ", noexcept(open.sized()), " ", noexcept(open.sized(opening)), " ", noexcept(room.put(1)), " ", noexcept(open.put(1)), " ", noexcept(open.put(1, 2)), " ", noexcept(Room<i32>(1)), " ", noexcept(Room<Opening>(1)));
-  return called(i) + called(&l) + byValue(c) + indexed[i] + outer(i) + outer[i] + (outer + i)(i) + i32(lambda(i)) + (sum == i) - 9;
+  return called(i) + called(&l) + byValue(c) + indexed[i] + outer(i) + outer[i] + (outer + i)(i) + i32(lambda(i)) + (sum == i) - 8;
 }

@@ -338,7 +338,7 @@
             writePrivate(d);
         }
         // (and a class or enumeration of its own another source file defines too, of its name in its namespace, or one of
-        // whose enumerators another file declares, ownTypes; not one a typedef declares, `typedef struct Head { ... } Head;`,
+        // whose enumerators another file declares, or one that hides another file's name, ownTypes; not one a typedef declares, `typedef struct Head { ... } Head;`,
         // whose alias the file's name renames, and the class with it: fileAliasRenames)
         else if (!in.c && namespaceScope && !isHeader() && ownTypes && ownTypes->count(d) && !declaredByTypedef(d))
         {
