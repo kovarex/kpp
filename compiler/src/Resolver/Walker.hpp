@@ -2199,8 +2199,10 @@
     bool convertingThrows(Expr* from, const Ty* to, bool explicitCast, std::string& unsupported, const Ty* element = nullptr);
     // The same of the type an argument presents (argTypesOf's: an lvalue's an lvalue reference, a prvalue's its own).
     bool givenThrows(const Ty* given, const Ty* to, bool explicitCast, std::string& unsupported, int depth);
+    // The default argument of f's parameter p, which a call of f under subst evaluates.
+    bool defaultArgumentThrows(FunctionDecl* f, ParamDecl* p, const Subst* subst, std::string& unsupported);
     // The conversions of a constructor's arguments to its parameters, and the default arguments of those left out.
-    bool parametersThrow(FunctionDecl* f, const Ty* signature, const std::vector<const Ty*>& argTypes, std::string& unsupported, int depth);
+    bool parametersThrow(FunctionDecl* f, const Subst* subst, const std::vector<const Ty*>& argTypes, std::string& unsupported, int depth);
     // A function type's parameter types, a pack's elements one each.
     std::vector<const Ty*> parameterTypes(const Ty* signature);
     // `T(args)`, `T{args}` for made, T: the object's construction and, a temporary, its destruction; a reference's binding.

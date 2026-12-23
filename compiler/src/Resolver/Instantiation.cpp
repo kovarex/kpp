@@ -1447,6 +1447,37 @@ auto GlobalScope::Impl::applyAliasTemplate(const Ty* bound, const std::vector<co
   return convertType(alias->type, actx, depth + 1);
 }
 
+auto GlobalScope::Impl::objectArgumentOf(Node* arg, const Ty* reference, const TypeContext& ctx, int depth) -> const Ty*
+{
+  NameExpr named{};
+  Expr* x = uint8_t(arg->kind) > uint8_t(NodeKind::PackType) ? static_cast<Expr*>(arg) : nullptr;
+  if (arg->kind == NodeKind::NamedType && !static_cast<NamedType*>(arg)->elaborated)
+  {
+    named.kind = NodeKind::NameExpr; // (a bare name is a type to the parser)
+    named.token = arg->token;
+    named.name = static_cast<NamedType*>(arg)->name;
+    x = &named;
+  }
+  if (!x)
+    return nullptr;
+  if (x->kind == NodeKind::NameExpr)
+    if (Decl* d = lookupQualified(static_cast<NameExpr*>(x)->name, ctx, depth + 1).decl; d && d->kind == NodeKind::TemplateParamDecl)
+      return nullptr; // (one passed on is the argument it is bound to)
+  const Ty* of = reference->inner;
+  const std::optional<ConstValue> address = constAddressOf(x, ctx, depth + 1, nullptr);
+  if (!address || !address->isAddress() || !address->type || address->type->kind != TyKind::Pointer)
+    return types.unknown();
+  const ConstTarget& t = *address->target;
+  if (!t.decl || t.decl->kind != NodeKind::VariableDecl || !t.path.empty() || !t.args.empty())
+    return types.unknown(); // (a part of a variable, or a variable template's object: no argument it can hold yet)
+  const Ty* object = address->type->inner;
+  if (types.unqualified(of)->kind == TyKind::Auto)
+    of = types.qualified(object, of->isConst, of->isVolatile);
+  else if (!of->isKnown() || types.isDependent(of) || mentionsUnknown(of) || !pointerArgumentFits(types.pointer(object), types.pointer(of)))
+    return types.unknown();
+  return types.functionValue(types.lref(of), t.decl, t.owner);
+}
+
 auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeContext& ctx, int depth, const Subst* earlier) -> const Ty*
 {
   if (!arg)
@@ -1479,6 +1510,11 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     if (t && t->kind == TyKind::Member && t->decl && t->decl->kind == NodeKind::FunctionDecl)
       return t->inner && t->inner->isKnown() && !types.isDependent(t->inner) ? types.functionValue(t->inner, t->decl) : types.unknown();
   }
+  if (auto* p = param && param->kind == NodeKind::TemplateParamDecl ? static_cast<TemplateParamDecl*>(param) : nullptr; p && !p->isType && p->valueType)
+    if (const Ty* reference = types.unqualified(constantParamType(param, earlier, earlierNames, depth));
+        reference && reference->kind == TyKind::LRef && types.unqualified(reference->inner)->kind != TyKind::Function)
+      if (const Ty* object = objectArgumentOf(arg, reference, ctx, depth))
+        return object;
   // An elaborated name is a type, never a constant of its name (`Box<class Value>`, or the enum's own name in its built-ins'
   // types, std::Optional<Round> of `enum class Round : u8 { Floor, Round }`, the parser's: until 2026-12-14 the enumerator,
   // so fromStr returned a std::Optional<1>): convertType, whose lookup of it passes over what names no type.
@@ -1777,15 +1813,15 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
   if (v->isAddress())
   {
     // `Holder<&table>`, a function pointer a constant holds: the declaration's address, as an
-    // argument naming the function makes it (functionArgument); a part of a variable, or a member
-    // of a class template's instance, is no argument it can hold yet.
+    // argument naming the function makes it (functionArgument), a static member of a class template's
+    // instance with that instance; a part of a variable is no argument it can hold yet.
     const ConstTarget& t = *v->target;
-    if (!t.path.empty() || t.owner || !t.args.empty() || !v->type)
+    if (!t.path.empty() || (t.owner && !(t.decl && t.decl->kind == NodeKind::VariableDecl && (t.decl->flags & DF_Static))) || !t.args.empty() || !v->type)
       return types.unknown();
     if (paramClass && paramClass->kind == TyKind::Pointer && !types.isDependent(paramClass) && !mentionsUnknown(paramClass) &&
         v->type->kind == TyKind::Pointer && !pointerArgumentFits(types.unqualified(v->type), paramClass))
       return types.unknown(); // (an `int*` for a `Data (*)()`: a conversion no argument has)
-    return types.functionValue(types.unqualified(v->type), t.decl);
+    return types.functionValue(types.unqualified(v->type), t.decl, t.owner);
   }
   if (v->kind != ConstValue::Kind::Int)
     return types.unknown(); // an object, a pointer into an array the evaluation made: never a number
@@ -1872,6 +1908,8 @@ auto GlobalScope::Impl::objectArgument(const ConstValue& v, int depth) -> const 
     }
     else if (p.kind == ConstValue::Kind::Int && pt && (pt->isIntegral() || pt->kind == TyKind::Enum))
       parts.push_back(types.valueType(pt, p.i));
+    else if ((p.isFloat() || p.isUnset()) && pt && pt->kind == TyKind::Float)
+      parts.push_back(types.valueType(pt, TypeTable::floatBits(p.isFloat() ? p.f : 0.0, pt->bits))); // (by its bits, as a floating argument)
     else if (p.isUnset() && pt && (pt->isIntegral() || pt->kind == TyKind::Enum))
       parts.push_back(types.valueType(pt, 0));
     else
@@ -1894,6 +1932,8 @@ auto GlobalScope::Impl::argumentObject(const Ty* t, int depth) -> std::optional<
         return std::nullopt;
       parts.push_back(*inner);
     }
+    else if (p && p->kind == TyKind::Value && !p->decl && types.unqualified(p->inner)->kind == TyKind::Float)
+      parts.push_back(ConstValue::floating(TypeTable::floatOfBits(p->value, types.unqualified(p->inner)->bits), p->inner));
     else if (p && p->kind == TyKind::Value && !p->decl)
       parts.push_back(ConstValue::integer(p->value, p->inner));
     else

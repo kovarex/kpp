@@ -18389,10 +18389,10 @@ auto GlobalScope::Impl::Walker::constructingThrows(const Ty* t, const std::vecto
   }
   Subst subst = impl.substFor(inheritedFrom ? inheritedFrom : u);
   if (f && !f->templateParams.empty())
-    impl.deduceCall(f, impl.declaredTypeOf(f, &subst, 0), argTypes, subst);
+    subst = chosenArguments(f, subst, argTypes); // (its default template arguments too, until 2026-12-23 without them)
   if (f && (!defaultedWhereDeclared(f) || (f->flags & DF_Noexcept)))
   {
-    bool any = parametersThrow(f, impl.declaredTypeOf(f, subst.pairs.empty() ? nullptr : &subst, 0), argTypes, unsupported, depth + 1);
+    bool any = parametersThrow(f, subst.pairs.empty() ? nullptr : &subst, argTypes, unsupported, depth + 1);
     return functionThrows(f, subst.pairs.empty() ? nullptr : &subst, unsupported) || any;
   }
   // No default constructor (constructors declared, none taking no argument, or a deleted one): no construction
@@ -18416,15 +18416,35 @@ auto GlobalScope::Impl::Walker::constructingThrows(const Ty* t, const std::vecto
   return defaultMembersThrow(u, argTypes.size(), unsupported, depth) || any;
 }
 
-auto GlobalScope::Impl::Walker::parametersThrow(FunctionDecl* f, const Ty* signature, const std::vector<const Ty*>& argTypes, std::string& unsupported, int depth) -> bool
+auto GlobalScope::Impl::Walker::defaultArgumentThrows(FunctionDecl* f, ParamDecl* p, const Subst* subst, std::string& unsupported) -> bool
+{
+  if (!subst || subst->empty() || Impl::outsideTemplates(p))
+    return canThrow(p->defaultValue, unsupported);
+  // A template's under the arguments at hand, as a noexcept-specifier's operand (typeOfSignatureExpression): `T made = T()`
+  // constructs the argument's class. Until 2026-12-23 the template's own expression was asked, where a T() throws nothing,
+  // silently, and a `U made = U()` was "a call through a pointer or a closure".
+  NoexceptExpr asked{};
+  asked.kind = NodeKind::NoexceptExpr;
+  asked.token = p->defaultValue->token;
+  asked.operand = p->defaultValue;
+  LocalStack own = impl.constraintLocals(f, false);
+  Expr* typed = nullptr;
+  impl.typeOfSignatureExpression(&asked, impl.contextOf(f, own, subst), &typed);
+  const int value = typed ? static_cast<NoexceptExpr*>(typed)->value : -1;
+  if (value < 0)
+    unsupported = "a default argument of " + impl.namePartText(f->name.last()) + " for these arguments";
+  return value == 0;
+}
+
+auto GlobalScope::Impl::Walker::parametersThrow(FunctionDecl* f, const Subst* subst, const std::vector<const Ty*>& argTypes, std::string& unsupported, int depth) -> bool
 {
   bool any = false;
-  std::vector<const Ty*> parameters = parameterTypes(signature);
+  std::vector<const Ty*> parameters = parameterTypes(impl.declaredTypeOf(f, subst, 0));
   for (size_t i = 0; i < argTypes.size() && i < parameters.size(); ++i)
     any = givenThrows(argTypes[i], parameters[i], false, unsupported, depth) || any;
   for (size_t i = argTypes.size(); i < f->params.size(); ++i)
     if (auto* p = static_cast<ParamDecl*>(f->params[i]); p->defaultValue)
-      any = canThrow(p->defaultValue, unsupported) || any;
+      any = defaultArgumentThrows(f, p, subst, unsupported) || any;
   return any;
 }
 
@@ -18547,8 +18567,7 @@ auto GlobalScope::Impl::Walker::callArgumentsThrow(FunctionDecl* f, const Ty* si
   if (f)
     for (size_t i = given; i < f->params.size(); ++i)
       if (auto* p = static_cast<ParamDecl*>(f->params[i]); p->defaultValue)
-        any = canThrow(p->defaultValue, unsupported) || any;
-  (void)subst;
+        any = defaultArgumentThrows(f, p, subst, unsupported) || any;
   return any;
 }
 
@@ -19957,8 +19976,20 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       }
       for (const NamePart& part : f->name.parts)
       {
-        for (Node* arg : part.templateArgs)
-          walkTemplateArgument(arg);
+        {
+          // The name's template arguments are outside the class whose member it is ([basic.lookup.unqual] 10), as
+          // specializationMatches reads them: `template<> i32 Tree::leaf<back>(i32 v)` is of the file's `back`. Until 2026-12-23
+          // the walk took Tree's, and asked for `This::back`, with which the specialization is of nothing.
+          Restore outside(scope);
+          Restore outsideThis(thisType);
+          if (!friendOfNamespace && f->name.parts.size() > 1)
+          {
+            scope = saved;
+            thisType = savedThis;
+          }
+          for (Node* arg : part.templateArgs)
+            walkTemplateArgument(arg);
+        }
         if (part.special == 3)
           walkType(part.convType);
       }

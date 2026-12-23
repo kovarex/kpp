@@ -2931,6 +2931,12 @@ auto GlobalScope::Impl::sameArgument(const Ty* a, const Ty* b) -> bool
     return true;
   if (!a || !b || a->kind != TyKind::Value || b->kind != TyKind::Value || a->value != b->value || a->decl != b->decl)
     return false;
+  // An object by its class and its parts' values, a function or variable of a class template's instance by that instance. Until
+  // 2026-12-23 any two objects were one argument, and so was one member of any two instances: `template<> struct Name<Fixed{1,
+  // 2}>` was every Name<Fixed{...}>, silently.
+  if (a->count != b->count || a->args.size() != b->args.size() || (a->isObjectValue() && a->inner != b->inner) ||
+      !std::equal(a->args.begin(), a->args.end(), b->args.begin(), [&](const Ty* x, const Ty* y) { return a->isObjectValue() ? sameArgument(x, y) : x == y; }))
+    return false;
   // (a floating value's bits (TypeTable::floatBits) are one with another's of its type only: 0.0's are 0's)
   bool floatA = a->inner && a->inner->kind == TyKind::Float, floatB = b->inner && b->inner->kind == TyKind::Float;
   return floatA == floatB && (!floatA || a->inner->bits == b->inner->bits);

@@ -1548,6 +1548,8 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
       {
         if (std::string object = templateParameterObject(d, e); !object.empty())
           return object; // `template<Fixed F>`: the template parameter object, a constant of its value
+        if (const Ty* object = templateParameterReferred(d)) // `template<const Filter &F>`: the object it names
+          return globalAddress(static_cast<VariableDecl*>(object->decl), e, object->functionInstance());
         break; // a constant template parameter bound to a reference (`take(K)`): the same
       }
       if (d->kind == NodeKind::FunctionDecl && !(global.owningClass(d) && !(d->flags & DF_Static)))

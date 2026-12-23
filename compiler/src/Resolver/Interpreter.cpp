@@ -8438,6 +8438,15 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
       Decl* d = n->resolved;
       if (!d || d->kind == NodeKind::TemplateParamDecl)
         d = throughNamespaceUsing(lookupQualified(n->name, ctx, depth + 1), depth).decl;
+      if (d && d->kind == NodeKind::TemplateParamDecl && ctx.subst)
+        if (const Ty* bound = elementOf(d, ctx.subst->find(d), ctx);
+            bound && bound->kind == TyKind::Value && bound->decl && bound->decl->kind == NodeKind::VariableDecl && bound->inner->isReference())
+        {
+          ConstDesignated object{{}, bound->inner->inner}; // `template<const Filter &F>`: the object that F names
+          object.target.decl = bound->decl;
+          object.target.owner = bound->functionInstance();
+          return object;
+        }
       if (!constStaticStorage(d))
       {
         if (!constAutomatic(d))
