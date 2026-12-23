@@ -1,0 +1,109 @@
+// spec: the initializers, using-declarations, conversions, operators and pointers to members of a class that a function's body declares name the function's own types through the class's aliases
+// found writing alias_in_a_functions_class_names_the_functions_own_types: `Table::Item::stride` in a constexpr member function was no constant
+// The program's own classes of the names that the functions below give their own types.
+struct Mine { enum { stride = 100 }; using Part = f64; static constexpr i32 size = 200; static constexpr i32 made() { return 300; } i32 value = 400; i32 read() const { return 500; } };
+struct Dest { enum { stride = 101 }; using Part = f64; static constexpr i32 size = 201; static constexpr i32 made() { return 301; } i32 value = 401; i32 read() const { return 501; } };
+struct Narrow { enum { stride = 3 }; using Part = u8; static constexpr i32 size = 4; static constexpr i32 made() { return 5; } i32 value = 6; constexpr i32 read() const { return 7; } };
+struct Broad { enum { stride = 8 }; using Part = i16; static constexpr i32 size = 9; static constexpr i32 made() { return 10; } i32 value = 11; constexpr i32 read() const { return 12; } };
+template<i32 N> struct Show { i32 kind() { return N; } };
+template<typename T, i32 N> struct Row { using Item = T; static constexpr i32 count = N; T first; constexpr i32 all() const { return i32(this.first) * N; } };
+
+template<typename Dest> i32 initializers()
+{
+  using Mine = Dest;
+  const i32 more = 2;
+  struct Inner
+  {
+    using Own = Mine;
+    using Rows = Row<typename Own::Part, Own::size>;
+    i32 a = Own::stride;
+    i32 b = Own::made() + Dest::size;
+    Rows rows = Rows{typename Rows::Item(Own::stride)};
+    Own own = Own();
+    i32 c = i32(sizeof(typename Own::Part)) * more;
+  };
+  constexpr Inner inner{};
+  constexpr i32 all = inner.a + inner.b * 100 + inner.rows.all() * 10000 + inner.own.read();
+  Inner other;
+  return Show<all>().kind() + other.a + other.c * 1000000 + other.rows.all();
+}
+template<typename Dest> i32 usings()
+{
+  using Mine = Dest;
+  struct Child : Mine
+  {
+    using Base = Mine;
+    using Base::read;
+    using Base::value;
+    using Base::size;
+    using typename Base::Part;
+    enum { a = Base::stride, b = sizeof(Part) * 10 };
+    i32 all() const { return this.read() * 100 + this.value + i32(sizeof(Part)) * 10000 + i32(Base::stride) * 100000 + this.Base::read(); }
+  };
+  Child child;
+  return child.all() + Show<Child::a + Child::b>().kind();
+}
+template<typename Dest> i32 conversions()
+{
+  using Mine = Dest;
+  struct Inner
+  {
+    using Own = Mine;
+    using Part = typename Own::Part;
+    Own own;
+    implicit operator Own() const { return this.own; }
+    operator Part() const { return Part(300); }
+    Part operator()(Part by) const { return Part(by + Own::stride); }
+    bool operator==(const Inner &) const { return Own::size > 5; }
+    Own operator+(const Own &more) const { Own sum = more; sum.value += this.own.value; return sum; }
+    Part operator[](i32 i) const noexcept(sizeof(Part) == 1) { return Part(i * 100); }
+  };
+  Inner inner;
+  Dest out = inner;
+  return out.value + i32(typename Dest::Part(inner)) * 100 + i32(inner(typename Dest::Part(250))) + (inner == Inner() ? 1000000 : 0) + (inner + Dest()).value * 10000 +
+         i32(inner[3]) + (noexcept(inner[3]) ? 5000000 : 0);
+}
+template<typename Dest, i32 N> i32 pointers()
+{
+  using Mine = Dest;
+  using Table = Row<Mine, N>;
+  struct Inner
+  {
+    using Own = Mine;
+    using Rows = Table;
+    using Read = i32 (Own::*)() const;
+    using Field = i32 Own::*;
+    static i32 call(const Own &from, Read read, Field field) { return (from.*read)() * 100 + from.*field; }
+    static constexpr i32 rows() { return Rows::count * 10 + Table::Item::stride; }
+    typename Rows::Item items[Rows::count];
+  };
+  constexpr i32 rows = Inner::rows();
+  return Inner::call(Dest(), &Dest::read, &Dest::value) + rows * 10000 + i32(sizeof(Inner) / sizeof(i32));
+}
+i32 plain()
+{
+  using Mine = Narrow;
+  using Table = Row<Mine, 3>;
+  struct Child : Mine
+  {
+    using Base = Mine;
+    using Rows = Table;
+    using Base::read;
+    using Base::Part;
+    enum { a = Base::stride, b = sizeof(Part) * 10, c = Rows::count * 100, d = Rows::Item::size * 1000 };
+    i32 at = Rows::Item::stride + Base::size;
+    i32 all() const { return this.read() * 100 + this.value + i32(sizeof(Part)) * 10000 + this.at; }
+  };
+  Child child;
+  return child.all() + Show<Child::a + Child::b + Child::c + Child::d>().kind();
+}
+template<typename Dest> void show()
+{
+  std::println(initializers<Dest>(), " ", usings<Dest>(), " ", conversions<Dest>(), " ", pointers<Dest, 2>());
+}
+i32 main()
+{
+  show<Narrow>();
+  show<Broad>();
+  std::println(plain());
+}

@@ -6896,7 +6896,8 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
       bool viaOtherClass = false;
       if (found && l.foundIn && l.foundIn != cls && l.foundIn->kind == ScopeKind::Class)
       {
-        foundInBase = instantiationOfBase(t, cls, l.foundIn, 0);
+        // (through the classes that the lookup went through, no specialization in the place of one: reachedAsFound)
+        foundInBase = impl.reachedAsFound(t, cls, l.foundIn, 0) ? instantiationOfBase(t, cls, l.foundIn, 0) : nullptr;
         viaOtherClass = !foundInBase;
       }
       if ((!found && !l.absent) || viaOtherClass || replaceable) // (a false `when` member's name stops it: design.md 19)
