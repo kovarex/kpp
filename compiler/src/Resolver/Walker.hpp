@@ -357,6 +357,10 @@
     // declares is an error, as in C++ (until 2026-11-10 the specialization silently matched nothing, and its instances were
     // the primary's); one whose qualifier depends on a parameter is its instances' to judge. A class's: walkClass.
     void checkSpecializationNames(Decl* d, const QualifiedName& name);
+    // The constants that a specialization's arguments write (`template<> struct Spec<held>`, a function's, a variable's): one
+    // that the compiler cannot evaluate is an error, for which of the template's uses it is for is not known. (Not in a class
+    // template's body, whose instances decide them.)
+    void checkSpecializationConstants(Decl* d, const QualifiedName& name);
 
     // An error in an instance's body: counts once its function is emitted (an `if constexpr` branch
     // the walk could not decide may be the discarded one, and a member of a class template's

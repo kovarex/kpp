@@ -1,0 +1,21 @@
+// spec: [temp.param] 17: `template<Ts... Vs>` in a class template of `typename... Ts` expands Ts itself, each of its constants has the type of its own element: `Typed<i32, i8>::Of<1, 2>` is a class, the one of `Of<i8(1), i32(2)>`, and `size<1, 2>` a variable
+// found 2026-12-23 by a pack of functions whose types name the class's pack: "a template argument of type int32 does not convert to int32, int8, the type of Of's Vs"
+template<typename... Ts> struct Typed
+{
+  template<Ts... Vs> struct Of
+  {
+    static constexpr i32 count = i32(sizeof...(Vs));
+    static i32 calls() { static i32 n = 0; return ++n; }
+  };
+  template<Ts... Vs> static constexpr i32 size = i32(sizeof...(Vs)) + 20;
+};
+using Two = Typed<i32, i8>;
+template<typename... Ts> i32 inside() { return Typed<Ts...>::template Of<1, 2>::count; }
+i32 main()
+{
+  std::println(+Two::Of<1, 2>::count, " ", +Two::size<1, 2>, " ", inside<i64, u8>(), " ", +Typed<>::Of<>::count, " ", +Typed<bool>::Of<true>::count);
+  Two::Of<1, 2>::calls();
+  std::println(Two::Of<i8(1), i32(2)>::calls(), " ", Two::Of<1, 3>::calls());
+  std::println(std::isSame<Two::Of<1, 2>, Two::Of<i8(1), i32(2)>>, " ", std::isSame<Two::Of<1, 2>, Two::Of<1, 3>>);
+  return 0;
+}

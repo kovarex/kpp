@@ -1254,6 +1254,22 @@ auto GlobalScope::Impl::keptTraitValue(std::string_view name, const std::vector<
   return std::nullopt;
 }
 
+// Whether two types are one, or are for some types and constants in the places where a part of one is not known.
+static bool mayBeSame(const Ty* a, const Ty* b, int depth = 0)
+{
+  if (a == b || !a || !b || !a->isKnown() || !b->isKnown() || depth > 16)
+    return a == b || (a && !a->isKnown()) || (b && !b->isKnown()) || depth > 16;
+  if (a->kind != b->kind || a->decl != b->decl || a->bits != b->bits || a->isUnsigned != b->isUnsigned || a->isConst != b->isConst ||
+      a->isVolatile != b->isVolatile || a->variadic != b->variadic || a->count != b->count || a->value != b->value || a->args.size() != b->args.size())
+    return false;
+  if ((a->inner || b->inner) && !mayBeSame(a->inner, b->inner, depth + 1))
+    return false;
+  for (size_t i = 0; i < a->args.size(); ++i)
+    if (!mayBeSame(a->args[i], b->args[i], depth + 1))
+      return false;
+  return true;
+}
+
 auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vector<const Ty*>& a) -> std::optional<bool>
 {
   auto one = [&]() { return a.size() == 1 ? a[0] : nullptr; };
@@ -1812,7 +1828,14 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
       return trivial;
     return standardLayout(one());
   }
-  if (name == "isSame") return a.size() == 2 && a[0] == a[1];
+  if (name == "isSame")
+  {
+    // (Two types whose unknown parts may be one or two, `Tag<N>` and `Tag<M>` of constants that the compiler could not evaluate:
+    // no answer. Until 2026-12-23 they were the same type, silently.)
+    if (a.size() == 2 && (mentionsUnknown(a[0]) || mentionsUnknown(a[1])) && mayBeSame(a[0], a[1]))
+      return std::nullopt;
+    return a.size() == 2 && a[0] == a[1];
+  }
   if (name == "isBaseOf") return a.size() == 2 && derivesFrom(a[1], a[0]);
   if (name == "isConvertible")
   {

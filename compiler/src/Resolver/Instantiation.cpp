@@ -1279,6 +1279,8 @@ auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth
   if (best == matching.size())
     return types.unknown();
   FunctionDecl* f = matching[best].function;
+  if (!f->templateParams.empty()) // (`&size<i8>`: which instance, the value does not hold. Until 2026-12-23 `&size<i16>` was the same argument, silently.)
+    return types.unknown();
   // `&Pool::finish` for `void (Type::*Fn)()` where the parameter's type names no class (Type's argument not known here,
   // or not given: a caller converting this argument alone): the pointer is to a member of the function's own (the
   // earlier argument, as C++ converts none to another class here). Until 2026-11-30 of <unknown>, so that
@@ -1572,7 +1574,9 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
           }
         bool several = false;
         const size_t best = chooseForTarget(matching, wanted ? wanted->args.size() : 0, nullptr, several);
-        return best < matching.size() ? types.functionValue(types.memberPointer(typed[best], instance), matching[best].function) : types.unknown();
+        if (best == matching.size() || !matching[best].function->templateParams.empty()) // (`&Holder<i8>::of<i16>`: which instance, the value does not hold)
+          return types.unknown();
+        return types.functionValue(types.memberPointer(typed[best], instance), matching[best].function);
       }
     if (l.decl && l.decl->kind == NodeKind::FunctionDecl)
       return functionArgument(l, param, depth, earlier, earlierNames,
@@ -5000,6 +5004,14 @@ auto GlobalScope::Impl::mentionsBound(Node* n, const Subst& s, int depth) -> boo
       return mentionsBound(static_cast<ArrayType*>(n)->element, s, depth + 1) || mentionsBound(static_cast<ArrayType*>(n)->size, s, depth + 1);
     case NodeKind::DecltypeType: return mentionsBound(static_cast<DecltypeType*>(n)->expr, s, depth + 1);
     case NodeKind::PackType: return mentionsBound(static_cast<PackType*>(n)->pattern, s, depth + 1);
+    case NodeKind::MemberPointerType:
+      return mentionsBound(static_cast<MemberPointerType*>(n)->classType, s, depth + 1) || mentionsBound(static_cast<MemberPointerType*>(n)->pointee, s, depth + 1);
+    case NodeKind::FunctionType: // (and a call that the parser took for one, `Kind<limit()>`)
+    {
+      auto* f = static_cast<FunctionType*>(n);
+      return mentionsBound(f->result, s, depth + 1) || mentionsBound(f->noexceptCondition, s, depth + 1) || mentionsBound(f->asCall, s, depth + 1) ||
+             std::any_of(f->params.begin(), f->params.end(), [&](Decl* p) { return p && mentionsBound(static_cast<ParamDecl*>(p)->type, s, depth + 1); });
+    }
     case NodeKind::BuiltinType: case NodeKind::AutoType: return false;
     case NodeKind::NameExpr: return inName(static_cast<NameExpr*>(n)->name);
     case NodeKind::LiteralExpr: case NodeKind::ThisExpr: return false;

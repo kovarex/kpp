@@ -1044,6 +1044,10 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
     noteStartupRead(v, classTy, mine);
     return mine;
   }
+  // (`Hold<held>::count` with a constant the compiler could not evaluate: until 2026-12-23 one variable with every other such
+  // instance's, silently)
+  if (classTy && holdsUnknown(classTy))
+    fail(at, writtenName(v) + " of " + types.toString(classTy, &symbols) + ": " + unknownArgument(classTy));
   std::string name;
   // The bodies its initializer's evaluation runs and the constants it reads, and the types whose layouts it measures, before
   // the lock and under it, those of a global it reads too (added to the one evaluated around it on the way out): a

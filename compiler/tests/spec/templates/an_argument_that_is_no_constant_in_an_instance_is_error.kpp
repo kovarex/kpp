@@ -1,0 +1,20 @@
+// spec: in a template's instance a constant template argument that the compiler cannot evaluate is an error where it is written, with the reason and the instance
+// found 2026-12-23: `Of<Box<offset<T>()>>::value` was the primary's, silently
+// error: an_argument_that_is_no_constant_in_an_instance_is_error.kpp:13: error: the argument for N of Box is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time) (in T = int16)
+extern "C" i32 getpid();
+
+template<i32 N> struct Box { };
+template<typename T> struct Of { static constexpr i32 value = 1; };
+template<> struct Of<Box<1>> { static constexpr i32 value = 2; };
+template<typename T> i32 offset() { return i32(sizeof(T)) == 1 ? 1 : getpid(); }
+
+template<typename T> i32 inside()
+{
+  return Of<Box<offset<T>()>>::value;
+}
+
+i32 main()
+{
+  std::println(inside<i8>(), " ", inside<i16>());
+  return 0;
+}
