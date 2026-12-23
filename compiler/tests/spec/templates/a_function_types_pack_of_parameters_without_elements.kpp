@@ -1,0 +1,19 @@
+// spec: in an instance where a pack has no elements the pattern of a function type's parameters, `void (*)(std::Conditional<(sizeof(Ts) > 1), i64, Ts>...)`, is not formed at all: the function has no parameters ([temp.variadic] 8)
+// found 2026-12-23: beside Unreal's Lyra; "the argument for B, which picks among Conditional's specializations, is a constant the compiler could not evaluate (in Ts = )"
+template<typename... Ts> struct List { };
+template<typename F> struct Arity { constexpr static i32 value = -1; };
+template<typename R, typename... As> struct Arity<R (*)(As...)> { constexpr static i32 value = i32(sizeof...(As)); };
+template<typename... Ts> i32 f() { return Arity<void (*)(std::Conditional<(sizeof(Ts) > 1), List<Ts...>, Ts>...)>::value; }
+template<typename... Ts> i32 g() { void (*p)(std::Conditional<(sizeof(Ts) > 1), i64, Ts>...) = nullptr; return p == nullptr ? i32(sizeof...(Ts)) : -1; }
+template<typename... Ts> i32 h(std::Conditional<(sizeof(Ts) > 1), i64, Ts>... ts) { return i32(sizeof...(ts)); }
+template<typename... Ts> i32 k() { auto l = [](std::Conditional<(sizeof(Ts) > 1), i64, Ts>... ts) { return i32(sizeof...(ts)); }; return l(Ts()...); }
+i32 main()
+{
+  std::println(f<i8>(), f<i8, i16>(), g<i8>(), g<i8, i16>());
+  std::println(h<i8>(i8(1)), h<i8, i16>(i8(1), 2), k<i8, i16>());
+  std::println(f<>());
+  std::println(g<>());
+  std::println(h<>());
+  std::println(k<>());
+  return 0;
+}

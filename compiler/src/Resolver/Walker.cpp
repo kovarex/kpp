@@ -21771,13 +21771,10 @@ auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p, bool instanceDefault) ->
   checkNotNumberName(p->name, p->token, nullptr);
   ++declaredTypes;
   // (a pack's pattern in an instance once per element, as C++ instantiates it: `View<Ts>... views` of two types names a
-  // View<A> and a View<B>, never a View<A, B>, whose static assertions were checked until 2026-12-22)
-  const Ty* elements = p->isPack && activeSubst ? impl.expandedPattern(p, ctx(), 0) : nullptr;
-  std::vector<Decl*> packs;
-  if (elements && !elements->args.empty())
-    impl.packsNamedIn(p->type, *activeSubst, packs, 0, &locals);
-  if (!packs.empty())
-    forEachElement(packs, elements->args.size(), nullptr, [&] { walkType(p->type); });
+  // View<A> and a View<B>, never a View<A, B>, whose static assertions were checked until 2026-12-22. And nothing of it for a
+  // pack without elements: `void (*)(Conditional<(sizeof(Ts) > 1), i64, Ts>...)` was an error in f<>() until 2026-12-23.)
+  if (p->isPack && activeSubst && p->type)
+    walkExpansionPattern(p->type);
   else
     walkType(p->type);
   --declaredTypes;
