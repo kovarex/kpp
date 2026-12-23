@@ -1449,7 +1449,9 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       auto* c = static_cast<ConditionalExpr*>(e);
       std::optional<ConstValue> cond = constValue(c->cond, ctx, depth + 1);
       // (of `a ?: b` a itself may be the result, no temporary)
-      std::optional<bool> holds = c->then ? constTruthOf(c->cond, cond, depth + 1) : cond ? constTruth(*cond, depth + 1) : std::nullopt;
+      std::optional<bool> holds = c->then ? constTruthOf(c->cond, cond, depth + 1)
+                                : cond  ? constTruth(*cond, depth + 1, nullptr, constObjectOf(c->cond, *cond))
+                                        : std::nullopt;
       if (!holds)
         return std::nullopt;
       if (!c->then)
@@ -1566,7 +1568,8 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
             return *called; // `-vector`
         if (*op == P::Bang)
         {
-          std::optional<bool> t = constTruth(*v, depth + 1, at); // `!optional`, by its conversion to bool
+          // `!optional`, by its conversion to bool
+          std::optional<bool> t = constTruth(*v, depth + 1, at, constObjectOf(u->operand, *v, object.place));
           return t ? std::optional<ConstValue>(ConstValue::integer(!*t, types.boolType())) : std::nullopt;
         }
         // `-token` of a class converting to a scalar, where the checker chose no operator function: the built-in
@@ -1576,7 +1579,9 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
           const Ty* c = scalarConversionOf(v->type);
           if (!c && u->operand->ty && !builtinOperands(*op, conversionObject(argumentType(u->operand, u->operand->ty, types)), nullptr, &c, nullptr, nullptr))
             c = nullptr;
-          std::optional<ConstValue> scalar = c ? constByConversionOperator(*v, types.unqualified(types.stripRef(c)), depth + 1, false, at) : std::nullopt;
+          std::optional<ConstValue> scalar = c ? constByConversionOperator(*v, types.unqualified(types.stripRef(c)), depth + 1, false, at,
+                                                                           constObjectOf(u->operand, *v, object.place))
+                                               : std::nullopt;
           return scalar ? constArith().unary(*op, *scalar) : std::nullopt;
         }
         return std::nullopt;
@@ -2067,7 +2072,7 @@ auto GlobalScope::Impl::constFold(FoldExpr* f, const TypeContext& ctx, int depth
   // The built-in `&&` and `||` stop at the operand that decides, in a run, where evaluating the others could be seen.
   bool decided = false;
   auto decides = [&](const Operand& o) {
-    if (std::optional<bool> t = logical && ctx.env && builtin ? constTruth(o.value, depth + 1) : std::nullopt)
+    if (std::optional<bool> t = logical && ctx.env && builtin ? constTruth(o.value, depth + 1, nullptr, constObjectAt(o.value, o.at.place, o.at.category)) : std::nullopt)
       decided = *t == (*op == P::OrOr);
     return decided;
   };
@@ -4286,10 +4291,10 @@ auto GlobalScope::Impl::constReferredPlace(const ConstValue& v, int depth) -> st
 auto GlobalScope::Impl::constTruthOf(Expr* e, const std::optional<ConstValue>& v, int depth) -> std::optional<bool>
 {
   std::optional<ConstPlace> at = constTemporary(e, v);
-  return v ? constTruth(*v, depth, at ? &*at : nullptr) : std::nullopt;
+  return v ? constTruth(*v, depth, at ? &*at : nullptr, constObjectOf(e, *v, at)) : std::nullopt;
 }
 
-auto GlobalScope::Impl::constTruth(const ConstValue& v, int depth, const ConstPlace* at) -> std::optional<bool>
+auto GlobalScope::Impl::constTruth(const ConstValue& v, int depth, const ConstPlace* at, const Ty* object) -> std::optional<bool>
 {
   if (v.isScalar() || v.isPointer() || v.isAddress() || v.isMemberPointer())
     return v.truthy();
@@ -4301,12 +4306,13 @@ auto GlobalScope::Impl::constTruth(const ConstValue& v, int depth, const ConstPl
     return true;
   if (types.unqualified(v.type)->kind != TyKind::Class)
     return std::nullopt;
-  const Ty* t = types.unqualified(v.type);
   // The conversion operator the one rule chooses for a condition (design.md 24, chooseConversion), as
-  // codegen calls it: one to bool first (an explicit one too), else one to another scalar.
+  // codegen calls it: one to bool first (an explicit one too), else one to another scalar. (Until 2026-12-23 the object
+  // was never const: `if (fixed)` ran an `operator i32()` where run time runs the `operator bool() const` beside it, silently.)
   const Ty* cls = nullptr;
   Subst subst;
-  auto* op = chooseConversion(t, types.boolType(), GlobalScope::ConversionKind::ToType, false, &cls, &subst);
+  const Ty* from = object ? object : types.qualified(types.unqualified(v.type), at && at->isConstant(), false);
+  auto* op = chooseConversion(from, types.boolType(), GlobalScope::ConversionKind::ToType, false, &cls, &subst);
   if (!op || !cls || !constDefinition(op))
     return std::nullopt;
   std::optional<ConstValue> self = v;
@@ -4320,7 +4326,16 @@ auto GlobalScope::Impl::constReferenceConversion(const Ty* type, const Ty* given
   return op && constDefinition(op) ? op : nullptr;
 }
 
-auto GlobalScope::Impl::constByConversionOperator(const ConstValue& v, const Ty* t, int depth, bool explicitCast, const ConstPlace* at) -> std::optional<ConstValue>
+auto GlobalScope::Impl::constObjectAt(const ConstValue& v, const std::optional<ConstPlace>& at, uint8_t category, bool readOnly) -> const Ty*
+{
+  if (!v.type)
+    return nullptr;
+  const Ty* object = types.qualified(types.unqualified(types.stripRef(v.type)), readOnly || (at && at->isConstant()), false);
+  return category == 1 ? types.lref(object) : types.rref(object);
+}
+
+auto GlobalScope::Impl::constByConversionOperator(const ConstValue& v, const Ty* t, int depth, bool explicitCast, const ConstPlace* at, const Ty* given)
+  -> std::optional<ConstValue>
 {
   const Ty* from = types.unqualified(types.stripRef(v.type));
   const Ty* to = types.unqualified(types.stripRef(t));
@@ -4329,7 +4344,8 @@ auto GlobalScope::Impl::constByConversionOperator(const ConstValue& v, const Ty*
   // (a copy-initialization's, an argument's, a return's, not a condition's: constTruth), but in an explicit cast.
   const Ty* cls = nullptr;
   Subst subst;
-  FunctionDecl* op = chooseConversion(from, to, GlobalScope::ConversionKind::ToType, explicitCast, &cls, &subst, false);
+  FunctionDecl* op = chooseConversion(given ? given : types.qualified(from, at && at->isConstant(), false), to, GlobalScope::ConversionKind::ToType, explicitCast,
+                                      &cls, &subst, false);
   if (!op || !cls || !constDefinition(op))
   {
     if (constWhy().empty())
@@ -4339,8 +4355,8 @@ auto GlobalScope::Impl::constByConversionOperator(const ConstValue& v, const Ty*
   }
   std::optional<ConstValue> self = v, r;
   std::optional<ConstPlace> object = at ? std::optional<ConstPlace>(*at) : constReferredPlace(v, depth), referred;
-  const Ty* given = constResultType(op, subst);
-  if (object && given && given->isReference())
+  const Ty* made = constResultType(op, subst);
+  if (object && made && made->isReference())
   {
     referred = constCallPlace(op, subst, {}, *object, depth + 1, nullptr, nullptr, &r);
     if (referred)
@@ -4349,16 +4365,16 @@ auto GlobalScope::Impl::constByConversionOperator(const ConstValue& v, const Ty*
   else
     r = constCallOn(op, subst, {}, &self, depth + 1, object ? &*object : nullptr);
   // An object made of what the function refers to (`operator const Text&()`): a copy of it, or moved from it (`operator Text&&()`).
-  if (r && r->isObject() && !t->isReference() && to->kind == TyKind::Class && given && given->isReference() && types.unqualified(given->inner) == to)
-    return constCopyConstruct(to, *r, referred ? referred : constReferredPlace(*r, depth), given->kind == TyKind::RRef && !given->inner->isConst, depth + 1);
+  if (r && r->isObject() && !t->isReference() && to->kind == TyKind::Class && made && made->isReference() && types.unqualified(made->inner) == to)
+    return constCopyConstruct(to, *r, referred ? referred : constReferredPlace(*r, depth), made->kind == TyKind::RRef && !made->inner->isConst, depth + 1);
   return r ? constAsDeclared(r, t) : std::nullopt; // (then the standard conversion to t)
 }
 
-auto GlobalScope::Impl::constCastTo(std::optional<ConstValue> v, const Ty* t, int depth, const ConstPlace* at) -> std::optional<ConstValue>
+auto GlobalScope::Impl::constCastTo(std::optional<ConstValue> v, const Ty* t, int depth, const ConstPlace* at, const Ty* object) -> std::optional<ConstValue>
 {
   if (v && t && !t->isReference() && v->isObject() && v->type && types.unqualified(types.stripRef(v->type))->kind == TyKind::Class)
     if (const Ty* to = types.unqualified(t); to->isArithmetic() || to->kind == TyKind::Enum || to->kind == TyKind::Pointer)
-      return constByConversionOperator(*v, t, depth, true, at);
+      return constByConversionOperator(*v, t, depth, true, at, object);
   return constConverted(v, t);
 }
 
@@ -4366,7 +4382,7 @@ auto GlobalScope::Impl::constCastOf(Expr* e, const Ty* t, const TypeContext& ctx
 {
   std::optional<ConstValue> v = constValue(e, ctx, depth + 1);
   std::optional<ConstPlace> at = constTemporary(e, v);
-  return constCastTo(v, t, depth, at ? &*at : nullptr);
+  return constCastTo(v, t, depth, at ? &*at : nullptr, v ? constObjectOf(e, *v, at) : nullptr);
 }
 
 auto GlobalScope::Impl::constTemporary(Expr* e, const std::optional<ConstValue>& v) -> std::optional<ConstPlace>
@@ -4652,7 +4668,8 @@ auto GlobalScope::Impl::constBinaryChain(BinaryExpr* e, const TypeContext& ctx, 
     bool own = node->call == OperatorCall::Function;
     // Short-circuit: `true || <unknown>` is true, `false && <unknown>` is false.
     if (!failed && !own && op && (*op == P::OrOr || *op == P::AndAnd))
-      if (std::optional<bool> t = constTruth(*value, depth, left.place ? &*left.place : nullptr); t && *t == (*op == P::OrOr))
+      if (std::optional<bool> t = constTruth(*value, depth, left.place ? &*left.place : nullptr, constObjectAt(*value, left.place, left.category, left.readOnly));
+          t && *t == (*op == P::OrOr))
       {
         value = ConstValue::integer(*op == P::OrOr, types.boolType());
         left = result = ConstOperand{std::nullopt, 0};
@@ -4711,8 +4728,10 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
   const bool own = node && node->call == OperatorCall::Function && node->callee;
   const bool step = node && !node->lhs;
   const bool found = step && node->call == OperatorCall::Undecided;
+  // (an operand of a class as the choice of a function called on it takes it: a const one calls only const functions)
+  auto objectOf = [this](const ConstValue& v, const ConstOperand* o) { return o ? constObjectAt(v, o->place, o->category, o->readOnly) : nullptr; };
   auto truths = [&]() -> std::optional<ConstValue> {
-    std::optional<bool> a = constTruth(l, depth + 1), b = constTruth(r, depth + 1);
+    std::optional<bool> a = constTruth(l, depth + 1, nullptr, objectOf(l, lo)), b = constTruth(r, depth + 1, nullptr, objectOf(r, ro));
     if (!a || !b)
       return std::nullopt;
     return ConstValue::integer(op == P::AndAnd ? *a && *b : *a || *b, types.boolType());
@@ -4893,8 +4912,8 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
       // (a member operator template where the class has no function of the operator: `!(a == b)` for `a != b`, which the
       // checker records no function of, over `template<class U> bool operator==(const U&) const`; its own arguments bound
       // below)
-      else if (((f = constClassOperator(a.type, o, {constOperandType(b, bo)}, subst, depth)) ||
-                (f = constClassOperator(a.type, o, {constOperandType(b, bo)}, subst, depth, true))) &&
+      else if (((f = constClassOperator(a.type, o, {constOperandType(b, bo)}, subst, depth, false, objectOf(a, ao))) ||
+                (f = constClassOperator(a.type, o, {constOperandType(b, bo)}, subst, depth, true, objectOf(a, ao)))) &&
                !memberOperatorExact(f, subst, constOperandType(a, ao), constOperandType(b, bo), 2))
       {
         // The member and the free operators ranked together, as the checker ranks them
@@ -5012,10 +5031,11 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
       P mirrored = op == P::Less ? P::Greater : op == P::Greater ? P::Less : op == P::LessEq ? P::GreaterEq : P::LessEq;
       Subst subst;
       bool ofClass = a.isObject() && a.type && types.unqualified(types.stripRef(a.type))->kind == TyKind::Class;
-      FunctionDecl* f = ofClass ? constClassOperator(a.type, P::Spaceship, {constOperandType(b, reversed ? lo : ro)}, subst, depth, true) : nullptr;
+      const Ty* object = objectOf(a, reversed ? ro : lo);
+      FunctionDecl* f = ofClass ? constClassOperator(a.type, P::Spaceship, {constOperandType(b, reversed ? lo : ro)}, subst, depth, true, object) : nullptr;
       // (a template beside a function that ties with it, its constraint not asked here: the function)
       if (!f && ofClass)
-        f = constClassOperator(a.type, P::Spaceship, {constOperandType(b, reversed ? lo : ro)}, subst, depth);
+        f = constClassOperator(a.type, P::Spaceship, {constOperandType(b, reversed ? lo : ro)}, subst, depth, false, object);
       if (Subst freeArgs; constFreeBeatingInherited(P::Spaceship, f, subst, {constOperandType(a, reversed ? ro : lo), constOperandType(b, reversed ? lo : ro)}, ctx, freeArgs))
         f = nullptr;
       if (!f)
@@ -5125,10 +5145,10 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
     if (lc && rc)
     {
       // (an operand of no class as it is: the operator's own conversions below)
-      auto converted = [&](const ConstValue& v, const Ty* to) {
-        return classObject(v) ? constByConversionOperator(v, types.unqualified(types.stripRef(to)), depth + 1) : std::optional<ConstValue>(v);
+      auto converted = [&](const ConstValue& v, const ConstOperand* o, const Ty* to) {
+        return classObject(v) ? constByConversionOperator(v, types.unqualified(types.stripRef(to)), depth + 1, false, nullptr, objectOf(v, o)) : std::optional<ConstValue>(v);
       };
-      std::optional<ConstValue> a = converted(l, lc), b = converted(r, rc);
+      std::optional<ConstValue> a = converted(l, lo, lc), b = converted(r, ro, rc);
       return a && b ? constBinaryValues(op, *a, *b, ctx, depth + 1) : std::nullopt;
     }
   }
@@ -6145,7 +6165,7 @@ auto GlobalScope::Impl::constFromOtherClass(const Ty* t, const ConstValue& v, ui
   if (!object || object == t || object->kind != TyKind::Class)
     return std::nullopt;
   if (t->isArithmetic() || t->kind == TyKind::Enum || t->kind == TyKind::Pointer)
-    return std::optional<std::optional<ConstValue>>(constByConversionOperator(v, t, depth + 1, false, at ? &*at : nullptr));
+    return std::optional<std::optional<ConstValue>>(constByConversionOperator(v, t, depth + 1, false, at ? &*at : nullptr, constObjectAt(v, at, category)));
   if (t->kind != TyKind::Class)
     return std::nullopt;
   std::vector<std::optional<ConstPlace>> places{at};
@@ -6729,12 +6749,14 @@ auto GlobalScope::Impl::constConstructFrom(const Ty* t, Span<Expr*> args, const 
                         values.size() == categories.size() ? &categories : nullptr);
 }
 
-auto GlobalScope::Impl::constInitialize(const Ty* t, Expr* init, const TypeContext& ctx, int depth, const ConstPlace* target) -> std::optional<ConstValue>
+auto GlobalScope::Impl::constInitialize(const Ty* t, Expr* init, const TypeContext& ctx, int depth, const ConstPlace* target, bool direct)
+  -> std::optional<ConstValue>
 {
-  return constOutermost([&] { return constInitializeIn(t, init, ctx, depth, target); }, depth);
+  return constOutermost([&] { return constInitializeIn(t, init, ctx, depth, target, direct); }, depth);
 }
 
-auto GlobalScope::Impl::constInitializeIn(const Ty* t, Expr* init, const TypeContext& ctx, int depth, const ConstPlace* target) -> std::optional<ConstValue>
+auto GlobalScope::Impl::constInitializeIn(const Ty* t, Expr* init, const TypeContext& ctx, int depth, const ConstPlace* target, bool direct)
+  -> std::optional<ConstValue>
 {
   const Ty* u = t ? types.unqualified(types.stripRef(t)) : nullptr;
   if (!init || depth > 512)
@@ -6893,7 +6915,12 @@ auto GlobalScope::Impl::constInitializeIn(const Ty* t, Expr* init, const TypeCon
     if (init->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(init)->args.size() == 1)
       given = static_cast<BraceInitExpr*>(init)->args[0];
     std::optional<ConstPlace> at = constTemporary(given, v);
-    return constByConversionOperator(*v, t, depth, false, at ? &*at : nullptr);
+    // A direct-initialization, `bool b{x}`, takes an explicit conversion function too, as a cast does; `bool b = x` and
+    // `bool b = {x}` do not ([over.match.conv] 1). Until 2026-12-23 only a local bool's list was told apart: a member's, a
+    // static one's and a namespace's `bool b{x}` and a constructor's `b(x)` took an implicit `operator i32` over the
+    // explicit `operator bool`, silently.
+    direct = direct || (init->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(init)->direct);
+    return constByConversionOperator(*v, t, depth, direct, at ? &*at : nullptr, constObjectOf(given, *v, at));
   }
   return constAsDeclared(v, t);
 }
@@ -7343,7 +7370,7 @@ auto GlobalScope::Impl::constDesignated(const Ty* t, BraceInitExpr* b, const Typ
   return ConstValue::object(t, std::move(parts));
 }
 
-auto GlobalScope::Impl::constConvertTo(std::optional<ConstValue> v, const Ty* t, int depth) -> std::optional<ConstValue>
+auto GlobalScope::Impl::constConvertTo(std::optional<ConstValue> v, const Ty* t, int depth, bool direct, const Ty* object) -> std::optional<ConstValue>
 {
   if (!v || !t)
     return v;
@@ -7354,7 +7381,7 @@ auto GlobalScope::Impl::constConvertTo(std::optional<ConstValue> v, const Ty* t,
   {
     if (v->isObject() && v->type && !v->type->isBraceList() && types.unqualified(types.stripRef(v->type))->kind == TyKind::Class &&
         (u->isArithmetic() || u->kind == TyKind::Enum || u->kind == TyKind::Pointer))
-      return constByConversionOperator(*v, t, depth); // `int x = result;`
+      return constByConversionOperator(*v, t, depth, direct, nullptr, object); // `int x = result;`
     // `const Tile (&all())[3] { return tiles; }`: the array where it is, whose value is its first element's address
     // (constValueIn), as the array a call of it names reads.
     if (t->isReference() && u->kind == TyKind::Array && constIsArrayDecayed(*v, u, depth))
@@ -7733,7 +7760,8 @@ auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue
     {
       const Ty* owner = nullptr;
       Subst opArgs;
-      if (chooseConversion(from, t, GlobalScope::ConversionKind::ToType, !implicitOnly, &owner, &opArgs, false))
+      const Ty* object = categories && categories->size() == 1 ? constObjectAt(args[0], places && places->size() == 1 ? (*places)[0] : std::nullopt, (*categories)[0]) : from;
+      if (chooseConversion(object, t, GlobalScope::ConversionKind::ToType, !implicitOnly, &owner, &opArgs, false))
       {
         const Ty* taken = ctor && !ctor->params.empty() ? declaredTypeOf(ctor->params[0], layout->subst.empty() ? nullptr : &layout->subst, 0) : nullptr;
         taken = taken ? types.unqualified(types.stripRef(taken)) : nullptr;
@@ -7742,7 +7770,7 @@ auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue
           std::optional<ConstPlace> at = places && places->size() == 1 ? (*places)[0] : std::nullopt;
           if (!at && categories && categories->size() == 1 && (*categories)[0] == 0 && constDestroyRunsCode(from))
             at = constMaterialize(args[0], from); // (`Text t = wrapper();`: the wrapper ends with the full expression)
-          return constByConversionOperator(args[0], reference ? types.lref(t) : t, depth + 1, !implicitOnly, at ? &*at : nullptr);
+          return constByConversionOperator(args[0], reference ? types.lref(t) : t, depth + 1, !implicitOnly, at ? &*at : nullptr, object);
         }
       }
     }
@@ -7909,7 +7937,7 @@ auto GlobalScope::Impl::constOwnPart(const ConstValue& v, const Ty* t, int depth
   if (category == 0 && !at && constDestroyRunsCode(own))
     at = constMaterialize(element, own);
   if (u->kind != TyKind::Class)
-    return constConvertTo(element, t, depth);
+    return constConvertTo(element, t, depth, false, constObjectAt(element, at, category));
   if (std::optional<ConstPath> base = constBasePath(own, u, 0); base && !base->empty())
   {
     std::optional<ConstValue> part = constPart(element, *base);
@@ -8547,7 +8575,7 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
           constCategory(c->else_, source) != 1 || types.unqualified(types.stripRef(c->then->ty)) != types.unqualified(types.stripRef(c->else_->ty)))
         return std::nullopt;
       std::optional<ConstValue> cond = constValue(c->cond, ctx, depth + 1);
-      std::optional<bool> holds = cond ? constTruth(*cond, depth + 1) : std::nullopt;
+      std::optional<bool> holds = constTruthOf(c->cond, cond, depth + 1);
       return holds ? constDesignated(*holds ? c->then : c->else_, ctx, depth + 1) : std::nullopt;
     }
     case NodeKind::IndexExpr:
@@ -10166,7 +10194,7 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
         return values.size() == 1 && values[0].isObject() && values[0].type && types.unqualified(types.stripRef(values[0].type)) == tu
                  ? constFromObject(tu, values[0], places[0], categories[0], depth, delegatedTo) // copied, or moved from where it is
                  : constConstruct(tu, values, false, depth + 1, nullptr, delegatedTo, &places, &categories);
-      return values.size() == 1 ? constConvertTo(values[0], target, depth + 1) : std::nullopt;
+      return values.size() == 1 ? constConvertTo(values[0], target, depth + 1, true) : std::nullopt;
     }
     if (init.args.size() == 1)
     {
@@ -10220,7 +10248,7 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
       if (!init.braced && tu->kind == TyKind::Class && !target->isReference() && init.args[0]->kind == NodeKind::BraceInitExpr &&
           !static_cast<BraceInitExpr*>(init.args[0])->text && constParenthesizedListIsAnArgument(tu, depth))
         return constConstructFrom(tu, init.args, fctx, depth, delegatedTo);
-      return constInitialize(target, init.args[0], fctx, depth + 1);
+      return constInitialize(target, init.args[0], fctx, depth + 1, nullptr, true);
     }
     std::vector<ConstValue> values;
     std::vector<std::optional<ConstPlace>> places;
@@ -10392,7 +10420,7 @@ auto GlobalScope::Impl::constOperandType(const ConstValue& v, const ConstOperand
   const Ty* t = constTypeOfValue(v);
   if (!o || o->category != 1 || !t || t->isReference() || t->isBraceList())
     return t;
-  bool readOnly = o->place && !o->place->writable();
+  bool readOnly = o->readOnly || (o->place && !o->place->writable());
   return types.lref(readOnly ? types.qualified(t, true, false) : t);
 }
 
@@ -10402,6 +10430,7 @@ auto GlobalScope::Impl::constOperandOf(Expr* e, const ConstValue& v, const TypeC
   Expr* source = nullptr;
   o.category = constCategory(e, source);
   o.place = place;
+  o.readOnly = e && e->ty && e->ty->isKnown() && !types.isDependent(e->ty) && types.stripRef(e->ty)->isConst;
   if (place || !v.isObject() || !v.type || v.type->isBraceList() || types.unqualified(types.stripRef(v.type))->kind != TyKind::Class)
     return o;
   if (!placed && o.category == 0)
@@ -11542,16 +11571,16 @@ auto GlobalScope::Impl::constNewObject(NewExpr* n, const Ty* t, const TypeContex
       return values.size() == 1 && constIsObjectOf(values[0], u)
                ? constFromObject(u, values[0], places[0], categories[0], depth, nullptr) // copied, or moved from where it is
                : constConstruct(u, values, false, depth + 1, nullptr, nullptr, &places, &categories);
-    return values.size() == 1 ? constConvertTo(values[0], u, depth + 1) : std::nullopt;
+    return values.size() == 1 ? constConvertTo(values[0], u, depth + 1, true) : std::nullopt;
   }
   if (n->braced && n->args.size() == 1)
-    return constInitialize(u, n->args[0], ctx, depth + 1);
+    return constInitialize(u, n->args[0], ctx, depth + 1, nullptr, true);
   if (n->args.empty())
     return constEmpty(u, n->parenthesized, depth + 1);
   if (n->args.size() == 1)
   {
     if (!isObjectType(u))
-      return constConvertTo(constValue(n->args[0], ctx, depth + 1), u, depth + 1);
+      return constInitialize(u, n->args[0], ctx, depth + 1, nullptr, true);
     // (as `T(x)`: the argument where it is, a reference parameter's. Until 2026-12-22 its value alone was given to the
     // constructor: `new Base(derived)` moved out of derived, silently.)
     return constConstructFrom(u, n->args, ctx, depth);
@@ -14108,7 +14137,7 @@ auto GlobalScope::Impl::constBindParameter(ParamDecl* p, const Ty* type, size_t 
       }
     }
     if (given && !v)
-      v = constConvertTo(args[i], type, depth + 1);
+      v = constConvertTo(args[i], type, depth + 1, false, categories && i < categories->size() ? constObjectAt(args[i], where, (*categories)[i]) : nullptr);
     else if (!given)
       v = defaultValue ? constInitialize(type, defaultValue, fctx, depth + 1) : std::nullopt;
     constDefaultRun = outerRun;
@@ -14157,6 +14186,9 @@ auto GlobalScope::Impl::constBindPack(ParamDecl* p, const Ty* packTy, size_t i, 
   std::vector<ConstValue> elements;
   std::vector<ConstPlace> elementPlaces;
   bool owns = false;
+  auto given = [&](size_t k) -> const Ty* {
+    return categories && k < categories->size() ? constObjectAt(args[k], places && k < places->size() ? (*places)[k] : std::nullopt, (*categories)[k]) : nullptr;
+  };
   for (size_t k = i; k < args.size(); ++k)
   {
     const Ty* type = packTy->args[k - i];
@@ -14179,7 +14211,7 @@ auto GlobalScope::Impl::constBindPack(ParamDecl* p, const Ty* packTy, size_t i, 
       elements.push_back(std::move(element.back().value));
       owns = owns || element.back().owns;
     }
-    else if (std::optional<ConstValue> e = isObjectType(type) ? std::nullopt : constConvertTo(args[k], type, depth + 1))
+    else if (std::optional<ConstValue> e = isObjectType(type) ? std::nullopt : constConvertTo(args[k], type, depth + 1, false, given(k)))
       elements.push_back(std::move(*e));
     else if (at.env)
       elements.push_back(ConstValue::unset(type));
@@ -14206,8 +14238,9 @@ auto GlobalScope::Impl::constBindLambdaParameter(ParamDecl* p, const Ty* type, s
   if ((object || (type && type->isReference() && i < args.size())) &&
       constBindParameter(p, type, i, args, p->defaultValue, fctx, depth, &places, &categories, env))
     return true;
+  const Ty* given = i < args.size() && i < categories.size() ? constObjectAt(args[i], i < places.size() ? places[i] : std::nullopt, categories[i]) : nullptr;
   std::optional<ConstValue> v = object           ? std::nullopt
-                              : i < args.size() ? constConvertTo(args[i], type, 1)
+                              : i < args.size() ? constConvertTo(args[i], type, 1, false, given)
                               : p->defaultValue ? constInitialize(type, p->defaultValue, fctx, 1)
                                                 : std::nullopt;
   if (!v)
@@ -14407,7 +14440,7 @@ auto GlobalScope::Impl::constAssign(BinaryExpr* b, const TypeContext& ctx, int d
   }
   if (op == P::Assign && target && (target->isArithmetic() || target->kind == TyKind::Enum || target->kind == TyKind::Pointer))
     if (right.place && v->isObject() && v->type && !v->type->isBraceList() && types.unqualified(types.stripRef(v->type))->kind == TyKind::Class)
-      v = constByConversionOperator(*v, target, depth + 1, false, &*right.place); // `count = wrapper();`
+      v = constByConversionOperator(*v, target, depth + 1, false, &*right.place, constObjectOf(b->rhs, *v, right.place)); // `count = wrapper();`
   v = v ? constConvertTo(v, place->type, depth + 1) : std::nullopt;
   if (!v || !constWrite(*place, *v))
     return std::nullopt;
@@ -15607,22 +15640,6 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
     env[at].writable = writable;
     return named(constKeepListArrays(env, constKeepBound(env, at, temporaries, v->init), depth));
   }
-  // `bool b{x}` of a class: direct-list-initialization, whose conversion takes an explicit operator bool as a
-  // condition's does (constTruth), where `bool b = x;` takes only an implicit one (constInitialize: until 2026-11-08
-  // also `bool b{x}`, beside an implicit `operator int()` true where the run and C++ say false).
-  if (v->init && v->bracedInit && type && types.unqualified(types.stripRef(type))->kind == TyKind::Bool && v->init->kind == NodeKind::BraceInitExpr)
-    if (auto* b = static_cast<BraceInitExpr*>(v->init); b->args.size() == 1 && b->designators.empty() && b->args[0] && b->args[0]->ty &&
-                                                         b->args[0]->kind != NodeKind::BraceInitExpr && !types.isDependent(b->args[0]->ty) &&
-                                                         types.unqualified(types.stripRef(b->args[0]->ty))->kind == TyKind::Class)
-    {
-      std::optional<ConstValue> object = constValue(b->args[0], ctx, depth + 1);
-      std::optional<bool> truth = object && object->isObject() ? constTruth(*object, depth + 1) : std::nullopt;
-      if (!truth)
-        return ConstFlow::Failed;
-      env.push_back(constBinding(symbol, ConstValue::integer(*truth, types.boolType()), type));
-      env.back().owns = true;
-      return named(env.size() - 1);
-    }
   // `T x;`: default-initialized (a scalar unset until assigned, a class from its defaults).
   std::optional<ConstValue> value = initializer ? constInitialize(type, initializer, ctx, depth + 1) : type ? constEmpty(type, false, depth + 1) : std::nullopt;
   if (!value)
@@ -15835,7 +15852,8 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
     const ConstBinding& b = env.back();
     if (b.aliasEnv)
       return std::nullopt; // (a reference declared as the condition)
-    return constTruth(b.value, depth + 1);
+    const Ty* object = b.type && !b.type->isReference() ? types.lref(b.type) : nullptr;
+    return constTruth(b.value, depth + 1, nullptr, object);
   };
   switch (s->kind)
   {

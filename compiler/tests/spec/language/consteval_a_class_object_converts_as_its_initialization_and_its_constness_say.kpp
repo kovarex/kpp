@@ -1,0 +1,116 @@
+// spec: in a constant a class object converts to a number by the conversion function that C++ takes, as at run time: a direct-initialization (`T x{v}`, a member's `m{v}` and `m(v)`, a default member initializer `T m{v};`, `new T(v)`, `new T{v}`) by an explicit one of exactly that type too, a copy-initialization by an implicit one alone ([over.match.conv] 1, [dcl.init] 16), and a const object by a const one alone, where one that is not const beats the others for an object that is not ([over.ics.rank] 3.2.6)
+// found 2026-12-23 beside clang: in a constant each of these took the implicit function, and a const object the one that is not const; at run time `new T(v)` and `new T{v}` the implicit one; all silently
+struct Flag
+{
+  constexpr operator bool() const { return false; }
+  implicit constexpr operator i32() const { return 5; }
+};
+
+struct Width
+{
+  constexpr operator i64() const { return 7; }
+  implicit constexpr operator i32() const { return 5; }
+};
+
+struct Count
+{
+  implicit constexpr operator i32() { return 5; }
+  constexpr operator bool() const { return false; }
+};
+
+constexpr Flag flag;
+constexpr Width width;
+constexpr Count none;
+Flag looseFlag;
+Width looseWidth;
+
+template<typename T, typename From>
+struct Members
+{
+  T parenthesized;
+  T listed;
+  T copied;
+  constexpr Members(const From& from) : parenthesized(from), listed{from}, copied(T{}) { this.copied = from; }
+};
+
+template<typename T>
+constexpr i32 add(i32 digits, const T& value)
+{
+  return digits * 10 + i32(value);
+}
+
+template<typename T, typename From>
+constexpr i32 forms(const From& from)
+{
+  T listed{from};
+  T parenthesized(from);
+  T copied = from;
+  i32 digits = add(add(add(0, listed), parenthesized), copied);
+  T* made = new T(from);
+  T* madeOfList = new T{from};
+  digits = add(add(digits, *made), *madeOfList);
+  delete made;
+  delete madeOfList;
+  Members<T, From> members(from);
+  return add(add(add(digits, members.parenthesized), members.listed), members.copied);
+}
+
+template<typename Counted>
+constexpr i32 conditions(Counted& counted)
+{
+  i32 digits = 0;
+  if (counted)
+    ++digits;
+  digits = add(digits, counted ? 1 : 0);
+  digits = add(digits, !counted ? 1 : 0);
+  digits = add(digits, counted && true ? 1 : 0);
+  digits = add(digits, bool(counted) ? 1 : 0);
+  digits = add(digits, static_cast<bool>(counted) ? 1 : 0);
+  while (counted)
+    return add(digits, 1);
+  return add(digits, 0);
+}
+
+constexpr i32 ofObjectThatIsNotConst()
+{
+  Count counted;
+  return conditions(counted);
+}
+
+constexpr i32 constantCondition()
+{
+  if constexpr (none)
+    return 1;
+  return 0;
+}
+
+struct Defaults
+{
+  bool listed{flag};
+  bool copied = flag;
+  i64 wide{width};
+  i64 wideCopied = width;
+};
+
+constexpr bool listedFlag{flag};
+constexpr bool copiedFlag = flag;
+constexpr i64 listedWidth{width};
+constexpr i64 copiedWidth = width;
+constexpr Defaults defaults;
+constexpr i32 flagForms = forms<bool>(flag);
+constexpr i32 widthForms = forms<i64>(width);
+constexpr i32 constConditions = conditions(none);
+constexpr i32 looseConditions = ofObjectThatIsNotConst();
+
+i32 main()
+{
+  std::println(i32(listedFlag), " ", i32(copiedFlag), " ", listedWidth, " ", copiedWidth);
+  std::println(i32(defaults.listed), " ", i32(defaults.copied), " ", defaults.wide, " ", defaults.wideCopied);
+  std::println(flagForms, " ", forms<bool>(looseFlag));
+  std::println(widthForms, " ", forms<i64>(looseWidth));
+  const Count some;
+  Count loose;
+  std::println(constConditions, " ", conditions(some), " ", constantCondition());
+  std::println(looseConditions, " ", conditions(loose));
+  return 0;
+}
