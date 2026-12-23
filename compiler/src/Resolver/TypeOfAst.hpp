@@ -131,11 +131,6 @@
     return lookupTypeName(t, ctx.scope, ctx.locals, depth, ctx.subst, ctx.elementPacks, ctx.elementIndex, ctx.wholePacks);
   }
 
-  // A written template argument that names only types that exist under ctx's substitution,
-  // the arguments of an alias template included: `VoidT<T::force_memcpy_save>` is void for any T
-  // but well-formed only for a T with that member (the detection idiom's substitution failure).
-  // A qualified name without `typename` may name a constant too (`EnableIf<T::big>`, qualifiedNameForms).
-  bool wellFormedArgument(Node* n, const TypeContext& ctx, int depth = 0);
   // Whether a qualified name written as a type (`typename T::type`, or without `typename`, which kpp needs nowhere: `T::type`,
   // `T::big`) names something under ctx's substitution: with `typename` a type that forms; without, a type that forms or a
   // member that is no type (a constant, `EnableIf<T::big>`); one the substitution leaves dependent too (nothing tells yet).

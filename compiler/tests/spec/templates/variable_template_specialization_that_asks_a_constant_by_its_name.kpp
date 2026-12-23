@@ -1,0 +1,47 @@
+// spec: a partial specialization of a variable template one of whose arguments asks a constant of the parameter by its name alone, a variable template's, a concept's, a static member's or a bool trait's (`kind<T, std::EnableIf<small<T>>>`), matches where that holds, as one whose argument is an expression does and as a class template's ([temp.spec.partial.match]); where the name does not form for the parameter it does not match
+// found in Unreal's telemetry router (2026-12-23): none of them was ever taken, the primary's value silently
+template<typename T> constexpr bool small = sizeof(T) < 4;
+template<typename T> concept Small = sizeof(T) < 4;
+struct Sizes
+{
+  template<typename T> static constexpr bool small = sizeof(T) < 4;
+};
+namespace ns
+{
+  template<typename T, typename U> constexpr bool same = false;
+  template<typename T> constexpr bool same<T, T> = true;
+}
+template<bool B> struct Flag { };
+struct Event { static constexpr i32 id = 5; };
+struct Short { static constexpr i16 id = 6; };
+struct Plain { i64 x; };
+
+template<typename T, typename = void> constexpr i32 variable = 1;
+template<typename T> constexpr i32 variable<T, std::EnableIf<small<T>>> = 2;
+template<typename T, typename = void> constexpr i32 concepts = 1;
+template<typename T> constexpr i32 concepts<T, std::EnableIf<Small<T>>> = 2;
+template<typename T, typename = void> constexpr i32 member = 1;
+template<typename T> constexpr i32 member<T, std::EnableIf<Sizes::small<T>>> = 2;
+template<typename T, typename = void> constexpr i32 qualified = 1;
+template<typename T> constexpr i32 qualified<T, std::EnableIf<ns::same<T, i8>>> = 2;
+template<typename T, typename = void> constexpr i32 trait = 1;
+template<typename T> constexpr i32 trait<T, std::EnableIf<std::isSame<T, i8>>> = 2;
+template<typename T, typename = void> constexpr i32 negated = 1;
+template<typename T> constexpr i32 negated<T, std::EnableIf<!small<T>>> = 2;
+template<typename T, typename = void> constexpr i32 either = 1;
+template<typename T> constexpr i32 either<T, std::EnableIf<small<T>>> = 2;
+template<typename T> constexpr i32 either<T, std::EnableIf<!small<T>>> = 3;
+template<typename T, typename F> constexpr i32 flagged = 1;
+template<typename T> constexpr i32 flagged<T, Flag<small<T>>> = 2;
+template<typename T, typename = void> constexpr i32 chosen = 1;
+template<typename T> constexpr i32 chosen<T, std::Conditional<small<T>, void, T>> = 2;
+template<typename T, typename = void> constexpr i32 ofMember = 1;
+template<typename T> constexpr i32 ofMember<T, std::EnableIf<small<decltype(T::id)>>> = 2;
+
+i32 main()
+{
+  std::println(variable<i8>, variable<i64>, " ", concepts<i8>, concepts<i64>, " ", member<i8>, member<i64>, " ", qualified<i8>, qualified<i16>, " ", trait<i8>, trait<i16>);
+  std::println(negated<i8>, negated<i64>, " ", either<i8>, either<i64>, " ", flagged<i8, Flag<true>>, flagged<i64, Flag<true>>, flagged<i64, Flag<false>>, " ", chosen<i8>, chosen<i64>);
+  std::println(ofMember<Short>, ofMember<Event>, ofMember<Plain>);
+  return 0;
+}
