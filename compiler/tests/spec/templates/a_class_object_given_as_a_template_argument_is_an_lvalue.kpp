@@ -1,0 +1,64 @@
+// spec: a template parameter given a class object names an lvalue of type const Point, the one object that has this value ([temp.param] 8): overloads, deduction, `auto&&`, `?:` and decltype((P)) take it so, decltype(P) and a return type decltype(auto) give Point; the same in a constant and when the code runs
+// found 2026-12-23: a string given to a template; `pick(P)` called pick(Point&&), silently, which could take the object's contents
+struct Point
+{
+  i32 x;
+  i32 y;
+  constexpr i32 sum() const { return this.x * 10 + this.y; }
+  constexpr i32 kind() & { return 1; }
+  constexpr i32 kind() const & { return 2; }
+  constexpr i32 kind() && { return 3; }
+  constexpr i32 kind() const && { return 4; }
+};
+struct Counted // whose copies count, and whose moves
+{
+  i32 n;
+  constexpr Counted(i32 v) : n(v) {}
+  constexpr Counted(const Counted& o) : n(o.n + 100) {}
+  constexpr Counted(Counted&& o) : n(o.n + 1000) {}
+};
+constexpr i32 pick(const Point&) { return 1; }
+constexpr i32 pick(Point&&) { return 2; }
+constexpr i32 pickMutable(Point&) { return 1; }
+constexpr i32 pickMutable(const Point&) { return 2; }
+constexpr i32 pickMoved(const Point&) { return 1; }
+constexpr i32 pickMoved(const Point&&) { return 2; }
+template<typename T> constexpr i32 kindOf() { return std::isSame<T, const Point&> ? 1 : std::isSame<T, Point> ? 2 : std::isSame<T, const Point> ? 3 : std::isSame<T, const i32&> ? 4 : std::isSame<T, i32> ? 5 : std::isSame<T, const i32> ? 6 : 7; }
+template<typename T> constexpr i32 deduced(T&&) { return kindOf<T>(); }
+constexpr i32 numberOf(Counted c) { return c.n; }
+constexpr i32 numberIn(const Counted& c) { return c.n; }
+template<Point P> constexpr decltype(auto) plain() { return P; }
+template<Point P> constexpr decltype(auto) inParentheses() { return (P); }
+template<Point P> constexpr auto& named() { return P; }
+
+template<Point P, Point Q> struct Calls
+{
+  static constexpr i32 overloads() { return pick(P) * 1000 + pickMutable(P) * 100 + pickMoved(static_cast<const Point&&>(P)) * 10 + P.kind(); }
+  static constexpr i32 deductions() { return deduced(P) * 1000 + deduced(P.y) * 100 + deduced(P.x > 2 ? P : Q) * 10 + deduced(0 + P.y); }
+  static constexpr i32 types() { return kindOf<decltype((P))>() * 1000 + kindOf<decltype(P)>() * 100 + kindOf<decltype((P.x))>() * 10 + kindOf<decltype(P.x)>(); }
+  static constexpr i32 results() { return kindOf<decltype(plain<P>())>() * 100 + kindOf<decltype(inParentheses<P>())>() * 10 + kindOf<decltype(named<Q>())>(); }
+  static constexpr i32 names()
+  {
+    auto&& any = P;
+    auto& one = P;
+    auto copy = P;
+    copy.x += 1;
+    return kindOf<decltype(any)>() * 10000 + kindOf<decltype(one)>() * 1000 + kindOf<decltype(copy)>() * 100 + (copy.x - P.x) * 10 + one.y;
+  }
+};
+template<Counted C> constexpr i32 copies() { return numberOf(C) * 10000 + numberIn(C); }
+template<auto P> constexpr i32 anyKind() { return pick(P) * 10 + deduced(P); }
+template<Point... Ps> constexpr i32 pack() { i32 n = 0; ((n = n * 1000 + pick(Ps) * 100 + deduced(Ps) * 10 + Ps.y), ...); return n; }
+
+i32 main()
+{
+  using All = Calls<Point{3, 4}, Point{5, 6}>;
+  constexpr i32 fixed[] = {All::overloads(), All::deductions(), All::types(), All::results(), All::names()};
+  std::println(fixed[0], " ", fixed[1], " ", fixed[2], " ", fixed[3], " ", fixed[4]);
+  std::println(All::overloads(), " ", All::deductions(), " ", All::types(), " ", All::results(), " ", All::names());
+  constexpr i32 copied = copies<Counted(5)>();
+  std::println(copied, " ", copies<Counted(5)>());
+  constexpr i32 others[] = {anyKind<Point{3, 4}>(), pack<Point{1, 2}, Point{3, 4}>()};
+  std::println(others[0], " ", others[1], " ", anyKind<Point{3, 4}>(), " ", pack<Point{1, 2}, Point{3, 4}>());
+  return 0;
+}
