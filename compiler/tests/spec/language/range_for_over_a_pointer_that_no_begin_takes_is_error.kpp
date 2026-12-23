@@ -1,0 +1,45 @@
+// spec: a range-for over a pointer, a number or an enumeration's value that no free begin(range) and end(range) take is an error at the loop; a parameter written as an array is a pointer
+// found beside language/range_for_over_a_pointer_or_an_enumeration_calls_free_functions; until then "codegen does not support this kind of range yet"
+// error: range_for_over_a_pointer_that_no_begin_takes_is_error.kpp:26: error: a range-for over int32*, which no free functions begin() and end() take
+// error: range_for_over_a_pointer_that_no_begin_takes_is_error.kpp:36: error: a range-for over Row*, which no free functions begin() and end() take
+// error: range_for_over_a_pointer_that_no_begin_takes_is_error.kpp:38: error: a range-for over Half*, which no free functions begin() and end() take
+// error: range_for_over_a_pointer_that_no_begin_takes_is_error.kpp:40: error: a range-for over int32, which no free functions begin() and end() take
+// error: range_for_over_a_pointer_that_no_begin_takes_is_error.kpp:42: error: a range-for over Color, which no free functions begin() and end() take
+struct Row
+{
+  i32 cells[3] = {1, 2, 3};
+};
+enum class Color : i32
+{
+  Red,
+  Green,
+};
+struct Half
+{
+  i32 cells[2] = {1, 2};
+};
+i32* begin(Half* half) { return half->cells; }
+
+i32 ofParameter(i32 cells[3])
+{
+  i32 n = 0;
+  for (i32 cell : cells)
+    n += cell;
+  return n;
+}
+
+i32 main()
+{
+  Row row;
+  Half half;
+  i32 n = ofParameter(row.cells);
+  for (i32 cell : &row)
+    n += cell;
+  for (i32 cell : &half)
+    n += cell;
+  for (i32 i : 5)
+    n += i;
+  for (i32 i : Color::Green)
+    n += i;
+  return n;
+}

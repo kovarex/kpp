@@ -368,6 +368,21 @@ inline bool isLvalueExpression(const Expr* e)
 // literal or one whose tokens are not at hand.
 const Ty* stringLiteralArray(const Expr* e, const Ty* t, TypeTable& types);
 
+// The string literal that e is, narrow or wide, parenthesised or not, or null.
+inline LiteralExpr* stringLiteralOf(Expr* e)
+{
+  while (e && e->kind == NodeKind::ParenExpr)
+    e = static_cast<ParenExpr*>(e)->inner;
+  return e && e->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(e)->literalKind == TokenKind::String ? static_cast<LiteralExpr*>(e) : nullptr;
+}
+
+// Whether a range-for over e, of the type t, asks for free functions begin(range) and end(range) alone ([stmt.ranged] 1): over
+// a pointer, an enumeration or a number, which have no members. A string literal, typed as a pointer, is an array.
+inline bool rangeOfFreeFunctionsAlone(Expr* e, const Ty* t)
+{
+  return (t->kind == TyKind::Pointer && !stringLiteralOf(e)) || t->kind == TyKind::Enum || t->kind == TyKind::Nullptr || t->isArithmetic();
+}
+
 // How one argument packed into a Text (design.md 14) appends itself: the library's function the
 // Text calls for it (Text.kpp: appendMemberPiece<T>, appendFreePiece<T> or appendCTextPiece) and
 // the type T it is instantiated for (null for C text); or error, why the argument can be no piece

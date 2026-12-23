@@ -33,6 +33,10 @@
 
     void rangeFor(RangeForStmt* f);
 
+    // The place of a range of a type t that is no class, as `auto&& __range = range;` has it: a variable's own, else a slot
+    // with the value.
+    std::string placeOfRange(Expr* range, const Ty* t);
+
     Value condition(Node* cond, Node* at);
     Value conditionValue(Node* cond, Node* at); // (condition's, without its --coverage probe)
 

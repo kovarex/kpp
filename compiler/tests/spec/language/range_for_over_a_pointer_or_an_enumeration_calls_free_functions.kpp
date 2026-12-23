@@ -1,0 +1,159 @@
+// spec: a range-for over a pointer or an enumeration's value calls the free begin(range) and end(range) that take it ([stmt.ranged] 1), as one over a class without such members does: the one for a pointer to const or not, a template's, a friend of the class pointed to and of a class template's instance, in a function template's instance, a generic lambda and a constant too; the range is evaluated once
+// found 2026-12-22 in a large converted program: the loops over `&this` of a container's own functions (29 of them) were "codegen does not support this kind of range yet"
+struct Row
+{
+  i32 cells[3] = {1, 2, 3};
+
+  i32 sum() const;
+  void add(i32 n);
+};
+constexpr i32* begin(Row* row) { return row->cells; }
+constexpr i32* end(Row* row) { return row->cells + 3; }
+constexpr const i32* begin(const Row* row) { return row->cells + 1; }
+constexpr const i32* end(const Row* row) { return row->cells + 3; }
+
+i32 Row::sum() const
+{
+  i32 n = 0;
+  for (const i32& cell : &this)
+    n = n * 10 + cell;
+  return n;
+}
+
+void Row::add(i32 n)
+{
+  for (i32& cell : &this)
+    cell += n;
+}
+
+// An iterator of a class, from a friend of the class.
+struct Squares
+{
+  i32 at;
+
+  constexpr i32 operator*() const { return this.at * this.at; }
+  constexpr Squares& operator++()
+  {
+    ++this.at;
+    return this;
+  }
+  constexpr bool operator==(const Squares& other) const { return this.at == other.at; }
+};
+struct Count
+{
+  i32 last = 5;
+
+  friend constexpr Squares begin(const Count* count) { return Squares{count->last - 3}; }
+  friend constexpr Squares end(const Count* count) { return Squares{count->last}; }
+};
+
+// Friends of a class template's instance, and function templates.
+template <typename T> struct Bag
+{
+  T cells[2] = {T(4), T(5)};
+
+  friend T* begin(Bag* bag) { return bag->cells; }
+  friend T* end(Bag* bag) { return bag->cells + 2; }
+};
+template <typename T> struct Link
+{
+  T value;
+  Link* next = nullptr;
+};
+template <typename T> struct Walk
+{
+  Link<T>* at;
+
+  Link<T>& operator*() const { return *this.at; }
+  Walk& operator++()
+  {
+    this.at = this.at->next;
+    return this;
+  }
+  bool operator==(const Walk& other) const { return this.at == other.at; }
+};
+template <typename T> Walk<T> begin(Link<T>* first) { return Walk<T>{first}; }
+template <typename T> Walk<T> end(Link<T>*) { return Walk<T>{nullptr}; }
+
+namespace paint
+{
+  enum class Color : i32
+  {
+    Red,
+    Green,
+    Blue,
+  };
+  constexpr Squares begin(Color color) { return Squares{i32(color)}; }
+  constexpr Squares end(Color color) { return Squares{i32(color) + 3}; }
+}
+
+template <typename Range> i32 sizes(Range range)
+{
+  i32 n = 0;
+  for (auto& cell : range)
+    n = n * 10 + i32(sizeof(cell));
+  return n;
+}
+
+constexpr i32 inConstant()
+{
+  Row row;
+  Row* where = &row;
+  for (i32& cell : where)
+    cell *= 2;
+  i32 n = 0;
+  const Row* const fixed = where;
+  for (i32 cell : fixed)
+  {
+    row.cells[2] = 9;
+    n = n * 10 + cell;
+  }
+  Count count;
+  for (i32 square : &count)
+    n = n * 100 + square;
+  for (i32 square : paint::Color::Green)
+    n += square;
+  return n;
+}
+
+i32 made = 0;
+Row* make(Row& row)
+{
+  ++made;
+  return &row;
+}
+
+i32 main()
+{
+  Row row;
+  row.add(4);
+  std::println(row.sum(), " ", row.cells[0]);
+
+  i32 n = 0;
+  for (i32 cell : make(row))
+    n = n * 10 + cell;
+  std::println(n, " ", made);
+
+  Link<i64> c{3, nullptr}, b{2, &c}, a{1, &b};
+  n = 0;
+  for (auto& link : &a)
+    n = n * 10 + i32(link.value);
+  for (const Link<i64>& link : &b)
+    n = n * 10 + i32(link.value);
+  std::println(n);
+
+  Bag<i8> small;
+  Bag<i64> large;
+  auto sum = [](auto range)
+  {
+    i32 total = 0;
+    for (auto cell : range)
+      total += i32(cell);
+    return total;
+  };
+  std::println(sizes(&small), " ", sizes(&large), " ", sizes(&row), " ", sum(&small), " ", sum(paint::Color::Blue));
+
+  constexpr i32 constant = inConstant();
+  std::println(constant, " ", inConstant());
+  return 0;
+}
