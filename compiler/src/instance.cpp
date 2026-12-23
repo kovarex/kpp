@@ -723,6 +723,7 @@ Expr* InstanceCopier::expr(const Expr* e)
           c->ownFunction = own;
         }
       }
+      copyBodyFunction(c);
       out = c;
       break;
     }
@@ -838,6 +839,20 @@ void InstanceCopier::rehomeKeptClosure(Decl* closure)
     closure->parent = it->second;
 }
 
+// The function that the classes and enumerations of the body of c, a lambda copied whole, are declared in
+// (LambdaExpr::bodyFunction): the copy's own, which those copied name as their parent then (fixReferences).
+void InstanceCopier::copyBodyFunction(LambdaExpr* c)
+{
+  if (!c->bodyFunction)
+    return;
+  auto* own = raw(static_cast<const FunctionDecl*>(c->bodyFunction));
+  decls[c->bodyFunction] = own;
+  own->templateParams = c->templateParams;
+  own->params = c->params;
+  own->body = c->body;
+  c->bodyFunction = own;
+}
+
 LambdaExpr* InstanceCopier::lambdaInstance(const LambdaExpr* l)
 {
   for (const LambdaCapture& cap : l->captures)
@@ -850,6 +865,9 @@ LambdaExpr* InstanceCopier::lambdaInstance(const LambdaExpr* l)
   c->params = declList(c->params);
   c->returnType = type(c->returnType);
   c->body = stmt(c->body);
+  copyBodyFunction(c);
+  if (c->bodyFunction)
+    c->bodyFunction->attributes |= ATTR_InstanceCopy;
   fixReferences(c);
   return c;
 }
@@ -1099,6 +1117,8 @@ void InstanceCopier::fixReferences(Node* root)
         push(l->closure);
         if (l->ownFunction)
           fix(l->ownFunction->parent); // (its parameters and body are the lambda's, pushed above)
+        if (l->bodyFunction)
+          fix(l->bodyFunction->parent); // (as its)
         break;
       }
       case NodeKind::BraceInitExpr:

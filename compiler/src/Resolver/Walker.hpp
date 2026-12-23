@@ -2391,6 +2391,7 @@
     LambdaExpr* original = env.lambda;
     OwnBudget budget;
     LambdaExpr* l = InstanceCopier(instanceArena()).lambdaInstance(original);
+    indexLambdaInstance(l, env.scope, full);
     inst->lambda = l;
     ++instBodies;
     inst->counted |= 1;

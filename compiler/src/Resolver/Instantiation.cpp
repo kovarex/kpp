@@ -4224,7 +4224,8 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out, uint32_t at) -
     {
       auto* f = static_cast<FunctionDecl*>(chain[i]);
       const bool given = at != UINT32_MAX && (i == 0 || at > d->token) && (!f->endToken || at < f->endToken);
-      const uint32_t place = given ? at : d->token;
+      // (around a generic lambda's: up to its body, whose declarations are those of the lambda's copy, LambdaExpr::bodyFunction)
+      const uint32_t place = i > 0 && chain[i - 1]->kind == NodeKind::FunctionDecl ? chain[i - 1]->token : given ? at : d->token;
       inBody = inBody || i > 0;
       if (f->body && f->body->token < place)
         collectVisibleLocalAliases(f->body, place, out.params, 0, element);

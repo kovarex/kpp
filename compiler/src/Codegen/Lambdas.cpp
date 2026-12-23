@@ -1029,7 +1029,8 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
   Restore<Decl*> constContextRestore(constContext);
   if (l->closure && (l->ownFunction || (l->closure->parent && l->closure->parent->kind == NodeKind::FunctionDecl)))
   {
-    lambdaContext = l->closure;
+    // (a generic lambda's instance whose body declares classes: the function they are in, its copy's)
+    lambdaContext = l->bodyFunction ? l->bodyFunction : l->closure;
     initializerOf = nullptr;
     if (l->ownFunction)
       constContext = nullptr;
@@ -1077,6 +1078,8 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
       if (!own)
         unsupported(l, "a lambda whose environment is not known");
       l = own;
+      if (l->bodyFunction && lambdaContext)
+        lambdaContext = l->bodyFunction;
       retyped.lambda = own;
       retyped.lambdaTy = t;
     }

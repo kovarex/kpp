@@ -871,7 +871,15 @@ bool graftBodies(Build& kept, ChangedFile& c, std::string& why)
       else if (n->kind == NodeKind::LiteralExpr)
         static_cast<LiteralExpr*>(n)->file = &file; // its spelling is read from its file's tokens
       else if (n->kind == NodeKind::LambdaExpr && !static_cast<LambdaExpr*>(n)->templateParams.empty())
+      {
         templateLambdas.push_back(static_cast<LambdaExpr*>(n));
+        if (Decl* own = static_cast<LambdaExpr*>(n)->bodyFunction)
+        {
+          own->file = &file;
+          if (own->parent == newF)
+            own->parent = keptF;
+        }
+      }
     });
     if (declaresTypes)
       kept.global->indexGraftedBody(keptF);

@@ -793,11 +793,43 @@ namespace
       unitAutoBase = autoCount;
       unitAutos = 0;
     }
+    // A generic lambda whose body is parsed, that body's '{', and what the body's declarations belong to (currentParent there);
+    // around: the generic lambda in whose body, of the same function, it is written.
+    struct GenericBody
+    {
+      LambdaExpr* lambda;
+      Decl* in;
+      uint32_t body;
+      const GenericBody* around;
+    };
+    // What the classes and enumerations of the body of g's lambda are declared in (LambdaExpr::bodyFunction), made for the first.
+    Decl* bodyFunctionOf(const GenericBody& g)
+    {
+      LambdaExpr* l = g.lambda;
+      if (!l->bodyFunction)
+      {
+        auto* f = declIn<FunctionDecl>(g.body, g.around ? bodyFunctionOf(*g.around) : g.in);
+        --out.declCount; // (no declaration written)
+        f->name = static_cast<ClassDecl*>(l->closure)->name;
+        f->templateParams = l->templateParams; // (theirs is the closure: setTemplateParams)
+        f->params = l->params;
+        l->bodyFunction = f;
+      }
+      return l->bodyFunction;
+    }
     template<typename T>
     T* decl(uint32_t token)
     {
+      if constexpr (std::is_same_v<T, ClassDecl> || std::is_same_v<T, EnumDecl>)
+        if (genericBody && genericBody->in == currentParent)
+          return declIn<T>(token, bodyFunctionOf(*genericBody));
+      return declIn<T>(token, currentParent);
+    }
+    template<typename T>
+    T* declIn(uint32_t token, Decl* parent)
+    {
       T* d = node<T>(token);
-      d->parent = currentParent;
+      d->parent = parent;
       d->access = currentAccess;
       if (currentAccess == Access::Private)
       {
@@ -11706,7 +11738,7 @@ namespace
       // level, the function's tag and its number in it (beginNumbering), else its file's tag and its
       // number among its file's others; the same in every run, wherever the sources are and whatever
       // files come before it (ParsedFile::lambdaTag).
-      ClassDecl* closure = decl<ClassDecl>(start);
+      ClassDecl* closure = declIn<ClassDecl>(start, currentParent); // (in a generic lambda's body too: LambdaExpr::bodyFunction)
       closure->keyword = Kw::struct_;
       NamePart part;
       char tag[16];
@@ -11857,7 +11889,17 @@ namespace
       lambdaInLambda = aroundLambda == currentParent;
       lambdaBodyOf = currentParent;
       lambdaNow = l;
+      const GenericBody* aroundGeneric = genericBody;
+      const GenericBody generic{l, currentParent, bodyAt, aroundGeneric && aroundGeneric->in == currentParent ? aroundGeneric : nullptr};
+      if (!l->templateParams.empty())
+        genericBody = &generic;
       l->body = parseBlock();
+      genericBody = aroundGeneric;
+      if (l->bodyFunction)
+      {
+        static_cast<FunctionDecl*>(l->bodyFunction)->body = l->body;
+        l->bodyFunction->endToken = pos;
+      }
       lambdaBodyOf = aroundLambda;
       lambdaNow = aroundLambdaNow;
       lambdaInLambda = aroundLambdaInLambda;
@@ -12038,6 +12080,7 @@ namespace
     // That lambda (`__PRETTY_FUNCTION__` there is its call operator's, NameofExpr::lambda), and whether it is in the body of
     // another lambda of the same function.
     const LambdaExpr* lambdaNow = nullptr;
+    const GenericBody* genericBody = nullptr; // The generic lambda whose body is parsed now (the innermost).
     bool lambdaInLambda = false;
     uint32_t unitLambdas = 0, unitTypes = 0;   // Its lambdas and its numbered classes and enumerations so far.
     std::unordered_set<uint32_t> numberingTags; // The tags this file's functions have (FunctionDecl::numberingTag).

@@ -83,6 +83,7 @@ private:
   void fix(Decl*& d) const;
   void fixReferences(Node* n);
   void rehomeKeptClosure(Decl* closure);
+  void copyBodyFunction(LambdaExpr* c);
 public:
   // The copy's lambdas keep the closures (and generic lambdas their template parameters) of the
   // nodes copied: a private copy of an instantiation made for re-typing it in place, or the copy

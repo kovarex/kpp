@@ -164,4 +164,8 @@
   // f's local classes and enumerations: its body's (indexLocalTypes), its constructor initializers' lambdas', which are
   // f's too, and those of the lambdas in its default arguments, each its own function's.
   void indexFunctionLocalTypes(FunctionDecl* f, Scope* scope);
+  // The local classes and enumerations of l, a copy of a generic lambda for one instance of its call operator (LambdaExpr::
+  // bodyFunction): that instance's own, told apart by its arguments' mark, which they see (instanceSubstOf). scope: the one
+  // the lambda is written in.
+  void indexLambdaInstance(LambdaExpr* l, Scope* scope, const Subst& args);
 
