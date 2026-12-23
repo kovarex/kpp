@@ -69,14 +69,18 @@ auto GlobalScope::Impl::sortName(Scope* scope, uint32_t symbol, std::vector<Entr
         definition = static_cast<VariableDecl*>(e.decl);
     if (definition)
       for (const Entry& e : entries)
-        if (e.decl && e.decl->kind == NodeKind::VariableDecl && (e.decl->flags & DF_Extern) && !static_cast<VariableDecl*>(e.decl)->init)
-          variableDefinitions[e.decl] = definition;
+      {
+        if (!e.decl || e.decl == definition || e.decl->kind != NodeKind::VariableDecl)
+          continue;
         // One constant written alike in two files (`const auto M_PI_F = 3.1415927f;` of two libraries' macros) is one
         // variable too, the first's (topLevelClashes: a second one that is not alike is an error). Until 2026-12-22 a module
         // whose code read both defined it twice, which LLVM refused.
-        else if (e.decl && e.decl != definition && e.decl->kind == NodeKind::VariableDecl)
-          if (std::vector<std::string> written = constantSpelling(e.decl); !written.empty() && written == constantSpelling(definition))
-            variableDefinitions[e.decl] = definition;
+        bool same = (e.decl->flags & DF_Extern) && !static_cast<VariableDecl*>(e.decl)->init;
+        if (std::vector<std::string> written; !same && !(written = constantSpelling(e.decl)).empty())
+          same = written == constantSpelling(definition);
+        if (same)
+          variableDefinitions[e.decl] = definition;
+      }
     // `extern "C" TValue* index2addr(lua_State*, int);` then `TValue* index2addr(...) {...}`:
     // a later declaration of a function declared extern "C" with the same parameter types
     // (finishIndex compares them) is that function, with its C linkage (as C++ has it). So is

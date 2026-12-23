@@ -8856,7 +8856,7 @@ auto GlobalScope::Impl::Walker::choiceVaries(const Ty* result, Decl* d, const st
 
 auto GlobalScope::Impl::Walker::leftUnchosen(CallExpr* c, Expr* callee, Decl*& resolved) -> const Ty*
 {
-  c->templateArgCount = 0;
+  c->deducedArgs = nullptr;
   if (!probesSharedNodes())
     c->calleeClass = nullptr;
   resolved = nullptr;
@@ -14849,7 +14849,7 @@ auto GlobalScope::Impl::Walker::callsImplicitAssignment(const Ty* target, CallEx
     return false;
   if (!f) // (none it declares takes the operand)
   {
-    SpecialMembers special = impl.specialMembersOf(def, nullptr, target);
+    SpecialMembers special = impl.specialMembersOf(def, target);
     return !special.copyAssign && !special.copyAssignNonConst;
   }
   return impl.implicitAssignmentBeats(def, target, f, entrySubsts.chosen ? *entrySubsts.chosen : r.subst, argTypes[0]);
