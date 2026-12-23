@@ -12,43 +12,6 @@ auto GlobalScope::Impl::elementOf(const Decl* d, const Ty* bound, const TypeCont
   return bound;
 }
 
-auto GlobalScope::Impl::wellFormedArgument(Node* n, const TypeContext& ctx, int depth) -> bool
-{
-  if (!n || depth > 16)
-    return false;
-  if (uint8_t(n->kind) > uint8_t(NodeKind::PackType))
-    return true; // a constant
-  switch (n->kind)
-  {
-    case NodeKind::NamedType:
-    {
-      auto* named = static_cast<NamedType*>(n);
-      for (const NamePart& part : named->name.parts)
-        for (Node* a : part.templateArgs)
-          if (!wellFormedArgument(a, ctx, depth + 1))
-            return false;
-      // (a qualified name without `typename` may name a constant, `EnableIf<T::big>`: until 2026-12-13 one was typed as a
-      // type only, so a variable template's specialization that wrote one matched no arguments)
-      if (!named->typename_ && named->name.parts.size() > 1)
-        return qualifiedNameForms(named, ctx, depth + 1);
-      break;
-    }
-    case NodeKind::PointerType: return wellFormedArgument(static_cast<PointerType*>(n)->pointee, ctx, depth + 1);
-    case NodeKind::LRefType: return wellFormedArgument(static_cast<LRefType*>(n)->referenced, ctx, depth + 1);
-    case NodeKind::RRefType: return wellFormedArgument(static_cast<RRefType*>(n)->referenced, ctx, depth + 1);
-    case NodeKind::ConstType: return wellFormedArgument(static_cast<ConstType*>(n)->inner, ctx, depth + 1);
-    case NodeKind::PackType:
-    {
-      Type* pattern = static_cast<PackType*>(n)->pattern;
-      bool all = true;
-      return forEachElement(pattern, ctx, [&](const TypeContext& c) { all = all && wellFormedArgument(pattern, c, depth + 1); }) && all;
-    }
-    default: break;
-  }
-  const Ty* t = convertType(static_cast<Type*>(n), ctx, depth + 1);
-  return t && t->isKnown();
-}
-
 auto GlobalScope::Impl::qualifierNamesParam(const NamedType* n, Span<Decl*> params) -> bool
 {
   auto isParam = [&](uint32_t symbol) {
@@ -1135,9 +1098,9 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
         specializationForms(v, primary, i, i + 1, Span<const Ty* const>{args.data(), uint32_t(args.size())}, dctx, 0); // (says why, where it forms)
       ok = ok && retyped && retyped->isKnown() && !types.isDependent(retyped) && sameArgumentFor(param, retyped, args[i]);
     }
-    for (size_t i = 0; i < fixed; ++i)
-      ok = ok && wellFormedArgument(written[i], dctx);
-    // (and so must what they write, as a class's partial specialization's: matchPatterns)
+    // What its arguments write must form, as a class's partial specialization's (matchPatterns). (Until 2026-12-23 each name
+    // among them of one part was asked for as a type here too, so that one which names a constant, `EnableIf<small<T>>` of a
+    // variable template or a concept `small`, matched nothing, silently.)
     if (ok && mayNotForm(writes(v), m.s))
       ok = specializationForms(v, primary, 0, fixed, Span<const Ty* const>{args.data(), uint32_t(args.size())}, dctx, 0);
     // Its constrained template parameters' constraints and its requires clause, for the arguments deduced, as a class's

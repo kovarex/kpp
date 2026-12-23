@@ -19638,6 +19638,10 @@ auto GlobalScope::Impl::Walker::checkSpecializationNames(Decl* d, const Qualifie
     return;
   LocalStack own(d);
   impl.pushEnclosingTemplateParams(d, own);
+  std::vector<Decl*> params;
+  for (const auto& item : own.items)
+    if (item.decl && item.decl->kind == NodeKind::TemplateParamDecl)
+      params.push_back(item.decl);
   Scope* at = impl.lexicalScopeOf(d);
   auto check = [&](const QualifiedName& written, uint32_t token)
   {
@@ -19658,6 +19662,13 @@ auto GlobalScope::Impl::Walker::checkSpecializationNames(Decl* d, const Qualifie
       if (q.found == Found::Dependent || (q.decl && q.decl->kind == NodeKind::TemplateParamDecl))
         return;
     }
+    // (and `typename On<small<T>>::type`: a qualifier whose arguments name one. Until 2026-12-23 it was judged here, where the
+    // specialization's parameters are not in scope, so that a type T of the program stood for its T: "On<false, void> has no
+    // member 'type'".)
+    NamedType whole{};
+    whole.name = written;
+    if (impl.qualifierNamesParam(&whole, Span<Decl*>{params.data(), uint32_t(params.size())}))
+      return;
     reportUndeclared(written, token);
   };
   for (Node* arg : name.last().templateArgs)
