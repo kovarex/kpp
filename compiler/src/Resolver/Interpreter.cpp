@@ -1032,8 +1032,14 @@ auto GlobalScope::Impl::constInitValue(Expr* init, const TypeContext& ctx, int d
   if (init && init->kind == NodeKind::BraceInitExpr)
   {
     auto* b = static_cast<BraceInitExpr*>(init);
-    if (b->args.empty() && declared && enumWithConstructors(declared))
-      return constEnumConstruct(declared, {}, depth + 1); // `Dir d = {};`: its default constructor
+    if (declared && enumWithConstructors(declared) && (b->args.size() != 1 || constIsExpansion(b->args[0])))
+    {
+      // `Dir d = {};`, `Dir d{1, 2};`: the constructor that the values choose
+      std::vector<ConstValue> values;
+      if (!constArguments(b->args, ctx, depth, values))
+        return std::nullopt;
+      return values.size() == 1 ? values[0] : constEnumConstruct(declared, values, depth + 1);
+    }
     if (b->args.empty())
       return ConstValue::integer(0);
     return b->args.size() == 1 ? constValue(b->args[0], ctx, depth) : std::nullopt;
@@ -1461,8 +1467,8 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
     case NodeKind::FunctionalCastExpr:
     {
       auto* f = static_cast<FunctionalCastExpr*>(e);
-      bool noValue = f->args.empty() || (f->args.size() == 1 && f->args[0] && f->args[0]->kind == NodeKind::BraceInitExpr &&
-                                         static_cast<BraceInitExpr*>(f->args[0])->args.empty());
+      const bool listed = f->args.size() == 1 && f->args[0] && f->args[0]->kind == NodeKind::BraceInitExpr;
+      const Span<Expr*> values = listed ? static_cast<BraceInitExpr*>(f->args[0])->args : f->args; // (of `T{x, y}` the list's)
       const Ty* t = constCastType(f, ctx, depth);
       if (t && t->isReference())
       {
@@ -1480,21 +1486,20 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       }
       if (std::optional<std::optional<ConstValue>> made = constKeeping(keeps, [&] { return constClassCast(f, t, ctx, depth); }))
         return *made;
-      if (enumWithConstructors(t) && (noValue || f->args.size() > 1))
+      if (enumWithConstructors(t) && values.size() != 1)
       {
-        // `Dir()`, `Dir(1, 2)` of a kpp enum with constructors: the one the arguments choose makes it (kovarex, 2026-11-11),
-        // never the zero (`Dir(2)` of one number stays the conversion below).
-        std::vector<ConstValue> values;
-        if (!noValue && !constArguments(f->args, ctx, depth, values))
+        // `Dir()`, `Dir(1, 2)`, `Dir{1, 2}` of a kpp enum with constructors: the one the arguments choose makes it (kovarex,
+        // 2026-11-11), never the zero (`Dir(2)` of one number stays the conversion below).
+        std::vector<ConstValue> given;
+        if (!constArguments(values, ctx, depth, given))
           return std::nullopt;
-        return constEnumConstruct(t, values, depth + 1);
+        return constEnumConstruct(t, given, depth + 1);
       }
       if (t && types.unqualified(t)->kind == TyKind::Vector)
       {
         // `__m128{x, y, z, w}`, `__m128{}`: the lanes, the rest zero (constVectorFrom); `__m128(v)` of a vector of the
         // type, that vector (a scalar's, a splat or a reinterpretation at run time, is no constant).
-        bool list = f->braced || (f->args.size() == 1 && f->args[0] && f->args[0]->kind == NodeKind::BraceInitExpr);
-        Span<Expr*> values = f->args.size() == 1 && f->args[0] && f->args[0]->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(f->args[0])->args : f->args;
+        const bool list = f->braced || listed;
         std::vector<ConstValue> given;
         if (!constArguments(values, ctx, depth, given))
           return std::nullopt;
@@ -1502,12 +1507,7 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
           return std::nullopt;
         return constVectorFrom(t, given, depth + 1);
       }
-      if (noValue)
-        return constConverted(ConstValue::integer(0), t); // `int()`, `T{}`: zero
-      Span<Expr*> values = f->args;
-      if (values.size() == 1 && values[0] && values[0]->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(values[0])->args.size() == 1)
-        values = static_cast<BraceInitExpr*>(values[0])->args; // `int{x}`
-      return constCastOf(values, t, ctx, depth);
+      return constCastOf(values, t, ctx, depth); // (`int()`, `T{}`: zero)
     }
     case NodeKind::RequiresExpr:
     {
@@ -3742,8 +3742,8 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     if (d && d->kind == NodeKind::EnumDecl)
       return std::nullopt; // an enumeration the checker cannot convert
   }
-  // `Dir(1, 2)`: the constructor of a kpp enum its arguments choose (kovarex, 2026-11-11).
-  if (d && d->kind == NodeKind::EnumDecl && c->args.size() > 1)
+  // `Dir(1, 2)`: the constructor of a kpp enum its arguments choose (kovarex, 2026-11-11), named by an alias or a parameter too.
+  if (d && (d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl || d->kind == NodeKind::TemplateParamDecl) && c->args.size() > 1)
     if (const Ty* made = c->ty ? types.unqualified(types.stripRef(c->ty)) : nullptr; made && enumWithConstructors(made))
     {
       std::vector<ConstValue> values;
@@ -11033,6 +11033,16 @@ auto GlobalScope::Impl::constRangeEnd(const ConstValue& range, const Ty* object,
   return constCallOn(free.function, args, {range}, nullptr, depth + 1, nullptr, &places, &categories);
 }
 
+// The body that a method or constructor def of an enumeration runs: of a class template's instance, the one typed for its
+// arguments (as constRunCall's), else def's.
+auto GlobalScope::Impl::constInstanceBodyOfEnum(FunctionDecl* def, const Subst* instance) -> FunctionDecl*
+{
+  FunctionDecl* body = instance || mayHaveForConstexpr(def->body) ? constInstanceBody(def, instance) : def;
+  if (body != def)
+    ranBody(body);
+  return constantsBody(body);
+}
+
 auto GlobalScope::Impl::constEnumConstruct(const Ty* t, const std::vector<ConstValue>& args, int depth) -> std::optional<ConstValue>
 {
   EvaluationCall call; // (past the bound: its why is set)
@@ -11046,8 +11056,6 @@ auto GlobalScope::Impl::constEnumConstruct(const Ty* t, const std::vector<ConstV
   };
   if (!t || !enumWithConstructors(t))
     return std::nullopt;
-  if (!t->args.empty())
-    return none("an enum of a class template's instance, whose constructors the constant evaluation does not run yet");
   std::vector<const Ty*> argTypes;
   for (const ConstValue& a : args)
     argTypes.push_back(a.type);
@@ -11060,11 +11068,12 @@ auto GlobalScope::Impl::constEnumConstruct(const Ty* t, const std::vector<ConstV
   if (!def || !def->body || def->params.size() != ctor->params.size() || !ctor->templateParams.empty())
     return none("its body is not where the constant evaluation sees it");
   depth = 0; // as a function's body (constRun): the call guard bounds the chain
+  const Subst own = substFor(t); // (an enumeration of a class template's instance: that instance's)
+  const Subst* const instance = own.pairs.empty() ? nullptr : &own;
   LocalStack params = namesAround(ctor), declaredParams = params;
-  TypeContext fctx = contextOf(ctor, params, nullptr, def);
-  TypeContext declared = contextOf(ctor, declaredParams, nullptr); // (the default arguments written in the enum)
-  if (mayHaveForConstexpr(def->body))
-    def = constantsBody(constInstanceBody(def, nullptr));
+  TypeContext fctx = contextOf(ctor, params, instance, def);
+  TypeContext declared = contextOf(ctor, declaredParams, instance); // (the default arguments written in the enum)
+  def = constInstanceBodyOfEnum(def, instance);
   std::vector<ConstBinding> env;
   ConstFrame frame(&env);
   ConstRunning running(def->file);
@@ -11128,14 +11137,16 @@ auto GlobalScope::Impl::constEnumMethod(FunctionDecl* f, ConstValue& self, const
   };
   if (!t || t->kind != TyKind::Enum || !self.isScalar())
     return std::nullopt;
-  if (!t->args.empty())
-    return none("an enum of a class template's instance, whose methods the constant evaluation does not run yet");
+  const Subst own = substFor(t); // (an enumeration of a class template's instance: that instance's)
+  const Subst* const instance = own.pairs.empty() ? nullptr : &own;
   if (f->builtin == BUILTIN_EnumIsValid && f->parent && f->parent->kind == NodeKind::EnumDecl && self.kind == ConstValue::Kind::Int)
   {
     // The generated isValid(): whether one of the enumerators has the value (design.md 8.4).
     auto* e = static_cast<EnumDecl*>(f->parent);
     LocalStack ofEnumeration(e);
     TypeContext ctx = enumeratorsContext(e, ofEnumeration);
+    if (instance)
+      ctx.subst = instance;
     bool valid = false;
     for (Decl* m : enumeratorsRead(e))
       if (m->kind == NodeKind::EnumeratorDecl)
@@ -11150,7 +11161,7 @@ auto GlobalScope::Impl::constEnumMethod(FunctionDecl* f, ConstValue& self, const
   FunctionDecl* def = f->body ? f : constDefinition(f);
   if (!def || !def->body || def->params.size() != f->params.size() || !f->templateParams.empty())
     return none("its body is not where the constant evaluation sees it");
-  const Ty* ft = declaredTypeOf(f, nullptr, 0);
+  const Ty* ft = declaredTypeOf(f, instance, 0);
   const Ty* returned = ft && ft->kind == TyKind::Function ? ft->inner : nullptr;
   const bool refers = result && returned && returned->isReference() && returned->inner;
   if (result)
@@ -11175,10 +11186,9 @@ auto GlobalScope::Impl::constEnumMethod(FunctionDecl* f, ConstValue& self, const
   }
   depth = 0; // as a function's body (constRun): the call guard bounds the chain
   LocalStack params = namesAround(f), declaredParams = params;
-  TypeContext fctx = contextOf(f, params, nullptr, def);
-  TypeContext declared = contextOf(f, declaredParams, nullptr); // (the default arguments written in the enum)
-  if (mayHaveForConstexpr(def->body))
-    def = constantsBody(constInstanceBody(def, nullptr));
+  TypeContext fctx = contextOf(f, params, instance, def);
+  TypeContext declared = contextOf(f, declaredParams, instance); // (the default arguments written in the enum)
+  def = constInstanceBodyOfEnum(def, instance);
   std::vector<ConstBinding> env;
   ConstFrame frame(&env);
   ConstRunning running(def->file);
