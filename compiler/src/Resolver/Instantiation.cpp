@@ -3504,7 +3504,10 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
               n->name.parts.size() == 1 && !first.hasTemplateArgs && n->resolved->templateParams.empty() && !wasTakenOut(n->resolved))
             return localTypeDecl(n->resolved);
           uint32_t sym = first.symbol;
-          if (sym != UINT32_MAX && !templateParamNames.count(sym))
+          // (`struct Handle` names no template's parameter, whatever other template has one of that name: until 2026-12-23 it was
+          // no type then, so that the handles of a C header, `typedef struct Handle Handle;`, were all one, silently)
+          const bool tag = n->elaborated && n->name.parts.size() == 1 && !first.hasTemplateArgs;
+          if (sym != UINT32_MAX && (tag || !templateParamNames.count(sym)))
           {
             // (the namespace: a file's view of it, or the scope of a package's or a library's names there, is no namespace of
             // its own)
@@ -3515,7 +3518,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
             // type specifier declares the class ScaleTag in the namespace, as C++ has it: the one the index declares such a
             // class in, with the program's other declarations of the name (declareElaborated). One that the imported C
             // headers name so is theirs, in the global namespace.
-            if (n->elaborated && n->name.parts.size() == 1 && !first.hasTemplateArgs)
+            if (tag)
               return types.classType(getOrCreateTag(importedTags.count(sym) ? &root : target, sym), {});
             ClassDecl* draft = getOrCreateDraft(target, sym);
             // The arguments live until the type is interned: a span into a vector destroyed

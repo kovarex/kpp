@@ -1,0 +1,29 @@
+// spec: a C header's handle that only its typedef declares (`typedef struct Handle Handle;`) is a class of its own, whatever its name, one of a template's parameter too ([dcl.type.elab] 2): overloads, specializations and instances tell two handles apart
+// found 2026-12-23 beside clang: a handle whose name any template's parameter has, of the standard library too, was no type: `std::isSame<Handle*, Other*>` was true and a `Handle*` went into an `Other*`, silently
+extern "C" import "c_handles_named_like_template_parameters_are_classes_of_their_own.h";
+
+template<typename Handle> struct Kind { static constexpr i32 value = 0; };
+template<> struct Kind<Handle*> { static constexpr i32 value = 1; };
+template<> struct Kind<Other*> { static constexpr i32 value = 2; };
+template<typename T> i32 count()
+{
+  static i32 calls = 0;
+  return ++calls;
+}
+i32 kind(Handle*) { return 1; }
+i32 kind(Other*) { return 2; }
+
+namespace lib
+{
+  i32 kind(struct Handle* handle) { return handle == nullptr ? 3 : 4; }
+}
+
+int main()
+{
+  Handle* handle = nullptr;
+  Other* other = nullptr;
+  std::println(std::isSame<Handle*, Other*>, " ", std::isSame<HandleRef, Handle*>, " ", std::isSame<decltype(giveHandle()), Handle*>);
+  std::println(Kind<Handle*>::value, " ", Kind<Other*>::value, " ", Kind<i32*>::value, " ", count<Handle*>(), " ", count<Other*>());
+  std::println(kind(handle), " ", kind(other), " ", lib::kind(handle));
+  return 0;
+}
