@@ -1548,7 +1548,15 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
             : l.decl->kind == NodeKind::EnumeratorDecl ? memberConstant(l.decl, ctx, qs)
                                                           : constValueOfDecl(l.decl, ctx, depth, &qs);
       if (!v && l.decl->kind == NodeKind::TemplateParamDecl)
-        return types.param(l.decl); // `Num<I>` in a template: the argument is still the parameter (dependent)
+      {
+        // `Num<I>` in a template: the argument is still the parameter (dependent), or the one that this one is bound to:
+        // `TypeOf<N>` with `template<i32 K> using TypeOf = One<K>::Type;` is One<N>::Type. Until 2026-12-23 it was
+        // One<K>::Type, of the alias's own parameter, which no argument of the code that names the alias gives a value: the
+        // call `field<2>()` of a function that returns `TypeOf<N>&` had a type that depends on K.
+        const Ty* bound = ctx.subst ? ctx.subst->find(l.decl) : nullptr;
+        bound = bound ? elementOf(l.decl, bound, ctx) : nullptr;
+        return bound && (bound->kind == TyKind::Param || !bound->isKnown()) ? bound : types.param(l.decl);
+      }
     }
     else if (l.decl && l.decl->kind == NodeKind::ClassDecl && !l.decl->templateParams.empty() && !an.last().hasTemplateArgs && param &&
              param->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(param)->innerParams.empty())
@@ -3805,11 +3813,17 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       const Ty* element = convertType(a->element, ctx, depth);
       if (!n && a->size && a->size->kind == NodeKind::NameExpr)
       {
-        // `const T (&array)[N]` with N a constant parameter not yet bound: the bound is N.
+        // `const T (&array)[N]` with N a constant parameter not yet bound: the bound is N. One bound to another parameter, as
+        // substitute has it: `Row<N>` with `template<i32 K> using Row = i32[K];` is i32[N] (until 2026-12-23 an array of no
+        // bound).
         Lookup l = lookupQualified(static_cast<NameExpr*>(a->size)->name, ctx, depth + 1);
-        if (l.decl && l.decl->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(l.decl)->isType &&
-            !(ctx.subst && ctx.subst->find(l.decl)))
-          return types.dependentArray(element, l.decl);
+        if (l.decl && l.decl->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(l.decl)->isType)
+        {
+          const Ty* bound = ctx.subst ? ctx.subst->find(l.decl) : nullptr;
+          bound = bound ? elementOf(l.decl, bound, ctx) : nullptr;
+          if (!bound || (bound->kind == TyKind::Param && bound->decl))
+            return types.dependentArray(element, bound ? bound->decl : l.decl);
+        }
       }
       return types.array(element, n && *n > 0 ? uint32_t(*n) : 0, n && *n == 0); // (`T[0]`: a type of its own)
     }
