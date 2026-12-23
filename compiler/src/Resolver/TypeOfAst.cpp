@@ -5572,8 +5572,7 @@ auto GlobalScope::Impl::lambdaCaptured(LambdaExpr* l, uint32_t symbol, const std
   for (Decl* u : used)
     if (localNamed(u, symbol) || bindsName(u, symbol))
       return u;
-  // One the body does not use (`[guard]` kept alive): the one local of the name declared before the
-  // lambda in the function around it (the code generator's unusedCapture, which refuses several).
+  // One the body does not use (`[guard]` kept alive): the variable that its name finds where the lambda is written.
   Decl* f = l->closure ? l->closure->parent : nullptr;
   while (f && f->kind != NodeKind::FunctionDecl)
     f = f->parent;
@@ -5584,15 +5583,63 @@ auto GlobalScope::Impl::lambdaCaptured(LambdaExpr* l, uint32_t symbol, const std
   std::vector<Decl*> ignored;
   bool ignoredThis = false;
   lambdaNames(fn->body, declared, ignored, ignoredThis);
-  Decl* only = nullptr;
+  std::vector<Decl*> found;
   for (Decl* d : declared)
-    if (localNamed(d, symbol) && d->token < l->token)
+    if ((localNamed(d, symbol) || bindsName(d, symbol)) && d->token < l->token)
+      found.push_back(d);
+  if (found.size() < 2)
+    return found.empty() ? nullptr : found[0];
+  // Several: of those whose scope the lambda stands in the last one. Until 2026-12-23 an error, `[test]` in the second of two
+  // lambdas that have a parameter of that name each.
+  struct Extent
+  {
+    uint32_t first, last; // (tokens)
+    uint32_t from;        // (where the names that it declares can be used)
+  };
+  auto lastToken = [](auto& self, Node* s) -> uint32_t
+  {
+    switch (s->kind)
     {
-      if (only)
-        return nullptr;
-      only = d;
+      case NodeKind::IfStmt: return self(self, static_cast<IfStmt*>(s)->else_ ? static_cast<IfStmt*>(s)->else_ : static_cast<IfStmt*>(s)->then);
+      case NodeKind::ForStmt: return self(self, static_cast<ForStmt*>(s)->body);
+      case NodeKind::RangeForStmt: return self(self, static_cast<RangeForStmt*>(s)->body);
+      case NodeKind::WhileStmt: return self(self, static_cast<WhileStmt*>(s)->body);
+      case NodeKind::SwitchStmt: return self(self, static_cast<SwitchStmt*>(s)->body);
+      case NodeKind::BlockStmt:
+        if (static_cast<BlockStmt*>(s)->endToken)
+          return static_cast<BlockStmt*>(s)->endToken;
+        break;
+      default: break;
     }
-  return only;
+    uint32_t last = s->token;
+    forEachNode(s, [&](Node* n) { last = std::max(last, n->token); });
+    return last;
+  };
+  std::vector<Extent> scopes{{0, UINT32_MAX, 0}};
+  forEachNode(fn->body, [&](Node* n)
+  {
+    if (n->kind == NodeKind::BlockStmt || n->kind == NodeKind::IfStmt || n->kind == NodeKind::ForStmt || n->kind == NodeKind::WhileStmt || n->kind == NodeKind::SwitchStmt)
+      scopes.push_back({n->token, lastToken(lastToken, n), n->token});
+    else if (n->kind == NodeKind::RangeForStmt)
+      scopes.push_back({n->token, lastToken(lastToken, n), static_cast<RangeForStmt*>(n)->body->token});
+    else if (Stmt* body = n->kind == NodeKind::LambdaExpr ? static_cast<LambdaExpr*>(n)->body : n->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(n)->body : nullptr)
+      scopes.push_back({n->token, lastToken(lastToken, body), n->token});
+    else if (n->kind == NodeKind::TryStmt)
+      for (const TryStmt::Handler& h : static_cast<TryStmt*>(n)->handlers)
+        if (h.param && h.body)
+          scopes.push_back({h.param->token, lastToken(lastToken, h.body), h.param->token});
+  });
+  Decl* nearest = nullptr;
+  for (Decl* d : found)
+  {
+    const Extent* own = nullptr;
+    for (const Extent& s : scopes)
+      if (s.first <= d->token && d->token <= s.last && (!own || s.first > own->first || (s.first == own->first && s.last < own->last)))
+        own = &s;
+    if (own->from <= l->token && l->token <= own->last && (!nearest || nearest->token < d->token))
+      nearest = d;
+  }
+  return nearest;
 }
 
 auto GlobalScope::Impl::capturedType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names, const LambdaExpr* l, const Ty* lambdaTy) -> const Ty*

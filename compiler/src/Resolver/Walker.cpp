@@ -1653,6 +1653,10 @@ auto GlobalScope::Impl::Walker::checkUnusedNames(FunctionDecl* f) -> void
         for (Decl* p : f->params)
           if (static_cast<ParamDecl*>(p)->name == c.symbol)
             ++uses[p].reads;
+        for (LambdaExpr* around : lambdas)
+          for (Decl* p : around->params)
+            if (static_cast<ParamDecl*>(p)->name == c.symbol)
+              ++uses[p].reads;
       }
   for (VariableDecl* v : locals)
   {
@@ -1761,6 +1765,15 @@ auto GlobalScope::Impl::Walker::checkUnusedNames(FunctionDecl* f) -> void
         for (VariableDecl* v : locals)
           keeps(v, false);
         forEachNodeExcept(f, [&](Node* n) { if (n->kind == NodeKind::RangeForStmt) keeps(static_cast<RangeForStmt*>(n)->var, true); }, ownBody);
+        // (a parameter and a structured binding too. Until 2026-12-23 the check said to remove `[owner]` of a SharedPtr that the
+        // function takes, which would end the object before the lambda runs.)
+        const Ty* t = nullptr;
+        Decl* d = kept ? nullptr : impl.lambdaCaptured(l, c.symbol, {});
+        if (d && d->kind == NodeKind::ParamDecl)
+          t = impl.declaredTypeOf(d, nullptr, 0);
+        else if (d && d->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(d)->structuredBindings.empty())
+          t = bindingType(static_cast<VariableDecl*>(d), c.symbol);
+        kept = kept || (t && t->isKnown() && (types.isDependent(t) || impl.containsAuto(t) || !plain(types.stripRef(t), 0)));
       }
       if (!kept)
         report(l->token, "the lambda captures " + std::string(symbols.name(c.symbol)) + " and never uses it: remove it from the captures");

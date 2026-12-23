@@ -301,27 +301,10 @@ auto codegen::Emitter::forConstexprVariable(LambdaExpr* l, uint32_t symbol) -> b
 
 auto codegen::Emitter::unusedCapture(LambdaExpr* l, uint32_t symbol) -> Decl*
 {
-  Decl* f = l->closure ? l->closure->parent : nullptr;
-  while (f && f->kind != NodeKind::FunctionDecl)
-    f = f->parent;
-  if (!f)
+  Decl* captured = global.unusedCapture(l, symbol);
+  if (!captured)
     unsupported(l, "a capture that is not a local variable (" + sym(symbol) + ")");
-  auto* fn = static_cast<FunctionDecl*>(f);
-  std::unordered_set<Decl*> declared(fn->params.begin(), fn->params.end());
-  std::vector<Decl*> ignored;
-  bool ignoredThis = false;
-  captureNames(fn->body, declared, ignored, ignoredThis);
-  Decl* only = nullptr;
-  for (Decl* d : declared)
-    if (localNamed(d, symbol) && d->token < l->token)
-    {
-      if (only)
-        unsupported(l, "a capture of " + sym(symbol) + " that the lambda does not use, with several locals of that name in the function");
-      only = d;
-    }
-  if (!only)
-    unsupported(l, "a capture that is not a local variable (" + sym(symbol) + ")");
-  return only;
+  return captured;
 }
 
 auto codegen::Emitter::captureType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names, LambdaExpr* l, const Ty* t) -> const Ty*
@@ -838,10 +821,21 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
     if (slots[i].packElement >= 0 && !(elementInEffect ? elementInEffect->elementIndex == uint32_t(slots[i].packElement) : capturedLocals.count(d) != 0))
       unsupported(l, "a closure made for element " + std::to_string(slots[i].packElement) + " of the parameter pack " + sym(static_cast<ParamDecl*>(d)->name) +
                          " built where " + (elementInEffect ? "element " + std::to_string(elementInEffect->elementIndex) : std::string("no element")) + " is bound");
+    // One that the lambda's body does not name (unusedCapture found it in the function as written), in a function emitted from a
+    // private copy: the copy's variable of that place and name.
+    auto copied = [&](const auto& local)
+    {
+      const uint32_t name = d->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(d)->name
+                            : d->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(d)->name.empty() ? static_cast<VariableDecl*>(d)->name.last().symbol
+                                                                                                                : UINT32_MAX;
+      return local.first->token == d->token && local.first->file == d->file && name != UINT32_MAX && localNamed(local.first, name);
+    };
     if (slots[i].element >= 0)
     {
       // An element of a parameter pack: the function's own (or, in a lambda, its closure's field).
       auto pack = packLocals.find(d);
+      if (pack == packLocals.end())
+        pack = std::find_if(packLocals.begin(), packLocals.end(), copied);
       if (pack == packLocals.end() || size_t(slots[i].element) >= pack->second.size())
         unsupported(l, "a capture of a parameter pack the function being emitted does not have");
       found = &pack->second[slots[i].element];
@@ -850,15 +844,7 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
     {
       auto own = locals.find(d);
       if (own == locals.end())
-      {
-        // One that the lambda's body does not name (unusedCapture found it in the function as written), in a function
-        // emitted from a private copy: the copy's variable of that place and name.
-        const uint32_t name = d->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(d)->name
-                              : d->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(d)->name.empty() ? static_cast<VariableDecl*>(d)->name.last().symbol
-                                                                                                                  : UINT32_MAX;
-        own = std::find_if(locals.begin(), locals.end(), [&](const auto& local)
-          { return local.first->token == d->token && local.first->file == d->file && name != UINT32_MAX && localNamed(local.first, name); });
-      }
+        own = std::find_if(locals.begin(), locals.end(), copied);
       if (own == locals.end())
         unsupported(l, "a capture of a variable the function being emitted does not have");
       found = &own->second;

@@ -1029,6 +1029,8 @@ public:
   // closure), as that copy's walk typed it, or null when `in` is in no copy: what a closure
   // capturing a parameter pack lays out, whichever function needs the closure first.
   const Ty* typeInInstanceOf(Decl* d, const Decl* in);
+  // The local variable that `[symbol]` of lambda l captures where its body does not use it (`[guard]` kept alive); null if none.
+  Decl* unusedCapture(LambdaExpr* l, uint32_t symbol);
   const Ty* typeOfAstIn(Type* t, Decl* context, const TemplateArgs& args);
   // The type the qualifier of a destructor call's name names (`Base` of `object.Base::~Base()`), looked up in the class of
   // the object (its type) first, then as typeOfAstIn does.

@@ -564,8 +564,8 @@
   // their types: what each was made from (the Walker's LambdaExpr).
   std::mutex closuresOfElementsMutex;
   std::unordered_map<const Ty*, GlobalScope::LambdaNames> closuresOfElements;
-  // The variable `[symbol]` of lambda l captures: of those its body names (used, lambdaNames), else the
-  // one local of the name declared before the lambda in the function around it; null if none or several.
+  // The variable `[symbol]` of lambda l captures: of those its body names (used, lambdaNames), else the one that the name finds
+  // where the lambda is written; null if none.
   Decl* lambdaCaptured(LambdaExpr* l, uint32_t symbol, const std::vector<Decl*>& used);
   // GlobalScope::capturedType, GlobalScope::capturedBindingType.
   const Ty* capturedType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names, const LambdaExpr* l, const Ty* lambdaTy);

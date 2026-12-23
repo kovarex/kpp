@@ -2674,6 +2674,11 @@ const Ty* GlobalScope::typeInInstanceOf(Decl* d, const Decl* in)
   return s ? impl->declaredTypeOf(d, s, 0) : nullptr;
 }
 
+Decl* GlobalScope::unusedCapture(LambdaExpr* l, uint32_t symbol)
+{
+  return impl->lambdaCaptured(l, symbol, {});
+}
+
 std::vector<Decl*> GlobalScope::packsNamedIn(Node* written, const TemplateArgs& args)
 {
   std::vector<Decl*> packs;

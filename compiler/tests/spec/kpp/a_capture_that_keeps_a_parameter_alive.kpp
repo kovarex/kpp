@@ -1,0 +1,35 @@
+// spec: a lambda whose body does not use what it captures by copy keeps it alive as long as the closure lives: a parameter, a lambda's parameter, a structured binding
+// found 2026-12-23: beside Unreal's Lyra; the unused-capture check refused each
+struct Kept
+{
+  static inline i32 live = 0;
+  i32 v;
+  Kept(i32 n) : v(n) { ++This::live; }
+  Kept(const Kept& o) : v(o.v) { ++This::live; }
+  ~Kept() { --This::live; }
+};
+struct Parts { Kept a; i32 b; };
+auto own(const Kept& owner) { return [owner] { return Kept::live; }; }
+template<typename T> auto generic(const T& value) { return [value] { return Kept::live; }; }
+auto binding(const Parts& parts)
+{
+  const auto& [a, b] = parts;
+  return [a, b] { return Kept::live * 10 + b; };
+}
+i32 main()
+{
+  std::println(Kept::live);
+  {
+    const auto f = own(Kept(1));
+    std::println(f(), " ", Kept::live);
+    const auto g = generic(Kept(2));
+    std::println(g(), " ", Kept::live);
+    const auto h = binding(Parts{Kept(3), 4});
+    std::println(h(), " ", Kept::live);
+    const auto maker = [](const Kept& owner) { return [owner] { return Kept::live; }; };
+    const auto i = maker(Kept(5));
+    std::println(i(), " ", Kept::live);
+  }
+  std::println(Kept::live);
+  return 0;
+}

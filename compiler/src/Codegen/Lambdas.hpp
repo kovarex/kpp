@@ -65,9 +65,8 @@
     // copy, the place it holds by reference), else the part of v's object; bits gets a bit-field's.
     std::string bindingPlace(VariableDecl* v, uint32_t name, Node* at, const BitfieldInfo** bits = nullptr);
 
-    // An explicit capture the body does not use (`[guard]` kept alive): the one local of that name
-    // declared before the lambda in the function around it; with several, which one is in scope
-    // the code generator cannot tell from the names alone.
+    // An explicit capture the body does not use (`[guard]` kept alive): the variable that its name finds where the lambda is
+    // written (GlobalScope::unusedCapture).
     Decl* unusedCapture(LambdaExpr* l, uint32_t symbol);
     // Whether a capture `[symbol]` of l names the variable of a for constexpr around it (C++26's
     // expansion statements let a lambda capture it; kpp's is a template parameter of the body).
