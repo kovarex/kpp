@@ -37,7 +37,8 @@ namespace
     Span<Expr*> structuredBindings;
     Span<Expr*> objectArgs; // FunctionDecl::objectArgs
     bool ofType = false; // the parameters of a function type, no function: `= 0` after them is an initializer
-    bool isPack = false; // `T (*...name)(int)`, `int (&...arrays)[N]`
+    bool isPack = false; // `T (*...name)(int)`, `int (&...arrays)[N]`: a parameter's (ofParameter), an error elsewhere
+    bool ofParameter = false; // a function's or a template's
     bool nameInParentheses = false; // a parameter's `T(x)` (ParamDecl::nameInParentheses)
     // GCC's aligned and packed attributes written in the declarator, after its name or bounds: its own, not the other
     // declarators' (`int a __attribute__((aligned(16))), b;` aligns a): parseDeclarator.
@@ -2205,8 +2206,10 @@ namespace
           // declarator of a type with no name, as a named one's (parseParenthesizedDeclarator).
           Declarator d;
           d.type = type;
+          d.ofParameter = parameterTypeDepth == depth;
           parseParenthesizedDeclarator(d, Scope::Local);
           type = d.type;
+          parameterTypeIsPack = parameterTypeIsPack || (d.isPack && d.ofParameter);
         }
         else if (atIdent() && memberPointerAhead())
         {
@@ -4618,6 +4621,20 @@ namespace
       return t && t->kind == NodeKind::AutoType;
     }
 
+    // The type of a parameter, a function's or a template's; pack is set where its declarator, which has no name, holds the
+    // `...` of a pack: `void (*...)(Ts)`. (Until 2026-12-23 that `...` was dropped, silently: `void (*)(void (*...)(Ts))`
+    // took one parameter, and a variable's `void (*... f)(i32)` was no error.)
+    Type* parseParameterType(bool& pack)
+    {
+      Restore<int> restoreDepth(parameterTypeDepth);
+      Restore<bool> restorePack(parameterTypeIsPack);
+      parameterTypeDepth = depth + 1;
+      parameterTypeIsPack = false;
+      Type* t = parseType();
+      pack = pack || parameterTypeIsPack;
+      return t;
+    }
+
     // A declarator in parentheses, at its `(`: `(*name)`, `(&name)`, `(C::*name)`, `(**name)`, `(*&name)`,
     // `(*(*name)(int))`, `(*(name))`, `(*name[2])`, `(*name(bool))`, or the same with no name. What the
     // parentheses hold wraps what follows them: d.type comes in as the type before them, the type written
@@ -4630,6 +4647,9 @@ namespace
       Type* base = d.type;
       advance();
       Type* inner = parseTypeSuffixes(base);
+      if (at(P::Ellipsis) && !d.ofParameter)
+        errorAt(pos, "only a parameter of a function or of a template is a pack, `void (*... fs)(Ts)`; the `...` of an expansion stands after its "
+                     "whole type, `void (*)(Ts)...`");
       if (accept(P::Ellipsis))
         d.isPack = true;
       if (at(P::LParen))
@@ -5385,7 +5405,7 @@ namespace
       uint32_t flags = 0;
       parseDeclSpecifiers(flags);
       ParamDecl* p = decl<ParamDecl>(start);
-      p->type = parseType();
+      p->type = parseParameterType(p->isPack);
       if (!p->type)
       {
         // `constexpr Pair<int, int> t(100, 200);` at namespace or class scope: a function there
@@ -5402,6 +5422,7 @@ namespace
         p->isPack = true;
       Declarator d;
       d.type = p->type;
+      d.ofParameter = true;
       {
         Restore<const Declarator*> restoreParameter(parameterDeclarator);
         parameterDeclarator = &d;
@@ -6460,7 +6481,7 @@ namespace
       }
       // Non-type parameter (possibly a concept-constrained type parameter `Concept T`).
       p->isType = false;
-      p->valueType = parseType();
+      p->valueType = parseParameterType(p->isPack);
       if (!p->valueType)
       {
         error("expected template parameter");
@@ -6473,8 +6494,10 @@ namespace
         // `float (*func)(float, float)`: a declarator, a constant parameter of the type it builds.
         Declarator d;
         d.type = p->valueType;
+        d.ofParameter = true;
         parseDeclarator(d, Scope::Local);
         p->valueType = d.type;
+        p->isPack = p->isPack || d.isPack; // (until 2026-12-23 `template<i32 (*... fs)()>` took one function)
         if (!d.name.empty())
           p->name = d.name.last().symbol;
       }
@@ -12258,6 +12281,10 @@ namespace
     // The depth of the parseType whose type leaves its `*`, `&` and `...` to the expression around it (parseTypeAsExpr's of
     // `decltype(p)::size * 1000`), or -1.
     int bareTypeDepth = -1;
+    // The depth of the parseType that reads a parameter's type, whose declarator may hold a pack's `...`, or -1; and whether it
+    // did (parseParameterType).
+    int parameterTypeDepth = -1;
+    bool parameterTypeIsPack = false;
   public:
     bool externC = false; // Inside extern "C".
     Dialect dialect = Dialect::Cpp; // what the file is written in (parser.hpp)

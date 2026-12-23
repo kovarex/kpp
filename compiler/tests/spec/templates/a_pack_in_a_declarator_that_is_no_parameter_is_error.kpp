@@ -1,0 +1,23 @@
+// spec: only a parameter of a function or of a template is a pack: `void (*... f)(Us)` of a variable, a data member, an alias or in a template argument is an error, whose expansion is written `void (*)(Us)...` ([dcl.fct], [temp.param], [temp.variadic])
+// error: a_pack_in_a_declarator_that_is_no_parameter_is_error.kpp:11: error: only a parameter of a function or of a template is a pack, `void (*... fs)(Ts)`; the `...` of an expansion stands after its whole type, `void (*)(Ts)...` (at '...')
+// error: a_pack_in_a_declarator_that_is_no_parameter_is_error.kpp:14: error: only a parameter of a function or of a template is a pack
+// error: a_pack_in_a_declarator_that_is_no_parameter_is_error.kpp:15: error: only a parameter of a function or of a template is a pack
+// error: a_pack_in_a_declarator_that_is_no_parameter_is_error.kpp:16: error: only a parameter of a function or of a template is a pack
+// error: a_pack_in_a_declarator_that_is_no_parameter_is_error.kpp:20: error: only a parameter of a function or of a template is a pack
+// found 2026-12-23: beside Unreal's Lyra; the parser dropped the `...`, silently, so that the declaration had one function or named one type
+template<typename... Ts> struct List { };
+template<typename... Us> void body()
+{
+  void (*... local)(Us) = nullptr;
+  (void)local;
+}
+template<typename... Us> using Alias = void (*...)(Us);
+template<typename... Us> struct Of { using type = List<void (*...)(Us)>; };
+struct Member { i32 (*... f)(); };
+template<typename... Us> struct Right { using type = List<void (*)(Us)...>; };
+i32 main()
+{
+  i32 (*... plain)() = nullptr;
+  (void)plain;
+  return 0;
+}

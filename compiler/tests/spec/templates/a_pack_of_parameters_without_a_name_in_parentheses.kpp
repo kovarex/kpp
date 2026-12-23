@@ -1,0 +1,24 @@
+// spec: `void (*...)(Us)`, `Us (&...)[2]`: the `...` of a parameter without a name whose type is written in parentheses makes it a pack, in a function's type, a function template's parameter and a template's ([dcl.fct], [temp.param])
+// found 2026-12-23: Unreal's Lyra; kpp's parser dropped the `...`, silently, so that the type had one parameter
+template<typename T> struct Of { static constexpr i32 n = -1; };
+template<typename... Us> struct Of<void (*)(void (*...)(Us))> { static constexpr i32 n = i32(sizeof...(Us)); };
+template<typename... Us> struct Of<i32 (*)(Us (*...)())> { static constexpr i32 n = 10 + i32(sizeof...(Us)); };
+template<typename... Us> struct Of<i8 (*)(char, Us (&...)[2])> { static constexpr i32 n = 20 + i32(sizeof...(Us)); };
+template<typename... Us> struct Of<i16 (*)(Us* (*...)(Us), ...)> { static constexpr i32 n = 30 + i32(sizeof...(Us)); };
+template<i32 (*...)()> struct Calls { static constexpr i32 count = 7; };
+i32 one() { return 1; }
+template<typename... Us> i32 f(void (*)(void (*...)(Us))) { return i32(sizeof...(Us)); }
+i32 f(...) { return -1; }
+template<typename... Us> using Taking = void (*)(void (*...)(Us));
+i32 main()
+{
+  std::println(+Of<void (*)(void (*)(i8), void (*)(i32))>::n, " ", +Of<void (*)(void (*)(i8))>::n, " ", +Of<void (*)()>::n, " ", +Of<void (*)(i32)>::n);
+  std::println(+Of<i32 (*)(i8 (*)(), i32 (*)())>::n, " ", +Of<i32 (*)(i8 (*)())>::n, " ", +Of<i32 (*)()>::n, " ", +Of<i32 (*)(i32)>::n);
+  std::println(+Of<i8 (*)(char, i32 (&)[2], i64 (&)[2])>::n, " ", +Of<i8 (*)(char)>::n, " ", +Of<i8 (*)(char, i32 (&)[3])>::n);
+  std::println(+Of<i16 (*)(i32* (*)(i32), i8* (*)(i8), ...)>::n, " ", +Of<i16 (*)(i32* (*)(i32), i8* (*)(i8))>::n);
+  void (*two)(void (*)(i8), void (*)(i32)) = nullptr; void (*none)() = nullptr;
+  std::println(f(two), " ", f(none));
+  std::println(std::isSame<Taking<i8, i32>, void (*)(void (*)(i8), void (*)(i32))>, " ", std::isSame<Taking<>, void (*)()>);
+  std::println(+Calls<&one, &one>::count, " ", +Calls<>::count);
+  return 0;
+}
