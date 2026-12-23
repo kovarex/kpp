@@ -7002,10 +7002,9 @@ namespace
     "file). Instead of reading files: declaration (what a name is), members (a class's fields and methods), body (a "
     "long class as an overview; match or lines: only the lines of a long one you need; rev and diff: at another "
     "revision, instead of git show or diff), callees and path (what a function calls, how one "
-    "reaches another), effects (what a function and all it calls can write), reach (all it can run, given "
-    "facts), owners (what holds a class), changed (since a revision), graph (every call, for a script), type (an "
-    "auto's type, a call's overload), "
-    "layout (offsets).\n\n"
+    "reaches another; assume, as, types: given what is known), effects (what a function and all it calls can write), "
+    "type (an auto's type, a call's overload), layout (offsets and padding). For a script, on the command line: kpp "
+    "query reach, owners, changed, graph.\n\n"
     "Names are written as code writes them (Inserter, Inserter::update; the tail of a qualified name is enough; a test "
     "as `test Name`), and a tool takes several in one call (names: a list): ask for all you need at once. Places are "
     "path:line, from the project's folder. A place is also a name: the "
@@ -7118,7 +7117,8 @@ int runMcpServer(int argc, char** argv, CompileFunction compile)
     {
       Json tools = Json::array();
       for (const QueryTool& t : queryTools())
-        tools.push(mcpToolOf(t));
+        if (!t.script)
+          tools.push(mcpToolOf(t));
       answerMcp(id, Json::object().set("tools", std::move(tools)));
     }
     else if (method == "tools/call")
@@ -7127,6 +7127,11 @@ int runMcpServer(int argc, char** argv, CompileFunction compile)
       if (!queryToolNamed(tool))
       {
         refuseMcp(id, -32602, "no tool is named " + tool + " (the tools: " + queryToolNames() + ")");
+        continue;
+      }
+      if (queryToolNamed(tool)->script)
+      {
+        refuseMcp(id, -32602, tool + " is asked on the command line, for a script: kpp query " + tool + " (kpp query --help)");
         continue;
       }
       // The call's project, when it names one: its own folder's compile server answers, as kpp query's there would.

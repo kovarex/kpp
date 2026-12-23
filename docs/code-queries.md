@@ -475,7 +475,9 @@ serves the tools of one cell as a Model Context Protocol server, which an agent 
 and stdout, one JSON-RPC 2.0 message a line (the protocol's versions 2024-11-05 to 2025-11-25 alike: tools alone,
 answering text). `initialize` tells the agent when to ask the tools (before a text search and before reading a file),
 the order of a change (outline, body, edit, check with sinceLast, tests with changed) and what each tool stands in
-for (its instructions, at most 2000 characters, naming every tool). `tools/list` gives each tool, its description
+for (its instructions, at most 2000 characters, naming every tool). `reach`, `owners`, `changed` and `graph`, whose
+answers a script reads, are `kpp query`'s on the command line alone. A walk's rules are described at `callees` and named
+at `effects` and `path`. `tools/list` gives each tool, its description
 starting with a sentence of when to ask it, then only what a call needs (every session holds the whole list, and the
 agent sees each answer's form in the answer; the rules behind the answers are this page's), with its parameters as a
 JSON Schema, each in a phrase with its default, with kpp query's option names:
