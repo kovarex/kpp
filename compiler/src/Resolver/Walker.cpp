@@ -13901,7 +13901,13 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     if (l.decl && l.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(l.decl)->isEnum && !l.ambiguousWith && l.foundIn &&
         (l.foundIn->kind == ScopeKind::Namespace || l.foundIn->kind == ScopeKind::Class))
     {
-      Lookup target = impl.namedByUsing(static_cast<UsingNameDecl*>(l.decl), 0);
+      // (through another using-declaration too, `using lib::Range;` with lib's `using detail::Range;`: until 2026-12-23 that
+      // one's declaration, a value of no type)
+      Lookup target = impl.throughNamespaceUsing(impl.namedByUsing(static_cast<UsingNameDecl*>(l.decl), 0), 0);
+      for (int hops = 0; hops < 8 && target.decl && target.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(target.decl)->isEnum &&
+                         target.foundIn && target.foundIn->kind == ScopeKind::Class;
+           ++hops)
+        target = impl.throughNamespaceUsing(impl.namedByUsing(static_cast<UsingNameDecl*>(target.decl), 0, target.foundIn), 0);
       // A namespace's object (`using lib::twice;` then `twice(4)`): the object, called as its qualified name calls it (its
       // operator(), or the function its pointer holds); until 2026-12-20 codegen's "taking the address of twice".
       if (Decl* t = target.decl; t && (t->kind == NodeKind::ClassDecl || t->kind == NodeKind::EnumDecl || t->kind == NodeKind::UsingAliasDecl ||
