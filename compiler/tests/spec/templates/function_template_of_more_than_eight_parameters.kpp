@@ -1,0 +1,51 @@
+// spec: a function template and a generic lambda may have more than eight template parameters, written, deduced or defaulted ([temp.param])
+// found by Blender's multi-function builders (blenlib's FN_multi_function_builder.hh, SI6_SO): the call was refused by the code generator, "whose template arguments could not be deduced", and no constant
+struct Plain
+{
+  i32 k = 3;
+};
+// Seven parameters written, one deduced, the last a default.
+template<typename A, typename B, typename C, typename D, typename E, typename F, typename G, typename Fn, typename Preset = Plain>
+constexpr i32 nine(Fn &&fn, const Preset preset = Plain())
+{
+  return i32(sizeof(A) * 1 + sizeof(B) * 10 + sizeof(C) * 100 + sizeof(D) * 1000 + sizeof(E) * 10000 + sizeof(F) * 100000 + sizeof(G) * 1000000) +
+         fn(A(1), B(2), C(3), D(4), E(5), F(6)) * preset.k;
+}
+// All ten deduced.
+template<typename A, typename B, typename C, typename D, typename E, typename F, typename G, typename H, typename I, typename J>
+constexpr i32 ten(A a, B b, C c, D d, E e, F f, G g, H h, I i, J j)
+{
+  return i32(a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8 + i * 9 + j * 10) + i32(sizeof(I)) * 1000 + i32(sizeof(J)) * 100000;
+}
+// A pack after nine.
+template<i32 A, i32 B, i32 C, i32 D, i32 E, i32 F, i32 G, i32 H, i32 I, typename... Rest>
+constexpr i32 packAfter(Rest... rest)
+{
+  return A + B * 2 + C * 3 + D * 4 + E * 5 + F * 6 + G * 7 + H * 8 + I * 9 + i32(sizeof...(Rest)) * 1000 + (i32(rest) + ... + 0) * 10000;
+}
+struct Holder
+{
+  i32 base = 5;
+  template<typename A, typename B, typename C, typename D, typename E, typename F, typename G, typename H, typename I>
+  constexpr i32 sum(A a, B b, C c, D d, E e, F f, G g, H h, I i) const
+  {
+    return i32(a + b + c + d + e + f + g + h + i) + this.base * 1000 + i32(sizeof(I)) * 100;
+  }
+};
+// Called in an instance, with its own arguments.
+template<typename T> constexpr i32 inside(T t)
+{
+  auto each = [](auto a, auto b, auto c, auto d, auto e, auto f, auto g, auto h, auto i) { return i32(a + b + c + d + e + f + g + h + i) + i32(sizeof(i)) * 100; };
+  return each(t, i8(1), i8(1), i8(1), i8(1), i8(1), i8(1), i8(1), t) + Holder().sum(t, 1, 1, 1, 1, 1, 1, 1, t) + ten(t, 1, 1, 1, 1, 1, 1, 1, 1, t);
+}
+constexpr i32 constant = ten(1, 2, 3, 4, 5, 6, 7, 8, i8(9), i16(10)) + inside(i16(2));
+i32 main()
+{
+  std::println(nine<i8, i16, i32, i64, f32, f64, u8>([](i32 a, i32 b, i32 c, i32 d, i32 e, i32 f) { return a + b + c + d + e + f; }));
+  std::println(ten(1, 2.5, 3, 4.5f, 5, 6, 7, i16(8), i8(9), i64(10)), " ", ten(1, 2, 3, 4, 5, 6, 7, 8, 9, i8(10)));
+  std::println(packAfter<1, 2, 3, 4, 5, 6, 7, 8, 9>(), " ", packAfter<1, 2, 3, 4, 5, 6, 7, 8, 9>(1, 2.5, i8(3)));
+  std::println(Holder().sum(1, 2, 3, 4, 5, 6, 7, 8.5, i16(9)), " ", Holder().sum(1, 2, 3, 4, 5, 6, 7, 8, 9.5));
+  std::println(inside(3), " ", inside(4.5), " ", inside(i8(5)), " ", constant);
+  i32 (*pointer)(i32, i32, i32, i32, i32, i32, i32, i32, i32, i8) = ten;
+  std::println(pointer(1, 1, 1, 1, 1, 1, 1, 1, 1, i8(2)));
+}

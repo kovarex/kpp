@@ -1283,12 +1283,14 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       // parenthesized name is read as a type, which the instance's own type for the local is not (the declaration's is
       // the generic walk's), so no constant answered and code generation said "this sizeof" (Unreal's TArray::Append,
       // `sizeof(InCount)` of `auto InCount = GetNum(Source)`). The local as this function has it, as `sizeof n` is.
+      // (A structured binding's name is the member it stands for: until 2026-12-23 the whole object's size, silently.)
       if (!v && named && named->kind == NodeKind::VariableDecl && s->sizeofKind != Kw::alignof_)
         if (auto local = locals.find(named); local != locals.end())
         {
           const Ty* t = local->second.ty;
-          if (auto* object = static_cast<VariableDecl*>(named); t && t->isKnown() && !object->structuredBindings.empty() && s->type)
-            t = global.bindingType(object, static_cast<NamedType*>(s->type)->name.last().symbol, t); // (a binding's own type)
+          const QualifiedName& name = s->operand ? static_cast<NameExpr*>(s->operand)->name : static_cast<NamedType*>(s->type)->name;
+          if (auto* object = static_cast<VariableDecl*>(named); t && t->isKnown() && !object->structuredBindings.empty())
+            t = global.bindingType(object, name.last().symbol, t); // (a binding's own type)
           if (t && t->isKnown())
             return {std::to_string(sizeOf(types.stripRef(t), e)), types.sizeType()};
         }

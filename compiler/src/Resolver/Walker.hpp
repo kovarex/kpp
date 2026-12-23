@@ -1209,10 +1209,10 @@
     // in a substitution (probing, substituting) one that forms at all, each element's of an expansion.
     bool explicitArgumentForms(Node* written, const Ty* t, TemplateParamDecl* p, const Subst* earlier, std::string& mismatch);
 
-    // Records f's deduced template arguments on the call for the code generator: built aside and
-    // stored with the count last, since instantiations checked on other threads type the same call
-    // (the count was incremented in place and could pass the 8 slots).
-    static void recordTemplateArgs(CallExpr* call, FunctionDecl* f, const Subst& s);
+    // Records on the call the arguments that s gives the parameters of the function template or generic lambda it calls, up to
+    // the first it gives none, for the code generator and the evaluator (CallExpr::templateArgs): a list made aside, since
+    // instantiations checked on other threads type the same call.
+    void recordTemplateArgs(CallExpr* call, const Span<Decl*>& params, const Subst& s);
 
     // Return type of calling `f` with the given arguments, deducing its template parameters. An
     // operator expression has no argument list: its operand types (operands) are deduced from.

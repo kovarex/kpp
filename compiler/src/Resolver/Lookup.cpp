@@ -780,6 +780,24 @@ static Type* plainAliasType(Decl* d)
   return nullptr;
 }
 
+auto GlobalScope::Impl::parameterOfAlias(Decl* alias, int depth) -> Lookup
+{
+  if (depth > maxNestedLevels)
+    return {};
+  for (int hops = 0; alias && hops < 16; ++hops)
+  {
+    Type* aliased = plainAliasType(alias);
+    if (!aliased || aliased->kind != NodeKind::NamedType)
+      break;
+    const LocalStack ofAlias = namesAround(alias);
+    Lookup target = lookupQualified(static_cast<NamedType*>(aliased)->name, lexicalScopeOf(alias), &ofAlias, depth + 1);
+    if (target.found == Found::Dependent)
+      return target.decl && target.decl->kind == NodeKind::TemplateParamDecl ? target : Lookup{};
+    alias = (target.found == Found::Local || target.found == Found::Member) && target.decl != alias ? target.decl : nullptr;
+  }
+  return {};
+}
+
 auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack* locals, int depth) -> Scope*
 {
   if (!type || depth > 16)
@@ -4273,13 +4291,11 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       // class, where `typedef MatrixType::PlainObject PlainObject;` follows `typedef MatrixType_ MatrixType;` (Eigen's
       // SelfAdjointView). Until 2026-12-13 nothing was found there, the type was unknown, and the definition matched no
       // declaration: spec templates/out_of_line_result_through_member_typedefs_of_a_parameter.
-      if ((!subst || (aliasedUnderSubst && types.isDependent(aliasedUnderSubst))) && step.found != Found::Local && aliased &&
-          aliased->kind == NodeKind::NamedType)
-      {
-        Lookup target = lookupQualified(static_cast<NamedType*>(aliased)->name, lexicalScopeOf(alias), &ofAlias, depth + 1);
-        if (target.found == Found::Dependent && target.decl && target.decl->kind == NodeKind::TemplateParamDecl)
+      // (Through further aliases, a function's too: `using Mine = T;` in the function, `using Base = Mine;` in a class of its body.
+      // Until 2026-12-23 nothing past the first, and `using typename Base::Kind;` there was a type unknown to every instance.)
+      if (!subst || (aliasedUnderSubst && types.isDependent(aliasedUnderSubst)))
+        if (Lookup target = parameterOfAlias(alias, depth + 1); target.found == Found::Dependent)
           return target;
-      }
     }
     // An alias of a class template's instance (an alias template with its arguments: Unreal's `TTupleIndex<Type, Tuple>`, an
     // alias of `TCVTupleIndex<Type, const volatile Tuple>`): the rest of the name inside the specialization the instance's

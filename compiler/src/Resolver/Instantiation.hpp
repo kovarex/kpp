@@ -136,6 +136,9 @@
   // the one base (direct or not) that declares them when t declares none, as C++ has it (Vector2D's
   // x and y in its base Vector2<double, Vector2D>); null when no class or several do.
   const Ty* bindingMembersClass(const Ty* t, int depth = 0);
+  // Whether what t's members and bases are may depend on arguments: it has some of its own, or the body of a function's
+  // instance declares it, whose arguments it then has (substFor).
+  bool madeWithArguments(const Ty* t);
 
   // The type of the name symbol of `auto [a, b] = e;` (v), whose hidden object is of type object (a reference to it, or one of its
   // own): the data member's, or the array element's, that it stands for, const where the object is. Null when symbol is no

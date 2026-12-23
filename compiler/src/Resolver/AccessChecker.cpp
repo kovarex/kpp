@@ -845,10 +845,11 @@ auto GlobalScope::Impl::convertsOnlyAccessibly(Node* node, FunctionDecl* fn, con
       s = memberSubst(object, f->parent->ownScope, 0);
     if (!f->templateParams.empty())
     {
-      if (!c || c->templateArgCount != f->templateParams.size())
+      const Span<const Ty*> recorded = c ? c->templateArgs() : Span<const Ty*>{};
+      if (recorded.size() != f->templateParams.size())
         return nullptr;
-      for (size_t i = 0; i < c->templateArgCount; ++i)
-        s.pairs.push_back({f->templateParams[i], c->templateArgs[i]});
+      for (size_t i = 0; i < recorded.size(); ++i)
+        s.pairs.push_back({f->templateParams[i], recorded[i]});
     }
     const Ty* ft = declaredTypeOf(f, s.pairs.empty() ? nullptr : &s, 0);
     return ft && ft->kind == TyKind::Function && !types.isDependent(ft) ? ft : nullptr;

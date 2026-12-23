@@ -1,0 +1,98 @@
+// spec: a class deriving from an instance of a template whose base is a specialization has that specialization's members ([temp.inst], [class.member.lookup])
+// found by Blender's conversion (a class in a function template, Eigen's MightCannotUseDest): a member function called on such an object was the general template's, silently, on the specialization's object
+template<typename X> struct Shape
+{
+  i32 whole = 1;
+  constexpr i32 name() const { return 2; }
+  constexpr i32 pick(i32) const { return 3; }
+  constexpr i32 pick(f64) const { return 4; }
+  template<typename U> constexpr i32 sized() const { return i32(sizeof(U)); }
+  static constexpr i32 made() { return 4; }
+  enum { size = 5 };
+  using Part = i8;
+  constexpr i32 operator()(i32 x) const { return x; }
+  constexpr i32 operator[](i32 x) const { return x + 1; }
+  constexpr i32 operator+(i32 x) const { return x + this.whole; }
+  constexpr i32 operator-() const { return -1; }
+  constexpr operator i32() const { return this.whole; }
+  constexpr const i32 *begin() const { return &this.whole; }
+  constexpr const i32 *end() const { return &this.whole + 1; }
+};
+template<> struct Shape<i32>
+{
+  i32 more = 7;
+  i32 whole = 10;
+  constexpr i32 name() const { return 20; }
+  constexpr i32 pick(i32) const { return 30; }
+  constexpr i32 pick(f64) const { return 40; }
+  template<typename U> constexpr i32 sized() const { return i32(sizeof(U)) * 10; }
+  static constexpr i32 made() { return 40; }
+  enum { size = 50 };
+  using Part = i16;
+  constexpr i32 operator()(i32 x) const { return x * 10; }
+  constexpr i32 operator[](i32 x) const { return x * 10 + 1; }
+  constexpr i32 operator+(i32 x) const { return x * 10 + this.whole; }
+  constexpr i32 operator-() const { return -10; }
+  constexpr operator i32() const { return this.whole * 10; }
+  constexpr const i32 *begin() const { return &this.whole; }
+  constexpr const i32 *end() const { return &this.whole + 1; }
+};
+template<typename X> struct Shape<X *>
+{
+  i32 more = 70;
+  i32 less = 700;
+  i32 whole = 100;
+  constexpr i32 name() const { return 200; }
+  constexpr i32 pick(i32) const { return 300; }
+  constexpr i32 pick(f64) const { return 400; }
+  template<typename U> constexpr i32 sized() const { return i32(sizeof(U)) * 100; }
+  static constexpr i32 made() { return 400; }
+  enum { size = 500 };
+  using Part = i32;
+  constexpr i32 operator()(i32 x) const { return x * 100; }
+  constexpr i32 operator[](i32 x) const { return x * 100 + 1; }
+  constexpr i32 operator+(i32 x) const { return x * 100 + this.whole; }
+  constexpr i32 operator-() const { return -100; }
+  constexpr operator i32() const { return this.whole * 100; }
+  constexpr const i32 *begin() const { return &this.whole; }
+  constexpr const i32 *end() const { return &this.whole + 1; }
+};
+template<typename T> struct Mid : Shape<T> { };
+template<typename T> void all(const char *name)
+{
+  T item;
+  const T &constant = item;
+  T *place = &item;
+  i32 sum = 0;
+  for (i32 x : item)
+    sum += x;
+  std::println(name, ": ", item.name(), " ", constant.name(), " ", place->name(), " ", item.pick(1), " ", item.pick(1.5), " ", item.template sized<i64>(), " ", T::made(), " ", i32(T::size), " ", sizeof(typename T::Part));
+  std::println("  ", item(1), " ", item[1], " ", item + 1, " ", -item, " ", i32(item), " ", sum, " ", item.whole, " ", (item.*(&T::name))());
+}
+struct General : Mid<f64> { i32 own() const { return this.name() * 1000 + this(1) * 100 + this[1]; } };
+struct Item : Mid<i32> { i32 own() const { return this.name() * 1000 + this(1) * 100 + this[1] + this.more; } };
+struct Pointer : Mid<u8 *> { i32 own() const { return this.name() * 1000 + this(1) * 100 + this[1] + this.more; } };
+struct Further : Item { i32 own() const { return this.name() * 1000 + this(1) * 100 + this[1] + this.more; } };
+constexpr i32 constant = Item().name() * 1000 + Item()(1) * 100 + Pointer().name() + i32(Further()) + Further().pick(1);
+i32 main()
+{
+  General general;
+  Item item;
+  Pointer pointer;
+  Further further;
+  std::println(general.own(), " ", item.own(), " ", pointer.own(), " ", further.own(), " ", constant);
+  std::println(general.name(), " ", item.name(), " ", pointer.name(), " ", further.name(), " ", general(1), " ", item(1), " ", pointer(1), " ", further(1));
+  std::println(i32(general), " ", i32(item), " ", i32(pointer), " ", i32(further), " ", -general, " ", -item, " ", -pointer, " ", -further);
+  std::println(general.pick(1), " ", item.pick(1.5), " ", pointer.pick(1), " ", further.pick(1.5), " ", general.sized<i16>(), " ", item.sized<i16>(), " ", pointer.sized<i16>(), " ", further.sized<i16>());
+  i32 sum = 0;
+  for (i32 x : general) sum += x;
+  for (i32 x : item) sum += x * 1000;
+  for (i32 x : pointer) sum += x * 100;
+  for (i32 x : further) sum += x * 10000;
+  std::println(sum, " ", (item.*(&Item::name))(), " ", (further.*(&Further::name))(), " ", (pointer.*(&Pointer::name))());
+  all<General>("general");
+  all<Item>("item");
+  all<Pointer>("pointer");
+  all<Further>("further");
+  all<Mid<i32>>("mid");
+}

@@ -931,7 +931,7 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
       }
       // The library's move(x), forward(x) and asConst(x) (GlobalScope::callIntrinsicOf, by declaration):
       // identity casts (lref -> rref in the type system, but both are just a pointer in LLVM IR).
-      if (!classTy && c->args.size() == 1 && c->templateArgCount != f->templateParams.size() &&
+      if (!classTy && c->args.size() == 1 && c->templateArgs().size() != f->templateParams.size() &&
           global.callIntrinsicOf(f) != GlobalScope::CallIntrinsic::None)
       {
         std::string addr = lvalue(c->args[0]);
