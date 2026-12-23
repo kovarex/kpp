@@ -1273,6 +1273,11 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
             pack = global.typeOfDecl(param);
           if (pack && pack->kind == TyKind::Pack)
             return {std::to_string(pack->args.size()), types.sizeType()};
+          // (In a generic lambda's call operator, which is emitted with the packs around it whole: as many as the packs that
+          // the parameter's type names have. Until 2026-12-23 an error.)
+          for (Decl* named : templatePacksOf(param))
+            if (const Ty* bound = currentArgs ? boundPack(named) : nullptr; bound && bound->kind == TyKind::Pack)
+              return {std::to_string(bound->args.size()), types.sizeType()};
         }
         if (!param || !packLocals.count(param))
           unsupported(e, "sizeof... of something that is not a parameter pack");
