@@ -704,8 +704,9 @@
   // own; all known): the explicit one whose arguments are exactly those, or else the most specialized partial one whose
   // patterns deduce from them. enclosing: of a member template, its class's arguments.
   // tied: when no matching partial specialization is more specialized than every other (C++: ambiguous,
-  // [temp.spec.partial.match] 1), those no other is more specialized than; the first declared of them is still the result, for the
-  // checker to report at the name (checkSpecializationTie); asked without tied, it reports the tie itself, at the first of them.
+  // [temp.spec.partial.match] 1), those no other is more specialized than, or the explicit ones when there is more than one (C++:
+  // a redefinition); the first declared of them is still the result, for the checker to report at the name
+  // (checkSpecializationTie); asked without tied, it reports the tie itself, at the first of them.
   ChosenSpecialization chooseSpecialization(Decl* primary, const std::vector<Decl*>& declared, const std::vector<const Ty*>& args, int depth,
                                             std::vector<Decl*>* tied, const Subst* enclosing);
 

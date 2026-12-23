@@ -3868,6 +3868,7 @@ auto GlobalScope::Impl::chooseSpecialization(Decl* primary, const std::vector<De
   // `template<> struct is_optional<int>`: the written arguments, then the primary's defaults. (Of a member template,
   // `template<> struct In<Pair<T, i8>>` in Outer<T>, for the enclosing instance's arguments. Until 2026-12-23 without them,
   // so that one which names T, itself or by a default of In's, was never taken, silently.)
+  std::vector<Decl*> exact;
   for (Decl* c : declared)
   {
     if (!c->templateParams.empty())
@@ -3887,7 +3888,22 @@ auto GlobalScope::Impl::chooseSpecialization(Decl* primary, const std::vector<De
     for (size_t i = 0; i < args.size() && same; ++i)
       same = sameArgumentFor(parameterFor(primary, i), full[i], args[i]);
     if (same)
-      return {c, {}};
+      exact.push_back(c);
+  }
+  // Two with the same arguments are C++'s redefinition, of a member template perhaps in one instance alone (`v<O>` and `v<i8>`
+  // in Own<O>, for Own<i8>). Until 2026-12-23 the first was taken, silently; and so was the declaration beside its definition,
+  // `template<> extern i32 count<i8>;`, whose object was a zero.
+  auto declaresOnly = [](Decl* c) { return c->kind == NodeKind::VariableDecl && (c->flags & DF_Extern) && !static_cast<VariableDecl*>(c)->init; };
+  if (!std::all_of(exact.begin(), exact.end(), declaresOnly))
+    exact.erase(std::remove_if(exact.begin(), exact.end(), declaresOnly), exact.end());
+  else if (!exact.empty())
+    exact.resize(1);
+  if (!exact.empty())
+  {
+    Decl* first = exact[0];
+    if (exact.size() > 1)
+      tie(std::move(exact));
+    return {first, {}};
   }
   std::vector<ChosenSpecialization> partials;
   for (Decl* c : declared)
@@ -3962,8 +3978,9 @@ auto GlobalScope::Impl::chooseSpecialization(Decl* primary, const std::vector<De
       return !aExpands;
     return constraintsSubsume(a, b);
   };
-  // The most specialised: at least as specialised as every other match (`<T, T, R...>` over
-  // `<T, F, R...>` for <B, B, C>). When none is, the first (declaration order), and an error.
+  // The most specialised: more specialised than every other match (`<T, T, R...>` over `<T, F, R...>` for <B, B, C>). When none
+  // is, the first (declaration order), and an error. (Until 2026-12-23 at least as specialised was enough, so that of two
+  // written alike, `S<T*>` and `S<U*>`, which C++ refuses as a second definition, the first was taken, silently.)
   size_t best = 0;
   bool found = partials.size() == 1;
   if (partials.size() > 1)
@@ -3971,7 +3988,7 @@ auto GlobalScope::Impl::chooseSpecialization(Decl* primary, const std::vector<De
     {
       bool all = true;
       for (size_t k = 0; k < partials.size() && all; ++k)
-        all = k == i || atLeastAsSpecialized(partials[i].decl, partials[k].decl);
+        all = k == i || (atLeastAsSpecialized(partials[i].decl, partials[k].decl) && !atLeastAsSpecialized(partials[k].decl, partials[i].decl));
       if (all)
       {
         best = i;
@@ -4011,7 +4028,8 @@ auto GlobalScope::Impl::tiedSpecializationsText(const std::string& named, const 
       }
     between += (between.empty() ? "" : " and ") + written + "> (" + locationOf(c->file, c->token) + ")";
   }
-  return "the partial specializations of " + named + " are ambiguous: " + between;
+  return tied.empty() || !tied[0]->templateParams.empty() ? "the partial specializations of " + named + " are ambiguous: " + between
+                                                          : named + " has two explicit specializations: " + between;
 }
 
 auto GlobalScope::Impl::lookupQualified(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, const Subst* subst,

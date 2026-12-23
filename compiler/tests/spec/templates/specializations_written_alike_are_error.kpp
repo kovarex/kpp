@@ -1,0 +1,51 @@
+// spec: two partial specializations that differ in the names of their parameters alone, `S<V*>` and `S<U*>`, or two explicit ones with the same arguments are a second definition in C++ ([temp.spec.partial.general], [basic.def.odr]): an error where one of them is named, of a class, a variable and a member template; declaring one again is fine
+// error: specializations_written_alike_are_error.kpp:11: error: the partial specializations of S<int8*> are ambiguous: S<V*> (
+// error: specializations_written_alike_are_error.kpp:17: error: the partial specializations of v<int8*> are ambiguous: v<V*> (
+// error: specializations_written_alike_are_error.kpp:23: error: exact<int8> has two explicit specializations: exact<int8> (
+// error: specializations_written_alike_are_error.kpp:28: error: In<int8> has two explicit specializations: In<O> (
+// error: specializations_written_alike_are_error.kpp:44: error: the partial specializations of S<int8*> are ambiguous: S<V*> (
+// error: specializations_written_alike_are_error.kpp:45: error: the partial specializations of Called<void(int8)> are ambiguous: Called<void(V)> (
+// error: specializations_written_alike_are_error.kpp:47: error: Exact<int8> has two explicit specializations: Exact<int8> (
+// found 2026-12-23: beside Unreal's Lyra; the first declared was taken, silently, and a declaration `template<> extern i32 changed<i8>;` gave its object a zero in place of the definition's value
+template<typename T> struct S { static constexpr i32 n = -1; };
+template<typename V> struct S<V*> { static constexpr i32 n = 100; };
+template<typename U> struct S<U*> { static constexpr i32 n = 200; };
+template<typename T> struct Called { static constexpr i32 n = -1; };
+template<typename V> struct Called<void (V)> { static constexpr i32 n = 300; };
+template<typename U> struct Called<void (const U)> { static constexpr i32 n = 400; };
+template<typename T> constexpr i32 v = -1;
+template<typename V> constexpr i32 v<V*> = 100;
+template<typename U> constexpr i32 v<U*> = 200;
+template<typename T> struct Exact { static constexpr i32 n = -1; };
+template<> struct Exact<i8> { static constexpr i32 n = 100; };
+template<> struct Exact<i8> { static constexpr i32 n = 200; };
+template<typename T> constexpr i32 exact = -1;
+template<> constexpr i32 exact<i8> = 100;
+template<> constexpr i32 exact<i8> = 200;
+template<typename O> struct Own
+{
+  template<typename T> struct In { static constexpr i32 n = -1; };
+  template<> struct In<O> { static constexpr i32 n = 1; };
+  template<> struct In<i8> { static constexpr i32 n = 2; };
+};
+
+template<typename T> struct Later;
+template<typename V> struct Later<V*>;
+template<typename V> struct Later<V*> { static constexpr i32 n = 3; };
+template<typename U> struct Later<U*>;
+template<typename T> i32 changed = 1;
+template<> extern i32 changed<i8>;
+template<> i32 changed<i8> = 5;
+template<> extern i32 changed<i8>;
+
+i32 main()
+{
+  std::println(+Later<i8*>::n, " ", changed<i8>, " ", +Own<i16>::In<i8>::n, " ", +Own<i16>::In<i16>::n);
+  std::println(+S<i8*>::n);
+  std::println(+Called<void (i8)>::n);
+  std::println(i32(v<i8*>));
+  std::println(+Exact<i8>::n);
+  std::println(i32(exact<i8>));
+  std::println(+Own<i8>::In<i8>::n);
+  return 0;
+}
