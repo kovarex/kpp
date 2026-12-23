@@ -1,0 +1,51 @@
+// spec: at compile time a member of a base that the class's arguments make a partial specialization is that specialization's, a function's call on an object too, never the primary template's
+// found by abseil's btree node, sized by `Layout<...>::WithStaticSizes<1, 0, 4>(n, 0).AllocSize()`: until 2026-12-23 no constant
+template<typename T, typename U> struct Impl
+{
+  constexpr T sum() const { return 1; }
+  static constexpr T count() { return 2; }
+  static constexpr T number = 3;
+  enum { value = 4 };
+  using Type = i8;
+  T held = 5;
+  constexpr T read() const { return this.held; }
+};
+template<typename T> struct Impl<T, i64>
+{
+  constexpr T sum() const { return 10; }
+  static constexpr T count() { return 20; }
+  static constexpr T number = 30;
+  enum { value = 40 };
+  using Type = i64;
+  T other = 7;
+  T held = 50;
+  constexpr T read() const { return this.held; }
+};
+template<typename T> struct With : Impl<T, i64>
+{
+  constexpr T viaThis() const { return this.sum() + This::count() + This::number; }
+};
+template<typename T, typename U> struct Further : With<T> {};
+constexpr i32 a = With<i32>().sum();
+constexpr i32 b = With<i32>::count();
+constexpr i32 c = With<i32>::number;
+constexpr i32 d = With<i32>::value;
+constexpr usize e = sizeof(With<i32>::Type);
+constexpr i32 f = With<i32>().held;
+constexpr i32 g = With<i32>().read();
+constexpr i32 h = With<i32>().viaThis();
+constexpr With<i32> w{};
+constexpr i32 i = w.sum() + w.read() + w.count();
+constexpr i32 j = Further<i32, i8>().sum();
+constexpr i32 k = Further<i32, i8>().read();
+constexpr i32 l = Further<i32, i8>::count();
+constexpr i32 m = Further<i32, i8>().viaThis();
+i32 main()
+{
+  With<i32> v;
+  Further<i32, i8> u;
+  std::println(a, " ", b, " ", c, " ", d, " ", e, " ", f, " ", g, " ", h, " ", i, " ", j, " ", k, " ", l, " ", m);
+  std::println(v.sum(), " ", v.count(), " ", v.number, " ", With<i32>::value, " ", sizeof(With<i32>::Type), " ", v.held, " ", v.read(), " ", v.viaThis(), " ",
+               v.sum() + v.read() + v.count(), " ", u.sum(), " ", u.read(), " ", u.count(), " ", u.viaThis());
+  return 0;
+}
