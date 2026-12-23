@@ -1,5 +1,5 @@
 // spec: a class declared in a generic lambda's body whose member's type names the lambda's parameter (`struct Box { decltype(x) a; };` in `[](auto x) {...}`) is a class of its own for each instance of the call operator, in a lambda written outside any function and in one written in a function; clang and g++ print the same
-// pending: codegen does not support the layout of Box: the member a (`decltype(x) a`) has an unknown type yet (an instance of the call operator has no function of its own whose arguments its body's classes would have: instanceSubstOf); until 2026-12-01 the program's Box of that name was taken instead, silently
+// (until 2026-12-23 an error, the layout of Box: a member of unknown type; until 2026-12-01 the program's Box of that name was taken instead, silently)
 struct Box
 {
   i64 a = 1;

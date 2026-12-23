@@ -96,4 +96,20 @@ i32 main()
     return seen.area();
   };
   std::println(area(3), " ", area(1.5), " ", area(i64(10)));
+
+  auto several = [](auto given)
+  {
+    struct Row { decltype(given) value; i32 at; };
+    using Rows = Row[2];
+    static i32 calls = 0;
+    ++calls;
+    Rows rows = {{given, 1}, {given, 2}};
+    const Row *last = &rows[1];
+    auto more = [&rows](i32 by) { Row copy = rows[0]; copy.at += by; return copy.at; };
+    auto [value, at] = *last;
+    return i32(sizeof(rows)) * 1000 + more(5) * 100 + at * 10 + calls + i32(sizeof(value)) * 100000;
+  };
+  i32 bytes = several(i8(1));
+  i32 longs = several(i64(1));
+  std::println(bytes, " ", longs, " ", several(i8(2)));
 }

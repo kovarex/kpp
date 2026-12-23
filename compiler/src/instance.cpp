@@ -867,7 +867,10 @@ LambdaExpr* InstanceCopier::lambdaInstance(const LambdaExpr* l)
   c->body = stmt(c->body);
   copyBodyFunction(c);
   if (c->bodyFunction)
+  {
     c->bodyFunction->attributes |= ATTR_InstanceCopy;
+    instanceBody = c->bodyFunction;
+  }
   fixReferences(c);
   return c;
 }
@@ -936,7 +939,14 @@ void InstanceCopier::fixReferences(Node* root)
         // (A using-declaration's class or function too: until 2026-12-23 it was the template's own, so that `using Base::Base;` of
         // a class in a function's instance named the class Base as the template's body declares it.)
         auto* d = static_cast<Decl*>(n);
-        fix(d->parent);
+        // What the body of a generic lambda's instance declares is declared in that instance's function, where it has one, as
+        // the body's classes are: what a variable's type names is looked up in this copy of the body, not in the lambda as
+        // written, whose class of the name is another. (Not a closure, which stays the function's around: lambdaInstance.)
+        if (instanceBody && d->parent == instanceBody->parent && d->token > instanceBody->token &&
+            !(d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isClosure))
+          d->parent = instanceBody;
+        else
+          fix(d->parent);
         for (Decl* tp : d->templateParams)
           push(tp);
         switch (n->kind)
