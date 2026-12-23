@@ -4466,10 +4466,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // emission used one of them (Shared::Definition::layouts) is emitted again. A polymorphic one's tables
   // stay in the modules that stored them (keptTables, below); the destructor helper of one is written
   // again (droppedHelpers); a global of its type has its definition made again (globalsNaming, below). Declined (codegen in
-  // full): one that another text names (a C function's declaration, a variable template's object), a closure holding one by
-  // value.
+  // full): one that another text names (a C function's declaration, a variable template's object).
   std::unordered_set<const StructInfo*> droppedLayouts;
   std::vector<const Ty*> droppedKeys;
+  // And the closures that hold one by value (`[place] { ... }`), as a class's layout does: a class that holds such a closure is dropped too,
+  // and the code that uses one is emitted again and lays it out again. (Until 2026-12-30 codegen in full: a data member added to a class of
+  // which a lambda of the program held a copy; spec kpp/server_class_held_by_a_lambda_given_a_member_is_incremental.)
+  std::unordered_set<const Ty*> droppedCaptures;
   std::map<std::string, std::vector<const Ty*>> globalsNaming; // a global whose definition names dropped layouts -> their keys
   std::vector<std::vector<uint32_t>> ownedNaming; // per module, its functions' own declarations (Shared::ownedEntries) that name one
   // What the dropped layouts held as they were (their fields' types, a union's members'): one that the layouts laid out again
@@ -4533,10 +4536,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   auto mayBeDropped = [&](const Ty* t)
   {
     t = laidOutType(t);
+    if (Emitter::isLambda(t))
+      return droppedCaptures.count(e.types.unqualified(t)) != 0;
     if (!e.isClass(t))
       return false;
     auto known = sh.structsByType.find(t);
     return known == sh.structsByType.end() || droppedLayouts.count(known->second) != 0;
+  };
+  auto isDropped = [&](const Ty* t)
+  {
+    t = laidOutType(t);
+    return Emitter::isLambda(t) ? droppedCaptures.count(e.types.unqualified(t)) != 0 : droppedLayouts.count(layoutFor(t)) != 0;
   };
   // The class a noted type's layout is kept under (sh.structs' key, its canonical class): a definition notes a class as its
   // code spells it (Shared::Definition::layouts), `const Entry` where it reads an element of a constant array, and the layouts
@@ -4573,8 +4583,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     // from scratch gives 24, and its objects were written past)
     auto holdsDropped = [&](const std::vector<const Ty*>& fields)
     {
-      return std::any_of(fields.begin(), fields.end(),
-                         [&](const Ty* ft) { return ft && !ft->isReference() && droppedLayouts.count(layoutFor(ft)); });
+      return std::any_of(fields.begin(), fields.end(), [&](const Ty* ft) { return ft && !ft->isReference() && isDropped(ft); });
     };
     // (and the layouts that measured one, or measured a type codegen has not laid out that is one or holds one, as the front
     // end's layout tells: `Bytes<sizeof(T)> storage;` of a Storage<Big>, whose member's type is another once a data member is
@@ -4613,6 +4622,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
                                               std::any_of(info.memberTypes.begin(), info.memberTypes.end(), held) ||
                                               std::any_of(info.measured.begin(), info.measured.end(), measured));
     };
+    auto captures = [&](const ClosureInfo& closure, const auto& wanted) // (a part held by value: `this` is a pointer)
+    {
+      for (size_t i = 0; closure.laidOut && i < closure.fieldTypes.size(); ++i)
+        if (!closure.byRef[i] && closure.captured[i] && wanted(closure.fieldTypes[i]))
+          return true;
+      return false;
+    };
+    const auto capturing = entriesWhere(sh.closures, [&](auto& closure)
+    {
+      return captures(closure.second, [&](const Ty* t) { return e.isClass(laidOutType(t)) || Emitter::isLambda(laidOutType(t)); });
+    });
     for (bool grew = true; grew;)
     {
       grew = false;
@@ -4620,6 +4640,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         if (const StructInfo& info = layout->second; holdsDropped(info.fieldTypes) || holdsDropped(info.memberTypes) || measuredDropped(info.measured))
         {
           droppedLayouts.insert(&info);
+          grew = true;
+        }
+      for (auto* closure : capturing)
+        if (!droppedCaptures.count(closure->first) && captures(closure->second, isDropped))
+        {
+          droppedCaptures.insert(closure->first);
           grew = true;
         }
     }
@@ -4630,7 +4656,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       out.declined = why;
       return out;
     };
-    std::unordered_map<std::string_view, const Ty*> keyNamed; // by the layout's name, "%struct." and it
+    std::unordered_map<std::string_view, const Ty*> keyNamed; // by the layout's name, "%struct." and it, or the closure's
     for (const Ty* key : droppedKeys)
     {
       const StructInfo& info = sh.structs[key];
@@ -4638,26 +4664,29 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         keptTables.push_back({key, info.vtableText, info.descriptorText, info.vtableName, info.typeInfoName});
       keyNamed.emplace(info.name, key);
     }
+    for (const Ty* t : droppedCaptures)
+      keyNamed.emplace(sh.closures[t].structName, t);
     // The places of a text that name one of them, each with its key, until found says that is enough; whether it said so.
     auto eachNamed = [&](std::string_view text, const auto& found)
     {
-      constexpr std::string_view prefix = "%struct.";
-      for (size_t at = text.find(prefix); at != std::string_view::npos; at = text.find(prefix, at + 1))
-      {
-        size_t end = at + prefix.size();
-        while (end < text.size() && (std::isalnum((unsigned char)text[end]) || text[end] == '.' || text[end] == '_'))
-          ++end;
-        if (auto named = keyNamed.find(text.substr(at, end - at)); named != keyNamed.end() && found(at, named->second))
-          return true;
-      }
+      for (std::string_view prefix : {"%struct.", "%closure."})
+        for (size_t at = prefix == "%closure." && droppedCaptures.empty() ? std::string_view::npos : text.find(prefix); at != std::string_view::npos;
+             at = text.find(prefix, at + 1))
+        {
+          size_t end = at + prefix.size();
+          while (end < text.size() && (std::isalnum((unsigned char)text[end]) || text[end] == '.' || text[end] == '_'))
+            ++end;
+          if (auto named = keyNamed.find(text.substr(at, end - at)); named != keyNamed.end() && found(at, named->second))
+            return true;
+        }
       return false;
     };
     auto namesOne = [&](std::string_view text)
     {
       std::string name;
-      eachNamed(text, [&](size_t, const Ty* key)
+      eachNamed(text, [&](size_t at, const Ty*)
       {
-        name = sh.structs[key].name;
+        name = text.substr(at, std::min(text.find_first_of(" ,()[]{}<>*\n", at), text.size()) - at);
         return true;
       });
       return name;
@@ -4706,12 +4735,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         size_t lineStart = text.rfind('\n', at);
         lineStart = lineStart == std::string_view::npos ? 0 : lineStart + 1;
         std::string_view line = text.substr(lineStart, text.find('\n', at) - lineStart);
-        if (line.starts_with("%struct.") && line.find(" = type ") != std::string_view::npos)
-          return false; // a type line (the layouts holding it are dropped too)
+        if ((line.starts_with("%struct.") || line.starts_with("%closure.")) && line.find(" = type ") != std::string_view::npos)
+          return false; // a type line (the layouts and the closures holding it are dropped too)
         const size_t is = line.find(" = linkonce_odr ");
         const std::string name(line.substr(0, line.starts_with("@") && is != std::string_view::npos ? is : 0));
         auto constant = sh.constantGlobals.find(name);
-        if (name.empty() || (constant == sh.constantGlobals.end() ? !builtAtStartup.count(name) : constant->second.classTy != nullptr))
+        if (name.empty() || Emitter::isLambda(key) || (constant == sh.constantGlobals.end() ? !builtAtStartup.count(name) : constant->second.classTy != nullptr))
         {
           other = line.substr(0, 160);
           return true;
@@ -4746,25 +4775,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (unsigned k = 0; k < sh.moduleCount; ++k)
       if (!namedIn[k].empty())
         return decline("a changed layout that module " + std::to_string(k) + "'s declarations name: " + namedIn[k]);
-    auto capturesOne = [&](auto& entry, const auto& dropped)
-    {
-      const auto& closure = entry.second;
-      for (size_t i = 0; closure.laidOut && i < closure.fieldTypes.size(); ++i)
-        if (!closure.byRef[i] && closure.captured[i] && dropped(closure.fieldTypes[i]))
-          return true;
-      return false;
-    };
-    for (auto* closure : entriesWhere(sh.closures, [&](auto& entry) { return capturesOne(entry, mayBeDropped); }))
-      if (capturesOne(*closure, [&](const Ty* t) { return droppedLayouts.count(layoutFor(t)) != 0; }))
-        return decline("a changed layout that a lambda holds by value");
   }
   std::map<unsigned, std::vector<Instantiation>> holding; // by depth
   auto usesDropped = [&](const Shared::Definition& d)
   {
-    for (const Ty* t : d.layouts)
-      if (droppedLayouts.count(layoutFor(t)))
-        return true;
-    return false;
+    return std::any_of(d.layouts.begin(), d.layouts.end(), isDropped);
   };
   // What a replaced or removed body declared (a local class or enumeration, a lambda's closure, and what those declare) no
   // code names now: a new body's are new declarations, whose functions and instances are made by their first use.
@@ -6586,6 +6601,21 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (!sh.definedIn.count(info.functionName))
         sh.closuresEmitted.erase(t);
     erase_if(sh.lambdaInstances, [&](const auto& made) { return !sh.definedIn.count(made.first); });
+  }
+  // The closures that held a changed layout (droppedCaptures) and stay: laid out again by the code emitted again, with their classes. (Their
+  // writers' records stay: the lambdas are the ones they were. Those of an edited function's lambdas went above, droppedClosures.)
+  if (!droppedCaptures.empty())
+  {
+    onEachEmitter([&](Emitter& em)
+    {
+      for (const Ty* t : droppedCaptures)
+        em.forgetClosure(t);
+    });
+    for (const Ty* t : droppedCaptures)
+    {
+      sh.finalClosures.erase(t);
+      sh.closures.erase(t);
+    }
   }
   sh.functions -= std::min<size_t>(sh.functions, droppedFunctions);
   // (the exception runtime is written once, after a build from scratch emitted every function

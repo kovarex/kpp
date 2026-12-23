@@ -305,6 +305,7 @@ auto codegen::Emitter::closureStructName(const Ty* t) -> std::string
 auto codegen::Emitter::closureFor(const Ty* t, Node* at, bool) -> ClosureInfo&
 {
   t = types.unqualified(t);
+  noteLayout(t); // (as structFor notes a class: laid out again when one that it holds by value is)
   if (auto mine = closureCache.find(t); mine != closureCache.end())
     return *mine->second;
   if (ClosureInfo* known; sh.finalClosures.find(t, known))

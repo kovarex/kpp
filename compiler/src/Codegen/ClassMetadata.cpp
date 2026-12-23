@@ -742,6 +742,7 @@ auto codegen::Emitter::destructionMayThrow(const Ty* t, Node* at, int depth) -> 
     return destructionMayThrow(t->inner, at, depth + 1);
   if (!(isClass(t) || isLambda(t)))
     return false;
+  noteLayout(t);
   if (auto it = throwingDestructionCache.find(t); it != throwingDestructionCache.end())
     return it->second;
   bool result = false;
@@ -752,7 +753,6 @@ auto codegen::Emitter::destructionMayThrow(const Ty* t, Node* at, int depth) -> 
   }
   else
   {
-    noteLayout(t);
     ClassDecl* c = classDef(t->decl, at);
     // (the resolver's rule, [except.spec] 8; it leaves to this walk a class with a closure among its parts)
     if (std::optional<bool> known = global.destructorMayThrow(canonicalClass(t, at)))

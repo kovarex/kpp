@@ -1,0 +1,390 @@
+// spec: a data member added to a class, taken out or given another type is followed where a lambda holds a copy of the class: the lambda's own layout, the classes and lambdas that hold it (std::Function's own storage or the heap, a class template's member) and the code that makes, copies, calls or destroys it. Until 2026-12-30 the whole program's code was generated again, for any lambda of the program that held one
+// steps: incremental in debug builds
+//--- step: the program
+// expect: 1424 723 736 748 753
+// expect: 8
+struct Place
+{
+  i32 x = 1;
+  i32 y = 2;
+};
+
+class Task
+{
+public:
+  virtual ~Task() = default;
+  virtual i32 run(i32 n) = 0;
+};
+
+template<typename F>
+class TaskOf : public Task
+{
+public:
+  TaskOf(const F& f) : f(f) {}
+  i32 run(i32 n) override { return this.f(n) + this.after; }
+
+private:
+  F f;
+  i32 after = 5;
+};
+
+i32 loop(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < n; ++i)
+    sum += i;
+  return sum;
+}
+
+i32 called(Place place, i32 other)
+{
+  auto f = [place, other](i32 n) { return place.y * 100 + other + loop(n); };
+  auto g = f;
+  return f(2) + g(3);
+}
+
+std::Function<i32(i32)> handedOut(Place place, i32 other)
+{
+  return [place, other](i32 n) { return place.y * 100 + other + loop(n); };
+}
+
+template<typename T>
+i32 ofTemplate(const T& place, i32 other)
+{
+  auto inner = [place](auto n) { return place.y * 100 + loop(n); };
+  auto outer = [inner, other](i32 n) { return inner(n) + other; };
+  return outer(4);
+}
+
+i32 onTheHeap(Place place, i32 other)
+{
+  auto f = [place, other](i32 n) { return place.y * 100 + other + loop(n); };
+  Task^ task(new TaskOf<decltype(f)>(f));
+  return task->run(3);
+}
+
+i32 referred(const Place& place, i32 other)
+{
+  auto f = [&place, other](i32 n) { return place.y * 100 + other + loop(n); };
+  return f(3);
+}
+
+i32 main()
+{
+  Place place;
+  place.y = 7;
+  std::println("", called(place, 10), " ", handedOut(place, 20)(3), " ", ofTemplate(place, 30), " ", onTheHeap(place, 40), " ", referred(place, 50));
+  std::println("", i32(sizeof(Place)));
+  return 0;
+}
+//--- step: a data member before the others
+// expect: 1424 723 736 748 753
+// expect: 16
+struct Place
+{
+  i64 z = 3;
+  i32 x = 1;
+  i32 y = 2;
+};
+
+class Task
+{
+public:
+  virtual ~Task() = default;
+  virtual i32 run(i32 n) = 0;
+};
+
+template<typename F>
+class TaskOf : public Task
+{
+public:
+  TaskOf(const F& f) : f(f) {}
+  i32 run(i32 n) override { return this.f(n) + this.after; }
+
+private:
+  F f;
+  i32 after = 5;
+};
+
+i32 loop(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < n; ++i)
+    sum += i;
+  return sum;
+}
+
+i32 called(Place place, i32 other)
+{
+  auto f = [place, other](i32 n) { return place.y * 100 + other + loop(n); };
+  auto g = f;
+  return f(2) + g(3);
+}
+
+std::Function<i32(i32)> handedOut(Place place, i32 other)
+{
+  return [place, other](i32 n) { return place.y * 100 + other + loop(n); };
+}
+
+template<typename T>
+i32 ofTemplate(const T& place, i32 other)
+{
+  auto inner = [place](auto n) { return place.y * 100 + loop(n); };
+  auto outer = [inner, other](i32 n) { return inner(n) + other; };
+  return outer(4);
+}
+
+i32 onTheHeap(Place place, i32 other)
+{
+  auto f = [place, other](i32 n) { return place.y * 100 + other + loop(n); };
+  Task^ task(new TaskOf<decltype(f)>(f));
+  return task->run(3);
+}
+
+i32 referred(const Place& place, i32 other)
+{
+  auto f = [&place, other](i32 n) { return place.y * 100 + other + loop(n); };
+  return f(3);
+}
+
+i32 main()
+{
+  Place place;
+  place.y = 7;
+  std::println("", called(place, 10), " ", handedOut(place, 20)(3), " ", ofTemplate(place, 30), " ", onTheHeap(place, 40), " ", referred(place, 50));
+  std::println("", i32(sizeof(Place)));
+  return 0;
+}
+//--- step: another type
+// expect: 1424 723 736 748 753
+// expect: 24
+struct Place
+{
+  i64 z = 3;
+  i64 x = 1;
+  i32 y = 2;
+};
+
+class Task
+{
+public:
+  virtual ~Task() = default;
+  virtual i32 run(i32 n) = 0;
+};
+
+template<typename F>
+class TaskOf : public Task
+{
+public:
+  TaskOf(const F& f) : f(f) {}
+  i32 run(i32 n) override { return this.f(n) + this.after; }
+
+private:
+  F f;
+  i32 after = 5;
+};
+
+i32 loop(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < n; ++i)
+    sum += i;
+  return sum;
+}
+
+i32 called(Place place, i32 other)
+{
+  auto f = [place, other](i32 n) { return place.y * 100 + other + loop(n); };
+  auto g = f;
+  return f(2) + g(3);
+}
+
+std::Function<i32(i32)> handedOut(Place place, i32 other)
+{
+  return [place, other](i32 n) { return place.y * 100 + other + loop(n); };
+}
+
+template<typename T>
+i32 ofTemplate(const T& place, i32 other)
+{
+  auto inner = [place](auto n) { return place.y * 100 + loop(n); };
+  auto outer = [inner, other](i32 n) { return inner(n) + other; };
+  return outer(4);
+}
+
+i32 onTheHeap(Place place, i32 other)
+{
+  auto f = [place, other](i32 n) { return place.y * 100 + other + loop(n); };
+  Task^ task(new TaskOf<decltype(f)>(f));
+  return task->run(3);
+}
+
+i32 referred(const Place& place, i32 other)
+{
+  auto f = [&place, other](i32 n) { return place.y * 100 + other + loop(n); };
+  return f(3);
+}
+
+i32 main()
+{
+  Place place;
+  place.y = 7;
+  std::println("", called(place, 10), " ", handedOut(place, 20)(3), " ", ofTemplate(place, 30), " ", onTheHeap(place, 40), " ", referred(place, 50));
+  std::println("", i32(sizeof(Place)));
+  return 0;
+}
+//--- step: one with a destructor
+// expect: 1424 723 736 748 753
+// expect: 48
+struct Place
+{
+  i32 x = 1;
+  std::String name = "place";
+  i32 y = 2;
+};
+
+class Task
+{
+public:
+  virtual ~Task() = default;
+  virtual i32 run(i32 n) = 0;
+};
+
+template<typename F>
+class TaskOf : public Task
+{
+public:
+  TaskOf(const F& f) : f(f) {}
+  i32 run(i32 n) override { return this.f(n) + this.after; }
+
+private:
+  F f;
+  i32 after = 5;
+};
+
+i32 loop(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < n; ++i)
+    sum += i;
+  return sum;
+}
+
+i32 called(Place place, i32 other)
+{
+  auto f = [place, other](i32 n) { return place.y * 100 + other + loop(n); };
+  auto g = f;
+  return f(2) + g(3);
+}
+
+std::Function<i32(i32)> handedOut(Place place, i32 other)
+{
+  return [place, other](i32 n) { return place.y * 100 + other + loop(n); };
+}
+
+template<typename T>
+i32 ofTemplate(const T& place, i32 other)
+{
+  auto inner = [place](auto n) { return place.y * 100 + loop(n); };
+  auto outer = [inner, other](i32 n) { return inner(n) + other; };
+  return outer(4);
+}
+
+i32 onTheHeap(Place place, i32 other)
+{
+  auto f = [place, other](i32 n) { return place.y * 100 + other + loop(n); };
+  Task^ task(new TaskOf<decltype(f)>(f));
+  return task->run(3);
+}
+
+i32 referred(const Place& place, i32 other)
+{
+  auto f = [&place, other](i32 n) { return place.y * 100 + other + loop(n); };
+  return f(3);
+}
+
+i32 main()
+{
+  Place place;
+  place.y = 7;
+  std::println("", called(place, 10), " ", handedOut(place, 20)(3), " ", ofTemplate(place, 30), " ", onTheHeap(place, 40), " ", referred(place, 50));
+  std::println("", i32(sizeof(Place)));
+  return 0;
+}
+//--- step: that one out again
+// expect: 1424 723 736 748 753
+// expect: 8
+struct Place
+{
+  i32 x = 1;
+  i32 y = 2;
+};
+
+class Task
+{
+public:
+  virtual ~Task() = default;
+  virtual i32 run(i32 n) = 0;
+};
+
+template<typename F>
+class TaskOf : public Task
+{
+public:
+  TaskOf(const F& f) : f(f) {}
+  i32 run(i32 n) override { return this.f(n) + this.after; }
+
+private:
+  F f;
+  i32 after = 5;
+};
+
+i32 loop(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < n; ++i)
+    sum += i;
+  return sum;
+}
+
+i32 called(Place place, i32 other)
+{
+  auto f = [place, other](i32 n) { return place.y * 100 + other + loop(n); };
+  auto g = f;
+  return f(2) + g(3);
+}
+
+std::Function<i32(i32)> handedOut(Place place, i32 other)
+{
+  return [place, other](i32 n) { return place.y * 100 + other + loop(n); };
+}
+
+template<typename T>
+i32 ofTemplate(const T& place, i32 other)
+{
+  auto inner = [place](auto n) { return place.y * 100 + loop(n); };
+  auto outer = [inner, other](i32 n) { return inner(n) + other; };
+  return outer(4);
+}
+
+i32 onTheHeap(Place place, i32 other)
+{
+  auto f = [place, other](i32 n) { return place.y * 100 + other + loop(n); };
+  Task^ task(new TaskOf<decltype(f)>(f));
+  return task->run(3);
+}
+
+i32 referred(const Place& place, i32 other)
+{
+  auto f = [&place, other](i32 n) { return place.y * 100 + other + loop(n); };
+  return f(3);
+}
+
+i32 main()
+{
+  Place place;
+  place.y = 7;
+  std::println("", called(place, 10), " ", handedOut(place, 20)(3), " ", ofTemplate(place, 30), " ", onTheHeap(place, 40), " ", referred(place, 50));
+  std::println("", i32(sizeof(Place)));
+  return 0;
+}
