@@ -44,6 +44,7 @@ struct Holder
     return "?";
   }
 
+  Holder() = delete;
   static Holder Nothing() { return Holder(Shape::Nothing); }
   static Holder SomethingWithAVeryLongName() { return Holder(Shape::SomethingWithAVeryLongName); }
   static Holder AnotherThingWithAnEvenLongerName() { return Holder(Shape::AnotherThingWithAnEvenLongerName); }
