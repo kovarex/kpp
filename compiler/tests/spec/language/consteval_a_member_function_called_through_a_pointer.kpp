@@ -1,0 +1,100 @@
+// spec: a constant calls a member function through a pointer ([expr.mptr.oper] 2, 4) on every object that `object.function()` runs on: a constexpr variable, its member and its element, what a pointer or a reference to one names, and a temporary, which is made once, before the pointer to the member is read, may be changed, and is destroyed with the full expression ([class.temporary] 4)
+// found 2026-12-23: only a local's was called, `(q.*member)(1)` of a constexpr variable and `(Q().*member)(1)` were "no constant: the compiler cannot evaluate"
+struct Q
+{
+  i32 base;
+  constexpr Q(i32 b) : base(b) { }
+  constexpr i32 give(i8 v) { return this.base * 10 + v; }
+  constexpr i32 give(i16 v) const { return this.base * 100 + v; }
+  constexpr i32 count() { return ++this.base; }
+  constexpr Q next() const { return Q(this.base + 1); }
+  constexpr const Q* here() const { return &this; }
+  constexpr i32 one() const { return this.base * 10 + 1; }
+  constexpr i32 two() const { return this.base * 10 + 2; }
+};
+struct Holder
+{
+  Q held = Q(4);
+  Q row[2] = {Q(5), Q(6)};
+  static constexpr Q kept = Q(7);
+};
+
+struct Ended
+{
+  i32* ends;
+  constexpr Ended(i32* e) : ends(e) { }
+  constexpr ~Ended() { *this.ends = *this.ends * 10 + 1; }
+  constexpr i32 seen() const { return *this.ends; }
+};
+
+class Shape
+{
+public:
+  constexpr virtual i32 sides() const { return 0; }
+  constexpr virtual ~Shape() = default;
+};
+class Square : public Shape
+{
+public:
+  constexpr i32 sides() const override { return 4; }
+};
+
+constexpr i32 (Q::*changing)(i8) = &Q::give;
+constexpr i32 (Q::*reading)(i16) const = &Q::give;
+constexpr i32 (Q::*counting)() = &Q::count;
+constexpr Q (Q::*following)() const = &Q::next;
+constexpr i32 (Shape::*sides)() const = &Shape::sides;
+constexpr i32 (Ended::*seen)() const = &Ended::seen;
+
+constexpr Q q = Q(3);
+constexpr Holder holder;
+constexpr const Q* pointer = &holder.row[0];
+constexpr const Q& reference = holder.held;
+constexpr Square square;
+static_assert((q.*(&Q::here))() == &q && (pointer->*(&Q::here))() == &holder.row[0]);
+
+constexpr i32 made(i32* calls)
+{
+  ++*calls;
+  return *calls;
+}
+constexpr i32 once()
+{
+  i32 calls = 5;
+  i32 result = (Q(made(&calls)).*counting)();
+  return result * 100 + calls;
+}
+constexpr i32 objectFirst()
+{
+  i32 calls = 0;
+  return (Q(made(&calls)).*(calls ? &Q::two : &Q::one))();
+}
+constexpr i32 ended()
+{
+  i32 ends = 7;
+  i32 during = (Ended(&ends).*seen)();
+  return during * 1000 + ends;
+}
+
+i32 main()
+{
+  constexpr i32 a = (Q(3).*changing)(4);
+  constexpr i32 b = (Q(3).*reading)(4);
+  constexpr i32 c = ((Q(3).*following)().*following)().base;
+  constexpr i32 d = ((Q(3).*following)().*counting)();
+  constexpr i32 e = (Square().*sides)() * 10 + (Shape().*sides)();
+  constexpr i32 f = once();
+  constexpr i32 g = ended();
+  constexpr i32 h = objectFirst();
+  std::println(a, " ", b, " ", c, " ", d, " ", e, " ", f, " ", g, " ", h);
+  std::println((Q(3).*changing)(4), " ", (Q(3).*reading)(4), " ", ((Q(3).*following)().*following)().base, " ", ((Q(3).*following)().*counting)(), " ", (Square().*sides)() * 10 + (Shape().*sides)(), " ", once(), " ", ended(), " ", objectFirst());
+  constexpr i32 i = (q.*reading)(1);
+  constexpr i32 j = (holder.held.*reading)(2) + (holder.row[1].*reading)(3);
+  constexpr i32 k = (pointer->*reading)(4) + ((pointer + 1)->*reading)(5);
+  constexpr i32 l = (reference.*reading)(6) + ((*pointer).*reading)(7);
+  constexpr i32 m = (Holder::kept.*reading)(8);
+  constexpr i32 n = (square.*sides)();
+  std::println(i, " ", j, " ", k, " ", l, " ", m, " ", n);
+  std::println((q.*reading)(1), " ", (holder.held.*reading)(2) + (holder.row[1].*reading)(3), " ", (pointer->*reading)(4) + ((pointer + 1)->*reading)(5), " ", (reference.*reading)(6) + ((*pointer).*reading)(7), " ", (Holder::kept.*reading)(8), " ", (square.*sides)());
+  return 0;
+}
