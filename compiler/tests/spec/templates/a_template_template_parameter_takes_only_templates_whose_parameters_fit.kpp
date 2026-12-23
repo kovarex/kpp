@@ -1,0 +1,39 @@
+// spec: a parameter `const C<Us...>&` with `template<typename...> class C` is deduced from an instance of a class template whose parameters C's take: of the same kind each, a constant of the same type, `auto` any, a pack all that are left, parameters left over their defaults ([temp.arg.template] 3, [temp.deduct.type] 8); not from an instance of a template of numbers, nor from a class that is no template's instance
+// found by the members of a tuple chosen by such a function (2026-12-23): every class was taken, one without arguments with an empty pack and one of numbers with a pack of them, silently
+template<template<typename...> class C, typename... Us> i32 count(const C<Us...>&) { return i32(sizeof...(Us)); }
+i32 count(...) { return -1; }
+template<template<typename> class C, typename U> i32 one(const C<U>&) { return i32(sizeof(U)); }
+i32 one(...) { return -1; }
+template<template<typename, typename> class C, typename U, typename V> i32 two(const C<U, V>&) { return i32(sizeof(U) * 10 + sizeof(V)); }
+i32 two(...) { return -1; }
+template<template<i32...> class C, i32... Is> i32 values(const C<Is...>&) { return (100 + ... + Is); }
+i32 values(...) { return -1; }
+template<template<auto> class C, auto I> i32 any(const C<I>&) { return 100 + i32(I); }
+i32 any(...) { return -1; }
+template<template<typename, i32> class C, typename T, i32 I> i32 mixed(const C<T, I>&) { return i32(sizeof(T)) * 100 + I; }
+i32 mixed(...) { return -1; }
+template<typename T, template<typename...> class C> constexpr bool isInstance = false;
+template<template<typename...> class C, typename... Us> constexpr bool isInstance<C<Us...>, C> = true;
+template<typename T> struct Arguments { static constexpr i32 n = -1; };
+template<template<typename...> class C, typename... Us> struct Arguments<C<Us...>> { static constexpr i32 n = i32(sizeof...(Us)); };
+
+struct Plain { };
+template<i32... Is> struct Values { };
+template<i32 I> struct Value { };
+template<usize I> struct Size { };
+template<typename... Ts> struct Types { };
+template<typename T> struct One { struct Inner { }; };
+template<typename T, typename U = i32> struct Two { };
+template<typename T, i32 N> struct Mixed { };
+template<typename T, usize N> struct Sized { };
+
+i32 main()
+{
+  std::println(count(Values<1, 4, 8>()), " ", count(Values<>()), " ", count(Types<i8, i32>()), " ", count(Types<>()), " ", count(One<i8>()), " ", count(One<i8>::Inner()), " ", count(Mixed<i8, 3>()), " ", count(Two<i8>()), " ", count(Plain()), " ", count(5));
+  std::println(one(Values<1>()), " ", one(Types<i64>()), " ", one(Types<i8, i32>()), " ", one(One<i16>()), " ", one(One<i16>::Inner()), " ", one(Two<i8>()), " ", one(Two<i8, i8>()), " ", one(Plain()));
+  std::println(two(Types<i8, i32>()), " ", two(Types<i64>()), " ", two(Two<i8>()), " ", two(Values<1, 4>()), " ", two(Mixed<i8, 3>()));
+  std::println(values(Values<1, 4, 8>()), " ", values(Value<4>()), " ", values(Size<4>()), " ", values(Types<i8>()), " ", values(Types<>()), " ", values(Plain()));
+  std::println(any(Value<4>()), " ", any(Size<6>()), " ", any(Types<i8>()), " ", mixed(Mixed<i8, 3>()), " ", mixed(Sized<i8, 3>()), " ", mixed(Types<i8, i8>()));
+  std::println(isInstance<Types<i8>, Types>, " ", isInstance<Types<i8>, One>, " ", isInstance<Plain, Types>, " ", Arguments<Types<i8, i32>>::n, " ", Arguments<Values<1, 4>>::n, " ", Arguments<Plain>::n, " ", Arguments<One<i8>::Inner>::n);
+  return 0;
+}

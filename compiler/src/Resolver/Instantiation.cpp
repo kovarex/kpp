@@ -5787,6 +5787,11 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
     // so neither of `S<TT<int>>` and `S<TT<T>>` was at least as specialized as the other: ambiguous.
     if (a->kind == TyKind::Param && a->decl && !a->args.empty())
     {
+      if (!argumentKindFits(types.param(a->decl), static_cast<TemplateParamDecl*>(pattern->decl)))
+      {
+        out.failed = true;
+        return;
+      }
       if (!out.find(pattern->decl))
         out.pairs.push_back({pattern->decl, types.param(a->decl)});
       for (size_t i = 0; i < pattern->args.size(); ++i)
@@ -5826,6 +5831,14 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
         if (Decl* primary = primaryOf(*l.overloads); primary && primary != c)
           if (std::optional<std::vector<const Ty*>> args = primaryArgumentsOf(a, primary, depth + 1))
             a = types.classType(primary, Span<const Ty*>{args->data(), uint32_t(args->size())});
+    }
+    // A class that is no template's instance, or one of a template that is no argument for the parameter ([temp.deduct.type] 8,
+    // [temp.arg.template] 3): until 2026-12-23 each was taken, so that `count(const C<Us...>&)` of a `template<typename...> class
+    // C` was called with a `Values<1, 4, 8>`, with a class nested in an instance and with a class that is no template's, silently.
+    if (!argumentKindFits(types.classType(a->decl, {}), static_cast<TemplateParamDecl*>(pattern->decl)))
+    {
+      out.failed = true;
+      return;
     }
     if (!out.find(pattern->decl))
       out.pairs.push_back({pattern->decl, types.classType(a->decl, {})});
@@ -6517,16 +6530,64 @@ auto GlobalScope::Impl::functionSpecializationFor(FunctionDecl* f, const Subst& 
   return nullptr;
 }
 
+auto GlobalScope::Impl::templateParamsFit(Span<Decl*> inner, Span<Decl*> params, int depth) -> bool
+{
+  if (depth > 16)
+    return true;
+  auto fits = [&](TemplateParamDecl* p, TemplateParamDecl* x)
+  {
+    if (p->innerParams.empty() != x->innerParams.empty() || p->isType != x->isType)
+      return false;
+    if (!p->innerParams.empty())
+      return this->templateParamsFit(x->innerParams, p->innerParams, depth + 1);
+    if (p->isType)
+      return true;
+    // (one whose type is a placeholder takes every constant, and one of a type that another parameter decides is not judged)
+    const Ty *a = constantParamType(p, nullptr, nullptr, depth + 1), *b = constantParamType(x, nullptr, nullptr, depth + 1);
+    auto open = [&](const Ty* t) { return !t || !t->isKnown() || containsAuto(t) || types.isDependent(t) || mentionsUnknown(t); };
+    return open(a) || open(b) || types.unqualified(a) == types.unqualified(b);
+  };
+  size_t i = 0;
+  for (Decl* d : inner)
+  {
+    auto* p = static_cast<TemplateParamDecl*>(d);
+    if (p->isPack)
+    {
+      for (; i < params.size(); ++i)
+        if (!fits(p, static_cast<TemplateParamDecl*>(params[i])))
+          return false;
+      return true;
+    }
+    auto* x = i < params.size() ? static_cast<TemplateParamDecl*>(params[i]) : nullptr;
+    if (!x || !fits(p, x))
+      return false;
+    if (!x->isPack)
+      ++i;
+  }
+  for (; i < params.size(); ++i)
+    if (auto* x = static_cast<TemplateParamDecl*>(params[i]); !x->isPack && !x->defaultArg)
+      return false;
+  return true;
+}
+
 auto GlobalScope::Impl::argumentKindFits(const Ty* t, const TemplateParamDecl* p) -> bool
 {
-  if (!t || !t->isKnown() || !p->innerParams.empty())
-    return true; // template template parameters take templates: not checked here
+  if (!t || !t->isKnown())
+    return true;
   if (t->kind == TyKind::Pack)
   {
     for (const Ty* e : t->args)
       if (!argumentKindFits(e, p))
         return false;
     return true;
+  }
+  if (!p->innerParams.empty())
+  {
+    if (t->kind == TyKind::Param && t->decl && t->decl->kind == NodeKind::TemplateParamDecl)
+      return t->args.empty() && templateParamsFit(p->innerParams, static_cast<TemplateParamDecl*>(t->decl)->innerParams);
+    if (t->kind != TyKind::Class || !t->decl || t->decl->templateParams.empty())
+      return t->kind == TyKind::DependentMember; // (`typename T::template Row`)
+    return (t->args.empty() || t->decl->kind == NodeKind::UsingAliasDecl) && templateParamsFit(p->innerParams, t->decl->templateParams);
   }
   bool constantParam = t->kind == TyKind::Param && t->decl && !static_cast<TemplateParamDecl*>(t->decl)->isType;
   if (p->isType)

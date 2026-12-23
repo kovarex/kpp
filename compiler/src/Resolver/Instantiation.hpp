@@ -742,7 +742,11 @@
   FunctionDecl* functionSpecializationFor(FunctionDecl* f, const Subst& args);
   // Whether an explicit template argument is of its parameter's kind: a type for a type parameter, a constant for a
   // constant one. One not known yet, or dependent on the enclosing template in a way that does not tell, fits.
-  static bool argumentKindFits(const Ty* t, const TemplateParamDecl* p);
+  bool argumentKindFits(const Ty* t, const TemplateParamDecl* p);
+  // Whether a template of the parameters params is an argument for a template template parameter whose own are inner
+  // ([temp.arg.template] 3): each of inner meets one of params of its kind, and a constant's of its type; a pack of inner takes
+  // all that are left, a pack of params as many as inner has; those of params that inner leaves over have defaults.
+  bool templateParamsFit(Span<Decl*> inner, Span<Decl*> params, int depth = 0);
   // Whether the type of spec, an explicit specialisation, is function template f's for the arguments that spec writes, those
   // deduced from its type and the defaults of the others ([temp.deduct.decl]), which are args, when given: those of the
   // instance of f's class that spec names among them (`template<> template<> int Box<int>::put<float>(float)`).

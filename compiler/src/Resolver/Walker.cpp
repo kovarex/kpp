@@ -7999,7 +7999,7 @@ auto GlobalScope::Impl::Walker::takesWritten(FunctionDecl* f, const NamePart& wr
   bool takes = given <= f->templateParams.size() ||
                std::any_of(f->templateParams.begin(), f->templateParams.end(), [](Decl* p) { return static_cast<TemplateParamDecl*>(p)->isPack; });
   for (size_t i = before; i < s.pairs.size(); ++i)
-    takes = takes && Impl::argumentKindFits(s.pairs[i].type, static_cast<TemplateParamDecl*>(s.pairs[i].param)); // `create<Abs>` names no `template<VoronoiType TYPE> create`
+    takes = takes && impl.argumentKindFits(s.pairs[i].type, static_cast<TemplateParamDecl*>(s.pairs[i].param)); // `create<Abs>` names no `template<VoronoiType TYPE> create`
   if (!takes)
     narrowed = Narrowing{};
   // A value its parameter's type cannot hold makes the substitution fail ([temp.deduct] 2.2): `f<256>()` names no
@@ -8328,7 +8328,7 @@ auto GlobalScope::Impl::Walker::explicitArgumentForms(Node* written, const Ty* t
   if (!probing && !substituting)
     return !constant || written->kind == NodeKind::PackType || impl.argumentForms(written, t, p, earlier, ctx(), 0, &mismatch) != Impl::Formed::No || mismatch.empty();
   auto one = [&](Node* n, const Ty* made, const TypeContext& c) {
-    return constant ? impl.argumentForms(n, made, p, earlier, c, 0, &mismatch) != Impl::Formed::No : made && made->isKnown() && argumentKindFits(made, p);
+    return constant ? impl.argumentForms(n, made, p, earlier, c, 0, &mismatch) != Impl::Formed::No : made && made->isKnown() && impl.argumentKindFits(made, p);
   };
   if (written->kind != NodeKind::PackType)
     return one(written, t, ctx());
