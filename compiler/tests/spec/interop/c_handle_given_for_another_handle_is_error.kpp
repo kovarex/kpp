@@ -1,0 +1,11 @@
+// spec: a pointer to one handle of a C header does not convert to a pointer to another ([conv.ptr]), whatever names the two have
+// found 2026-12-23: between two handles whose names template parameters have it did, silently
+// error: c_handle_given_for_another_handle_is_error.kpp:9: error: a pointer (Handle*) does not convert to Other* without a cast (in main())
+extern "C" import "c_handles_named_like_template_parameters_are_classes_of_their_own.h";
+
+int main()
+{
+  Handle* handle = nullptr;
+  Other* other = handle;
+  return other == nullptr ? 0 : 1;
+}
