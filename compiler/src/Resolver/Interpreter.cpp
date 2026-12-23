@@ -3575,11 +3575,8 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   }
   if (called->kind == NodeKind::LambdaExpr)
   {
+    // `[&]() { ... }()`, `[](auto v) { ... }(2)`: its closure made here, a temporary, then called.
     auto* l = static_cast<LambdaExpr*>(called);
-    if (l->captures.empty() && !l->defaultCapture && l->templateParams.empty())
-      return constCallLambda(l, c, ctx, depth, returnPlace); // `[]() -> Shape { ... }()`
-    // `[&]() { ... }()`, and a generic one, `[](auto x) { ... }(5)`, whose body is run typed for the arguments' types: its closure
-    // made here, then called. (Until 2026-12-23 a generic one without captures was no constant.)
     // (a temporary of the full expression, which destroys its captures by copy, and where a lambda inside captures them by reference)
     std::optional<ConstValue> closure = constClosure(l, called->ty, ctx, depth);
     std::optional<ConstPlace> made = closure && closure->parts && !closure->parts->empty() ? constMaterialize(*closure, closure->type) : std::nullopt;
@@ -10849,64 +10846,6 @@ auto GlobalScope::Impl::constDeducedClassResult(const Ty* closure) -> const Ty*
   return t && t->isKnown() && !t->isReference() && !types.isDependent(t) && !mentionsUnknown(t) && isObjectType(t) ? t : nullptr;
 }
 
-auto GlobalScope::Impl::constCallLambda(LambdaExpr* l, CallExpr* c, const TypeContext& ctx, int depth, std::optional<ConstPlace>* returnPlace)
-  -> std::optional<ConstValue>
-{
-  if (!l->body || !l->templateParams.empty() || !l->captures.empty() || l->defaultCapture || c->args.size() > l->params.size())
-    return std::nullopt;
-  if (l->ty && mayHaveForConstexpr(l->body))
-    l = constLambdaNodes(l, l->ty); // (its loops with a body for each element)
-  if (!l)
-    return std::nullopt;
-  std::vector<ConstValue> values;
-  std::vector<std::optional<ConstPlace>> places;
-  std::vector<uint8_t> categories;
-  ConstParameters parameters;
-  if (const Ty* closure = l->ty ? types.unqualified(types.stripRef(l->ty)) : nullptr; closure && closure->kind == TyKind::Lambda && constOrderTells(c->args))
-    parameters.assign(closure->args.begin(), closure->args.end());
-  if (!constArguments(c->args, ctx, depth, values, &places, &categories, nullptr, &parameters))
-    return std::nullopt;
-  EvaluationCall call;
-  if (!call.ok)
-    return std::nullopt;
-  std::vector<ConstBinding> env;
-  ConstFrame frame(&env);
-  LocalStack names = localsOf(ctx); // (its parameters too, which a requirement in its body names: `requires sizeof(n) == 4`)
-  for (Decl* p : l->params)
-    if (p->kind == NodeKind::ParamDecl)
-      names.push(static_cast<ParamDecl*>(p)->name, p);
-  TypeContext fctx = ctx; // where the lambda is written: its names, the instance's arguments
-  fctx.locals = &names;
-  fctx.env = &env; // none of the enclosing run's locals: it captures nothing
-  fctx.returnPlace = returnPlace;
-  for (size_t i = 0; i < l->params.size(); ++i)
-  {
-    auto* p = static_cast<ParamDecl*>(l->params[i]);
-    if (p->kind != NodeKind::ParamDecl || p->isPack)
-      return std::nullopt;
-    const Ty* type = p->type ? convertType(p->type, fctx, 1) : nullptr;
-    if ((type && containsAuto(type)) || !constBindLambdaParameter(p, type, i, values, places, categories, fctx, depth, env))
-      return std::nullopt;
-  }
-  const Ty* returns = l->returnType ? convertType(l->returnType, fctx, 1) : constDeducedClassResult(l->ty ? types.unqualified(types.stripRef(l->ty)) : nullptr);
-  if (returns && containsAuto(returns))
-    returns = nullptr;
-  fctx.returnType = returns;
-  fctx.namedReturn = returnPlace ? nullptr : constNamedReturn(l->body, returns, fctx, 1);
-  std::optional<ConstValue> result;
-  struct BodyOf { const FunctionDecl* outer = constBodyOf; ~BodyOf() { constBodyOf = outer; } } bodyOf; constBodyOf = nullptr; // (`caller` defaults of the calls in it: constCallerLocation)
-  ConstFlow flow = constStatement(l->body, fctx, env, result, 1);
-  if (!constEndLocals(env, 0, depth, flow != ConstFlow::Failed)) // the by-value parameters
-    return std::nullopt;
-  if (returnPlace)
-    return constReturnedPlace(flow, *returnPlace, result, returns, 0);
-  if (returns && types.unqualified(returns)->kind == TyKind::Void && (flow == ConstFlow::Next || flow == ConstFlow::Returned))
-    return ConstValue::integer(0, types.voidType());
-  if (flow != ConstFlow::Returned || !result)
-    return std::nullopt;
-  return returns ? constConvertTo(result, returns, 1) : result;
-}
-
 auto GlobalScope::Impl::constCallThrough(const ConstValue& fn, CallExpr* c, const TypeContext& ctx, int depth, std::optional<ConstPlace>* returnPlace)
   -> std::optional<ConstValue>
 {
@@ -15465,7 +15404,7 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
     Expr* defaultValue = p->defaultValue ? p->defaultValue : i < f->params.size() ? static_cast<ParamDecl*>(f->params[i])->defaultValue : nullptr;
     if (p->isPack)
     {
-      // `Args&&... args`: the arguments from here on, each converted to its element's type.
+      // `Args&&... args`: the arguments from here on.
       keepTypes = false;
       if (!constBindPack(p, i + 1 == code->params.size() ? declaredTypeOf(p, fctx.subst, depth + 1) : nullptr, i, args, fctx, depth, places, categories, env))
         return std::nullopt;
