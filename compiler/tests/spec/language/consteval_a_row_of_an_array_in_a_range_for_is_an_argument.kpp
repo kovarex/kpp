@@ -1,0 +1,25 @@
+// spec: in a constant the variable of a range-for over the rows of an array, `for (const auto& row : cells)`, is an argument for a `const T (&)[N]`, which deduces T and N from it, as any other reference to a row is ([temp.deduct.call])
+// found 2026-12-23: beside Unreal's Lyra; the call could not be evaluated
+template<typename T, i32 N> constexpr i32 shown(const T (&cells)[N]) { i32 r = N; for (const T& c : cells) r = r * 10 + i32(c) % 10; return r; }
+constexpr i32 a() { const i32 cells[][2] = {{4, 5}, {6, 7}}; const auto& c = cells[1]; return shown(c); }
+constexpr i32 b() { const i32 cells[][2] = {{4, 5}, {6, 7}}; auto& c = cells[1]; return shown(c); }
+constexpr i32 c() { i32 cells[][2] = {{4, 5}, {6, 7}}; auto& c = cells[1]; return shown(c); }
+constexpr i32 d() { i32 cells[][2] = {{4, 5}, {6, 7}}; i32 r = 0; for (auto& c : cells) r = r * 10 + shown(c); return r; }
+constexpr i32 e() { i32 cells[][2] = {{4, 5}, {6, 7}}; i32 r = 0; for (const auto& c : cells) r = r * 10 + shown(c); return r; }
+constexpr i32 f() { i32 cells[][2] = {{4, 5}, {6, 7}}; i32 r = 0; for (const auto& c : cells) r = r * 10 + c[1]; return r; }
+constexpr i32 g() { i32 cells[][2] = {{4, 5}, {6, 7}}; i32 r = 0; for (const auto& c : cells) r = r * 10 + i32(sizeof(c)); return r; }
+constexpr i32 h() { i32 cells[][2] = {{4, 5}, {6, 7}}; i32 r = 0; for (const auto& c : cells) for (i32 x : c) r = r * 10 + x; return r; }
+i32 main()
+{
+  constexpr i32 k0 = a();
+  constexpr i32 k1 = b();
+  constexpr i32 k2 = c();
+  constexpr i32 k3 = d();
+  constexpr i32 k4 = e();
+  constexpr i32 k5 = f();
+  constexpr i32 k6 = g();
+  constexpr i32 k7 = h();
+  std::println(k0, " ", k1, " ", k2, " ", k3);
+  std::println(k4, " ", k5, " ", k6, " ", k7);
+  return 0;
+}
