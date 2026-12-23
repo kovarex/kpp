@@ -335,8 +335,13 @@ grammar alone, is not needed with it.
   declaration (Ctrl+F12, Edit.GoToDeclaration), hover, completion, references and rename (Ctrl+R, Ctrl+R:
   Refactor.Rename, every use in the checked cell's program), in the program's files and its libraries'.
 - **A refused rename** (a name that would clash, an operator, a virtual function, the standard library's) shows the
-  server's reason in a message box, "kpp: rename" (`RenameRefusals.cs`, a middle layer of the language client):
+  server's reason in a message box, "kpp: rename" (`RequestLayer.cs`, a middle layer of the language client):
   Visual Studio's client shows nothing when a rename request fails. VS Code shows the reason itself.
+- **Search** (Ctrl+T, Edit.GoToAll) finds the program's classes, functions, members and enumerators as their names are
+  typed, with the code around the selected one beside the list; `t:` before the name leaves types only, `m:` members.
+  The names are the server's (`workspace/symbol`), so they come once a .kpp file has been opened and the first check is
+  done. Visual Studio's own search over its language clients is cancelled by its search window before it asks the
+  server, so the extension has a search of its own (`SymbolSearch.cs`), and answers the client's with nothing.
 - **Go to declaration:** Visual Studio's language client sends `textDocument/definition` for Edit.GoToDefinition but
   leaves Edit.GoToDeclaration unavailable. The extension handles that command in .kpp editors: it sends
   `textDocument/declaration` itself and opens the answer.
@@ -386,7 +391,7 @@ grammar alone, is not needed with it.
 - **Checked in Visual Studio** by `tools\vs\vsix\test.ps1`. It installs the extension into the experimental
   instance, opens a copy of a project (as a folder, or with `-Solution` the solution kpp generates) and drives Visual
   Studio through DTE: go to definition and declaration (where the caret lands), Quick Info (`-HoverAt`), completion
-  (`-CompleteAt`), implementation and references, a typed error in the Error List, the cells (`-CellError`), a rename
+  (`-CompleteAt`), implementation and references, the search window (`-SearchFor`), a typed error in the Error List, the cells (`-CellError`), a rename
   and a refused one (`-RenameAt`), the inactive regions in Debug and Release (`-InactiveFile`) and coverage
   (`-CoverageAt`), with a screenshot of the window. Quick Info's popup and the completion list are read through UI
   Automation. `colors-check.ps1` opens `colors-test` in Light and Dark and compares the color of every line drawn

@@ -2,7 +2,7 @@
 # instance (/rootsuffix Exp, a profile of its own), opens a copy of a project as a folder, and drives
 # Visual Studio through DTE: Edit.GoToDefinition and Edit.GoToDeclaration (where the caret lands), an
 # error typed into a file (the Error List), and a screenshot of the window. Prints one line per check.
-#   test.ps1 -Name cells -Project compiler\tests\lsp\cells -File src\game\main.kpp -Line 6 -Column 12 -Definition src\common\shared.kpp:1
+#   test.ps1 -Name cells -Project compiler\tests\lsp\cells -File src\game\main.kpp -Line 8 -Column 16 -Definition src\common\shared.kpp:1
 # -Definition and -Declaration are FILE:LINE, relative to the project; -Declaration defaults to -Definition,
 # -DeclarationFrom (FILE:LINE:COLUMN) to -File, -Line and -Column.
 # -HoverAt FILE:LINE:COLUMN with -HoverText TEXT: Edit.QuickInfo there must show TEXT (the Quick Info
@@ -17,6 +17,9 @@
 # -ReferencesAt FILE:LINE:COLUMN with -ReferencesCount N: Edit.FindAllReferences there; the server must
 # answer N references (its log) and Visual Studio's Find All References window must show them (its
 # visible rows: between 1 and N).
+# -SearchFor NAME with -SearchExpect FILE:LINE: NAME typed letter by letter into the search window (Edit.GoToAll, Ctrl+T)
+# must be its first line, and Enter there must land at FILE:LINE. NAME may start with a filter (t:Shape: types only).
+#   test.ps1 -Name search -Project compiler\tests\lsp\program -File shapes.kpp -Line 13 -Column 15 -Definition shapes.kpp:6 -SearchFor totalArea -SearchExpect shapes.kpp:9
 # -CoverageAt FILE:LINE:COLUMN with -CoverageText TEXT (docs/editors.md, "Coverage in Visual Studio"): once
 # Visual Studio is up, the project's tests run with kpp --coverage (--coverage-file: the project's
 # kpp-coverage.json, as the coverage configuration's run writes it), which must show by itself (the
@@ -32,7 +35,7 @@
 # -Solution opens the solution kpp --generate-visual-studio-files writes instead of the folder; with
 # -CellError TEXT it then checks the cells (docs/editors.md, "Cells"): -CellConfiguration as the active
 # configuration must show an error containing TEXT, -OtherTarget as the startup project must not.
-#   test.ps1 -Name cells-solution -Project compiler\tests\lsp\cells -File src\game\main.kpp -Line 6 -Column 12 -Definition src\common\shared.kpp:1 -Solution -CellError 'debug only' -OtherTarget tool
+#   test.ps1 -Name cells-solution -Project compiler\tests\lsp\cells -File src\game\main.kpp -Line 8 -Column 16 -Definition src\common\shared.kpp:1 -Solution -CellError 'debug only' -OtherTarget tool
 param(
   [Parameter(Mandatory)][string]$Name,
   [Parameter(Mandatory)][string]$Project,
@@ -62,6 +65,8 @@ param(
   [string]$Implementation,
   [string]$ReferencesAt,
   [int]$ReferencesCount = -1,
+  [string]$SearchFor,
+  [string]$SearchExpect,
   [switch]$NavigateBack,
   [string]$CoverageAt,
   [string]$CoverageText,
@@ -391,6 +396,54 @@ try
     Snap 'references'
   }
 
+  # The search window: the name typed as a user types it (each letter is a search that ends the one before), its
+  # lines read through UI Automation, then Enter, posted to the window as the rename's below.
+  if ($SearchFor)
+  {
+    Add-Type -Namespace KppVs -Name SearchKeys -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);'
+    function SearchElements($type)
+    {
+      $is = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, $type)
+      foreach ($h in @($devenv.MainWindowHandle) + @([SnapAll]::Popups([uint32]$devenv.Id)))
+      {
+        try { foreach ($e in [Windows.Automation.AutomationElement]::FromHandle($h).FindAll([Windows.Automation.TreeScope]::Descendants, $is)) { [pscustomobject]@{ Window = $h; Element = $e } } } catch { }
+      }
+    }
+    $searched = $SearchFor -replace '^\w:' # (a filter's prefix)
+    $dte.ExecuteCommand('Edit.GoToAll')
+    $t = [Diagnostics.Stopwatch]::StartNew()
+    $box = $null
+    while (-not $box -and $t.Elapsed.TotalSeconds -lt 20)
+    {
+      Start-Sleep -Milliseconds 500
+      $box = SearchElements ([Windows.Automation.ControlType]::Edit) | Where-Object { $_.Element.Current.AutomationId -eq 'SearchBoxControl' } | Select-Object -First 1
+    }
+    Check 'Edit.GoToAll opens the search window' ([bool]$box) $(if ($box) { "'$($box.Element.Current.AutomationId)' '$($box.Element.Current.Name)'" } else { 'no search box' })
+    if ($box)
+    {
+      $value = $box.Element.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+      for ($i = 1; $i -le $SearchFor.Length; $i++) { $value.SetValue($SearchFor.Substring(0, $i)); Start-Sleep -Milliseconds 80 }
+      $lines = @()
+      $t.Restart()
+      while (-not ($lines -match "\b$searched\b") -and $t.Elapsed.TotalSeconds -lt 30)
+      {
+        Start-Sleep -Milliseconds 500
+        $lines = @(SearchElements ([Windows.Automation.ControlType]::ListItem) | ForEach-Object { $_.Element.Current.Name } | Where-Object { $_ })
+      }
+      Start-Sleep -Seconds 1
+      $lines = @(SearchElements ([Windows.Automation.ControlType]::ListItem) | ForEach-Object { $_.Element.Current.Name } | Where-Object { $_ })
+      Check "$SearchFor in the search window" ("$($lines | Select-Object -First 1)" -match "\b$searched\b") ("{0} lines: {1}" -f $lines.Count, (($lines | Select-Object -First 8) -join ' | '))
+      Snap 'search'
+      $box.Element.SetFocus()
+      [KppVs.SearchKeys]::PostMessage($box.Window, 0x100, [IntPtr]0x0D, [IntPtr]0x1C0001) | Out-Null
+      [KppVs.SearchKeys]::PostMessage($box.Window, 0x101, [IntPtr]0x0D, [IntPtr]0xC01C0001) | Out-Null
+      $t.Restart()
+      while ((Here) -ine $SearchExpect -and $t.Elapsed.TotalSeconds -lt 15) { Start-Sleep -Milliseconds 300 }
+      Check "Enter on $SearchFor" ((Here) -ieq $SearchExpect) "$(Here), expected $SearchExpect"
+      Get-Content (ServerLog) | Where-Object { $_ -match 'kpp: search ' } | Select-Object -Last 4
+    }
+  }
+
   # Rename: Refactor.Rename (Ctrl+R, Ctrl+R) there, the new name put in its box and Enter; the server's answer (its log
   # line) and the name in the file afterwards. -RenameRefused TEXT: the server must refuse it with TEXT instead, and
   # Visual Studio must show why (the extension's message box). No key goes through the keyboard: Visual Studio
@@ -445,7 +498,7 @@ try
     if ($RenameRefused)
     {
       Check "the server refuses the rename at $RenameAt" ($answered -match [regex]::Escape($RenameRefused)) $(if ($answered) { $answered } else { 'no rename in the log' })
-      # The extension's message box (RenameRefusals.cs): a window inside Visual Studio's whose text has the reason; closed.
+      # The extension's message box (RequestLayer.cs): a window inside Visual Studio's whose text has the reason; closed.
       $shown = $null
       $window = [Windows.Automation.AutomationElement]::FromHandle($devenv.MainWindowHandle)
       $boxes = $window.FindAll([Windows.Automation.TreeScope]::Children,

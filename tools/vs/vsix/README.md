@@ -10,6 +10,9 @@ The Visual Studio extension (docs/editors.md, "Visual Studio 2022"). It needs Vi
 - go to declaration (Ctrl+F12, Edit.GoToDeclaration). Visual Studio's language client leaves that
   command unavailable, so `GoToDeclaration.cs` handles it in .kpp editors: it sends
   `textDocument/declaration` on the client's connection and opens the answer;
+- the program's names in the search window (Ctrl+T, Edit.GoToAll). Visual Studio cancels its own search over language
+  clients before it asks the server, so `SymbolSearch.cs` sends `workspace/symbol` itself. It is built against the
+  search window's assembly of the Visual Studio that builds it (no NuGet package has it);
 - the colors (docs/editors.md, "Colors"), VS Code's Light Modern and Dark Modern: `SemanticColors.cs`
   draws the server's semantic tokens as kpp's own classifications (`Colors.cs`), and
   `kpp.tmLanguage.tmTheme` the grammar's control keywords, numbers, strings and comments; `make-colors.ps1` has
@@ -54,6 +57,8 @@ declaration. Installing it therefore needs a restart of Visual Studio.
   - with `-CellError`, that the active configuration and the startup project switch the cell;
   - with `-ReferencesAt` and `-ReferencesCount`, Find All References (Shift+F12): the server's answer
     (its log line) and the rows Visual Studio's window shows;
+  - with `-SearchFor` and `-SearchExpect`, a name typed letter by letter into the search window (Ctrl+T): its first
+    line, and where Enter on it lands;
   - with `-NavigateBack`, that View.NavigateBackward (Alt+Left where bound) after go to definition
     returns to where it was asked.
 
