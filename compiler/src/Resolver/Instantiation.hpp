@@ -461,6 +461,9 @@
   const Ty* addressArgument(const ConstTarget& t, const Ty* of);
   const Ty* staticMemberInstance(const Lookup& l, const QualifiedName& written, const TypeContext& ctx, int depth);
 
+  // Whether each element of the pattern, expanded, is made an argument as one written alone for param is, which says what an
+  // address, a function's name or `One<Ts>::value` means.
+  static bool expandsArguments(const Type* pattern, const TemplateParamDecl* param);
   const Ty* templateArgument(Node* arg, Decl* param, const TypeContext& ctx, int depth, const Subst* earlier = nullptr);
   const Ty* templateArgumentNow(Node* arg, Decl* param, const TypeContext& ctx, int depth, const Subst* earlier);
   // What the template arguments that a name writes are, told once while one question about the name is answered. Its walk asks for an
