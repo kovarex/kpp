@@ -2503,6 +2503,7 @@
   {
     LambdaExpr* original = env.lambda;
     OwnBudget budget;
+    OrdinaryLayout ordinary; // (whoever asks first: subCheck)
     LambdaExpr* l = InstanceCopier(instanceArena()).lambdaInstance(original);
     inst->lambda = l;
     ++instBodies;
@@ -2845,6 +2846,7 @@
     }
     RecordInto into(&record->deps); // what typing the copy reads is its own
     OwnBudget budget;
+    OrdinaryLayout ordinary; // (whoever asks first, a static_assert too: the copy is everyone's)
     if (key->kind == NodeKind::VariableDecl && !s.empty())
     {
       typeInitializerCopy(static_cast<VariableDecl*>(paramsOf), s, record);
