@@ -4963,30 +4963,32 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         return true;
     return false;
   };
-  std::unordered_map<const Ty*, bool> goneClassIn;
-  std::function<bool(const Ty*)> madeOfGoneClass = [&](const Ty* t)
+  using GoneClassVerdicts = std::unordered_map<const Ty*, bool>; // (each type's, once taken)
+  std::function<bool(const Ty*, GoneClassVerdicts&)> madeOfGoneClass = [&](const Ty* t, GoneClassVerdicts& known)
   {
     if (!t)
       return false;
-    if (auto known = goneClassIn.find(t); known != goneClassIn.end())
-      return known->second;
-    goneClassIn[t] = false;
-    bool found = inGoneClass(t->decl) || madeOfGoneClass(t->inner);
+    if (auto it = known.find(t); it != known.end())
+      return it->second;
+    known[t] = false;
+    bool found = inGoneClass(t->decl) || madeOfGoneClass(t->inner, known);
     for (const Ty* a : t->args)
-      found = found || madeOfGoneClass(a);
-    return goneClassIn[t] = found;
+      found = found || madeOfGoneClass(a, known);
+    return known[t] = found;
   };
-  auto forGoneClass = [&](const Instantiation& inst)
+  auto forGoneClassKnown = [&](const Instantiation& inst, GoneClassVerdicts& known)
   {
     if (goneClasses.empty())
       return false;
-    if (inGoneClass(inst.f) || madeOfGoneClass(inst.classTy))
+    if (inGoneClass(inst.f) || madeOfGoneClass(inst.classTy, known))
       return true;
     for (const auto& pair : inst.args.pairs)
-      if (madeOfGoneClass(pair.second))
+      if (madeOfGoneClass(pair.second, known))
         return true;
     return false;
   };
+  GoneClassVerdicts goneClassIn;
+  auto forGoneClass = [&](const Instantiation& inst) { return forGoneClassKnown(inst, goneClassIn); };
   // A function of a class instance the resolver took out, or one made of such an instance (droppedClasses' instances:
   // `Reader<&A::w>` once an edit of A made `&A::w` a member of the new A, and so `Reader<&A::w>` a new instance of the same
   // name), that would be emitted again (a layout it used changed, a body it inlined was edited, its template's): a build from
@@ -5253,6 +5255,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   std::vector<std::vector<uint32_t>> asked(sh.moduleCount), ofLambdas(sh.moduleCount), unrecorded(sh.moduleCount);
   onParts(sh.moduleCount, [&](size_t k)
   {
+    GoneClassVerdicts goneClassKnown;
     for (uint32_t i = 0; i < sh.definitions[k].size(); ++i)
     {
       const Shared::Definition& d = sh.definitions[k][i];
@@ -5263,7 +5266,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (!d.emitted && laidOut)
         unrecorded[k].push_back(i);
       if (!d.emitted ? ((d.closure || d.owner == d.name) && (laidOut || holdsEdited(d))) || goneLambda(d.closure)
-                     : laidOut || holdsEdited(d) || instanceOfEdited(d) || !goneClasses.empty() || ofRemovedTemplate(*d.emitted) || (local && goneIn(d)) ||
+                     : laidOut || holdsEdited(d) || instanceOfEdited(d) || forGoneClassKnown(*d.emitted, goneClassKnown) || ofRemovedTemplate(*d.emitted) || (local && goneIn(d)) ||
                          (local && d.asked.hasLambda && !movedBodies.empty()) || positionsMovedIn.holdsOwnerOf(d))
         asked[k].push_back(i);
       if (local && d.asked.hasLambda)
@@ -5797,7 +5800,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // variable of the program that goes (globalsGoing).
   {
     const bool instancesGo = !goneInstances.empty() && !e.global.hasCheckerErrors();
-    auto goes = [&](const Ty* t) { return oldClosure(t) || madeOfGoneClass(t) || (instancesGo && madeOfGoneInstance(t)); };
+    auto goes = [&](const Ty* t) { return oldClosure(t) || madeOfGoneClass(t, goneClassIn) || (instancesGo && madeOfGoneInstance(t)); };
     // (a variable template's object: by the types its name holds)
     auto objectGoes = [&](const std::string& name)
     {
@@ -6360,7 +6363,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       };
       const bool failed = e.global.hasCheckerErrors();
       for (auto& [key, info] : sh.structs)
-        if (!key->args.empty() && mentions(key) && !other(key) && (failed || !madeOfGoneClass(key)))
+        if (!key->args.empty() && mentions(key) && !other(key) && (failed || !madeOfGoneClass(key, goneClassIn)))
           instances.insert(key);
       std::vector<const Ty*> pending;
       auto keep = [&](const Ty* t)
