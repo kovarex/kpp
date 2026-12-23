@@ -356,7 +356,7 @@ auto GlobalScope::Impl::instantiatedBy(ExplicitInstantiationDecl* d, const TypeC
   t = t ? types.unqualified(t) : nullptr;
   if (!t || t->kind != TyKind::Class || !t->decl || types.isDependent(t))
     return out;
-  if (!t->args.empty())
+  if (TypeTable::ofInstance(t))
     out.cls = t;
   else
     out.specialized = !d->variable && (t->decl->flags & DF_Specialization);
@@ -1045,7 +1045,7 @@ auto GlobalScope::Impl::boundMembers(const Ty* t, int depth) -> std::optional<Bo
 
 auto GlobalScope::Impl::madeWithArguments(const Ty* t) -> bool
 {
-  return !t->args.empty() || (t->decl && instanceSubstOf(t->decl));
+  return TypeTable::ofInstance(t) || (t->decl && instanceSubstOf(t->decl));
 }
 
 auto GlobalScope::Impl::bindingType(const VariableDecl* v, uint32_t symbol, const Ty* object, const Subst* subst) -> const Ty*
@@ -3321,7 +3321,7 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
   // `Pairish p = Pairish<int, double>(1, 2.5);`, `Duration budget = Milliseconds(5);`: a value of
   // an instantiation of the same template gives its arguments (C++'s copy deduction candidate).
   if (argTypes.size() == 1 && argTypes[0])
-    if (const Ty* a = types.unqualified(types.stripRef(argTypes[0])); a && a->kind == TyKind::Class && ((a->decl == cls && !a->args.empty()) || primaryArgumentsOf(a, cls, 0)))
+    if (const Ty* a = types.unqualified(types.stripRef(argTypes[0])); a && a->kind == TyKind::Class && ((a->decl == cls && TypeTable::ofInstance(a)) || primaryArgumentsOf(a, cls, 0)))
       return a;
   // The library's Function from one callable, as C++'s deduction guides for std::function deduce it: a function (or a
   // pointer to one), a lambda, or a class whose one operator() is no template (`Function f = [base](int x) { return x +
@@ -8308,7 +8308,7 @@ auto GlobalScope::Impl::instanceOfMemberSpecialization(const Decl* d) -> const T
   const Ty* written = specializedClassOf(const_cast<Decl*>(d), d->kind == NodeKind::FunctionDecl ? static_cast<const FunctionDecl*>(d)->name
                                                                                                  : static_cast<const VariableDecl*>(d)->name);
   asked.pop_back();
-  return written && !written->args.empty() ? written : nullptr;
+  return written && TypeTable::ofInstance(written) ? written : nullptr;
 }
 
 auto GlobalScope::Impl::nameDefinitionParameters(const VariableDecl* def, Span<Decl*> classParams, Subst& args, LocalStack* locals) -> void
