@@ -1,0 +1,52 @@
+// spec: a constant that reads the object it calls a function on, or copies its state, where that object is no constant, is an error: a member read through `this`, a copy for a by-value parameter, a variable that a lambda captured, a virtual call whose class nobody knows ([expr.const] 5.9)
+// error: consteval_a_call_that_reads_an_object_that_is_no_constant_is_error.kpp:39: error: the constexpr variable b is no constant
+// error: consteval_a_call_that_reads_an_object_that_is_no_constant_is_error.kpp:40: error: the constexpr variable c is no constant
+// error: consteval_a_call_that_reads_an_object_that_is_no_constant_is_error.kpp:41: error: the constexpr variable d is no constant
+// error: consteval_a_call_that_reads_an_object_that_is_no_constant_is_error.kpp:42: error: the constexpr variable e is no constant
+// error: consteval_a_call_that_reads_an_object_that_is_no_constant_is_error.kpp:43: error: the constexpr variable f is no constant
+// error: consteval_a_call_that_reads_an_object_that_is_no_constant_is_error.kpp:44: error: the constexpr variable g is no constant
+// error: consteval_a_call_that_reads_an_object_that_is_no_constant_is_error.kpp:45: error: the constexpr variable h is no constant
+// error: consteval_a_call_that_reads_an_object_that_is_no_constant_is_error.kpp:46: error: the constexpr variable i is no constant
+// error: consteval_a_call_that_reads_an_object_that_is_no_constant_is_error.kpp:47: error: the constexpr variable j is no constant
+// error: consteval_a_call_that_reads_an_object_that_is_no_constant_is_error.kpp:48: error: the constexpr variable k is no constant
+// error: consteval_a_call_that_reads_an_object_that_is_no_constant_is_error.kpp:49: error: the constexpr variable l is no constant
+struct Tool
+{
+  i32 state = 7;
+  constexpr i32 give(i32 n) const { return n + 1; }
+  constexpr i32 read(i32 n) const { return n + this.state; }
+  constexpr i32 readTwice(i32 n) const { return this.read(n) + n; }
+  constexpr i32 operator()(i32 n) const { return n * this.state; }
+};
+class Shape
+{
+public:
+  virtual i32 area() const { return 1; }
+};
+constexpr i32 giveOfCopy(Tool t, i32 n) { return t.give(n); }
+constexpr i32 readThrough(const Tool& t, i32 n) { return t(n); }
+template<typename F> constexpr i32 callAny(const F& f, i32 n) { return f(n); }
+template<typename F> constexpr i32 callCopy(F f, i32 n) { return f(n); }
+Tool global;
+
+i32 use(i32 n, const Shape& shape)
+{
+  Tool tool;
+  auto addsCopy = [n](i32 x) { return x + n; };
+  auto addsReference = [&n](i32 x) { return x + n; };
+  auto holds = [tool](i32 x) { return tool.give(x); };
+  constexpr i32 a = tool.give(1);
+  constexpr i32 b = tool.read(1);
+  constexpr i32 c = tool.readTwice(1);
+  constexpr i32 d = tool(1);
+  constexpr i32 e = giveOfCopy(tool, 1);
+  constexpr i32 f = readThrough(tool, 1);
+  constexpr i32 g = global.read(1);
+  constexpr i32 h = addsCopy(1);
+  constexpr i32 i = addsReference(1);
+  constexpr i32 j = callAny(addsCopy, 1);
+  constexpr i32 k = callCopy(holds, 1);
+  constexpr i32 l = shape.area();
+  return a + b + c + d + e + f + g + h + i + j + k + l;
+}
+i32 main() { return use(1, Shape()); }

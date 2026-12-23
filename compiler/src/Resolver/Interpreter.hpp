@@ -638,6 +638,12 @@
   // Whether the object e names is of e's class itself, whose virtual functions its type alone tells, and no base's part of another
   // class's object: a variable, a data member or an array's element that is no reference, or a prvalue.
   bool constWholeObject(Expr* e, const TypeContext& ctx);
+  // The value of an object that holds nothing, an empty class's or a lambda's without captures, whatever made it: a copy of it and a
+  // call on it read nothing, so it need be no constant itself ([expr.const] 5.9, 5.13). None for any other class.
+  std::optional<ConstValue> constStateless(const Ty* t, int depth);
+  // The object that e names, unset with its type: one of a class or a closure that the run holds no value of (`tool(4)` of `Tool
+  // tool;`), whose functions run as long as they read nothing of it.
+  std::optional<ConstValue> constUnread(Expr* e, const TypeContext& ctx, const std::optional<ConstPlace>& place);
   // Whether a call of f, a member of its class under subst, is a virtual call: f is virtual there (virtualIn).
   bool constCallsVirtual(FunctionDecl* f, const Subst* subst);
   // Whether f runs on an object whose own class is not known, a base's part (ConstValue::basePart) or none at all: what f's class
