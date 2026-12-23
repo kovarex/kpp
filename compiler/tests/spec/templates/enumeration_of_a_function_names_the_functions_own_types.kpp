@@ -1,0 +1,83 @@
+// spec: the value of an enumerator that a function declares names the function's own types, constants and enumerators declared before it, in a template those of its instance
+// found by Blender: Eigen's gemv_dense_selector (`typedef std::conditional_t<…> ActualDest; enum { EvalToDestAtCompileTime = (ActualDest::InnerStrideAtCompileTime == 1), … };`), 250 errors of every product of a matrix and a vector: no constant until 2026-12-23
+struct Row
+{
+  typedef f64 Scalar;
+  typedef Row Column;
+  enum { isVector = 1, stride = 1, size = -1 };
+  static constexpr i32 count = 40;
+};
+struct Table
+{
+  typedef f64 Scalar;
+  typedef Row Column;
+  enum { isVector = 0, stride = 2, size = 6 };
+  static constexpr i32 count = 50;
+};
+template<typename T> struct Traits { enum { isComplex = 0 }; };
+template<i32 N> struct Show { i32 kind() { return N; } };
+
+template<i32 size, bool condition> struct Storage;
+template<i32 size> struct Storage<size, false> { i32 kind() { return size * 10; } };
+template<i32 size> struct Storage<size, true> { i32 kind() { return size * 10 + 1; } };
+
+// each name of the function's own types in an enumerator's value
+template<typename Dest> i32 through(Dest&)
+{
+  typedef Dest Same;
+  typedef std::Conditional<Dest::isVector, Dest, typename Dest::Column> Actual;
+  typedef typename Dest::Scalar Scalar;
+  using Pointed = std::RemovePointer<Dest*>;
+  enum {
+    same = (Same::stride == 1),
+    direct = Actual::stride,
+    complex = (Traits<Scalar>::isComplex) && (!Traits<Scalar>::isComplex),
+    different = ((!direct) || complex || !same) && (Actual::size != 0),
+    counted = Pointed::count + Actual::count,
+    after
+  };
+  if (!different)
+    return 1000 + Show<counted>().kind() + after;
+  Storage<Actual::size, different> storage;
+  return storage.kind() * 1000 + after;
+}
+
+// in a class of the function's, a lambda and a block, where an enumerator is found before the variable around it
+template<typename Dest> i32 nested(Dest&)
+{
+  typedef typename Dest::Column Actual;
+  struct Inner
+  {
+    typedef Dest Own;
+    enum { value = Actual::stride * 10 + Own::stride };
+  };
+  i32 sum = Show<Inner::value>().kind() * 100;
+  auto ask = [&]
+  {
+    typedef Dest Own;
+    enum { value = Own::stride + 5 };
+    return Show<value>().kind();
+  };
+  constexpr i32 first = 70;
+  {
+    enum { first = 1, second = first + 1 };
+    sum += Show<second>().kind() * 10000 + i32(first);
+  }
+  return sum * 10 + ask() + first * 0;
+}
+
+i32 plain()
+{
+  typedef Table Actual;
+  constexpr i32 more = 3;
+  enum { stride = Actual::stride + more, last = Actual::count };
+  return Show<stride>().kind() * 100 + Show<last>().kind();
+}
+
+i32 main()
+{
+  Row row;
+  Table table;
+  std::println(through(row), " ", through(table));
+  std::println(nested(row), " ", nested(table), " ", plain());
+}

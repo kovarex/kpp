@@ -5946,6 +5946,8 @@ auto GlobalScope::Impl::constFieldDefault(const ConstClassLayout& layout, size_t
   LocalStack params(f);
   for (Decl* p : effectiveParams(layout.decl))
     params.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  if (declaredInFunction(f)) // (`struct S { i32 at = Actual::stride; };` with the function's `using Actual = T;`)
+    pushEnclosingLocals(f, params);
   TypeContext fctx{layout.decl->ownScope ? layout.decl->ownScope : lexicalScopeOf(f), &params, layout.subst.empty() ? nullptr : &layout.subst,
                    f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
   return constMemberFrom(layout.fieldTypes[i], constInitializerOf(f, layout.subst.empty() ? nullptr : &layout.subst), fctx, depth + 1);
@@ -5959,6 +5961,8 @@ auto GlobalScope::Impl::constFieldDefaultOn(const ConstClassLayout& layout, size
   LocalStack params(f);
   for (Decl* p : effectiveParams(layout.decl))
     params.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  if (declaredInFunction(f)) // (`struct S { i32 at = Actual::stride; };` with the function's `using Actual = T;`)
+    pushEnclosingLocals(f, params);
   std::vector<ConstBinding> env;
   ConstBinding alias{constThisSymbol, ConstValue::unset(self.type)};
   alias.type = self.type;
