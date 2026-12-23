@@ -1840,7 +1840,10 @@ auto GlobalScope::Impl::packNamedIn(Node* n, const Subst& s, int depth) -> Decl*
     // 2026-11-30 none, so `View views[] = {View(in)...}` had no length, "an array whose length is no constant")
     case NodeKind::DecltypeType: return first({static_cast<DecltypeType*>(n)->expr});
     case NodeKind::ParenExpr: return first({static_cast<ParenExpr*>(n)->inner});
-    case NodeKind::UnaryExpr: return first({static_cast<UnaryExpr*>(n)->operand});
+    case NodeKind::UnaryExpr:
+      // (`total(ts...) + us`, a part of a pattern: the inner expansion expands its own packs, [temp.variadic] 5. Until
+      // 2026-12-23 `Ts` was found there, so `i32 cells[] = {(total(Ts(2)...) + us)...};` had as many elements as Ts.)
+      return constIsExpansion(static_cast<Expr*>(n)) ? nullptr : first({static_cast<UnaryExpr*>(n)->operand});
     case NodeKind::MemberExpr:
     {
       // (`row.get<Is>()...`: the member's template arguments name the pack too; until 2026-11-22 no pack, the expansion
@@ -2352,7 +2355,10 @@ auto GlobalScope::Impl::constNamesIn(Node* n, std::vector<uint32_t>& out, int de
         out.push_back(x->name.parts[0].symbol);
       return;
     case NodeKind::ParenExpr: constNamesIn(static_cast<ParenExpr*>(n)->inner, out, depth + 1); return;
-    case NodeKind::UnaryExpr: constNamesIn(static_cast<UnaryExpr*>(n)->operand, out, depth + 1); return;
+    case NodeKind::UnaryExpr:
+      if (!constIsExpansion(static_cast<Expr*>(n))) // (an expansion in the pattern expands its own packs, as in packNamedIn)
+        constNamesIn(static_cast<UnaryExpr*>(n)->operand, out, depth + 1);
+      return;
     case NodeKind::BinaryExpr:
       constNamesIn(static_cast<BinaryExpr*>(n)->lhs, out, depth + 1);
       constNamesIn(static_cast<BinaryExpr*>(n)->rhs, out, depth + 1);

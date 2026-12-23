@@ -1,0 +1,48 @@
+// spec: an expansion inside the pattern of another expansion, or of a fold, expands its own packs, which are none of the outer one's ([temp.variadic] 5): in the length of an array, in a constant and at run time
+// found 2026-12-23: `i32 cells[] = {(total(Ts(2)...) + us)...};` had as many elements as Ts, whatever the length of us (307 for 207), and a constant was refused, "the compiler cannot evaluate"
+template<typename... Ts> struct List { };
+template<typename... Ts> constexpr i32 total(Ts... ts) { return (0 + ... + i32(ts)); }
+
+template<typename... Ts, typename... Us> constexpr i32 length(List<Ts...>, Us... us)
+{
+  const i32 cells[] = {(total(Ts(2)...) + us)...};
+  return i32(sizeof(cells) / sizeof(cells[0])) * 100 + cells[0];
+}
+template<typename... Ts, typename... Us> constexpr i32 arguments(List<Ts...>, Us... us) { return total((total(Ts(2)...) * 10 + us)...); }
+template<typename... Ts, typename... Us> constexpr i32 folded(List<Ts...>, Us... us) { return ((total(Ts(2)...) * 10 + us) + ... + 0); }
+template<typename... Ts, typename... Us> constexpr i32 leftOf(List<Ts...>, Us... us) { return (total(Ts(1)...) - ... - us); }
+template<typename... Ts, typename... Us> constexpr i32 rightOf(List<Ts...>, Us... us) { return (us - ... - total(Ts(1)...)); }
+template<typename... Ts> constexpr i32 inLambda(Ts... ts)
+{
+  return [&](auto... us) { const i32 cells[] = {(total(ts...) + us)...}; return i32(sizeof(cells) / sizeof(cells[0])) * 100 + cells[0]; }(1, 2);
+}
+template<typename... Ts> struct Table
+{
+  template<i32... Is> struct Of
+  {
+    static constexpr i32 cells[] = {(total(Ts(2)...) + Is)...};
+    static constexpr i32 length = i32(sizeof(Of::cells) / sizeof(Of::cells[0]));
+  };
+};
+
+template<typename... Ts, typename... Us> void show(List<Ts...> types, Us... us)
+{
+  std::println(length(types, us...), " ", arguments(types, us...), " ", folded(types, us...), " ", leftOf(types, us...), " ", rightOf(types, us...));
+}
+
+i32 main()
+{
+  constexpr i32 lengths[] = {length(List<i32, i8, i64>(), 1, 2), length(List<i32>(), 1, 2), length(List<>(), 1, 2), length(List<i32, i8>(), 1, 2)};
+  constexpr i32 calls[] = {arguments(List<i32, i8, i64>(), 1, 2), arguments(List<i32>(), 1, 2), arguments(List<>(), 1, 2), arguments(List<i32, i8>(), 1, 2)};
+  constexpr i32 folds[] = {folded(List<i32, i8, i64>(), 1, 2), leftOf(List<i32, i8, i64>(), 1, 2), rightOf(List<i32, i8, i64>(), 1, 2)};
+  std::println(lengths[0], " ", lengths[1], " ", lengths[2], " ", lengths[3]);
+  std::println(calls[0], " ", calls[1], " ", calls[2], " ", calls[3]);
+  std::println(folds[0], " ", folds[1], " ", folds[2]);
+  show(List<i32, i8, i64>(), 1, 2);
+  show(List<i32>(), 1, 2);
+  show(List<>(), 1, 2);
+  constexpr i32 lambda = inLambda(1, i8(2), i64(3));
+  std::println(lambda, " ", inLambda(1, i8(2), i64(3)), " ", inLambda(5));
+  std::println(Table<i32, i8, i64>::Of<4, 5>::length, " ", Table<i32, i8, i64>::Of<4, 5>::cells[1], " ", Table<i32>::Of<4, 5, 6>::length, " ", Table<i32>::Of<4, 5, 6>::cells[2]);
+  return 0;
+}
