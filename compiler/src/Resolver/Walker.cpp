@@ -9719,7 +9719,7 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
     std::optional<int64_t> v = impl.constEval(first, ctx());
     if (!v || *v < 0 || size_t(*v) >= def->alternatives.size() || static_cast<VariableDecl*>(def->alternatives[size_t(*v)])->voidAlternative)
       return;
-    Subst s = c->args.empty() ? Subst{} : impl.substFor(c);
+    Subst s = impl.substFor(c);
     const Ty* alternative = impl.declaredTypeOf(def->alternatives[size_t(*v)], s.pairs.empty() ? nullptr : &s, 0);
     checkConstruction(alternative, Span<Expr*>{args.data + 1, uint32_t(args.size() - 1)}, token);
     return;
@@ -17918,7 +17918,8 @@ auto GlobalScope::Impl::Walker::staticCastRefused(Expr* operand, const Ty* from,
     // `requires { static_cast<const Own&>(other); }` held for any two classes.
     if (f != t && f->isKnown() && t->isKnown() && f->kind == TyKind::Class && t->kind == TyKind::Class && !f->isBraceList() && !types.isDependent(f) &&
         !types.isDependent(t) && !impl.isBaseClass(f, t) && !impl.isBaseClass(t, f) && impl.classDefinition(f) && impl.classDefinition(t) &&
-        !hasUnknownBase(impl.classScopeOf(f), 0) && !hasUnknownBase(impl.classScopeOf(t), 0) && !impl.convertsByOperator(f, t, 0, 0, true) &&
+        !hasUnknownBase(impl.classScopeOf(f), 0) && !hasUnknownBase(impl.classScopeOf(t), 0) &&
+        !impl.convertsByOperator(argumentType(operand, from, types), to, 0, 0, true, to->kind == TyKind::RRef) &&
         impl.traitValue("isConvertible", {argumentType(operand, from, types), to}) == false)
       return "static_cast<" + types.toString(to, &impl.symbols) + "> does not convert " + types.toString(f, &impl.symbols) +
              ": neither class derives from the other, and no constructor or conversion function makes the one of the other ([expr.static.cast] 2-4)";
@@ -22026,7 +22027,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
             // `operator<<(Out&, void)`; `u[Stop] = void()` sets it (typeOfBinaryOperator).
             return record(e, types.voidType());
           }
-          Subst s = b->args.empty() ? Subst{} : impl.substFor(b);
+          Subst s = impl.substFor(b);
           const Ty* alt = impl.declaredTypeOf(u->alternatives[size_t(*v)], s.pairs.empty() ? nullptr : &s, 0);
           if (!alt || !alt->isKnown())
             return record(e, types.unknown());

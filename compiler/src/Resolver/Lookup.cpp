@@ -1654,17 +1654,27 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     }
     return false;
   };
-  // (qualifierOnly) A using-declaration of a type alias a class template declares, `using Super::AllocatorType;` with `using
-  // Super = TCompactSetBase<...>;`: the declaration itself, which differs from instance to instance, so that lookupWritten
-  // takes the alias under the arguments of the instance whose member the name is (until 2026-12-01 none: Unreal's
-  // `AllocatorType::RequireRangeCheck` in TCompactSet::RangeCheck was no name).
-  auto usingOfTemplateAlias = [&](const Decl* d)
+  // (qualifierOnly) A using-declaration of a type that differs from instance to instance: one that a class template declares,
+  // `using Super::AllocatorType;` with `using Super = TCompactSetBase<...>;`, or a parameter's, `using typename T::Kind;`. The
+  // declaration itself, so that lookupWritten takes the type under the arguments of the instance whose member the name is
+  // (until 2026-12-01 none: Unreal's `AllocatorType::RequireRangeCheck` in TCompactSet::RangeCheck was no name; until 2026-12-23
+  // an alias alone: "'Kind::two' is not declared" for `using Shape<i32>::Kind;` of an enumeration).
+  auto usingOfInstances = [&](const Decl* d)
   {
-    if (!d || d->kind != NodeKind::UsingNameDecl || static_cast<const UsingNameDecl*>(d)->isEnum)
-      return false;
-    Lookup target = usingTarget(static_cast<const UsingNameDecl*>(d), depth + 1);
-    return target.found == Found::Member && !target.ambiguousWith && plainAliasType(target.decl) && target.foundIn &&
-           target.foundIn->kind == ScopeKind::Class && !sameEverywhere(target.foundIn);
+    bool varies = false;
+    for (int hops = 0; d && d->kind == NodeKind::UsingNameDecl && !static_cast<const UsingNameDecl*>(d)->isEnum && hops < 8; ++hops)
+    {
+      const Lookup target = usingTarget(static_cast<const UsingNameDecl*>(d), depth + 1);
+      if (target.found == Found::Dependent)
+        return d->parent && d->parent->kind == NodeKind::ClassDecl;
+      if (target.found != Found::Member || target.ambiguousWith || !target.foundIn || target.foundIn->kind != ScopeKind::Class)
+        return false;
+      varies = varies || !sameEverywhere(target.foundIn);
+      if (namesScope(target.decl) && target.decl->kind != NodeKind::TemplateParamDecl)
+        return varies;
+      d = target.decl;
+    }
+    return false;
   };
   // (namespaceOnly) Whether a declaration is a namespace, or an alias of one: l is it then.
   auto namesNamespace = [&](Decl* d, Scope* of, Lookup& l)
@@ -1693,7 +1703,7 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       l = Lookup{};
       return false;
     }
-    if (!qualifierOnly || namesScope(l.decl) || usingScope(l.decl, l) || usingOfTemplateAlias(l.decl))
+    if (!qualifierOnly || namesScope(l.decl) || usingScope(l.decl, l) || usingOfInstances(l.decl))
       return true;
     if (l.overloads)
       for (const Entry& e : *l.overloads)
@@ -4314,7 +4324,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
     // specialization its qualifier's arguments pick, as `Base<T>::Inner::tag` written out finds it. Until 2026-12-14 the
     // static lookup's, the primary's member: the primary's Inner::tag and Kind::count where the instance's base is a
     // specialization with its own (spec templates/using_declaration_names_the_member_of_the_specialization_its_arguments_pick).
-    if (step.scope && step.decl && step.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(step.decl)->isEnum &&
+    if (step.decl && step.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(step.decl)->isEnum &&
         step.found == Found::Member && step.foundIn && step.foundIn->kind == ScopeKind::Class && step.foundIn->owner)
     {
       const Ty* self = nullptr;
@@ -4324,17 +4334,15 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       {
         // (named bare: the instance whose code this is, or the base of it the name was found in)
         Subst bs = baseSubstForUnqualified(step, TypeContext{context, locals, around}, depth);
-        if (!bs.empty() || subst)
-          self = selfType(step.foundIn->owner);
-        if (self)
+        self = selfType(step.foundIn->owner);
+        if (self && (!bs.empty() || subst))
           self = substitute(self, bs.empty() ? *around : bs, depth + 1);
       }
       self = self ? types.unqualified(self) : nullptr;
+      const bool known = self && self->kind == TyKind::Class && self->decl && !types.isDependent(self) && classScopeOf(self) == step.foundIn;
       // (a member template's arguments, `This::Box<i8>::tag`, typed where the name is written)
-      Subst ss = self && self->kind == TyKind::Class && self->decl && !types.isDependent(self) && classScopeOf(self) == step.foundIn
-                   ? memberSubst(self, step.foundIn, depth)
-                   : Subst{};
-      const Ty* at = ss.empty() ? nullptr : typeOfTypeDecl(step.decl, step, part, TypeContext{step.foundIn, nullptr, &ss}, depth + 1, &own);
+      const Subst ss = known ? memberSubst(self, step.foundIn, depth) : Subst{};
+      const Ty* at = known ? typeOfTypeDecl(step.decl, step, part, TypeContext{step.foundIn, nullptr, ss.empty() ? nullptr : &ss}, depth + 1, &own) : nullptr;
       at = at ? types.unqualified(types.stripRef(at)) : nullptr;
       if (at && at->decl && !(at->decl->attributes & ATTR_Draft) && !types.isDependent(at))
       {
@@ -4398,6 +4406,10 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
     }
     if (!step.scope)
     {
+      // `using typename T::Kind;`, then `Kind::two` where T is not known: dependent on it, as `T::Kind::two` is.
+      if (step.decl && step.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(step.decl)->isEnum)
+        if (const Lookup target = usingTarget(static_cast<UsingNameDecl*>(step.decl), depth + 1); target.found == Found::Dependent)
+          return target;
       // A variable/function used as a qualifier, or an alias we could not follow.
       return {};
     }

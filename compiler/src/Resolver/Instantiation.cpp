@@ -668,8 +668,8 @@ auto GlobalScope::Impl::bindingType(const VariableDecl* v, uint32_t symbol, cons
       continue;
     if (seen++ == index)
     {
-      Subst s = holder->args.empty() ? Subst{} : substFor(holder);
-      const Ty* mt = declaredTypeOf(m, holder->args.empty() ? subst : &s, 0);
+      const Subst s = substFor(holder); // (a function's class: its instance's arguments)
+      const Ty* mt = declaredTypeOf(m, s.pairs.empty() ? subst : &s, 0);
       return mt && isConst ? types.qualified(mt, true, false) : mt;
     }
   }
@@ -3232,6 +3232,17 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       {
         auto* u = static_cast<UsingNameDecl*>(d);
         const LocalStack ofDeclaration = namesAround(d);
+        auto asWritten = [&]
+        {
+          NamedType written{};
+          written.kind = NodeKind::NamedType;
+          written.name = u->name;
+          return convertType(&written, TypeContext{lexicalScopeOf(d), &ofDeclaration, ctx.subst}, depth + 1);
+        };
+        // `using typename T::Kind;` in a class template that derives from its parameter: the type of T's class. (Until 2026-12-23
+        // a type unknown to every instance, "the member kind has an unknown type".)
+        if (inner.found == Found::Dependent && !lastPart.hasTemplateArgs && d->parent && d->parent->kind == NodeKind::ClassDecl && u->name.parts.size() > 1)
+          return asWritten();
         // `using typename Base<T>::Box;` in a class template, then `Box<i8>`: the member template of the class the qualifier
         // names under the arguments of the instance it is named in, of the specialization they pick, with that class's
         // arguments for its enclosing parameters and the written ones typed where it is named. Until 2026-12-14 the static
@@ -3275,12 +3286,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         bool namesType = target->kind == NodeKind::ClassDecl || target->kind == NodeKind::EnumDecl || target->kind == NodeKind::UsingAliasDecl ||
                          (target->kind == NodeKind::VariableDecl && (target->flags & DF_Typedef));
         if (namesType && d->parent && d->parent->kind == NodeKind::ClassDecl && u->name.parts.size() > 1)
-        {
-          NamedType written{};
-          written.kind = NodeKind::NamedType;
-          written.name = u->name;
-          return convertType(&written, TypeContext{lexicalScopeOf(d), &ofDeclaration, ctx.subst}, depth + 1);
-        }
+          return asWritten();
         return typeOfTypeDecl(inner.decl, inner, u->name.last(), TypeContext{lexicalScopeOf(d), &ofDeclaration, nullptr}, depth + 1);
       }
       return types.unknown();
