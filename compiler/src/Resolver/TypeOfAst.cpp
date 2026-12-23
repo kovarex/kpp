@@ -1144,16 +1144,11 @@ auto GlobalScope::Impl::derivesFrom(const Ty* derived, const Ty* base, int depth
   }
   if (!def || def->kind != NodeKind::ClassDecl)
     return false;
-  DeclContext dc;
-  declContextFor(def, dc);
   // The bases as the instantiation's arguments make them (`Const<Color> : Conditional<..., Value<T>, T>`
   // derives from Color, which the class template alone cannot tell).
-  Subst own = derived->args.empty() ? Subst{} : substFor(derived);
-  for (const ClassDecl::Base& b : static_cast<ClassDecl*>(def)->bases)
-    for (const Ty* bt : baseInstances(b.type, TypeContext{dc.scope, &dc.params, own.pairs.empty() ? nullptr : &own, def->file ? def->file->tokens : nullptr,
-                                                          def->file ? def->file->text : std::string_view()}, 0)) // (a pack of bases: each element)
-      if (bt && derivesFrom(bt, base, depth + 1))
-        return true;
+  for (const Ty* bt : directBaseInstances(types.unqualified(derived), def->ownScope, 0)) // (a pack of bases: each element)
+    if (bt && derivesFrom(bt, base, depth + 1))
+      return true;
   return false;
 }
 

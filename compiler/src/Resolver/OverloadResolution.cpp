@@ -778,11 +778,15 @@ bool GlobalScope::Impl::bindsTemporary(const Ty* reference)
 auto GlobalScope::Impl::bindingFault(const Ty* reference, const Ty* given, bool direct) -> GlobalScope::BindingFault
 {
   using Fault = GlobalScope::BindingFault;
-  if (!reference || !reference->isReference() || !reference->inner || !reference->isKnown() || !given || !given->isKnown() || given->kind == TyKind::Pack ||
-      types.isDependent(reference) || types.isDependent(given) || mentionsUnknown(reference) || mentionsUnknown(given))
+  if (!reference || !reference->isReference() || !reference->inner || !reference->isKnown() || !given || !given->isKnown() || given->kind == TyKind::Pack)
     return Fault::None;
   const Ty* bound = reference->inner;
   const Ty* object = types.stripRef(given);
+  // (most of them: an lvalue of the very type, or a `const T&` of a T)
+  if (given == reference || (reference->kind == TyKind::LRef && bound == types.qualified(object, true, false) && !isVolatileObject(bound)))
+    return Fault::None;
+  if (types.isDependent(reference) || types.isDependent(given) || mentionsUnknown(reference) || mentionsUnknown(given))
+    return Fault::None;
   if (object->kind == TyKind::Void || (bound->kind == TyKind::Function && object->kind == TyKind::Function))
     return Fault::None; // (no value at all; a function, an lvalue that both kinds of reference bind, by the type of a pointer to it)
   const bool lvalueAlone = !bindsTemporary(reference);
@@ -1100,13 +1104,15 @@ auto GlobalScope::Impl::enumOperatorRefused(P op, const Ty* left, const Ty* righ
 
 auto GlobalScope::Impl::castNeeded(const Ty* given, const Ty* to, bool direct) -> std::string
 {
-  if (!given || !to || !given->isKnown() || !to->isKnown() || types.isDependent(given) || types.isDependent(to) || mentionsUnknown(given) || mentionsUnknown(to))
+  if (!given || !to || !given->isKnown() || !to->isKnown())
     return {};
   const Ty* from = types.decay(given);
   const Ty* t = types.unqualified(types.stripRef(to));
-  if (lambdaOf(from) && t->isScalar() && !enumWithConstructors(t))
+  if (from == t || !t->isScalar() || types.isDependent(from) || types.isDependent(t) || mentionsUnknown(from) || mentionsUnknown(t))
+    return {};
+  if (lambdaOf(from) && !enumWithConstructors(t))
     return closureCastNeeded(from, t);
-  if (from == t || !from->isScalar() || !t->isScalar() || conversionRank(from, t, 0, false) < NotViable || enumWithConstructors(t) || enumConversion(from, t, direct))
+  if (!from->isScalar() || conversionRank(from, t, 0, false) < NotViable || enumWithConstructors(t) || enumConversion(from, t, direct))
     return {};
   auto number = [](const Ty* x) { return x->isArithmetic() || x->kind == TyKind::Enum; };
   const bool numbers = number(from) && number(t);
