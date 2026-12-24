@@ -54,12 +54,12 @@ auto GlobalScope::Impl::ranBody(const FunctionDecl* def) -> void
   // elements where a build from scratch has 9, and `valueOf<E::B>()` its instance for the old value, silently
   // (kpp/server_enumerator_values_that_ran_an_edited_function_are_computed_again).
   bool outside = !recordingInto && !constHooks();
-  if (outside || enumeratorValues || layoutsUnderWay)
+  if (outside || enumeratorValues || enumeratorsUnderWay || layoutsUnderWay)
   {
     std::lock_guard lock(ranOutsideMutex);
     if (outside)
       ranOutside.insert(def);
-    if (enumeratorValues)
+    if (enumeratorValues || enumeratorsUnderWay)
       ranForKept(def, readByEnumerations);
     if (layoutsUnderWay)
       ranForKept(def, readByLayouts);
@@ -97,6 +97,34 @@ auto GlobalScope::Impl::ranForKept(const FunctionDecl* def, std::unordered_set<c
 GlobalScope::LayoutReads::LayoutReads() { ++layoutsUnderWay; }
 GlobalScope::LayoutReads::~LayoutReads() { --layoutsUnderWay; }
 
+struct GlobalScope::EnumeratorReads::Noted
+{
+  Impl* impl;
+  const EnumDecl* e;
+  CollectUses reads; // (a computation around this one, another enumeration's or a cached answer's, has them too)
+};
+
+GlobalScope::EnumeratorReads::EnumeratorReads(GlobalScope& global, const EnumDecl* e)
+{
+  ++enumeratorsUnderWay;
+  if (recordingDependencies)
+    noted.reset(new Noted{global.impl, e});
+}
+
+GlobalScope::EnumeratorReads::~EnumeratorReads()
+{
+  --enumeratorsUnderWay;
+  if (!noted)
+    return;
+  // (The names found in a class's scope alone: one found by its symbol is also every other enumeration's enumerator of that
+  // name, and who names an enumerator that an edit changes is found through its walk.)
+  std::lock_guard lock(noted->impl->enumerationReadsMutex);
+  for (const CollectedUse& u : noted->reads.uses)
+    if (u.first == USE_ClassMembers || u.first == USE_MeasuredLayout || u.first == USE_DeclaredType ||
+        (u.first == 0 && isMemberName(RecordedName(reinterpret_cast<uintptr_t>(u.second)))))
+      noted->impl->enumerationReads[noted->e].insert(u);
+}
+
 // (the measurements of the class codegen lays out on this thread, the innermost: GlobalScope::MeasuredLayouts)
 static thread_local std::vector<const Ty*>* measuredInto = nullptr;
 
@@ -111,12 +139,12 @@ auto GlobalScope::Impl::readInitializer(const VariableDecl* def) -> void
   if (!recordingDependencies)
     return;
   bool outside = !recordingInto && !constHooks();
-  if (outside || enumeratorValues || layoutsUnderWay)
+  if (outside || enumeratorValues || enumeratorsUnderWay || layoutsUnderWay)
   {
     std::lock_guard lock(ranOutsideMutex);
     if (outside)
       ranOutside.insert(def);
-    if (enumeratorValues)
+    if (enumeratorValues || enumeratorsUnderWay)
       readByEnumerations.insert(def);
     if (layoutsUnderWay)
       readByLayouts.insert(def);
@@ -496,6 +524,9 @@ auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local, bool
       def = s->owner;
   }
   const Ty* u = nullptr;
+  std::optional<EnumeratorReads> reads;
+  if (def && def->kind == NodeKind::EnumDecl)
+    reads.emplace(*outer, static_cast<EnumDecl*>(def));
   Subst instance = substFor(t); // (an instance's: `template<class T> struct S { enum : T { a }; };`)
   const Subst* own = instance.empty() ? local : &instance;
   if (def && def->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(def)->underlying)

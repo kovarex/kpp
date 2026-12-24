@@ -296,6 +296,7 @@ auto codegen::Emitter::enumeratorValue(EnumeratorDecl* en, const Ty* type) -> in
     bool layoutFailed = false;
     ConstContextScope context(*this, en->parent);
     GlobalScope::clearConstantReason();
+    GlobalScope::EnumeratorReads reads(global, static_cast<EnumDecl*>(en->parent)); // (as those below)
     std::optional<ConstValue> v = global.evaluateEnumerator(en, instance, foldHooks(en, layoutFailed));
     if (!v || v->kind != ConstValue::Kind::Int)
     {
@@ -331,6 +332,10 @@ auto codegen::Emitter::enumeratorValue(EnumeratorDecl* en, const Ty* type) -> in
   for (Decl* p = e; p && !templated; p = p->parent)
     templated = !p->templateParams.empty();
   ArgsScope args(*this, templated ? currentArgs : nullptr);
+  // (the values stay in this emitter, which a server keeps, and whoever names one of them later reads none of what they are
+  // made of: until 2026-12-24 a function's `enum class Size : i32 { Small = small, Large };` kept its Large after an edit of
+  // the constant `small` in another file, silently)
+  GlobalScope::EnumeratorReads reads(global, e);
   if (e)
     for (Decl* d : e->enumerators)
     {

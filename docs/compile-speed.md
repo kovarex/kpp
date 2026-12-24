@@ -468,6 +468,10 @@ elsewhere it lists every root each build. Then, by what changed:
   together are built from scratch, and so is an edit of a constant that a class's layout read (an alignment, a
   bit-field's width), that an enumeration's values read, or that a declared type read (an array bound, a template's
   argument): the server keeps those as they were made.
+- **What an enumeration's values read** besides: the server keeps them, and the type that holds them, as they were
+  computed. An edit of a class that they measure or that one they measure holds (`Bytes = sizeof(Header)`, an
+  offset), of a member that they name (`requires(Entry e) { e.name; }`), of another enumeration's enumerators whose
+  count they take, or of a declared type that they ask for is built from scratch.
 
 Anything else is built from scratch in the server, and the log says why: another kind of declaration changed (a
 class template's or a member template's, an enumeration's head, a virtual function's other than those above), a file was

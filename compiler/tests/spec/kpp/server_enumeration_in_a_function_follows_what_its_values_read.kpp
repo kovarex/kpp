@@ -1,0 +1,188 @@
+// spec: a compile server computes the values of an enumeration that a function declares anew after an edit of a constant or a function that they read
+// found by a table of the edits of what a function's class or enumeration is made from (tools for Blender's conversion): the first edit was followed, the next one was not, silently
+// steps: any
+//--- step: a constant and a function in another file
+i32 main()
+{
+  std::println(plain(), " ", given(), " ", inLambda(), " ", Reader().get());
+  return 0;
+}
+// expect: 5 5 5 11
+//--- file: code.kpp
+i32 plain()
+{
+  enum class Size : i32 { Small = small, Large };
+  return i32(Size::Large);
+}
+template<typename E>
+i32 large() { return i32(E::Large); }
+i32 given()
+{
+  enum class Size : i32 { Small = small, Large };
+  return large<Size>();
+}
+i32 inLambda()
+{
+  enum class Size : i32 { Small = small, Large };
+  auto get = [] { return i32(Size::Large); };
+  return get();
+}
+struct Reader
+{
+  i32 get() const
+  {
+    enum class Size : i32 { Small = twice(small) + 2, Large };
+    return i32(Size::Large);
+  }
+};
+//--- file: numbers.kpp
+constexpr i32 small = 4;
+constexpr i32 twice(i32 x) { return x * 2; }
+//--- step: the constant edited
+i32 main()
+{
+  std::println(plain(), " ", given(), " ", inLambda(), " ", Reader().get());
+  return 0;
+}
+// expect: 9 9 9 19
+//--- file: code.kpp
+i32 plain()
+{
+  enum class Size : i32 { Small = small, Large };
+  return i32(Size::Large);
+}
+template<typename E>
+i32 large() { return i32(E::Large); }
+i32 given()
+{
+  enum class Size : i32 { Small = small, Large };
+  return large<Size>();
+}
+i32 inLambda()
+{
+  enum class Size : i32 { Small = small, Large };
+  auto get = [] { return i32(Size::Large); };
+  return get();
+}
+struct Reader
+{
+  i32 get() const
+  {
+    enum class Size : i32 { Small = twice(small) + 2, Large };
+    return i32(Size::Large);
+  }
+};
+//--- file: numbers.kpp
+constexpr i32 small = 8;
+constexpr i32 twice(i32 x) { return x * 2; }
+//--- step: the constant as it was
+i32 main()
+{
+  std::println(plain(), " ", given(), " ", inLambda(), " ", Reader().get());
+  return 0;
+}
+// expect: 5 5 5 11
+//--- file: code.kpp
+i32 plain()
+{
+  enum class Size : i32 { Small = small, Large };
+  return i32(Size::Large);
+}
+template<typename E>
+i32 large() { return i32(E::Large); }
+i32 given()
+{
+  enum class Size : i32 { Small = small, Large };
+  return large<Size>();
+}
+i32 inLambda()
+{
+  enum class Size : i32 { Small = small, Large };
+  auto get = [] { return i32(Size::Large); };
+  return get();
+}
+struct Reader
+{
+  i32 get() const
+  {
+    enum class Size : i32 { Small = twice(small) + 2, Large };
+    return i32(Size::Large);
+  }
+};
+//--- file: numbers.kpp
+constexpr i32 small = 4;
+constexpr i32 twice(i32 x) { return x * 2; }
+//--- step: the function edited
+i32 main()
+{
+  std::println(plain(), " ", given(), " ", inLambda(), " ", Reader().get());
+  return 0;
+}
+// expect: 5 5 5 15
+//--- file: code.kpp
+i32 plain()
+{
+  enum class Size : i32 { Small = small, Large };
+  return i32(Size::Large);
+}
+template<typename E>
+i32 large() { return i32(E::Large); }
+i32 given()
+{
+  enum class Size : i32 { Small = small, Large };
+  return large<Size>();
+}
+i32 inLambda()
+{
+  enum class Size : i32 { Small = small, Large };
+  auto get = [] { return i32(Size::Large); };
+  return get();
+}
+struct Reader
+{
+  i32 get() const
+  {
+    enum class Size : i32 { Small = twice(small) + 2, Large };
+    return i32(Size::Large);
+  }
+};
+//--- file: numbers.kpp
+constexpr i32 small = 4;
+constexpr i32 twice(i32 x) { return x * 3; }
+//--- step: the function as it was
+i32 main()
+{
+  std::println(plain(), " ", given(), " ", inLambda(), " ", Reader().get());
+  return 0;
+}
+// expect: 5 5 5 11
+//--- file: code.kpp
+i32 plain()
+{
+  enum class Size : i32 { Small = small, Large };
+  return i32(Size::Large);
+}
+template<typename E>
+i32 large() { return i32(E::Large); }
+i32 given()
+{
+  enum class Size : i32 { Small = small, Large };
+  return large<Size>();
+}
+i32 inLambda()
+{
+  enum class Size : i32 { Small = small, Large };
+  auto get = [] { return i32(Size::Large); };
+  return get();
+}
+struct Reader
+{
+  i32 get() const
+  {
+    enum class Size : i32 { Small = twice(small) + 2, Large };
+    return i32(Size::Large);
+  }
+};
+//--- file: numbers.kpp
+constexpr i32 small = 4;
+constexpr i32 twice(i32 x) { return x * 2; }
