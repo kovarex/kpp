@@ -1849,13 +1849,15 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   // the class's scope, its members and bases ([basic.lookup.unqual]): `int value = 3; class Local {
   // int value = 7; int get() { return value; } };` is the member (until 2026-11-05 the local, which
   // codegen built as a global). The locals of each such class's function are searched once the
-  // search has passed the class's scope (LocalStack::classFrames); where the search does not pass
-  // the innermost class's (a lookup from another context), every local comes first, as before.
+  // search has passed the class's scope (LocalStack::classFrames), the innermost that the context is in (a base clause of a
+  // class is not in that class); where the search passes none (a lookup from another context), every local comes first.
   size_t frames = 0;
   if (locals && !locals->classFrames.empty())
     for (Scope* s = context; s && !frames; s = s->parent)
-      if (s == locals->classFrames.back().classScope)
-        frames = locals->classFrames.size();
+      if (s->kind == ScopeKind::Class)
+        for (size_t k = locals->classFrames.size(); k > 0 && !frames; --k)
+          if (s == locals->classFrames[k - 1].classScope)
+            frames = k;
   if (locals && inLocals(locals->items.size(), frames ? locals->classFrames[frames - 1].floor : 0))
     return out;
   // The declarations of the name at the namespace s that are private to lists of functions and classes the code is of

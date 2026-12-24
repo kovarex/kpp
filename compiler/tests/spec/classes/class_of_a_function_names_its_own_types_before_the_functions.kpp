@@ -1,0 +1,89 @@
+// spec: in a class that a function declares, a member's type names what the class declares before what the function does ([basic.lookup.unqual])
+// found by a test of aliases that a block declares again: `using Item = f64; struct Kept { using Item = i8; Item item; };` in a function had an f64 for its member, silently
+template<typename T> struct Box { T x = {}; static constexpr i32 n = i32(sizeof(T)); };
+// Each member of a class that a function declares names the class's own type of the name.
+i32 plain()
+{
+  using Item = f64;
+  struct Cell { i64 wide[4] = {}; };
+  constexpr i32 count = 9;
+  struct Kept
+  {
+    using Item = i8;
+    struct Cell { i16 narrow = 0; };
+    enum { count = 3 };
+    Item item = 1;
+    Item items[count] = {};
+    Cell cell = {};
+    Box<Item> box = {};
+    Item given(Item value) const { return value; }
+    i32 inside() const
+    {
+      Item local = 2;
+      Item locals[count] = {};
+      Box<Item> made = {};
+      return i32(sizeof(local) + sizeof(locals) * 10 + sizeof(made) * 100) + i32(sizeof(Item)) * 1000 + Box<Item>::n * 10000;
+    }
+  };
+  Kept kept;
+  std::println(sizeof(kept.item), " ", sizeof(kept.items), " ", sizeof(kept.cell), " ", sizeof(kept.box), " ", sizeof(kept.given(1)), " ", kept.inside(), " ",
+               sizeof(Item), " ", sizeof(Cell));
+  return i32(sizeof(Kept));
+}
+// The same in a function template, whose instance's types the function's names are.
+template<typename T> i32 inTemplate()
+{
+  using Item = T;
+  struct Kept
+  {
+    using Item = Box<T>;
+    typedef i16 Small;
+    Item item = {};
+    Small small = 0;
+    Item given() const { return this.item; }
+    // (a class in it: its base clause is in Kept's scope, its members in its own)
+    struct Deeper : Item
+    {
+      using Item = Small;
+      Item inner = 5;
+      Item twice() const { return Item(this.inner * 2); }
+    };
+    Deeper deeper = {};
+  };
+  Kept kept;
+  std::println(sizeof(kept.item), " ", sizeof(kept.given().x), " ", sizeof(kept.deeper.inner), " ", sizeof(kept.deeper.twice()), " ", kept.deeper.twice(), " ",
+               sizeof(kept.deeper.x), " ", sizeof(Item));
+  return i32(sizeof(Kept));
+}
+// A name that the class does not declare is the function's, one declared after the class is not in sight.
+struct Later { i64 a = 1; i64 b = 2; };
+i32 around()
+{
+  using Outer = i16;
+  struct Kept
+  {
+    Outer outer = 1;
+    Later later = {};
+    Outer get() const { return this.outer; }
+  };
+  using Later = i8;
+  Later small = 1;
+  return i32(sizeof(Kept().outer)) + i32(sizeof(Kept().later)) * 10 + i32(sizeof(small)) * 1000;
+}
+i32 main()
+{
+  std::println(plain());
+  std::println(inTemplate<i32>());
+  std::println(inTemplate<f64>());
+  std::println(around());
+  auto inLambda = [](auto given) {
+    using Item = decltype(given);
+    struct Kept
+    {
+      using Item = i8;
+      Item item = 0;
+    };
+    return i32(sizeof(Item));
+  };
+  std::println(inLambda(2.5));
+}

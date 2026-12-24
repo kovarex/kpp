@@ -1,0 +1,49 @@
+// spec: `Base::operator=(other)` with a Base that is a partial specialization's instance chooses among its own and those its using-declarations bring from a base template, each with its instance's types ([over.ics.rank] 4)
+// found by Eigen's blocks (`Block::operator=` through BlockImpl and BlockImpl_dense, whose `using Base::operator=;` brings MatrixBase's): the base's base's was called
+template<typename D> struct Root { i32 operator=(const Root &) { return 2; } };
+template<typename X, bool Direct = true> struct Impl : Root<X>
+{
+  typedef Root<X> Base;
+  using Base::operator=;
+  i32 operator=(const Impl &) { return 3; }
+};
+template<typename X> struct Impl<X, true> : Root<X>
+{
+  typedef Root<X> Base;
+  using Base::operator=;
+  i32 operator=(const Impl &) { return 4; }
+};
+template<typename X> struct Block : Impl<X>
+{
+  typedef Impl<X> Base;
+  i32 operator=(const Block &other) { return Base::operator=(other); }
+};
+template<typename X> struct Bare : Impl<X>
+{
+  typedef Impl<X> Base;
+  i32 operator=(const Bare &other) { const Impl<X> &it = other; return Base::operator=(it); }
+};
+struct Plain : Impl<i32>
+{
+  typedef Impl<i32> Base;
+  i32 operator=(const Plain &other) { return Base::operator=(other); }
+};
+template<typename X> struct Named : Impl<X>
+{
+  i32 operator=(const Named &other) { return Impl<X>::operator=(other); }
+};
+template<typename X> struct Through : Impl<X>
+{
+  typedef Impl<X> Base;
+  using Base::operator=;
+  i32 operator=(const Through &other) { return this.Base::operator=(other); }
+};
+i32 main()
+{
+  Block<i32> a;
+  Bare<i32> c;
+  Plain p;
+  Named<i32> n;
+  Through<i32> t;
+  std::println(a.operator=(a), " ", c.operator=(c), " ", p.operator=(p), " ", n.operator=(n), " ", t.operator=(t));
+}

@@ -15570,7 +15570,8 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       return t;
     }
     // `save(t)` in a member of a class with `using Vector2::save;` beside its own save overloads.
-    Subst usingArgs;
+    // (What the instance's lookup brought: the arguments of its bases too, whose functions its using-declarations name.)
+    Subst usingArgs = l.decl && l.decl == viaInstance.decl ? viaInstance.subst : Subst{};
     std::shared_ptr<std::vector<Entry>> usingMerged;
     if (!n->name.qualified() && l.found == Found::Member && l.foundIn && l.foundIn->kind == ScopeKind::Class)
     {

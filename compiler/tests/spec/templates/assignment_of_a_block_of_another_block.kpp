@@ -1,0 +1,149 @@
+// spec: an assignment that several classes pass on to their bases, each with `using Base::operator=;` beside a copy assignment and a template of its own, calls each class's in turn ([namespace.udecl] 14)
+// found by Eigen's `a.row(0) = m.row(1);`: Block, BlockImpl, BlockImpl_dense, MapBase and MatrixBase
+// (clang++ gives this output; g++ 16 calls the assignments of another type ambiguous: the function templates that hide each other have other result types.)
+enum { ReadOnly, Write };
+template<typename D> struct Traits;
+template<typename T> struct Traits<const T> : Traits<T> {};
+template<typename D> class DenseBase
+{
+public:
+  D &derived() { return static_cast<D &>(this); }
+  const D &derived() const { return static_cast<const D &>(this); }
+  template<typename O> D &operator=(const DenseBase<O> &other);
+  D &operator=(const DenseBase &other);
+};
+template<typename D> class MatrixBase : public DenseBase<D>
+{
+public:
+  typedef DenseBase<D> Base;
+  using Base::derived;
+  D &operator=(const MatrixBase &other);
+  template<typename O> D &operator=(const DenseBase<O> &other);
+};
+template<typename D> template<typename O> D &DenseBase<D>::operator=(const DenseBase<O> &other) { this.derived().put(other.derived().get() + 1000); return this.derived(); }
+template<typename D> D &DenseBase<D>::operator=(const DenseBase &other) { this.derived().put(other.derived().get() + 2000); return this.derived(); }
+template<typename D> D &MatrixBase<D>::operator=(const MatrixBase &other) { this.derived().put(other.derived().get() + 3000); return this.derived(); }
+template<typename D> template<typename O> D &MatrixBase<D>::operator=(const DenseBase<O> &other) { this.derived().put(other.derived().get() + 4000); return this.derived(); }
+
+struct Dense {};
+template<typename D> struct DenseExpr { using type = MatrixBase<D>; };
+template<typename D, i32 Level = Traits<D>::write ? Write : ReadOnly> class MapBase;
+template<typename D> class MapBase<D, ReadOnly> : public DenseExpr<D>::type
+{
+public:
+  typedef typename DenseExpr<D>::type Base;
+  using Base::derived;
+  using Base::operator=;
+};
+template<typename D> class MapBase<D, Write> : public MapBase<D, ReadOnly>
+{
+  typedef MapBase<D, ReadOnly> ReadOnlyMapBase;
+public:
+  typedef MapBase<D, ReadOnly> Base;
+  using Base::derived;
+  D &operator=(const MapBase &other) { ReadOnlyMapBase::Base::operator=(other); return this.derived(); }
+  using ReadOnlyMapBase::Base::operator=;
+};
+template<typename X, i32 N, typename Kind> class BlockImpl;
+template<typename X, i32 N, bool Inner = false> class Block;
+template<typename X, i32 N, bool Inner, bool Direct = Traits<X>::direct> class BlockImplDense : public DenseExpr<Block<X, N, Inner>>::type
+{
+public:
+  typedef typename DenseExpr<Block<X, N, Inner>>::type Base;
+  using Base::operator=;
+  BlockImplDense &operator=(const BlockImplDense &other) { Base::operator=(other); return this; }
+  template<typename O> BlockImplDense &operator=(const DenseBase<O> &other) { Base::operator=(other.derived()); return this; }
+  BlockImplDense(const BlockImplDense &) = default;
+  X &of;
+  BlockImplDense(X &x) : of(x) {}
+};
+template<typename X, i32 N, bool Inner> class BlockImplDense<X, N, Inner, true> : public MapBase<Block<X, N, Inner>>
+{
+public:
+  typedef MapBase<Block<X, N, Inner>> Base;
+  using Base::operator=;
+  BlockImplDense &operator=(const BlockImplDense &other) { Base::operator=(other); return this; }
+  template<typename O> BlockImplDense &operator=(const DenseBase<O> &other) { Base::operator=(other.derived()); return this; }
+  BlockImplDense(const BlockImplDense &) = default;
+  X &of;
+  BlockImplDense(X &x) : of(x) {}
+};
+template<typename X, i32 N, bool Inner> class BlockImplOf;
+template<typename X, i32 N> class BlockImpl<X, N, Dense> : public BlockImplDense<X, N, false>
+{
+  typedef BlockImplDense<X, N, false> Impl;
+public:
+  typedef Impl Base;
+  using Base::operator=;
+  BlockImpl &operator=(const BlockImpl &other) { Base::operator=(other); return this; }
+  template<typename O> BlockImpl &operator=(const DenseBase<O> &other) { Base::operator=(other.derived()); return this; }
+  BlockImpl(const BlockImpl &) = default;
+  BlockImpl(X &x) : Impl(x) {}
+};
+template<typename X, i32 N, bool Inner> struct Traits<Block<X, N, Inner>> { using Kind = Dense; enum { write = Traits<X>::write, direct = Traits<X>::direct }; };
+template<typename X, i32 N, bool Inner> class Block : public BlockImpl<X, N, typename Traits<X>::Kind>
+{
+  typedef BlockImpl<X, N, typename Traits<X>::Kind> Impl;
+public:
+  typedef Impl Base;
+  using Base::derived;
+  using Base::operator=;
+  Block &operator=(const Block &other) { Base::operator=(other); return this; }
+  template<typename O> Block &operator=(const DenseBase<O> &other) { Base::operator=(other.derived()); return this; }
+  Block(const Block &) = default;
+  Block(X &x) : Impl(x) {}
+  i32 get() const { return this.of.get() + N; }
+  void put(i32 v) { this.of.put(v); }
+};
+class Plain;
+template<> struct Traits<Plain> { using Kind = Dense; enum { write = 1, direct = 1 }; };
+class Plain : public MatrixBase<Plain>
+{
+  i32 value;
+public:
+  using MatrixBase<Plain>::operator=;
+  Plain(i32 v) : value(v) {}
+  i32 get() const { return this.value; }
+  void put(i32 v) { this.value = v; }
+};
+template<typename P, i32 Options, typename S> class Map;
+template<typename P, i32 Options, typename S> struct Traits<Map<P, Options, S>> : Traits<P> { using Kind = Dense; enum { write = 1, direct = 1 }; };
+template<typename P, i32 Options, typename S> class Map : public MapBase<Map<P, Options, S>>
+{
+public:
+  typedef MapBase<Map<P, Options, S>> Base;
+  using Base::operator=;
+  Map &operator=(const Map &other) { Base::operator=(other); return this; }
+  template<typename O> Map &operator=(const DenseBase<O> &other) { Base::operator=(other.derived()); return this; }
+  P &of;
+  Map(P &p) : of(p) {}
+  i32 get() const { return this.of.get() + 7; }
+  void put(i32 v) { this.of.put(v); }
+};
+template<i32 O, i32 I> struct Stride {};
+i32 main()
+{
+  Plain a(1), b(2);
+  Block<Plain, 10> x(a), y(b);
+  Block<Plain, 20> z(b);
+  x = y;
+  std::println(a.get());
+  x = b;
+  std::println(a.get());
+  x = z;
+  std::println(a.get());
+  Block<Block<Plain, 10>, 5> deep(x);
+  deep = z;
+  std::println(a.get());
+  Map<Plain, 0, Stride<0, 0>> m(b);
+  Block<Map<Plain, 0, Stride<0, 0>>, 10> k(m);
+  x = k;
+  std::println(a.get());
+  k = x;
+  std::println(b.get());
+  m = x;
+  std::println(b.get());
+  Block<const Plain, 10> c(b);
+  x = c;
+  std::println(a.get());
+}
