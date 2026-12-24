@@ -2498,9 +2498,43 @@ std::vector<const Ty*> GlobalScope::forgetTypesFromWalks(const std::vector<const
   impl->forgetDeclaredAnswers(); // (one may hold a type forgotten here)
   std::vector<const Ty*> before;
   for (const Decl* d : decls)
-  {
     before.push_back(impl->declaredTypeOf(const_cast<Decl*>(d), nullptr, 0));
+  for (const Decl* d : decls)
+  {
     const_cast<Decl*>(d)->cachedType.store(nullptr, std::memory_order_release);
+    // What the old walk gave the expressions it is made from goes too: a walk of another file that asks first would make the old type
+    // of them again. (Until 2026-12-23 it did: `auto ONE = &take;` kept the type it had before an edit gave take another one, in about
+    // one of five builds: spec kpp/server_type_that_a_walk_gave_an_expression_is_the_edits_for_every_walk.)
+    auto forget = [](Node* type)
+    {
+      if (type)
+        forEachNode(type, [](Node* n)
+        {
+          if (n->kind == NodeKind::DecltypeType)
+            if (Expr* e = static_cast<DecltypeType*>(n)->expr)
+              e->ty = nullptr;
+        });
+    };
+    if (d->kind == NodeKind::VariableDecl)
+    {
+      auto* v = static_cast<const VariableDecl*>(d);
+      forget(v->type);
+      if (v->init)
+        v->init->ty = nullptr;
+    }
+    else if (d->kind == NodeKind::UsingAliasDecl)
+      forget(static_cast<const UsingAliasDecl*>(d)->type);
+    else if (d->kind == NodeKind::FunctionDecl)
+    {
+      auto* f = static_cast<const FunctionDecl*>(d);
+      forget(f->returnType);
+      forget(f->trailingReturn);
+      if (!f->name.empty())
+        forget(f->name.last().convType);
+      for (Decl* p : f->params)
+        if (p && p->kind == NodeKind::ParamDecl)
+          forget(static_cast<ParamDecl*>(p)->type);
+    }
     if (Dependencies* deps = d->typeDependencies.load(std::memory_order_acquire))
     {
       {
@@ -7100,16 +7134,45 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
 
 namespace
 {
+  // What decisionsUnder gives for a name read as a type that names one, whichever: what reads a declared type is followed by it.
+  const void* const namesType = reinterpret_cast<const void*>(uintptr_t(8)); // (no node's address)
+  // What it gives for an expression's type, told from a node's address, and the type of one given (null for another).
+  const void* decidedType(const Ty* t) { return reinterpret_cast<const void*>(reinterpret_cast<uintptr_t>(t) | 2); }
+  const Ty* typeDecided(const void* d)
+  {
+    const auto v = reinterpret_cast<uintptr_t>(d);
+    return v > 8 && (v & 3) == 2 ? reinterpret_cast<const Ty*>(v & ~uintptr_t(3)) : nullptr;
+  }
+
   // What a walk decided in the nodes under the roots, in their order (GlobalScope::Decisions): the declaration a name or a
   // member was found to be, the function an operator, an object's call or a subscript calls, a call's template arguments.
-  // A decision that is a node under the roots (a local, a parameter) is given as its place among them, so that an instance's
+  // And the type it gave each expression, which the evaluator and a declared type take where a walk gave one.
+  // A decision that is a declaration under the roots (a local, a parameter) is given as its place among them, so that an instance's
   // new copy, whose nodes are its own, decides alike where its old one did.
   std::vector<const void*> decisionsUnder(std::initializer_list<Node*> roots)
   {
     std::unordered_map<const void*, size_t> own;
     for (Node* root : roots)
       if (root)
-        forEachNode(root, [&](Node* n) { own.emplace(n, own.size()); });
+        forEachNode(root, [&](Node* n)
+        {
+          if (n->kind >= NodeKind::NamespaceDecl && n->kind <= NodeKind::ImportDecl)
+            own.emplace(n, own.size());
+        });
+    // Whether a type is made of a closure, or of a class that the roots declare: another type in a new copy.
+    std::unordered_map<const Ty*, bool> ofOwn;
+    std::function<bool(const Ty*)> madeOfOwn = [&](const Ty* t)
+    {
+      if (!t)
+        return false;
+      if (t->kind == TyKind::Lambda || (t->decl && own.count(t->decl)))
+        return true;
+      if (auto it = ofOwn.find(t); it != ofOwn.end())
+        return it->second;
+      ofOwn.emplace(t, false);
+      const bool made = madeOfOwn(t->inner) || std::any_of(t->args.begin(), t->args.end(), madeOfOwn);
+      return ofOwn[t] = made;
+    };
     std::vector<const void*> out;
     auto decided = [&](const void* d)
     {
@@ -7123,6 +7186,22 @@ namespace
           switch (n->kind)
           {
             case NodeKind::NameExpr: decided(static_cast<NameExpr*>(n)->resolved); break;
+            // (`sizeof(limit)`, `Num<LIMIT>`: read as a type, the name of a value. Until 2026-12-23 not compared: the old constraint
+            // `requires (sizeof(T) == sizeof(limit))` still chose the overload after an edit of limit's type, and the old size of
+            // `template<typename T, i32 N = i32(sizeof(limit))>` stayed, silently: spec
+            // kpp/server_name_in_a_declared_type_that_is_another_or_back_is_read_again)
+            case NodeKind::NamedType:
+            {
+              const Decl* r = static_cast<NamedType*>(n)->resolved;
+              const bool value = r && (r->kind == NodeKind::ParamDecl || r->kind == NodeKind::EnumeratorDecl || r->kind == NodeKind::FunctionDecl ||
+                                       (r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef)) ||
+                                       (r->kind == NodeKind::TemplateParamDecl && !static_cast<const TemplateParamDecl*>(r)->isType));
+              if (value)
+                decided(r);
+              else
+                out.push_back(r ? namesType : nullptr);
+              break;
+            }
             case NodeKind::MemberExpr: decided(static_cast<MemberExpr*>(n)->resolved); break;
             case NodeKind::UnaryExpr: decided(static_cast<UnaryExpr*>(n)->callee); break;
             case NodeKind::BinaryExpr: decided(static_cast<BinaryExpr*>(n)->callee); break;
@@ -7142,24 +7221,42 @@ namespace
             case NodeKind::NoexceptExpr: out.push_back(reinterpret_cast<const void*>(uintptr_t(static_cast<NoexceptExpr*>(n)->value + 2))); break;
             default: break;
           }
+          // (Until 2026-12-23 not compared, SILENT where another file's walk came first: `requires (sizeof(made()) == 4)` of a made()
+          // that returns an alias, given another type, still chose the overload: spec
+          // kpp/server_type_that_a_walk_gave_an_expression_is_the_edits_for_every_walk)
+          if (n->kind >= NodeKind::NameExpr)
+          {
+            const Ty* t = static_cast<Expr*>(n)->ty;
+            out.push_back(!t || !t->isKnown() ? nullptr : madeOfOwn(t) ? namesType : decidedType(t));
+          }
         });
     return out;
   }
 
   // The nodes that a declaration's declared type is made from (an alias's or a variable's type, a data member's width and
-  // alignment, a function's return and parameter types and its conditions, a template's parameters, a class's bases and
-  // alignment, an enumeration's values), and the others: a function's body, its member initializers and default arguments, a
-  // variable's initializer. A class's or an enumeration's members are walks of their own.
+  // alignment, a function's return and parameter types and its conditions, a template's parameters and requires clause, the
+  // arguments a specialization's name gives, a class's bases and alignment, an enumeration's values), and the others: a
+  // function's body, its member initializers and default arguments, a variable's initializer. A class's or an enumeration's
+  // members are walks of their own.
   void nodesOfWalk(const Decl* d, std::vector<Node*>& typeNodes, std::vector<Node*>& restNodes)
   {
     typeNodes.insert(typeNodes.end(), d->templateParams.begin(), d->templateParams.end());
+    auto named = [&](const QualifiedName& name) // (`operator Held<decltype(limit)>()`, `struct Size<i32(sizeof(limit))>`)
+    {
+      for (const NamePart& part : name.parts)
+      {
+        typeNodes.push_back(part.convType);
+        typeNodes.insert(typeNodes.end(), part.templateArgs.begin(), part.templateArgs.end());
+      }
+    };
     switch (d->kind)
     {
       case NodeKind::UsingAliasDecl: typeNodes.push_back(static_cast<const UsingAliasDecl*>(d)->type); break;
       case NodeKind::VariableDecl:
       {
         auto* v = static_cast<const VariableDecl*>(d);
-        typeNodes.insert(typeNodes.end(), {v->type, v->bitfield, v->alignment});
+        typeNodes.insert(typeNodes.end(), {v->type, v->requiresClause, v->bitfield, v->alignment});
+        named(v->name);
         restNodes.push_back(v->init);
         break;
       }
@@ -7168,6 +7265,7 @@ namespace
         auto* f = static_cast<const FunctionDecl*>(d);
         typeNodes.insert(typeNodes.end(),
                          {f->returnType, f->trailingReturn, f->requiresClause, f->condition, f->explicitCondition, f->noexceptCondition});
+        named(f->name);
         for (Decl* p : f->params)
           if (p && p->kind == NodeKind::ParamDecl)
           {
@@ -7182,7 +7280,8 @@ namespace
       case NodeKind::ClassDecl:
         for (const ClassDecl::Base& b : static_cast<const ClassDecl*>(d)->bases)
           typeNodes.push_back(b.type);
-        typeNodes.push_back(static_cast<const ClassDecl*>(d)->alignment);
+        typeNodes.insert(typeNodes.end(), {static_cast<const ClassDecl*>(d)->requiresClause, static_cast<const ClassDecl*>(d)->alignment});
+        named(static_cast<const ClassDecl*>(d)->name);
         break;
       case NodeKind::EnumDecl:
         typeNodes.push_back(static_cast<const EnumDecl*>(d)->underlying);
@@ -7284,17 +7383,44 @@ namespace
     const Shapes made = shapesUnder(typeNodes);
     shapes = under(made.nodes);
     for (VariableDecl* v : made.variables)
-      shapes.push_back(typeOf(v));
+    {
+      const Ty* t = typeOf(v);
+      shapes.push_back(t ? decidedType(t) : nullptr);
+    }
+  }
+
+  // Whether two types are one, but for classes that an edit took out and put in again under their names (moved within a file, given
+  // another base: replaced says so of two): what read such a class's members or its size is found by that (USE_ClassMembers).
+  bool sameButReplaced(const Ty* a, const Ty* b, const std::function<bool(const Decl*, const Decl*)>& replaced)
+  {
+    if (a == b)
+      return true;
+    if (!a || !b || a->kind != b->kind || a->bits != b->bits || a->isUnsigned != b->isUnsigned || a->isConst != b->isConst ||
+        a->isVolatile != b->isVolatile || a->variadic != b->variadic || a->count != b->count || a->value != b->value || a->args.size() != b->args.size())
+      return false;
+    if (a->decl != b->decl && !((a->kind == TyKind::Class || a->kind == TyKind::MemberPointer) && replaced(a->decl, b->decl)))
+      return false;
+    for (size_t i = 0; i < a->args.size(); ++i)
+      if (!sameButReplaced(a->args[i], b->args[i], replaced))
+        return false;
+    return sameButReplaced(a->inner, b->inner, replaced);
   }
 
   // Whether a decision an old walk made (not null) is not the one made now: what read it without a lookup of its own read
-  // another answer. (One the old walk did not make, a body grafted in since, no one read.)
-  bool decidedAnew(const std::vector<const void*>& before, const std::vector<const void*>& now)
+  // another answer. (One the old walk did not make, a body grafted in since, no one read. But in the nodes of a declared type,
+  // declared, it was the error of a name not found, which made the type unknown to whoever read it: until 2026-12-23
+  // `i32 all[sizeof(limit())]` and `using Limits = Held<decltype(limit())>` kept the unknown type once limit was back, silently in the
+  // array's case, spec kpp/server_name_in_a_declared_type_that_is_another_or_back_is_read_again.) A name of a type that is another
+  // type's now, or none's, is followed by the declared types.
+  bool decidedAnew(const std::vector<const void*>& before, const std::vector<const void*>& now, bool declared,
+                   const std::function<bool(const Decl*, const Decl*)>& replaced)
   {
+    auto decided = [](const void* d) { return d && d != namesType; };
     if (before.size() != now.size())
-      return std::any_of(before.begin(), before.end(), [](const void* d) { return d != nullptr; });
+      return std::any_of(before.begin(), before.end(), decided);
     for (size_t i = 0; i < before.size(); ++i)
-      if (before[i] && before[i] != now[i])
+      if (before[i] != now[i] && (decided(before[i]) || (decided(now[i]) && (declared || before[i]))) &&
+          !(typeDecided(before[i]) && typeDecided(now[i]) && sameButReplaced(typeDecided(before[i]), typeDecided(now[i]), replaced)))
         return true;
     return false;
   }
@@ -7362,6 +7488,11 @@ bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
       name = writtenName(const_cast<Decl*>(d));
     return Impl::locationOf(d->file, d->token) + ": the walk of " + name;
   };
+  const std::function<bool(const Decl*, const Decl*)> replaced = [&](const Decl* a, const Decl* b)
+  {
+    return a && b && a->kind == NodeKind::ClassDecl && b->kind == NodeKind::ClassDecl &&
+           qualifiedName(const_cast<Decl*>(a)) == qualifiedName(const_cast<Decl*>(b));
+  };
   // (the one named of several is the first in the program's order, whichever order the units or the threads come in)
   auto at = [](const Decl* x) { return std::make_pair(x && x->file ? x->file->index : UINT32_MAX, x ? x->token : UINT32_MAX); };
   // A declared type that read a decision made anew: what its readers have may be the old one's (a type its readers' walks
@@ -7385,11 +7516,12 @@ bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
       });
     else if (Node* copy = instanceCopy(static_cast<const Impl::InstanceRecord*>(u.instance)))
       rest = decisionsUnder({copy});
-    if (u.walk && decidedAnew(u.declared, declared) && (!declaredAnew || at(u.walk) < at(declaredAnew)))
+    // (an edited enumeration's new enumerators, grafted into it, were not walked before)
+    if (u.walk && decidedAnew(u.declared, declared, u.walk->kind != NodeKind::EnumDecl, replaced) && (!declaredAnew || at(u.walk) < at(declaredAnew)))
       declaredAnew = u.walk;
-    if (u.walk && decidedAnew(u.shapes, shapes) && (!shapedAnew || at(u.walk) < at(shapedAnew)))
+    if (u.walk && decidedAnew(u.shapes, shapes, false, replaced) && (!shapedAnew || at(u.walk) < at(shapedAnew)))
       shapedAnew = u.walk;
-    if (u.ran && decidedAnew(u.rest, rest))
+    if (u.ran && decidedAnew(u.rest, rest, false, replaced))
       ran.emplace(u.ran, u.walk ? u.walk : static_cast<const Impl::InstanceRecord*>(u.instance)->of);
   }
   if (declaredAnew)

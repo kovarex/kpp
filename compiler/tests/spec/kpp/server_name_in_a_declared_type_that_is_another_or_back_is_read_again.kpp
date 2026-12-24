@@ -1,0 +1,537 @@
+// spec: a name that a declared type reads and an edit takes out, puts back or makes another's has its new meaning in a compile server's builds:
+// spec: in an alias, a conversion function's type, an array's bound, a default template argument (a type and a value) and a constraint; also
+// spec: `sizeof(bound)` of a variable, which is written where a type can stand. Each build is what one from scratch gives
+//--- step: the program
+i32 main()
+{
+  std::println("", byAlias(), " ", byConversion(), " ", byArray(), " ", byMember(), " ", byDefault(), " ", byConstraint(), " ", byValue());
+  return 0;
+}
+// expect: 4 4 16 16 4 12 5
+//--- file: names.kpp
+i32 used() { return 4; }
+i32 converted() { return 4; }
+i32 counted() { return 4; }
+i32 given = 4;
+i32 bound = 4;
+i32 measured = 4;
+//--- file: declared.kpp
+template<typename T>
+struct Held { i32 size = i32(sizeof(T)); };
+using Used = Held<decltype(used())>;
+struct From { operator Held<decltype(converted())>() const { return Held<decltype(converted())>(); } };
+i32 all[i32(sizeof(counted()))] = {1};
+struct Has { i32 all[i32(sizeof(counted()))] = {1}; };
+template<typename T = decltype(given)>
+i32 defaulted() { return i32(sizeof(T)); }
+template<typename T>
+  requires (sizeof(T) == sizeof(bound))
+i32 constrained(T) { return 1; }
+template<typename T>
+i32 constrained(T) { return 2; }
+template<typename T, i32 N = i32(sizeof(measured))>
+struct Measured { static constexpr i32 VALUE = N + i32(sizeof(T)); };
+//--- file: uses.kpp
+i32 byAlias() { return Used().size; }
+i32 byConversion() { return Held<decltype(converted())>(From()).size; }
+i32 byArray() { return i32(sizeof(all)); }
+i32 byMember() { return i32(sizeof(Has)); }
+i32 byDefault() { return defaulted(); }
+i32 byConstraint() { return constrained(i32(1)) * 10 + constrained(i64(1)); }
+i32 byValue() { return Measured<u8>::VALUE; }
+//--- step: the function that an alias names taken out
+i32 main()
+{
+  std::println("", byAlias(), " ", byConversion(), " ", byArray(), " ", byMember(), " ", byDefault(), " ", byConstraint(), " ", byValue());
+  return 0;
+}
+// error: declared.kpp:3: error: 'used' is not declared
+//--- file: names.kpp
+i32 converted() { return 4; }
+i32 counted() { return 4; }
+i32 given = 4;
+i32 bound = 4;
+i32 measured = 4;
+//--- file: declared.kpp
+template<typename T>
+struct Held { i32 size = i32(sizeof(T)); };
+using Used = Held<decltype(used())>;
+struct From { operator Held<decltype(converted())>() const { return Held<decltype(converted())>(); } };
+i32 all[i32(sizeof(counted()))] = {1};
+struct Has { i32 all[i32(sizeof(counted()))] = {1}; };
+template<typename T = decltype(given)>
+i32 defaulted() { return i32(sizeof(T)); }
+template<typename T>
+  requires (sizeof(T) == sizeof(bound))
+i32 constrained(T) { return 1; }
+template<typename T>
+i32 constrained(T) { return 2; }
+template<typename T, i32 N = i32(sizeof(measured))>
+struct Measured { static constexpr i32 VALUE = N + i32(sizeof(T)); };
+//--- file: uses.kpp
+i32 byAlias() { return Used().size; }
+i32 byConversion() { return Held<decltype(converted())>(From()).size; }
+i32 byArray() { return i32(sizeof(all)); }
+i32 byMember() { return i32(sizeof(Has)); }
+i32 byDefault() { return defaulted(); }
+i32 byConstraint() { return constrained(i32(1)) * 10 + constrained(i64(1)); }
+i32 byValue() { return Measured<u8>::VALUE; }
+//--- step: it is put back
+i32 main()
+{
+  std::println("", byAlias(), " ", byConversion(), " ", byArray(), " ", byMember(), " ", byDefault(), " ", byConstraint(), " ", byValue());
+  return 0;
+}
+// expect: 4 4 16 16 4 12 5
+//--- file: names.kpp
+i32 used() { return 4; }
+i32 converted() { return 4; }
+i32 counted() { return 4; }
+i32 given = 4;
+i32 bound = 4;
+i32 measured = 4;
+//--- file: declared.kpp
+template<typename T>
+struct Held { i32 size = i32(sizeof(T)); };
+using Used = Held<decltype(used())>;
+struct From { operator Held<decltype(converted())>() const { return Held<decltype(converted())>(); } };
+i32 all[i32(sizeof(counted()))] = {1};
+struct Has { i32 all[i32(sizeof(counted()))] = {1}; };
+template<typename T = decltype(given)>
+i32 defaulted() { return i32(sizeof(T)); }
+template<typename T>
+  requires (sizeof(T) == sizeof(bound))
+i32 constrained(T) { return 1; }
+template<typename T>
+i32 constrained(T) { return 2; }
+template<typename T, i32 N = i32(sizeof(measured))>
+struct Measured { static constexpr i32 VALUE = N + i32(sizeof(T)); };
+//--- file: uses.kpp
+i32 byAlias() { return Used().size; }
+i32 byConversion() { return Held<decltype(converted())>(From()).size; }
+i32 byArray() { return i32(sizeof(all)); }
+i32 byMember() { return i32(sizeof(Has)); }
+i32 byDefault() { return defaulted(); }
+i32 byConstraint() { return constrained(i32(1)) * 10 + constrained(i64(1)); }
+i32 byValue() { return Measured<u8>::VALUE; }
+//--- step: the function that a conversion function names taken out
+i32 main()
+{
+  std::println("", byAlias(), " ", byConversion(), " ", byArray(), " ", byMember(), " ", byDefault(), " ", byConstraint(), " ", byValue());
+  return 0;
+}
+// error: declared.kpp:4: error: 'converted' is not declared
+// error: uses.kpp:2: error: 'converted' is not declared
+//--- file: names.kpp
+i32 used() { return 4; }
+i32 counted() { return 4; }
+i32 given = 4;
+i32 bound = 4;
+i32 measured = 4;
+//--- file: declared.kpp
+template<typename T>
+struct Held { i32 size = i32(sizeof(T)); };
+using Used = Held<decltype(used())>;
+struct From { operator Held<decltype(converted())>() const { return Held<decltype(converted())>(); } };
+i32 all[i32(sizeof(counted()))] = {1};
+struct Has { i32 all[i32(sizeof(counted()))] = {1}; };
+template<typename T = decltype(given)>
+i32 defaulted() { return i32(sizeof(T)); }
+template<typename T>
+  requires (sizeof(T) == sizeof(bound))
+i32 constrained(T) { return 1; }
+template<typename T>
+i32 constrained(T) { return 2; }
+template<typename T, i32 N = i32(sizeof(measured))>
+struct Measured { static constexpr i32 VALUE = N + i32(sizeof(T)); };
+//--- file: uses.kpp
+i32 byAlias() { return Used().size; }
+i32 byConversion() { return Held<decltype(converted())>(From()).size; }
+i32 byArray() { return i32(sizeof(all)); }
+i32 byMember() { return i32(sizeof(Has)); }
+i32 byDefault() { return defaulted(); }
+i32 byConstraint() { return constrained(i32(1)) * 10 + constrained(i64(1)); }
+i32 byValue() { return Measured<u8>::VALUE; }
+//--- step: it is put back
+i32 main()
+{
+  std::println("", byAlias(), " ", byConversion(), " ", byArray(), " ", byMember(), " ", byDefault(), " ", byConstraint(), " ", byValue());
+  return 0;
+}
+// expect: 4 4 16 16 4 12 5
+//--- file: names.kpp
+i32 used() { return 4; }
+i32 converted() { return 4; }
+i32 counted() { return 4; }
+i32 given = 4;
+i32 bound = 4;
+i32 measured = 4;
+//--- file: declared.kpp
+template<typename T>
+struct Held { i32 size = i32(sizeof(T)); };
+using Used = Held<decltype(used())>;
+struct From { operator Held<decltype(converted())>() const { return Held<decltype(converted())>(); } };
+i32 all[i32(sizeof(counted()))] = {1};
+struct Has { i32 all[i32(sizeof(counted()))] = {1}; };
+template<typename T = decltype(given)>
+i32 defaulted() { return i32(sizeof(T)); }
+template<typename T>
+  requires (sizeof(T) == sizeof(bound))
+i32 constrained(T) { return 1; }
+template<typename T>
+i32 constrained(T) { return 2; }
+template<typename T, i32 N = i32(sizeof(measured))>
+struct Measured { static constexpr i32 VALUE = N + i32(sizeof(T)); };
+//--- file: uses.kpp
+i32 byAlias() { return Used().size; }
+i32 byConversion() { return Held<decltype(converted())>(From()).size; }
+i32 byArray() { return i32(sizeof(all)); }
+i32 byMember() { return i32(sizeof(Has)); }
+i32 byDefault() { return defaulted(); }
+i32 byConstraint() { return constrained(i32(1)) * 10 + constrained(i64(1)); }
+i32 byValue() { return Measured<u8>::VALUE; }
+//--- step: the function that two arrays measure taken out
+i32 main()
+{
+  std::println("", byAlias(), " ", byConversion(), " ", byArray(), " ", byMember(), " ", byDefault(), " ", byConstraint(), " ", byValue());
+  return 0;
+}
+// error: declared.kpp:5: error: 'counted' is not declared; did you mean std::counted?
+// error: declared.kpp:5: error: the bound of the array all is no constant
+// error: declared.kpp:6: error: 'counted' is not declared; did you mean std::counted?
+// error: declared.kpp:6: error: the bound of the array all is no constant
+//--- file: names.kpp
+i32 used() { return 4; }
+i32 converted() { return 4; }
+i32 given = 4;
+i32 bound = 4;
+i32 measured = 4;
+//--- file: declared.kpp
+template<typename T>
+struct Held { i32 size = i32(sizeof(T)); };
+using Used = Held<decltype(used())>;
+struct From { operator Held<decltype(converted())>() const { return Held<decltype(converted())>(); } };
+i32 all[i32(sizeof(counted()))] = {1};
+struct Has { i32 all[i32(sizeof(counted()))] = {1}; };
+template<typename T = decltype(given)>
+i32 defaulted() { return i32(sizeof(T)); }
+template<typename T>
+  requires (sizeof(T) == sizeof(bound))
+i32 constrained(T) { return 1; }
+template<typename T>
+i32 constrained(T) { return 2; }
+template<typename T, i32 N = i32(sizeof(measured))>
+struct Measured { static constexpr i32 VALUE = N + i32(sizeof(T)); };
+//--- file: uses.kpp
+i32 byAlias() { return Used().size; }
+i32 byConversion() { return Held<decltype(converted())>(From()).size; }
+i32 byArray() { return i32(sizeof(all)); }
+i32 byMember() { return i32(sizeof(Has)); }
+i32 byDefault() { return defaulted(); }
+i32 byConstraint() { return constrained(i32(1)) * 10 + constrained(i64(1)); }
+i32 byValue() { return Measured<u8>::VALUE; }
+//--- step: it is put back
+i32 main()
+{
+  std::println("", byAlias(), " ", byConversion(), " ", byArray(), " ", byMember(), " ", byDefault(), " ", byConstraint(), " ", byValue());
+  return 0;
+}
+// expect: 4 4 16 16 4 12 5
+//--- file: names.kpp
+i32 used() { return 4; }
+i32 converted() { return 4; }
+i32 counted() { return 4; }
+i32 given = 4;
+i32 bound = 4;
+i32 measured = 4;
+//--- file: declared.kpp
+template<typename T>
+struct Held { i32 size = i32(sizeof(T)); };
+using Used = Held<decltype(used())>;
+struct From { operator Held<decltype(converted())>() const { return Held<decltype(converted())>(); } };
+i32 all[i32(sizeof(counted()))] = {1};
+struct Has { i32 all[i32(sizeof(counted()))] = {1}; };
+template<typename T = decltype(given)>
+i32 defaulted() { return i32(sizeof(T)); }
+template<typename T>
+  requires (sizeof(T) == sizeof(bound))
+i32 constrained(T) { return 1; }
+template<typename T>
+i32 constrained(T) { return 2; }
+template<typename T, i32 N = i32(sizeof(measured))>
+struct Measured { static constexpr i32 VALUE = N + i32(sizeof(T)); };
+//--- file: uses.kpp
+i32 byAlias() { return Used().size; }
+i32 byConversion() { return Held<decltype(converted())>(From()).size; }
+i32 byArray() { return i32(sizeof(all)); }
+i32 byMember() { return i32(sizeof(Has)); }
+i32 byDefault() { return defaulted(); }
+i32 byConstraint() { return constrained(i32(1)) * 10 + constrained(i64(1)); }
+i32 byValue() { return Measured<u8>::VALUE; }
+//--- step: the variable that a default argument names taken out
+i32 main()
+{
+  std::println("", byAlias(), " ", byConversion(), " ", byArray(), " ", byMember(), " ", byDefault(), " ", byConstraint(), " ", byValue());
+  return 0;
+}
+// error: declared.kpp:7: error: 'given' is not declared
+// error: uses.kpp:5: error: no defaulted takes ()
+//--- file: names.kpp
+i32 used() { return 4; }
+i32 converted() { return 4; }
+i32 counted() { return 4; }
+i32 bound = 4;
+i32 measured = 4;
+//--- file: declared.kpp
+template<typename T>
+struct Held { i32 size = i32(sizeof(T)); };
+using Used = Held<decltype(used())>;
+struct From { operator Held<decltype(converted())>() const { return Held<decltype(converted())>(); } };
+i32 all[i32(sizeof(counted()))] = {1};
+struct Has { i32 all[i32(sizeof(counted()))] = {1}; };
+template<typename T = decltype(given)>
+i32 defaulted() { return i32(sizeof(T)); }
+template<typename T>
+  requires (sizeof(T) == sizeof(bound))
+i32 constrained(T) { return 1; }
+template<typename T>
+i32 constrained(T) { return 2; }
+template<typename T, i32 N = i32(sizeof(measured))>
+struct Measured { static constexpr i32 VALUE = N + i32(sizeof(T)); };
+//--- file: uses.kpp
+i32 byAlias() { return Used().size; }
+i32 byConversion() { return Held<decltype(converted())>(From()).size; }
+i32 byArray() { return i32(sizeof(all)); }
+i32 byMember() { return i32(sizeof(Has)); }
+i32 byDefault() { return defaulted(); }
+i32 byConstraint() { return constrained(i32(1)) * 10 + constrained(i64(1)); }
+i32 byValue() { return Measured<u8>::VALUE; }
+//--- step: it is put back
+i32 main()
+{
+  std::println("", byAlias(), " ", byConversion(), " ", byArray(), " ", byMember(), " ", byDefault(), " ", byConstraint(), " ", byValue());
+  return 0;
+}
+// expect: 4 4 16 16 4 12 5
+//--- file: names.kpp
+i32 used() { return 4; }
+i32 converted() { return 4; }
+i32 counted() { return 4; }
+i32 given = 4;
+i32 bound = 4;
+i32 measured = 4;
+//--- file: declared.kpp
+template<typename T>
+struct Held { i32 size = i32(sizeof(T)); };
+using Used = Held<decltype(used())>;
+struct From { operator Held<decltype(converted())>() const { return Held<decltype(converted())>(); } };
+i32 all[i32(sizeof(counted()))] = {1};
+struct Has { i32 all[i32(sizeof(counted()))] = {1}; };
+template<typename T = decltype(given)>
+i32 defaulted() { return i32(sizeof(T)); }
+template<typename T>
+  requires (sizeof(T) == sizeof(bound))
+i32 constrained(T) { return 1; }
+template<typename T>
+i32 constrained(T) { return 2; }
+template<typename T, i32 N = i32(sizeof(measured))>
+struct Measured { static constexpr i32 VALUE = N + i32(sizeof(T)); };
+//--- file: uses.kpp
+i32 byAlias() { return Used().size; }
+i32 byConversion() { return Held<decltype(converted())>(From()).size; }
+i32 byArray() { return i32(sizeof(all)); }
+i32 byMember() { return i32(sizeof(Has)); }
+i32 byDefault() { return defaulted(); }
+i32 byConstraint() { return constrained(i32(1)) * 10 + constrained(i64(1)); }
+i32 byValue() { return Measured<u8>::VALUE; }
+//--- step: the variable that a constraint measures given another type
+i32 main()
+{
+  std::println("", byAlias(), " ", byConversion(), " ", byArray(), " ", byMember(), " ", byDefault(), " ", byConstraint(), " ", byValue());
+  return 0;
+}
+// expect: 4 4 16 16 4 21 5
+//--- file: names.kpp
+i32 used() { return 4; }
+i32 converted() { return 4; }
+i32 counted() { return 4; }
+i32 given = 4;
+i64 bound = 4;
+i32 measured = 4;
+//--- file: declared.kpp
+template<typename T>
+struct Held { i32 size = i32(sizeof(T)); };
+using Used = Held<decltype(used())>;
+struct From { operator Held<decltype(converted())>() const { return Held<decltype(converted())>(); } };
+i32 all[i32(sizeof(counted()))] = {1};
+struct Has { i32 all[i32(sizeof(counted()))] = {1}; };
+template<typename T = decltype(given)>
+i32 defaulted() { return i32(sizeof(T)); }
+template<typename T>
+  requires (sizeof(T) == sizeof(bound))
+i32 constrained(T) { return 1; }
+template<typename T>
+i32 constrained(T) { return 2; }
+template<typename T, i32 N = i32(sizeof(measured))>
+struct Measured { static constexpr i32 VALUE = N + i32(sizeof(T)); };
+//--- file: uses.kpp
+i32 byAlias() { return Used().size; }
+i32 byConversion() { return Held<decltype(converted())>(From()).size; }
+i32 byArray() { return i32(sizeof(all)); }
+i32 byMember() { return i32(sizeof(Has)); }
+i32 byDefault() { return defaulted(); }
+i32 byConstraint() { return constrained(i32(1)) * 10 + constrained(i64(1)); }
+i32 byValue() { return Measured<u8>::VALUE; }
+//--- step: it is taken out
+i32 main()
+{
+  std::println("", byAlias(), " ", byConversion(), " ", byArray(), " ", byMember(), " ", byDefault(), " ", byConstraint(), " ", byValue());
+  return 0;
+}
+// error: declared.kpp:10: error: 'bound' is not declared
+// error: declared.kpp:10: error: the requires clause of constrained cannot be evaluated for T = int32
+// error: declared.kpp:10: error: the requires clause of constrained cannot be evaluated for T = int64
+//--- file: names.kpp
+i32 used() { return 4; }
+i32 converted() { return 4; }
+i32 counted() { return 4; }
+i32 given = 4;
+i32 measured = 4;
+//--- file: declared.kpp
+template<typename T>
+struct Held { i32 size = i32(sizeof(T)); };
+using Used = Held<decltype(used())>;
+struct From { operator Held<decltype(converted())>() const { return Held<decltype(converted())>(); } };
+i32 all[i32(sizeof(counted()))] = {1};
+struct Has { i32 all[i32(sizeof(counted()))] = {1}; };
+template<typename T = decltype(given)>
+i32 defaulted() { return i32(sizeof(T)); }
+template<typename T>
+  requires (sizeof(T) == sizeof(bound))
+i32 constrained(T) { return 1; }
+template<typename T>
+i32 constrained(T) { return 2; }
+template<typename T, i32 N = i32(sizeof(measured))>
+struct Measured { static constexpr i32 VALUE = N + i32(sizeof(T)); };
+//--- file: uses.kpp
+i32 byAlias() { return Used().size; }
+i32 byConversion() { return Held<decltype(converted())>(From()).size; }
+i32 byArray() { return i32(sizeof(all)); }
+i32 byMember() { return i32(sizeof(Has)); }
+i32 byDefault() { return defaulted(); }
+i32 byConstraint() { return constrained(i32(1)) * 10 + constrained(i64(1)); }
+i32 byValue() { return Measured<u8>::VALUE; }
+//--- step: it is back as it was first
+i32 main()
+{
+  std::println("", byAlias(), " ", byConversion(), " ", byArray(), " ", byMember(), " ", byDefault(), " ", byConstraint(), " ", byValue());
+  return 0;
+}
+// expect: 4 4 16 16 4 12 5
+//--- file: names.kpp
+i32 used() { return 4; }
+i32 converted() { return 4; }
+i32 counted() { return 4; }
+i32 given = 4;
+i32 bound = 4;
+i32 measured = 4;
+//--- file: declared.kpp
+template<typename T>
+struct Held { i32 size = i32(sizeof(T)); };
+using Used = Held<decltype(used())>;
+struct From { operator Held<decltype(converted())>() const { return Held<decltype(converted())>(); } };
+i32 all[i32(sizeof(counted()))] = {1};
+struct Has { i32 all[i32(sizeof(counted()))] = {1}; };
+template<typename T = decltype(given)>
+i32 defaulted() { return i32(sizeof(T)); }
+template<typename T>
+  requires (sizeof(T) == sizeof(bound))
+i32 constrained(T) { return 1; }
+template<typename T>
+i32 constrained(T) { return 2; }
+template<typename T, i32 N = i32(sizeof(measured))>
+struct Measured { static constexpr i32 VALUE = N + i32(sizeof(T)); };
+//--- file: uses.kpp
+i32 byAlias() { return Used().size; }
+i32 byConversion() { return Held<decltype(converted())>(From()).size; }
+i32 byArray() { return i32(sizeof(all)); }
+i32 byMember() { return i32(sizeof(Has)); }
+i32 byDefault() { return defaulted(); }
+i32 byConstraint() { return constrained(i32(1)) * 10 + constrained(i64(1)); }
+i32 byValue() { return Measured<u8>::VALUE; }
+//--- step: the variable that a parameter's default measures given another type
+i32 main()
+{
+  std::println("", byAlias(), " ", byConversion(), " ", byArray(), " ", byMember(), " ", byDefault(), " ", byConstraint(), " ", byValue());
+  return 0;
+}
+// expect: 4 4 16 16 4 12 9
+//--- file: names.kpp
+i32 used() { return 4; }
+i32 converted() { return 4; }
+i32 counted() { return 4; }
+i32 given = 4;
+i32 bound = 4;
+i64 measured = 4;
+//--- file: declared.kpp
+template<typename T>
+struct Held { i32 size = i32(sizeof(T)); };
+using Used = Held<decltype(used())>;
+struct From { operator Held<decltype(converted())>() const { return Held<decltype(converted())>(); } };
+i32 all[i32(sizeof(counted()))] = {1};
+struct Has { i32 all[i32(sizeof(counted()))] = {1}; };
+template<typename T = decltype(given)>
+i32 defaulted() { return i32(sizeof(T)); }
+template<typename T>
+  requires (sizeof(T) == sizeof(bound))
+i32 constrained(T) { return 1; }
+template<typename T>
+i32 constrained(T) { return 2; }
+template<typename T, i32 N = i32(sizeof(measured))>
+struct Measured { static constexpr i32 VALUE = N + i32(sizeof(T)); };
+//--- file: uses.kpp
+i32 byAlias() { return Used().size; }
+i32 byConversion() { return Held<decltype(converted())>(From()).size; }
+i32 byArray() { return i32(sizeof(all)); }
+i32 byMember() { return i32(sizeof(Has)); }
+i32 byDefault() { return defaulted(); }
+i32 byConstraint() { return constrained(i32(1)) * 10 + constrained(i64(1)); }
+i32 byValue() { return Measured<u8>::VALUE; }
+//--- step: it is as it was first
+i32 main()
+{
+  std::println("", byAlias(), " ", byConversion(), " ", byArray(), " ", byMember(), " ", byDefault(), " ", byConstraint(), " ", byValue());
+  return 0;
+}
+// expect: 4 4 16 16 4 12 5
+//--- file: names.kpp
+i32 used() { return 4; }
+i32 converted() { return 4; }
+i32 counted() { return 4; }
+i32 given = 4;
+i32 bound = 4;
+i32 measured = 4;
+//--- file: declared.kpp
+template<typename T>
+struct Held { i32 size = i32(sizeof(T)); };
+using Used = Held<decltype(used())>;
+struct From { operator Held<decltype(converted())>() const { return Held<decltype(converted())>(); } };
+i32 all[i32(sizeof(counted()))] = {1};
+struct Has { i32 all[i32(sizeof(counted()))] = {1}; };
+template<typename T = decltype(given)>
+i32 defaulted() { return i32(sizeof(T)); }
+template<typename T>
+  requires (sizeof(T) == sizeof(bound))
+i32 constrained(T) { return 1; }
+template<typename T>
+i32 constrained(T) { return 2; }
+template<typename T, i32 N = i32(sizeof(measured))>
+struct Measured { static constexpr i32 VALUE = N + i32(sizeof(T)); };
+//--- file: uses.kpp
+i32 byAlias() { return Used().size; }
+i32 byConversion() { return Held<decltype(converted())>(From()).size; }
+i32 byArray() { return i32(sizeof(all)); }
+i32 byMember() { return i32(sizeof(Has)); }
+i32 byDefault() { return defaulted(); }
+i32 byConstraint() { return constrained(i32(1)) * 10 + constrained(i64(1)); }
+i32 byValue() { return Measured<u8>::VALUE; }

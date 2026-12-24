@@ -1,0 +1,567 @@
+// spec: What a declaration's walk gave the expressions it is made of is no answer after an edit. A function that returns an alias
+// spec: returns another type once the alias names one: `requires (sizeof(one()) == 4)`, `auto AT = &two;`, a default template
+// spec: argument, a parameter's, a result's or an alias's type made of such a call are read again, in whichever order the files'
+// spec: walks come (here main's first: the declarations' file evaluates a long loop before them). Until 2026-12-23 main's walk was
+// spec: answered with the old types: the wrong overload, an address of the wrong type, silently, or an error that a build from
+// spec: scratch does not have.
+//--- step: each function returns an i32
+i32 main()
+{
+  std::println("", which(1), " ", i32(sizeof((*AT)())), " ", sized(2), " ", taken(Num<i32(sizeof(four()))>()));
+  std::println("", result().size(), " ", Kept().size(), " ", Same<i32> ? 1 : 2, " ", i32(sizeof(+Turned())), " ", i32(sizeof(given())));
+  return 0;
+}
+// expect: 11 4 6 4
+// expect: 4 4 1 4 4
+//--- file: types.kpp
+constexpr i32 ROUND = 1;
+using One = i32;
+using Two = i32;
+using Three = i32;
+using Four = i32;
+using Five = i32;
+using Six = i32;
+using Seven = i32;
+using Eight = i32;
+using Nine = i32;
+template<i32 N> struct Num { i32 size() const { return N; } };
+template<typename T> struct Held { i32 size() const { return i32(sizeof(T)); } };
+//--- file: made.kpp
+One one() { return One(1); }
+Two two() { return Two(1); }
+Three three() { return Three(1); }
+Four four() { return Four(1); }
+Five five() { return Five(1); }
+Six six() { return Six(1); }
+Seven seven() { return Seven(1); }
+Eight eight() { return Eight(1); }
+Nine nine() { return Nine(1); }
+//--- file: declared.kpp
+constexpr i32 slow(i32 a)
+{
+  i32 s = a;
+  for (i32 i = 0; i < 20000; ++i)
+    s = (s * 7 + i) % 1000;
+  return s;
+}
+static_assert(slow(ROUND) >= 0); // (main's walk comes first)
+template<typename T> requires (sizeof(one()) == 4) i32 which(T t) { return i32(t) + 10; }
+template<typename T> i32 which(T t) { return i32(t) + 20; }
+auto AT = &two;
+template<typename T, i32 N = i32(sizeof(three()))> i32 sized(T t) { return i32(t) + N; }
+i32 taken(Num<i32(sizeof(four()))> num) { return num.size(); }
+Num<i32(sizeof(five()))> result() { return Num<i32(sizeof(five()))>(); }
+using Kept = Held<decltype(six())>;
+template<typename T> concept Same = sizeof(T) == sizeof(seven());
+struct Turned { implicit operator decltype(eight())() const { return eight(); } };
+auto given() -> decltype(nine()) { return nine(); }
+//--- step: the function that the constraint asks returns an i64
+i32 main()
+{
+  std::println("", which(1), " ", i32(sizeof((*AT)())), " ", sized(2), " ", taken(Num<i32(sizeof(four()))>()));
+  std::println("", result().size(), " ", Kept().size(), " ", Same<i32> ? 1 : 2, " ", i32(sizeof(+Turned())), " ", i32(sizeof(given())));
+  return 0;
+}
+// expect: 21 4 6 4
+// expect: 4 4 1 4 4
+//--- file: types.kpp
+constexpr i32 ROUND = 2;
+using One = i64;
+using Two = i32;
+using Three = i32;
+using Four = i32;
+using Five = i32;
+using Six = i32;
+using Seven = i32;
+using Eight = i32;
+using Nine = i32;
+template<i32 N> struct Num { i32 size() const { return N; } };
+template<typename T> struct Held { i32 size() const { return i32(sizeof(T)); } };
+//--- file: made.kpp
+One one() { return One(1); }
+Two two() { return Two(1); }
+Three three() { return Three(1); }
+Four four() { return Four(1); }
+Five five() { return Five(1); }
+Six six() { return Six(1); }
+Seven seven() { return Seven(1); }
+Eight eight() { return Eight(1); }
+Nine nine() { return Nine(1); }
+//--- file: declared.kpp
+constexpr i32 slow(i32 a)
+{
+  i32 s = a;
+  for (i32 i = 0; i < 20000; ++i)
+    s = (s * 7 + i) % 1000;
+  return s;
+}
+static_assert(slow(ROUND) >= 0); // (main's walk comes first)
+template<typename T> requires (sizeof(one()) == 4) i32 which(T t) { return i32(t) + 10; }
+template<typename T> i32 which(T t) { return i32(t) + 20; }
+auto AT = &two;
+template<typename T, i32 N = i32(sizeof(three()))> i32 sized(T t) { return i32(t) + N; }
+i32 taken(Num<i32(sizeof(four()))> num) { return num.size(); }
+Num<i32(sizeof(five()))> result() { return Num<i32(sizeof(five()))>(); }
+using Kept = Held<decltype(six())>;
+template<typename T> concept Same = sizeof(T) == sizeof(seven());
+struct Turned { implicit operator decltype(eight())() const { return eight(); } };
+auto given() -> decltype(nine()) { return nine(); }
+//--- step: the function that the variable that holds an address asks returns an i64
+i32 main()
+{
+  std::println("", which(1), " ", i32(sizeof((*AT)())), " ", sized(2), " ", taken(Num<i32(sizeof(four()))>()));
+  std::println("", result().size(), " ", Kept().size(), " ", Same<i32> ? 1 : 2, " ", i32(sizeof(+Turned())), " ", i32(sizeof(given())));
+  return 0;
+}
+// expect: 11 8 6 4
+// expect: 4 4 1 4 4
+//--- file: types.kpp
+constexpr i32 ROUND = 3;
+using One = i32;
+using Two = i64;
+using Three = i32;
+using Four = i32;
+using Five = i32;
+using Six = i32;
+using Seven = i32;
+using Eight = i32;
+using Nine = i32;
+template<i32 N> struct Num { i32 size() const { return N; } };
+template<typename T> struct Held { i32 size() const { return i32(sizeof(T)); } };
+//--- file: made.kpp
+One one() { return One(1); }
+Two two() { return Two(1); }
+Three three() { return Three(1); }
+Four four() { return Four(1); }
+Five five() { return Five(1); }
+Six six() { return Six(1); }
+Seven seven() { return Seven(1); }
+Eight eight() { return Eight(1); }
+Nine nine() { return Nine(1); }
+//--- file: declared.kpp
+constexpr i32 slow(i32 a)
+{
+  i32 s = a;
+  for (i32 i = 0; i < 20000; ++i)
+    s = (s * 7 + i) % 1000;
+  return s;
+}
+static_assert(slow(ROUND) >= 0); // (main's walk comes first)
+template<typename T> requires (sizeof(one()) == 4) i32 which(T t) { return i32(t) + 10; }
+template<typename T> i32 which(T t) { return i32(t) + 20; }
+auto AT = &two;
+template<typename T, i32 N = i32(sizeof(three()))> i32 sized(T t) { return i32(t) + N; }
+i32 taken(Num<i32(sizeof(four()))> num) { return num.size(); }
+Num<i32(sizeof(five()))> result() { return Num<i32(sizeof(five()))>(); }
+using Kept = Held<decltype(six())>;
+template<typename T> concept Same = sizeof(T) == sizeof(seven());
+struct Turned { implicit operator decltype(eight())() const { return eight(); } };
+auto given() -> decltype(nine()) { return nine(); }
+//--- step: the function that the default argument asks returns an i64
+i32 main()
+{
+  std::println("", which(1), " ", i32(sizeof((*AT)())), " ", sized(2), " ", taken(Num<i32(sizeof(four()))>()));
+  std::println("", result().size(), " ", Kept().size(), " ", Same<i32> ? 1 : 2, " ", i32(sizeof(+Turned())), " ", i32(sizeof(given())));
+  return 0;
+}
+// expect: 11 4 10 4
+// expect: 4 4 1 4 4
+//--- file: types.kpp
+constexpr i32 ROUND = 4;
+using One = i32;
+using Two = i32;
+using Three = i64;
+using Four = i32;
+using Five = i32;
+using Six = i32;
+using Seven = i32;
+using Eight = i32;
+using Nine = i32;
+template<i32 N> struct Num { i32 size() const { return N; } };
+template<typename T> struct Held { i32 size() const { return i32(sizeof(T)); } };
+//--- file: made.kpp
+One one() { return One(1); }
+Two two() { return Two(1); }
+Three three() { return Three(1); }
+Four four() { return Four(1); }
+Five five() { return Five(1); }
+Six six() { return Six(1); }
+Seven seven() { return Seven(1); }
+Eight eight() { return Eight(1); }
+Nine nine() { return Nine(1); }
+//--- file: declared.kpp
+constexpr i32 slow(i32 a)
+{
+  i32 s = a;
+  for (i32 i = 0; i < 20000; ++i)
+    s = (s * 7 + i) % 1000;
+  return s;
+}
+static_assert(slow(ROUND) >= 0); // (main's walk comes first)
+template<typename T> requires (sizeof(one()) == 4) i32 which(T t) { return i32(t) + 10; }
+template<typename T> i32 which(T t) { return i32(t) + 20; }
+auto AT = &two;
+template<typename T, i32 N = i32(sizeof(three()))> i32 sized(T t) { return i32(t) + N; }
+i32 taken(Num<i32(sizeof(four()))> num) { return num.size(); }
+Num<i32(sizeof(five()))> result() { return Num<i32(sizeof(five()))>(); }
+using Kept = Held<decltype(six())>;
+template<typename T> concept Same = sizeof(T) == sizeof(seven());
+struct Turned { implicit operator decltype(eight())() const { return eight(); } };
+auto given() -> decltype(nine()) { return nine(); }
+//--- step: the function that the parameter's type asks returns an i64
+i32 main()
+{
+  std::println("", which(1), " ", i32(sizeof((*AT)())), " ", sized(2), " ", taken(Num<i32(sizeof(four()))>()));
+  std::println("", result().size(), " ", Kept().size(), " ", Same<i32> ? 1 : 2, " ", i32(sizeof(+Turned())), " ", i32(sizeof(given())));
+  return 0;
+}
+// expect: 11 4 6 8
+// expect: 4 4 1 4 4
+//--- file: types.kpp
+constexpr i32 ROUND = 5;
+using One = i32;
+using Two = i32;
+using Three = i32;
+using Four = i64;
+using Five = i32;
+using Six = i32;
+using Seven = i32;
+using Eight = i32;
+using Nine = i32;
+template<i32 N> struct Num { i32 size() const { return N; } };
+template<typename T> struct Held { i32 size() const { return i32(sizeof(T)); } };
+//--- file: made.kpp
+One one() { return One(1); }
+Two two() { return Two(1); }
+Three three() { return Three(1); }
+Four four() { return Four(1); }
+Five five() { return Five(1); }
+Six six() { return Six(1); }
+Seven seven() { return Seven(1); }
+Eight eight() { return Eight(1); }
+Nine nine() { return Nine(1); }
+//--- file: declared.kpp
+constexpr i32 slow(i32 a)
+{
+  i32 s = a;
+  for (i32 i = 0; i < 20000; ++i)
+    s = (s * 7 + i) % 1000;
+  return s;
+}
+static_assert(slow(ROUND) >= 0); // (main's walk comes first)
+template<typename T> requires (sizeof(one()) == 4) i32 which(T t) { return i32(t) + 10; }
+template<typename T> i32 which(T t) { return i32(t) + 20; }
+auto AT = &two;
+template<typename T, i32 N = i32(sizeof(three()))> i32 sized(T t) { return i32(t) + N; }
+i32 taken(Num<i32(sizeof(four()))> num) { return num.size(); }
+Num<i32(sizeof(five()))> result() { return Num<i32(sizeof(five()))>(); }
+using Kept = Held<decltype(six())>;
+template<typename T> concept Same = sizeof(T) == sizeof(seven());
+struct Turned { implicit operator decltype(eight())() const { return eight(); } };
+auto given() -> decltype(nine()) { return nine(); }
+//--- step: the function that the result's type asks returns an i64
+i32 main()
+{
+  std::println("", which(1), " ", i32(sizeof((*AT)())), " ", sized(2), " ", taken(Num<i32(sizeof(four()))>()));
+  std::println("", result().size(), " ", Kept().size(), " ", Same<i32> ? 1 : 2, " ", i32(sizeof(+Turned())), " ", i32(sizeof(given())));
+  return 0;
+}
+// expect: 11 4 6 4
+// expect: 8 4 1 4 4
+//--- file: types.kpp
+constexpr i32 ROUND = 6;
+using One = i32;
+using Two = i32;
+using Three = i32;
+using Four = i32;
+using Five = i64;
+using Six = i32;
+using Seven = i32;
+using Eight = i32;
+using Nine = i32;
+template<i32 N> struct Num { i32 size() const { return N; } };
+template<typename T> struct Held { i32 size() const { return i32(sizeof(T)); } };
+//--- file: made.kpp
+One one() { return One(1); }
+Two two() { return Two(1); }
+Three three() { return Three(1); }
+Four four() { return Four(1); }
+Five five() { return Five(1); }
+Six six() { return Six(1); }
+Seven seven() { return Seven(1); }
+Eight eight() { return Eight(1); }
+Nine nine() { return Nine(1); }
+//--- file: declared.kpp
+constexpr i32 slow(i32 a)
+{
+  i32 s = a;
+  for (i32 i = 0; i < 20000; ++i)
+    s = (s * 7 + i) % 1000;
+  return s;
+}
+static_assert(slow(ROUND) >= 0); // (main's walk comes first)
+template<typename T> requires (sizeof(one()) == 4) i32 which(T t) { return i32(t) + 10; }
+template<typename T> i32 which(T t) { return i32(t) + 20; }
+auto AT = &two;
+template<typename T, i32 N = i32(sizeof(three()))> i32 sized(T t) { return i32(t) + N; }
+i32 taken(Num<i32(sizeof(four()))> num) { return num.size(); }
+Num<i32(sizeof(five()))> result() { return Num<i32(sizeof(five()))>(); }
+using Kept = Held<decltype(six())>;
+template<typename T> concept Same = sizeof(T) == sizeof(seven());
+struct Turned { implicit operator decltype(eight())() const { return eight(); } };
+auto given() -> decltype(nine()) { return nine(); }
+//--- step: the function that the alias asks returns an i64
+i32 main()
+{
+  std::println("", which(1), " ", i32(sizeof((*AT)())), " ", sized(2), " ", taken(Num<i32(sizeof(four()))>()));
+  std::println("", result().size(), " ", Kept().size(), " ", Same<i32> ? 1 : 2, " ", i32(sizeof(+Turned())), " ", i32(sizeof(given())));
+  return 0;
+}
+// expect: 11 4 6 4
+// expect: 4 8 1 4 4
+//--- file: types.kpp
+constexpr i32 ROUND = 7;
+using One = i32;
+using Two = i32;
+using Three = i32;
+using Four = i32;
+using Five = i32;
+using Six = i64;
+using Seven = i32;
+using Eight = i32;
+using Nine = i32;
+template<i32 N> struct Num { i32 size() const { return N; } };
+template<typename T> struct Held { i32 size() const { return i32(sizeof(T)); } };
+//--- file: made.kpp
+One one() { return One(1); }
+Two two() { return Two(1); }
+Three three() { return Three(1); }
+Four four() { return Four(1); }
+Five five() { return Five(1); }
+Six six() { return Six(1); }
+Seven seven() { return Seven(1); }
+Eight eight() { return Eight(1); }
+Nine nine() { return Nine(1); }
+//--- file: declared.kpp
+constexpr i32 slow(i32 a)
+{
+  i32 s = a;
+  for (i32 i = 0; i < 20000; ++i)
+    s = (s * 7 + i) % 1000;
+  return s;
+}
+static_assert(slow(ROUND) >= 0); // (main's walk comes first)
+template<typename T> requires (sizeof(one()) == 4) i32 which(T t) { return i32(t) + 10; }
+template<typename T> i32 which(T t) { return i32(t) + 20; }
+auto AT = &two;
+template<typename T, i32 N = i32(sizeof(three()))> i32 sized(T t) { return i32(t) + N; }
+i32 taken(Num<i32(sizeof(four()))> num) { return num.size(); }
+Num<i32(sizeof(five()))> result() { return Num<i32(sizeof(five()))>(); }
+using Kept = Held<decltype(six())>;
+template<typename T> concept Same = sizeof(T) == sizeof(seven());
+struct Turned { implicit operator decltype(eight())() const { return eight(); } };
+auto given() -> decltype(nine()) { return nine(); }
+//--- step: the function that the concept asks returns an i64
+i32 main()
+{
+  std::println("", which(1), " ", i32(sizeof((*AT)())), " ", sized(2), " ", taken(Num<i32(sizeof(four()))>()));
+  std::println("", result().size(), " ", Kept().size(), " ", Same<i32> ? 1 : 2, " ", i32(sizeof(+Turned())), " ", i32(sizeof(given())));
+  return 0;
+}
+// expect: 11 4 6 4
+// expect: 4 4 2 4 4
+//--- file: types.kpp
+constexpr i32 ROUND = 8;
+using One = i32;
+using Two = i32;
+using Three = i32;
+using Four = i32;
+using Five = i32;
+using Six = i32;
+using Seven = i64;
+using Eight = i32;
+using Nine = i32;
+template<i32 N> struct Num { i32 size() const { return N; } };
+template<typename T> struct Held { i32 size() const { return i32(sizeof(T)); } };
+//--- file: made.kpp
+One one() { return One(1); }
+Two two() { return Two(1); }
+Three three() { return Three(1); }
+Four four() { return Four(1); }
+Five five() { return Five(1); }
+Six six() { return Six(1); }
+Seven seven() { return Seven(1); }
+Eight eight() { return Eight(1); }
+Nine nine() { return Nine(1); }
+//--- file: declared.kpp
+constexpr i32 slow(i32 a)
+{
+  i32 s = a;
+  for (i32 i = 0; i < 20000; ++i)
+    s = (s * 7 + i) % 1000;
+  return s;
+}
+static_assert(slow(ROUND) >= 0); // (main's walk comes first)
+template<typename T> requires (sizeof(one()) == 4) i32 which(T t) { return i32(t) + 10; }
+template<typename T> i32 which(T t) { return i32(t) + 20; }
+auto AT = &two;
+template<typename T, i32 N = i32(sizeof(three()))> i32 sized(T t) { return i32(t) + N; }
+i32 taken(Num<i32(sizeof(four()))> num) { return num.size(); }
+Num<i32(sizeof(five()))> result() { return Num<i32(sizeof(five()))>(); }
+using Kept = Held<decltype(six())>;
+template<typename T> concept Same = sizeof(T) == sizeof(seven());
+struct Turned { implicit operator decltype(eight())() const { return eight(); } };
+auto given() -> decltype(nine()) { return nine(); }
+//--- step: the function that the conversion asks returns an i64
+i32 main()
+{
+  std::println("", which(1), " ", i32(sizeof((*AT)())), " ", sized(2), " ", taken(Num<i32(sizeof(four()))>()));
+  std::println("", result().size(), " ", Kept().size(), " ", Same<i32> ? 1 : 2, " ", i32(sizeof(+Turned())), " ", i32(sizeof(given())));
+  return 0;
+}
+// expect: 11 4 6 4
+// expect: 4 4 1 8 4
+//--- file: types.kpp
+constexpr i32 ROUND = 9;
+using One = i32;
+using Two = i32;
+using Three = i32;
+using Four = i32;
+using Five = i32;
+using Six = i32;
+using Seven = i32;
+using Eight = i64;
+using Nine = i32;
+template<i32 N> struct Num { i32 size() const { return N; } };
+template<typename T> struct Held { i32 size() const { return i32(sizeof(T)); } };
+//--- file: made.kpp
+One one() { return One(1); }
+Two two() { return Two(1); }
+Three three() { return Three(1); }
+Four four() { return Four(1); }
+Five five() { return Five(1); }
+Six six() { return Six(1); }
+Seven seven() { return Seven(1); }
+Eight eight() { return Eight(1); }
+Nine nine() { return Nine(1); }
+//--- file: declared.kpp
+constexpr i32 slow(i32 a)
+{
+  i32 s = a;
+  for (i32 i = 0; i < 20000; ++i)
+    s = (s * 7 + i) % 1000;
+  return s;
+}
+static_assert(slow(ROUND) >= 0); // (main's walk comes first)
+template<typename T> requires (sizeof(one()) == 4) i32 which(T t) { return i32(t) + 10; }
+template<typename T> i32 which(T t) { return i32(t) + 20; }
+auto AT = &two;
+template<typename T, i32 N = i32(sizeof(three()))> i32 sized(T t) { return i32(t) + N; }
+i32 taken(Num<i32(sizeof(four()))> num) { return num.size(); }
+Num<i32(sizeof(five()))> result() { return Num<i32(sizeof(five()))>(); }
+using Kept = Held<decltype(six())>;
+template<typename T> concept Same = sizeof(T) == sizeof(seven());
+struct Turned { implicit operator decltype(eight())() const { return eight(); } };
+auto given() -> decltype(nine()) { return nine(); }
+//--- step: the function that the trailing return type asks returns an i64
+i32 main()
+{
+  std::println("", which(1), " ", i32(sizeof((*AT)())), " ", sized(2), " ", taken(Num<i32(sizeof(four()))>()));
+  std::println("", result().size(), " ", Kept().size(), " ", Same<i32> ? 1 : 2, " ", i32(sizeof(+Turned())), " ", i32(sizeof(given())));
+  return 0;
+}
+// expect: 11 4 6 4
+// expect: 4 4 1 4 8
+//--- file: types.kpp
+constexpr i32 ROUND = 10;
+using One = i32;
+using Two = i32;
+using Three = i32;
+using Four = i32;
+using Five = i32;
+using Six = i32;
+using Seven = i32;
+using Eight = i32;
+using Nine = i64;
+template<i32 N> struct Num { i32 size() const { return N; } };
+template<typename T> struct Held { i32 size() const { return i32(sizeof(T)); } };
+//--- file: made.kpp
+One one() { return One(1); }
+Two two() { return Two(1); }
+Three three() { return Three(1); }
+Four four() { return Four(1); }
+Five five() { return Five(1); }
+Six six() { return Six(1); }
+Seven seven() { return Seven(1); }
+Eight eight() { return Eight(1); }
+Nine nine() { return Nine(1); }
+//--- file: declared.kpp
+constexpr i32 slow(i32 a)
+{
+  i32 s = a;
+  for (i32 i = 0; i < 20000; ++i)
+    s = (s * 7 + i) % 1000;
+  return s;
+}
+static_assert(slow(ROUND) >= 0); // (main's walk comes first)
+template<typename T> requires (sizeof(one()) == 4) i32 which(T t) { return i32(t) + 10; }
+template<typename T> i32 which(T t) { return i32(t) + 20; }
+auto AT = &two;
+template<typename T, i32 N = i32(sizeof(three()))> i32 sized(T t) { return i32(t) + N; }
+i32 taken(Num<i32(sizeof(four()))> num) { return num.size(); }
+Num<i32(sizeof(five()))> result() { return Num<i32(sizeof(five()))>(); }
+using Kept = Held<decltype(six())>;
+template<typename T> concept Same = sizeof(T) == sizeof(seven());
+struct Turned { implicit operator decltype(eight())() const { return eight(); } };
+auto given() -> decltype(nine()) { return nine(); }
+//--- step: each returns an i32 again
+i32 main()
+{
+  std::println("", which(1), " ", i32(sizeof((*AT)())), " ", sized(2), " ", taken(Num<i32(sizeof(four()))>()));
+  std::println("", result().size(), " ", Kept().size(), " ", Same<i32> ? 1 : 2, " ", i32(sizeof(+Turned())), " ", i32(sizeof(given())));
+  return 0;
+}
+// expect: 11 4 6 4
+// expect: 4 4 1 4 4
+//--- file: types.kpp
+constexpr i32 ROUND = 11;
+using One = i32;
+using Two = i32;
+using Three = i32;
+using Four = i32;
+using Five = i32;
+using Six = i32;
+using Seven = i32;
+using Eight = i32;
+using Nine = i32;
+template<i32 N> struct Num { i32 size() const { return N; } };
+template<typename T> struct Held { i32 size() const { return i32(sizeof(T)); } };
+//--- file: made.kpp
+One one() { return One(1); }
+Two two() { return Two(1); }
+Three three() { return Three(1); }
+Four four() { return Four(1); }
+Five five() { return Five(1); }
+Six six() { return Six(1); }
+Seven seven() { return Seven(1); }
+Eight eight() { return Eight(1); }
+Nine nine() { return Nine(1); }
+//--- file: declared.kpp
+constexpr i32 slow(i32 a)
+{
+  i32 s = a;
+  for (i32 i = 0; i < 20000; ++i)
+    s = (s * 7 + i) % 1000;
+  return s;
+}
+static_assert(slow(ROUND) >= 0); // (main's walk comes first)
+template<typename T> requires (sizeof(one()) == 4) i32 which(T t) { return i32(t) + 10; }
+template<typename T> i32 which(T t) { return i32(t) + 20; }
+auto AT = &two;
+template<typename T, i32 N = i32(sizeof(three()))> i32 sized(T t) { return i32(t) + N; }
+i32 taken(Num<i32(sizeof(four()))> num) { return num.size(); }
+Num<i32(sizeof(five()))> result() { return Num<i32(sizeof(five()))>(); }
+using Kept = Held<decltype(six())>;
+template<typename T> concept Same = sizeof(T) == sizeof(seven());
+struct Turned { implicit operator decltype(eight())() const { return eight(); } };
+auto given() -> decltype(nine()) { return nine(); }
