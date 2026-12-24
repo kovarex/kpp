@@ -6530,6 +6530,7 @@ namespace
       Access savedAccess = currentAccess;
       LabelAudience savedAudience = std::exchange(currentAudience, LabelAudience()); // (a label's audience is its class's)
       uint32_t savedClassName = currentClassName;
+      const int savedEnumBodies = std::exchange(enumBodies, 0); // (as a class's)
       currentParent = c;
       currentAccess = Access::Public;
       currentClassName = c->name.last().symbol;
@@ -6939,6 +6940,7 @@ namespace
       currentAccess = savedAccess;
       currentAudience = savedAudience;
       currentClassName = savedClassName;
+      enumBodies = savedEnumBodies;
       expect(P::RBrace, "expected '}' to close the union enum");
       skipAttributes();
       pushDecl(c);
@@ -8148,6 +8150,10 @@ namespace
       Access savedAccess = currentAccess;
       LabelAudience savedAudience = std::exchange(currentAudience, LabelAudience()); // (a label's audience is its class's)
       uint32_t savedClassName = currentClassName;
+      // (its member functions have their own object, in a function of an enumeration too. Until 2026-12-24 `this` in them was read there as
+      // the enumeration's, the value: `sizeof(this)` was a pointer's, SILENT, and `this.n` "a member access on a non-class object": spec
+      // classes/this_in_a_class_declared_in_an_enumeration_s_function)
+      const int savedEnumBodies = std::exchange(enumBodies, 0);
       currentParent = c;
       currentAccess = keyword == Kw::class_ ? Access::Private : Access::Public;
       currentClassName = c->name.empty() ? UINT32_MAX : c->name.last().symbol;
@@ -8210,6 +8216,7 @@ namespace
       currentAccess = savedAccess;
       currentAudience = savedAudience;
       currentClassName = savedClassName;
+      enumBodies = savedEnumBodies;
       expect(P::RBrace, "expected '}' to close class");
       // GCC's attributes after the closing brace are the class's, as after its keyword: `struct S { ... }
       // __attribute__((packed));` (curl's smb.h's `} PACK;`, glibc's epoll_event), `} __attribute__((aligned(16)));`,

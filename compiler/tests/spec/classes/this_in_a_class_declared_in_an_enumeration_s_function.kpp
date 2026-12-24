@@ -1,0 +1,64 @@
+// spec: In the member functions of a class that an enumeration, or a member function of one, declares, `this` is the class's object, as in
+// spec: every class: only in the enumeration's own functions, and in the lambdas in them, is it the value.
+// spec: (Until 2026-12-24 it was read as the enumeration's `this` there: `sizeof(this)` gave a pointer's size, 8 for the 4 below, SILENT,
+// spec: and `this.n` was "codegen does not support a member access on a non-class object yet".)
+enum class Kind : u8
+{
+  { First = 3, Second = 5 }
+  constexpr i32 counted() const
+  {
+    struct Counter
+    {
+      i32 n = 0;
+      constexpr void add(i32 x) { this.n += x; }
+      constexpr i32 size() const { return i32(sizeof(this)); }
+      constexpr const Counter& itself() const { return this; }
+      constexpr i32 twice() const { return [&this]() { return this.n * 2; }(); }
+    };
+    Counter counter;
+    counter.add(i32(this)); // (the enumeration's value)
+    counter.add(100);
+    const i32 value = [this]() { return i32(this) * 100000; }();
+    return value + counter.itself().n * 100 + counter.size() * 10 + (counter.twice() == counter.n * 2 ? 1 : 0);
+  }
+  auto made() const
+  {
+    struct Local
+    {
+      Kind kind;
+      i32 more[3] = {1, 2, 3};
+      i32 get(i32 i) const { return i32(this.kind) * this.more[i]; }
+      usize size() const { return sizeof(this); }
+    };
+    return Local{this};
+  }
+  i32 held() const
+  {
+    union enum Held : u8 inline(8)
+    {
+      { {Count, i32}, {Wide, i64} }
+      i32 more = 2;
+      i32 value() const { return (this == Held::Count ? this[Held::Count] : 1000) * this.more + i32(sizeof(this)) * 100; }
+    };
+    Held held(Held::Count, i32(this));
+    return held.value();
+  }
+  // (in a class declared in the enumeration itself too, and after them the value again)
+  struct Named
+  {
+    i32 number;
+    i32 get() const { return this.number * i32(sizeof(this)); }
+  };
+  i32 named() const { return Named{i32(this)}.get(); }
+  constexpr bool isFirst() const { return this == This::First; }
+};
+constexpr i32 COUNTED = Kind::Second.counted();
+
+i32 main()
+{
+  std::println("", COUNTED, " ", Kind::First.counted());
+  auto made = Kind::Second.made();
+  std::println("", made.get(2), " ", made.size(), " ", Kind::First.made().get(1));
+  std::println("", Kind::First.held(), " ", Kind::Second.named(), " ", Kind::First.isFirst(), " ", Kind::Second.isFirst());
+  return 0;
+}
