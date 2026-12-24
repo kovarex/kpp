@@ -1,0 +1,137 @@
+// spec: a function's alias or constant used in a block, a class or a lambda that declares a name of its type or initializer again names what was in sight where it is declared ([basic.scope.block])
+// found looking for the types of Blender's Cycles, attribute_convert: `using C = Box<B>; using P = C::Part;` used in a block with an alias C of its own was that one's Part, silently
+struct Global { i64 v = 1; static constexpr i32 n = 5; };
+template<typename T> struct Box { T x = {}; using Part = T; static constexpr i32 n = i32(sizeof(T)); enum { count = sizeof(T) * 10 }; };
+// An alias of an alias, and one through a qualifier, used in a block that declares the names of their texts again.
+template<typename T> i32 inTemplate()
+{
+  using B = T;
+  using A = B;
+  using C = Box<B>;
+  using P = C::Part;
+  i32 n = 0;
+  {
+    using B = i8;
+    using C = Box<i16>;
+    A a = {};
+    P p = {};
+    n += i32(sizeof(a)) * 100 + i32(sizeof(A)) * 10 + i32(sizeof(p)) * 1000 + i32(sizeof(P)) * 10000 + i32(sizeof(B)) + i32(sizeof(C)) * 100000;
+  }
+  return n;
+}
+i32 plain()
+{
+  using B = f64;
+  using A = B;
+  using C = Box<B>;
+  using P = C::Part;
+  i32 n = 0;
+  {
+    using B = i8;
+    using C = Box<i16>;
+    A a = {};
+    P p = {};
+    n += i32(sizeof(a)) * 100 + i32(sizeof(A)) * 10 + i32(sizeof(p)) * 1000 + i32(sizeof(P)) * 10000 + i32(sizeof(B)) + i32(sizeof(C)) * 100000;
+  }
+  return n;
+}
+// A constant's initializer, and a class outside the function that a block's alias hides.
+i32 constants()
+{
+  constexpr i32 m = 3;
+  constexpr i32 k = m * 2;
+  using G = Box<Global>;
+  using C = Global;
+  constexpr i32 q = C::n;
+  const i32 written = m + 1;
+  constexpr i32 s = i32(sizeof(C));
+  i32 sum = 0;
+  {
+    constexpr i32 m = 100;
+    using Global = i8;
+    using C = Box<i16>;
+    i32 a[k] = {};
+    i32 b[q] = {};
+    i32 c[written] = {};
+    i32 d[s] = {};
+    G g = {};
+    sum = i32(sizeof(a) + sizeof(b) * 100 + sizeof(c) * 10000 + sizeof(d) * 1000000) + i32(sizeof(g)) * 100000000 + m + i32(sizeof(Global)) + C::n;
+  }
+  return sum;
+}
+// The alias as a qualifier in such a block.
+template<typename T> i32 qualifiers()
+{
+  using B = T;
+  using C = Box<B>;
+  using D = C;
+  i32 sum = C::n;
+  {
+    using B = i8;
+    typename C::Part p = {};
+    sum += C::n * 10 + i32(sizeof(p)) * 100 + i32(C::count) * 1000 + i32(sizeof(B)) * 1000000;
+    {
+      using C = Box<i16>;
+      typename D::Part q = {};
+      sum += D::n * 10000000 + i32(sizeof(q)) * 100000000 + C::n * 1000000;
+    }
+  }
+  return sum;
+}
+// A class of the function, whose members have the names.
+template<typename T> i32 inClass()
+{
+  constexpr i32 m = 3;
+  constexpr i32 k = m * 2;
+  using B = T;
+  using C = Box<B>;
+  using P = C::Part;
+  struct Inner
+  {
+    using B = i8;
+    enum { m = 50 };
+    B own[k] = {};
+    C c = {};
+    P p = {};
+    i32 all() const { return i32(sizeof(this.own)) + i32(sizeof(this.c)) * 10 + i32(sizeof(this.p)) * 100 + k * 1000 + C::n * 10000 + i32(m) * 100000; }
+  };
+  return Inner().all();
+}
+// A lambda's body, and the lambda's own parameter for the hidden name.
+void inLambda()
+{
+  using B = f64;
+  using C = Box<B>;
+  constexpr i32 m = 3;
+  constexpr i32 k = m + 1;
+  auto f = [](auto given) {
+    using B = decltype(given);
+    C c = {};
+    i32 a[k] = {};
+    return i32(sizeof(c)) + i32(sizeof(a)) * 10 + i32(sizeof(B)) * 1000;
+  };
+  auto generic = [](auto given) {
+    using B = decltype(given);
+    using A = B;
+    using C = Box<B>;
+    using P = C::Part;
+    i32 n = 0;
+    {
+      using B = i8;
+      using C = Box<i16>;
+      A a = {};
+      P p = {};
+      n += i32(sizeof(a)) * 100 + i32(sizeof(A)) * 10 + i32(sizeof(p)) * 1000 + i32(sizeof(P)) * 10000 + i32(sizeof(B)) + i32(sizeof(C)) * 100000;
+    }
+    return n;
+  };
+  std::println(f(i16(1)), " ", generic(2.5));
+}
+i32 main()
+{
+  std::println(plain(), " ", inTemplate<f64>(), " ", inTemplate<i32>());
+  std::println(constants());
+  std::println(qualifiers<f64>(), " ", qualifiers<i32>());
+  std::println(inClass<f64>(), " ", inClass<i32>());
+  inLambda();
+}

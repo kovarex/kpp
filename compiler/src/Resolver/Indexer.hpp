@@ -63,10 +63,14 @@
 
   // Those visible at token `at` in the body of a lambda in f's constructor initializers (`Built() : value([] { struct Box
   // {...}; Box box; ... }()) {}`): the declarations before it there, which the body of f does not hold. Nothing for an `at`
-  // anywhere else.
-  void collectInitializerLambdaAliases(FunctionDecl* f, uint32_t at, LocalStack& out, uint32_t element = 0);
-  // The body of that lambda; null for none.
-  static Stmt* initializerLambdaBody(FunctionDecl* f, uint32_t at);
+  // anywhere else (false). variables: the lambda's own too, its parameters among them.
+  bool collectInitializerLambdaAliases(FunctionDecl* f, uint32_t at, LocalStack& out, uint32_t element = 0, bool variables = false);
+  // That lambda; null for none.
+  static LambdaExpr* initializerLambda(FunctionDecl* f, uint32_t at);
+
+  // What the body of the lambda l sees of its own head: its template parameters, and its init-captures and parameters too
+  // where variables are asked for.
+  static void pushLambdaNames(LambdaExpr* l, LocalStack& out, bool variables);
 
   // `using enum UndoActionDescription::Type;` in a block: the enumeration's enumerators, as locals
   // of the block (C++20's using-enum-declaration).

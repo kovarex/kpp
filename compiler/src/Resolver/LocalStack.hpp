@@ -10,8 +10,9 @@ struct LocalStack
   struct Item
   {
     uint32_t symbol;
-    // Where a block declares the name, when decl is another's: a block's `extern` declaration of a namespace's variable
-    // (Walker::checkDeclaredOnce's message). UINT32_MAX: decl's own token.
+    // Where a block declares the name, when decl is another's: a block's `extern` declaration of a namespace's variable, a
+    // using-declaration, a using-directive (Walker::checkDeclaredOnce's message, Impl::whereDeclared). UINT32_MAX: decl's
+    // own token.
     uint32_t token = UINT32_MAX;
     Decl* decl;
     // The type this walk deduced for a local whose declared type has no initializer to deduce
@@ -78,10 +79,10 @@ struct LocalStack
 
   size_t mark() const { return items.size(); }
   void pop(size_t mark) { items.resize(mark); }
-  void push(uint32_t symbol, Decl* decl)
+  void push(uint32_t symbol, Decl* decl, uint32_t token = UINT32_MAX)
   {
     if (symbol != UINT32_MAX)
-      items.push_back({symbol, UINT32_MAX, decl});
+      items.push_back({symbol, token, decl});
   }
   Decl* find(uint32_t symbol) const
   {

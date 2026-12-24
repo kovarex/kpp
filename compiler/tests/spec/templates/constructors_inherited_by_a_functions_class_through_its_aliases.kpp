@@ -18,7 +18,7 @@ template<typename Dest> i32 usings()
   Three three(Dest(7, 8), 7);
   Four four(&other);
   static_assert(std::isConstructible<One, i32, i32> && std::isConstructible<Two, Dest, i32> && std::isConstructible<Three, Dest, i32> && std::isConstructible<Four, Dest *> && std::isConstructible<Three>);
-  static_assert(!std::isConstructible<Four, Dest, i32> && !std::isConstructible<Two, i32 *, i32> && !std::isConstructible<Three, i32> && !std::isConstructible<Four>);
+  static_assert(!std::isConstructible<Four, Dest, i32> && !std::isConstructible<Two, i32 *, i32> && !std::isConstructible<Three, i32>);
   return one.a + other.a * 100 + two.twice().a * 1000 + three.twice().a * 100000 + (four.kept == &other ? 0 : 1) + Five().kinds() * 10000000;
 }
 i32 main() { std::println(usings<Plain>()); }

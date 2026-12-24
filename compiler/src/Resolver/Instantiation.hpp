@@ -110,6 +110,9 @@
   // (`template<int N> struct M : M<N - 1>`, whose own scope has no base, and M<0> a
   // specialisation: M<1>'s `type` is M<0>'s). Unchanged otherwise.
   void lookupThroughBaseInstances(const Ty* t, uint32_t symbol, Lookup& l, int depth);
+  // The member symbol of class type t, its own or a base's, as t's bases are (lookupThroughBaseInstances): nothing found where t
+  // is no class or has none.
+  Lookup instanceMember(const Ty* t, uint32_t symbol, int depth);
   // Whether a class template on the way from class scope cls to its base `in`, neither of them itself, has a specialisation:
   // for some arguments that is the base instead, with members that hide in's, or without in for a base.
   bool replaceableBefore(Scope* cls, Scope* in, int depth);
@@ -633,12 +636,18 @@
   {
     Subst element;
     Subst whole;
+    std::optional<LocalStack> locals; // (whereDeclared's)
   };
   static bool boundToElement(const Decl* d, const Subst* subst, ElementSubsts& out);
   // ctx for the type or the initializer of d, a declaration of a function's body named where ctx is: ctx itself, or, for one
   // in such a lambda, the element's and not that of an expansion in the lambda's body which names d; for one around the
-  // pattern that ctx's code is in, that place's (LocalStack::substOf).
-  static TypeContext contextOfLocal(const Decl* d, const TypeContext& ctx, ElementSubsts& room);
+  // pattern that ctx's code is in, that place's (LocalStack::substOf). Its names are those in sight where it is declared
+  // (whereDeclared).
+  TypeContext contextOfLocal(const Decl* d, const TypeContext& ctx, ElementSubsts& room);
+  // Gives ctx, whose locals d, a declaration of a function's body, is among, the locals (kept in room) and the scope that d's
+  // text (its type, a constant's initializer) names things in, where a block or a class declares one of its names between d
+  // and the code that names d.
+  void whereDeclared(const Decl* d, TypeContext& ctx, std::optional<LocalStack>& room);
   // The substitution of that alone.
   static const Subst* substOf(const Decl* d, const TypeContext& ctx) { return ctx.locals ? ctx.locals->substOf(d, ctx.subst) : ctx.subst; }
   // The same for any declaration named there, one of a class or a namespace too, which is around every pattern (withPacksWhole).

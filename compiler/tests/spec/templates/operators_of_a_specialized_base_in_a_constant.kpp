@@ -1,0 +1,54 @@
+// spec: an operator called in a constant, and the call operator a std::Function takes, on a class whose template base derives from a specialization are that specialization's ([class.member.lookup])
+// found by a test of the member functions of such a class: `Item()(1)` in a constant ran the general template's operator, silently
+template<typename X> struct Shape
+{
+  i32 whole = 1;
+  constexpr i32 operator()(i32 x) const { return x; }
+  constexpr i32 operator[](i32 x) const { return x + 1; }
+  constexpr i32 operator-() const { return -1; }
+  constexpr bool operator==(const Shape &) const { return false; }
+  constexpr i32 operator<<(i32 x) const { return x + 3; }
+  constexpr const i32 *begin() const { return &this.whole; }
+  constexpr const i32 *end() const { return &this.whole + 1; }
+  constexpr const Shape *operator->() const { return &this; }
+  static constexpr i32 value = 4;
+};
+template<> struct Shape<i32>
+{
+  i32 more = 7;
+  i32 whole = 10;
+  constexpr i32 operator()(i32 x) const { return x * 10; }
+  constexpr i32 operator[](i32 x) const { return x * 10 + 1; }
+  constexpr i32 operator-() const { return -10; }
+  constexpr bool operator==(const Shape &) const { return true; }
+  constexpr i32 operator<<(i32 x) const { return x * 100; }
+  constexpr const i32 *begin() const { return &this.whole; }
+  constexpr const i32 *end() const { return &this.whole + 1; }
+  constexpr const Shape *operator->() const { return &this; }
+  static constexpr i32 value = 40;
+};
+template<typename T> struct Mid : Shape<T> { };
+struct Item : Mid<i32> { };
+struct General : Mid<f64> { };
+template<typename T> constexpr i32 all()
+{
+  constexpr T object{};
+  i32 sum = object(1) + object[1] * 100 + -object * 10000 + (object == T() ? 1 : 0) * 1000000 + (object << 2) * 10000000;
+  return sum + object->whole;
+}
+constexpr i32 general = all<General>();
+constexpr i32 item = all<Item>();
+constexpr i32 value = Item::value * 100 + General::value;
+i32 main()
+{
+  std::println(general, " ", item, " ", value);
+  std::println(all<General>(), " ", all<Item>());
+  std::Function<i32(i32)> plain = Item();
+  std::println(plain(5), " ", Item()->whole, " ", General()->whole);
+  i32 sum = 0;
+  for (i32 x : Item())
+    sum += x * 7;
+  for (i32 x : General())
+    sum += x * 700;
+  std::println(sum);
+}

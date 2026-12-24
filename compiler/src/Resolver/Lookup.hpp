@@ -291,6 +291,9 @@
   // inheriting a base's constructors through an alias, whose type names Base, which the using-declaration declares in the
   // class; two namespaces' `using`s of each other's name).
   Lookup usingTarget(const UsingNameDecl* u, int depth);
+  // What u's name finds in `scope` (null: where u stands) among the names in sight at u, those of the function around its class
+  // included, under the arguments of the instance whose body declares that class.
+  Lookup namedByUsing(const UsingNameDecl* u, int depth, Scope* scope = nullptr);
 
   // One name found twice at one level (a namespace's own declaration and a using-directive's, or
   // two directives'): the same entity (also when one of them is a using-declaration of it, `using

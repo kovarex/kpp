@@ -633,7 +633,19 @@ namespace resolver_detail
       for (const Pair& p : pairs)
         if (p.param == param)
           return p.type;
+      // In an instance of a generic lambda, a lambda of its body is a copy, with template parameters of its own, and what stands
+      // around a declaration there is read from the body as it is written (Impl::collectVisibleLocalAliases), whose parameter
+      // stands for the copy's.
+      if (param && ofLambda(param))
+        for (const Pair& p : pairs)
+          if (p.param && p.param->token == param->token && p.param->file == param->file && ofLambda(p.param))
+            return p.type;
       return nullptr;
+    }
+    static bool ofLambda(const Decl* param)
+    {
+      const Decl* of = param->kind == NodeKind::TemplateParamDecl ? static_cast<const TemplateParamDecl*>(param)->of : nullptr;
+      return of && of->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(of)->isClosure;
     }
     bool empty() const { return pairs.empty(); }
     // The arguments of the code around, behind these, which hide those of their own parameters: in S<4>, `typename S<N - 1>::T`
