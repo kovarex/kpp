@@ -1541,6 +1541,9 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     Lookup l = lookupQualified(an, ctx, depth + 1);
     if (ownMemberOfItsType(l, static_cast<NamedType*>(arg))) // (`Box<Value> Value;`: the Value around the class, lookupTypeName)
       l = lookupQualified(an, lexicalScopeOf(l.decl->parent), ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex, ctx.wholePacks);
+    else if (Decl* own = typedUnionAround(l, static_cast<NamedType*>(arg))) // (`{Circle, Box<Circle>}`)
+      if (Lookup around = lookupQualified(an, lexicalScopeOf(own), ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex, ctx.wholePacks); namesScope(around.decl))
+        l = around;
     // `Flag<sign>` with a local constant, where the context has no locals (the code generator's): what the walk found, as
     // constName has a name the context cannot see; also over a global of the name the local hides, which the lookup
     // finds there (until 2026-12-01 taken, silently: `constexpr usize count = 7; std::Array<i8, count> bytes;` beside a
