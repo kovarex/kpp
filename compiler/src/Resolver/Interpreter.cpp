@@ -10403,7 +10403,7 @@ auto GlobalScope::Impl::constTypedCopyOf(LambdaExpr* l, const Ty* type) -> Lambd
 }
 
 auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closure, CallExpr* c, const TypeContext& ctx, int depth, const ConstPlace* at,
-                                          std::optional<ConstPlace>* returnPlace) -> std::optional<ConstValue>
+                                          std::optional<ConstPlace>* returnPlace, const Ty* through) -> std::optional<ConstValue>
 {
   // A closure's type names the lambda written in the function's own body (lambdaOf), which no walk may have typed yet
   // where a typed copy of the function made the closure: a no-argument instance's, which keeps its closures' types
@@ -10435,10 +10435,15 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
     const Ty* lambdaTy = closure.type ? types.unqualified(types.stripRef(closure.type)) : nullptr;
     LambdaExpr* original = lambdaTy && lambdaTy->kind == TyKind::Lambda ? lambdaOf(lambdaTy) : nullptr;
     const Span<const Ty*> recorded = c->templateArgs();
-    if (!original || original->templateParams.size() != l->templateParams.size() || recorded.size() != original->templateParams.size())
+    if (!original || original->templateParams.size() != l->templateParams.size() || (!through && recorded.size() != original->templateParams.size()))
       return std::nullopt;
     Subst own;
-    for (size_t i = 0; i < original->templateParams.size(); ++i)
+    if (through)
+    {
+      if (std::optional<const Ty*> call = closureForPointer(lambdaTy, through, own); !call || !*call)
+        return std::nullopt;
+    }
+    for (size_t i = 0; !through && i < original->templateParams.size(); ++i)
     {
       const Ty* a = recorded[i];
       if (!a || !a->isKnown() || types.isDependent(a))
@@ -10700,7 +10705,11 @@ auto GlobalScope::Impl::constCallThrough(const ConstValue& fn, CallExpr* c, cons
   // (a lambda's function, constPointerTo's: its call operator, on a closure that holds nothing)
   if (fn.isAddress() && !fn.target->decl && !fn.target->storage && fn.target->owner && fn.target->owner->kind == TyKind::Lambda)
     if (LambdaExpr* l = lambdaOf(fn.target->owner))
-      return constCallClosure(l, ConstValue::object(fn.target->owner, {}), c, ctx, depth, nullptr, returnPlace);
+    {
+      const Ty* pointer = fn.type ? types.unqualified(types.stripRef(fn.type)) : nullptr;
+      return constCallClosure(l, ConstValue::object(fn.target->owner, {}), c, ctx, depth, nullptr, returnPlace,
+                              pointer && pointer->kind == TyKind::Pointer && pointer->inner ? types.unqualified(pointer->inner) : nullptr);
+    }
   if (!fn.isAddress() || !fn.target->decl || fn.target->decl->kind != NodeKind::FunctionDecl)
     return std::nullopt;
   auto* f = static_cast<FunctionDecl*>(fn.target->decl);

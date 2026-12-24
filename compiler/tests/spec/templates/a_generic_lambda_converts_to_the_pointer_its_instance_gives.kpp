@@ -1,0 +1,28 @@
+// spec: [expr.prim.lambda.closure] 9, [temp.deduct.conv] — a generic lambda without captures converts to a pointer to function whose parameters give its template arguments, where its constraints hold and the instance has the pointer's parameters and result: two overloads are told apart by it, std::isConvertible answers by it
+// found by reading how a generic lambda becomes a pointer to function: it converted to every one, so an overload set of two was "ambiguous", a pack of parameters was refused and isConvertible was true for each signature, silently
+i32 take(i32 (*f)(i32)) { return f(1); }
+i32 take(i32 (*f)(i32, i32)) { return f(10, 20); }
+
+template<typename T, typename F>
+constexpr bool converts(F) { return std::isConvertible<F, T>; }
+
+i32 main()
+{
+  i32 (*p)(i32) = [](auto a) { return a + 1; };
+  std::println(p(4));
+  std::println(take([](auto a) { return a + 1; }), " ", take([](auto a, auto b) { return a + b; }));
+  auto twice = [](auto a) { return a + a; };
+  std::println(converts<i32 (*)(i32)>(twice), " ", converts<i32 (*)(i32, i32)>(twice), " ", converts<void (*)(i32)>(twice), " ",
+               converts<i64 (*)(i32)>(twice), " ", converts<i64 (*)(i64)>(twice), " ", converts<i32 (*)()>(twice));
+  auto same = []<typename T>(T a, T b) { return a == b; };
+  std::println(converts<bool (*)(i32, i32)>(same), " ", converts<bool (*)(i32, i64)>(same), " ", converts<bool (*)(const char*, const char*)>(same));
+  auto small = []<typename T>(T a) requires (sizeof(T) == 4) { return a; };
+  std::println(converts<i32 (*)(i32)>(small), " ", converts<i64 (*)(i64)>(small));
+  auto pointee = []<typename T>(const T* a) { return *a; };
+  std::println(converts<i32 (*)(const i32*)>(pointee), " ", converts<i32 (*)(i32)>(pointee), " ", converts<i32 (*)(i32*)>(pointee));
+  auto written = [](auto a) -> i64 { return a; };
+  std::println(converts<i64 (*)(i32)>(written), " ", converts<i32 (*)(i32)>(written));
+  auto rest = [](auto... all) { return sizeof...(all); };
+  std::println(converts<usize (*)(i32, char)>(rest), " ", converts<usize (*)()>(rest), " ", converts<i32 (*)()>(rest));
+  return 0;
+}

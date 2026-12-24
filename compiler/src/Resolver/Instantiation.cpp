@@ -6410,7 +6410,7 @@ auto GlobalScope::Impl::packDeducible(FunctionDecl* f, Decl* pack) -> bool
 
 auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, FormingNote* note) -> bool
 {
-  LocalStack own(f); // (each parameter once its default is made: below)
+  LocalStack own = namesOutside(f); // (each parameter once its default is made: below)
   std::vector<Decl*> defaulted; // (the parameters this call gives their defaults)
   std::vector<NamedType*> inDefaults; // (the qualified names those defaults write in template argument lists)
   std::vector<TemplateParamDecl*> writing; // (those whose default may not form though it has a type: writtenForms)

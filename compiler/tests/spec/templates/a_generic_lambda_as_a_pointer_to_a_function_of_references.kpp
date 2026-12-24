@@ -1,0 +1,48 @@
+// spec: [expr.prim.lambda.closure] 9, [temp.deduct.conv] 1 — the template arguments of a generic lambda given as a pointer to function are deduced from the pointer's parameter types as they are, a reference kept: `[](auto a) {...}` as an `i32 (*)(i32&)` takes the caller's object
+// found by reading how a generic lambda becomes a pointer to function: the instance took its argument by value and was called with a reference's address (`++a` gave 675813605 for 2), and one of a class destroyed the caller's object at its end, silently
+struct Loud
+{
+  i32 value = 7;
+  Loud() = default;
+  Loud(const Loud& other) : value(other.value + 100) { std::println("copied"); }
+  ~Loud() { std::println("destroyed ", this.value); }
+};
+
+consteval i32 atCompileTime()
+{
+  i32 (*raise)(i32&) = [](auto a) { return ++a; };
+  i32 x = 1;
+  i32 r = raise(x);
+  i32 (*sum)(i32*, i32) = []<typename T>(T* a, T b) { return *a + b; };
+  return r * 100 + x * 10 + sum(&x, 5);
+}
+
+struct Table
+{
+  i32 (*read)(const i32&);
+  void (*write)(i32&, i32);
+};
+constexpr Table table{[](const auto& a) { return a * 2; }, [](auto a, auto b) { a = b; }};
+
+i32 main()
+{
+  i32 (*p)(i32&) = [](auto a) { return ++a; };
+  i32 x = 1;
+  i32 r = p(x);
+  std::println(r, " ", x);
+  i32 (*q)(const Loud&) = [](auto a) { return a.value; };
+  Loud loud;
+  std::println(q(loud));
+  i32 (*c)(const i32&) = [](const auto& a) { return a * 2; };
+  std::println(c(21));
+  i32 (*d)(i32*, i32) = []<typename T>(T* a, T b) { return *a + b; };
+  std::println(d(&x, 5));
+  i32 (*e)(i32&&) = [](auto&& a) { return a + 1; };
+  std::println(e(4));
+  usize (*h)(i32, char) = [](auto... all) { return sizeof...(all); };
+  std::println(h(1, 'a'));
+  std::println(atCompileTime());
+  table.write(x, 30);
+  std::println(x, " ", table.read(x));
+  return 0;
+}
