@@ -956,6 +956,7 @@
     std::atomic<int> state{0}; // 1 being built (by owner), 2 built
     std::atomic<std::thread::id> owner; // who builds it: its claimer, or whoever takes its queued check over (none while queued)
     std::atomic<int> queued{0};         // 1: its check is queued, not started; taken by whoever exchanges it to 0 first
+    bool again = false;                 // a server's edit checks it again, and has not yet (GlobalScope::recheckInstancesOf, checkAgain)
     bool late = false;                  // made after the resolve (by codegen): a clean resolve may not make it (step 3b)
     bool constant = false;              // the copy of a constant's expression that the evaluator reads (constWalkedCopy)
     std::atomic<bool> generated{false}; // code generation asked for it (claimInstance): what it wrote may be made of it
@@ -1667,6 +1668,16 @@
   void indexAskers();
   void forgetAskers();
   void takeOutLate(std::unordered_set<InstanceRecord*>& drop);
+  void checkAgain(InstanceRecord* r);
+  std::string againFailed; // why checkAgain could not check one
+  // Waits until r is built (waitBuilt). One that an edit checks again, whose turn has not come, is checked here, as a build from scratch
+  // has the walk that needs an instance's result take its check over.
+  bool waitForInstance(InstanceRecord* r)
+  {
+    if (r->again)
+      checkAgain(r);
+    return waitBuilt(r->state, r->owner);
+  }
   void forgetReportsOf(const std::vector<const InstanceRecord*>& records);
   std::vector<InstanceRecord*> keptForCodegen(const std::unordered_set<const void*>& unused, const std::unordered_set<const void*>& ofRemoved,
                                               const std::unordered_set<const Node*>& oldCopies, const std::function<bool(const Decl*)>& closureGone);

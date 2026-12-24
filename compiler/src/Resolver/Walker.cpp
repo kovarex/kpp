@@ -3718,7 +3718,7 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
         checkDemandedMember(const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(inst->of)), inst->memberOf, inst); // a member a use queued (demandMember)
         return inst->deducedReturn;
       }
-      if (!waitBuilt(inst->state, inst->owner))
+      if (!impl.waitForInstance(inst))
         return nullptr; // Recursive auto function (a queued check is no thread's: taken over by another, it is waited for).
       ++impl.instWaits;
     }

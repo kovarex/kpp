@@ -2757,7 +2757,7 @@
     {
       if (inst->state.load(std::memory_order_acquire) != 2)
       {
-        if (!waitBuilt(inst->state, inst->owner))
+        if (!waitForInstance(inst))
           return nullptr; // the lambda calling itself through a capture
         ++instWaits;
       }
@@ -3187,7 +3187,7 @@
     InstanceRecord* record = claimInstance(key, s, nullptr, producer);
     if (!producer)
     {
-      if (!waitBuilt(record->state, record->owner))
+      if (!waitForInstance(record))
         return e; // (its own expression, while this thread types the copy)
       return record->init ? record->init : e;
     }

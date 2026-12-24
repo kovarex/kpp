@@ -3681,7 +3681,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // walks: one that runs the function in the evaluator (a static_assert) runs the instance's copy,
   // which must be the new body's (after them, it ran the old one's and kept its answer).
   size_t droppedInstances = 0; // codegen's, taken out (codegen makes them anew)
-  std::vector<const Decl*> instancesOfBodies, instancesOfReaders;
+  std::vector<const Decl*> instancesOfChecked;
   std::vector<const void*> unasked; // what the old checks asked for and no unit asks for now (taken out after the walks)
   // The function templates the edit took out (plainFunctionTemplate; one whose declaration changed is taken out and added): their
   // instances go, none checked again (what asked for one walks again, as it read the template's name, and asks for an instance of
@@ -3691,18 +3691,16 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     for (auto& [f, container] : c.removed)
       if (!f->templateParams.empty())
         removedTemplates.insert(f);
-  bool rechecked = (templateBodies.empty() && removedTemplates.empty()) ||
-                   global.recheckInstancesOf(templateBodies, {}, why, &droppedInstances, &instancesOfBodies,
-                                             &kept.droppedClasses, &unasked, removedTemplates);
   // So are the instances that read a change (invalidateReaders), for the same reason: the copy of a plain function that the
   // evaluator runs (constInstanceBody) is one, and a walk that runs the function (a static_assert, a constant) runs the copy as
   // it reads now. Until 2026-12-13 they were checked again after the walks: a struct moved below a constexpr function that
   // binds names to it (`auto [a, b] = s;`) had the old copy's binding typed with the struct taken out, and another file's
   // static_assert running the function was "a condition the compiler cannot evaluate yet", where a build from scratch built
-  // (kpp/server_class_moved_below_a_function_a_static_assert_runs).
-  rechecked = rechecked && (readingInstances.empty() ||
-                            global.recheckInstancesOf({}, readingInstances, why, &droppedInstances, &instancesOfReaders,
-                                                      &kept.droppedClasses, &unasked, removedTemplates));
+  // (kpp/server_class_moved_below_a_function_a_static_assert_runs). All of them together: the new body of a template may run a function
+  // that read a change and that its old one did not run.
+  const bool rechecked = (templateBodies.empty() && removedTemplates.empty() && readingInstances.empty()) ||
+                         global.recheckInstancesOf(templateBodies, readingInstances, why, &droppedInstances, &instancesOfChecked,
+                                                   &kept.droppedClasses, &unasked, removedTemplates);
   // The files walked again on the build's threads, as a build from scratch walks them (resolveAll): a walk's statistics are
   // its file's own, which the tasks it queued add to once every walk is done. (Until 2026-12-14 one file after another: the
   // game's edit that adds a data member to Inserter walks 9 files again, 0.52 s, now 0.19 s on 4 threads.)
@@ -3727,12 +3725,10 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     return fa != fb ? fa < fb : a->token < b->token;
   };
   {
-    // (both lists in their files' order, as recheckInstancesOf gives each)
-    std::set<const Decl*> seen;
-    for (const std::vector<const Decl*>* list : {&instancesOfBodies, &instancesOfReaders})
-      for (const Decl* d : *list)
-        if (seen.insert(d).second)
-          kept.instancesOf.push_back(d);
+    std::set<const Decl*> seen(kept.instancesOf.begin(), kept.instancesOf.end());
+    for (const Decl* d : instancesOfChecked)
+      if (seen.insert(d).second)
+        kept.instancesOf.push_back(d);
     std::stable_sort(kept.instancesOf.begin(), kept.instancesOf.end(), inFileOrder);
   }
   // Codegen emits again the functions given, those that inlined one of them, the instances of a

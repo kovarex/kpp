@@ -1,0 +1,152 @@
+// spec: an edit that changes a template whose instances run a function while compiling, and what that function reads: they run it as the edit leaves it, whichever the compile server checks first, and one that the template did not run before the edit too
+// steps: incremental
+//--- step: a template that asks a function for the size of an array, whose length another function gives
+i32 wide(i32 x)
+{
+  return 4 * x;
+}
+i32 level()
+{
+  u8 bytes[wide(2)];
+  return i32(sizeof(bytes));
+}
+i32 other()
+{
+  u8 bytes[wide(1) + 4];
+  return i32(sizeof(bytes));
+}
+template<i32 N>
+i32 tell()
+{
+  if constexpr (level() > 9)
+    return N;
+  else
+    return N + 100;
+}
+i32 main()
+{
+  static_assert(other() > 0);
+  std::println("", tell<1>(), " ", tell<2>(), " ", tell<3>(), " ", tell<4>(), " ", tell<5>(), " ", tell<6>(), " ", tell<7>(), " ", tell<8>());
+  return 0;
+}
+// expect: 101 102 103 104 105 106 107 108
+//--- step: the array has another length, and the template is edited too
+i32 wide(i32 x)
+{
+  return 6 * x;
+}
+i32 level()
+{
+  u8 bytes[wide(2)];
+  return i32(sizeof(bytes));
+}
+i32 other()
+{
+  u8 bytes[wide(1) + 4];
+  return i32(sizeof(bytes));
+}
+template<i32 N>
+i32 tell()
+{
+  if constexpr (level() > 9)
+    return N + 10;
+  else
+    return N + 10 + 100;
+}
+i32 main()
+{
+  static_assert(other() > 0);
+  std::println("", tell<1>(), " ", tell<2>(), " ", tell<3>(), " ", tell<4>(), " ", tell<5>(), " ", tell<6>(), " ", tell<7>(), " ", tell<8>());
+  return 0;
+}
+// expect: 11 12 13 14 15 16 17 18
+//--- step: both back
+i32 wide(i32 x)
+{
+  return 4 * x;
+}
+i32 level()
+{
+  u8 bytes[wide(2)];
+  return i32(sizeof(bytes));
+}
+i32 other()
+{
+  u8 bytes[wide(1) + 4];
+  return i32(sizeof(bytes));
+}
+template<i32 N>
+i32 tell()
+{
+  if constexpr (level() > 9)
+    return N;
+  else
+    return N + 100;
+}
+i32 main()
+{
+  static_assert(other() > 0);
+  std::println("", tell<1>(), " ", tell<2>(), " ", tell<3>(), " ", tell<4>(), " ", tell<5>(), " ", tell<6>(), " ", tell<7>(), " ", tell<8>());
+  return 0;
+}
+// expect: 101 102 103 104 105 106 107 108
+//--- step: the template asks for the other array, which has another length too
+i32 wide(i32 x)
+{
+  return 7 * x;
+}
+i32 level()
+{
+  u8 bytes[wide(2)];
+  return i32(sizeof(bytes));
+}
+i32 other()
+{
+  u8 bytes[wide(1) + 4];
+  return i32(sizeof(bytes));
+}
+template<i32 N>
+i32 tell()
+{
+  if constexpr (other() > 9)
+    return N;
+  else
+    return N + 100;
+}
+i32 main()
+{
+  static_assert(other() > 0);
+  std::println("", tell<1>(), " ", tell<2>(), " ", tell<3>(), " ", tell<4>(), " ", tell<5>(), " ", tell<6>(), " ", tell<7>(), " ", tell<8>());
+  return 0;
+}
+// expect: 1 2 3 4 5 6 7 8
+//--- step: both back
+i32 wide(i32 x)
+{
+  return 4 * x;
+}
+i32 level()
+{
+  u8 bytes[wide(2)];
+  return i32(sizeof(bytes));
+}
+i32 other()
+{
+  u8 bytes[wide(1) + 4];
+  return i32(sizeof(bytes));
+}
+template<i32 N>
+i32 tell()
+{
+  if constexpr (level() > 9)
+    return N;
+  else
+    return N + 100;
+}
+i32 main()
+{
+  static_assert(other() > 0);
+  std::println("", tell<1>(), " ", tell<2>(), " ", tell<3>(), " ", tell<4>(), " ", tell<5>(), " ", tell<6>(), " ", tell<7>(), " ", tell<8>());
+  return 0;
+}
+// expect: 101 102 103 104 105 106 107 108

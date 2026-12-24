@@ -1,0 +1,224 @@
+// spec: an edit that changes a function and a template that runs it while compiling: the template's instance runs the function as the edit leaves it, whichever of the two the compile server checks first. Until 2026-12-24 one checked before the function's own copy ran the old one, silently: a function that had no value there any more was no error, and the program was built
+// steps: incremental
+//--- step: four templates that each run a function
+i32 main()
+{
+  std::println("", toldHere(), " ", heldHere(), " ", madeHere(), " ", chosenHere());
+  return 0;
+}
+// expect: 4 4 5 52
+//--- file: told.kpp
+i32 toldBy(i32 x)
+{
+  return 8 / (x);
+}
+template<i32 N>
+i32 told()
+{
+  constexpr i32 n = toldBy(N);
+  return n;
+}
+i32 toldHere()
+{
+  return told<2>();
+}
+//--- file: held.kpp
+i32 heldBy(i32 x)
+{
+  return 9 / (x);
+}
+template<i32 N>
+i32 held()
+{
+  static_assert(heldBy(N) > 0);
+  return heldBy(N);
+}
+i32 heldHere()
+{
+  return held<2>();
+}
+//--- file: made.kpp
+template<i32 N>
+struct Room
+{
+  u8 bytes[N];
+};
+i32 madeBy(i32 x)
+{
+  return 10 / (x);
+}
+template<i32 N>
+i32 made()
+{
+  return i32(sizeof(Room<madeBy(N)>));
+}
+i32 madeHere()
+{
+  return made<2>();
+}
+//--- file: chosen.kpp
+i32 chosenBy(i32 x)
+{
+  return 11 / (x);
+}
+template<i32 N>
+i32 chosen()
+{
+  if constexpr (chosenBy(N) > 5)
+    return N;
+  else
+    return N + 50;
+}
+i32 chosenHere()
+{
+  return chosen<2>();
+}
+//--- step: the functions have no value for them any more, and the templates are edited too
+i32 main()
+{
+  std::println("", toldHere(), " ", heldHere(), " ", madeHere(), " ", chosenHere());
+  return 0;
+}
+// error: held.kpp:8: error: static assertion whose condition is no constant: a division by zero
+// error: made.kpp:13: error: the argument for N of Room is a constant the compiler could not evaluate (a division by zero) (in N = 2)
+// error: told.kpp:8: error: the constexpr variable n is no constant: a division by zero
+// error: chosen.kpp:8: error: the condition of an if constexpr is not a constant expression: a division by zero (in chosen<2>(), requested by chosenHere())
+//--- file: told.kpp
+i32 toldBy(i32 x)
+{
+  return 8 / (x - x);
+}
+template<i32 N>
+i32 told()
+{
+  constexpr i32 n = toldBy(N);
+  return n + 1;
+}
+i32 toldHere()
+{
+  return told<2>();
+}
+//--- file: held.kpp
+i32 heldBy(i32 x)
+{
+  return 9 / (x - x);
+}
+template<i32 N>
+i32 held()
+{
+  static_assert(heldBy(N) > 0);
+  return heldBy(N) + 1;
+}
+i32 heldHere()
+{
+  return held<2>();
+}
+//--- file: made.kpp
+template<i32 N>
+struct Room
+{
+  u8 bytes[N];
+};
+i32 madeBy(i32 x)
+{
+  return 10 / (x - x);
+}
+template<i32 N>
+i32 made()
+{
+  return i32(sizeof(Room<madeBy(N)>)) + 1;
+}
+i32 madeHere()
+{
+  return made<2>();
+}
+//--- file: chosen.kpp
+i32 chosenBy(i32 x)
+{
+  return 11 / (x - x);
+}
+template<i32 N>
+i32 chosen()
+{
+  if constexpr (chosenBy(N) > 5)
+    return N + 1;
+  else
+    return N + 50 + 1;
+}
+i32 chosenHere()
+{
+  return chosen<2>();
+}
+//--- step: they have one again
+i32 main()
+{
+  std::println("", toldHere(), " ", heldHere(), " ", madeHere(), " ", chosenHere());
+  return 0;
+}
+// expect: 9 9 10 3
+//--- file: told.kpp
+i32 toldBy(i32 x)
+{
+  return 16 / (x);
+}
+template<i32 N>
+i32 told()
+{
+  constexpr i32 n = toldBy(N);
+  return n + 1;
+}
+i32 toldHere()
+{
+  return told<2>();
+}
+//--- file: held.kpp
+i32 heldBy(i32 x)
+{
+  return 17 / (x);
+}
+template<i32 N>
+i32 held()
+{
+  static_assert(heldBy(N) > 0);
+  return heldBy(N) + 1;
+}
+i32 heldHere()
+{
+  return held<2>();
+}
+//--- file: made.kpp
+template<i32 N>
+struct Room
+{
+  u8 bytes[N];
+};
+i32 madeBy(i32 x)
+{
+  return 18 / (x);
+}
+template<i32 N>
+i32 made()
+{
+  return i32(sizeof(Room<madeBy(N)>)) + 1;
+}
+i32 madeHere()
+{
+  return made<2>();
+}
+//--- file: chosen.kpp
+i32 chosenBy(i32 x)
+{
+  return 19 / (x);
+}
+template<i32 N>
+i32 chosen()
+{
+  if constexpr (chosenBy(N) > 5)
+    return N + 1;
+  else
+    return N + 50 + 1;
+}
+i32 chosenHere()
+{
+  return chosen<2>();
+}

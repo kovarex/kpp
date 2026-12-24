@@ -3786,7 +3786,7 @@ auto GlobalScope::Impl::functionInstance(FunctionDecl* f, const TemplateArgs& ar
   InstanceRecord* record = claimInstance(f, subst, thisType, producer);
   if (!producer)
   {
-    waitBuilt(record->state, record->owner); // (asked for again while being typed: what exists so far)
+    waitForInstance(record); // (asked for again while being typed: what exists so far)
     return record;
   }
   RecordInto into(&record->deps); // what typing the instance reads is its own
@@ -4258,7 +4258,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
     into.emplace(&record->deps);
   if (!producer)
   {
-    const bool built = waitBuilt(record->state, record->owner);
+    const bool built = impl.waitForInstance(record);
     if (checked && lambda && record->init && built)
       check(record->init); // (not while this thread types it: the copy so far)
     return record->init ? record->init : v->init; // (on the producing thread while it types: the copy so far)
@@ -5753,6 +5753,93 @@ namespace
   }
 }
 
+// Checks r again: a new copy of its template's body as it is now, typed as the first one was (InstanceRecord::Recheck). At its turn in
+// GlobalScope::recheckInstancesOf, or before that by the first check that needs what it gives (waitForInstance).
+void GlobalScope::Impl::checkAgain(InstanceRecord* r)
+{
+  r->again = false;
+  r->owner = std::this_thread::get_id(); // (its own body asking for its result finds it being built, as in a build from scratch)
+  OwnBudget budget;                      // (an evaluation that needs the instance first may be who asks)
+  OrdinaryLayout ordinary;
+  const FunctionDecl* bodyBefore = r->body;
+  const LambdaExpr* lambdaBefore = r->lambda;
+  auto failed = [&](const char* why) // (the edit is given up: what the walks still ask of it is the old copy's)
+  {
+    againFailed = why;
+    markBuilt(r->state);
+  };
+  InstanceRecord::Recheck& rc = *r->recheck;
+  if (rc.member)
+  {
+    RecordInto into(&r->deps);
+    FunctionDecl* copy = copyInstance(rc.source, rc.scope, rc.subst);
+    r->body = copy;
+    r->rootFile = rc.rootFile;
+    r->rootToken = rc.rootToken;
+    ResolveStats mine;
+    mine.fileIndex = rc.fileIndex;
+    mine.collectWhy = rc.collectWhy;
+    Walker member(*this, mine, LocalStack(rc.source), *rc.file->tokens, rc.file->text);
+    member.file = rc.file;
+    member.scope = rc.scope;
+    member.thisType = rc.thisType;
+    member.activeSubst = &rc.subst;
+    member.instantiationDepth = rc.depth;
+    member.requestFile = rc.requestFile;
+    member.requestToken = rc.requestToken;
+    member.rootFile = rc.rootFile;
+    member.rootToken = rc.rootToken;
+    member.locals.items = rc.locals;
+    member.locals.classFrames = rc.classFrames;
+    member.returnFrames.push_back(nullptr);
+    member.walkDecl(copy);
+    const Ty* deduced = member.returnFrames.back();
+    member.returnFrames.pop_back();
+    r->deducedReturn = deduced ? deducedShape(copy->returnType && !copy->trailingReturn ? member.typeOf(copy->returnType) : nullptr, deduced) : nullptr;
+    mine.instExprsTyped += mine.exprsTyped;
+    mine.instExprsDependent += mine.exprsDependent;
+    mine.instExprsUnknown += mine.exprsUnknown;
+    addInstanceStats(mine, r);
+    markBuilt(r->state);
+  }
+  else if (rc.lambdaTy)
+  {
+    // A generic lambda's call operator: copied from the lambda as written and walked again (the
+    // lambda's own walk, if its file was walked again, registered it anew).
+    LambdaEnv env;
+    {
+      std::lock_guard lock(lambdaEnvMutex);
+      if (auto it = lambdaEnvs.find(rc.lambdaTy); it != lambdaEnvs.end())
+        env = it->second;
+    }
+    if (!env.lambda || !env.tokens || !env.file || env.lambda->closure != r->of)
+      return failed("a generic lambda's instance whose lambda is gone");
+    Subst full = env.subst;
+    for (const Subst::Pair& p : rc.subst.pairs)
+      if (!full.find(p.param))
+        full.pairs.push_back(p);
+    RecordInto into(&r->deps);
+    ResolveStats stats;
+    stats.fileIndex = env.file->index;
+    runLambdaInstance(r, env, full, &stats);
+  }
+  else
+  {
+    FunctionInstanceTask task = *rc.task;
+    const ParsedFile* f = task.def ? task.def->file : nullptr;
+    if (!f || !f->tokens)
+      return failed("an instance of a changed template without its file");
+    ResolveStats scratch;
+    Walker w(*this, scratch, LocalStack(task.def), *f->tokens, f->text);
+    w.file = f;
+    w.runFunctionInstance(r, task); // (the record keeps a new Recheck, the same: rc is freed)
+  }
+  if (bodyBefore && r->body && r->body != bodyBefore)
+    copyReplaced(bodyBefore, r->body);
+  if (lambdaBefore && r->lambda && r->lambda != lambdaBefore)
+    copyReplaced(lambdaBefore, r->lambda);
+}
+
 bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, const std::vector<const void*>& readers, std::string& why, size_t* dropped,
                                      std::vector<const Decl*>* instancesOf, std::vector<const Ty*>* droppedClasses,
                                      std::vector<const void*>* unasked, const std::unordered_set<const Decl*>& removed)
@@ -5890,11 +5977,24 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   impl->rechecking = true;
   Restore<bool> done(impl->rechecking, false);
   std::unordered_set<const void*> requestedBefore(askedByRemoved.begin(), askedByRemoved.end()); // the instances the old checks asked for
-  std::unordered_map<const void*, const void*> copies; // the old copies with the new ones (Impl::moveConstRuns)
+  // Each one's old check is taken back before the first is checked again, and one whose result another's check needs, as a constant of its
+  // body runs the function, is checked before that one goes on (Impl::waitForInstance): it is what the edit leaves, whichever of the two
+  // comes first here. Until 2026-12-24 they were checked one after another, in the order of the records' addresses, and what a check
+  // read of one behind it was that one's old copy, silently: a function and a function template that runs it edited at once, the new
+  // body of the first with a division by zero, built without the error (spec kpp/server_function_edited_with_the_template_that_runs_it).
+  struct Before
+  {
+    Impl::InstanceRecord* record;
+    const FunctionDecl* body;
+    const LambdaExpr* lambda;
+    const Ty* deduced;
+    bool lambdaCall; // a generic lambda's call operator
+  };
+  std::vector<Before> before;
+  before.reserve(stale.size());
   for (Impl::InstanceRecord* r : stale)
   {
-    const FunctionDecl* bodyBefore = r->body;
-    const LambdaExpr* lambdaBefore = r->lambda;
+    before.push_back({r, r->body, r->lambda, r->deducedReturn, r->recheck->lambdaTy != nullptr});
     oldCopyTypes(r);
     {
       std::lock_guard lock(r->deps.mutex);
@@ -5928,7 +6028,6 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       std::lock_guard lock(impl->checkerErrorsMutex);
       impl->forgetConstRuns(r);
     }
-    const Ty* deducedBefore = r->deducedReturn;
     Impl::InstanceRecord::Recheck& rc = *r->recheck;
     // Where it was asked for, by the asking file's tokens now: an error of its body names the place ("asked for at sizes.kpp:12").
     // Until 2026-12-22 it named the line the call had when the instance was made, whatever the edits since moved (spec
@@ -5948,78 +6047,19 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       else
         askedAt(rc.requestFile, rc.requestToken, rc.rootFile, rc.rootToken);
     }
-    // (whether it is a generic lambda's call operator: asked before the check again, which gives a function instance's record a
-    // new Recheck (Walker::runFunctionInstance) and frees the one rc names. Until 2026-12-13 it was asked after: freed memory,
-    // so that an edit of a function template's body, or of a class its instances read, was now and then a build from scratch,
-    // "an instance of a changed template deduces another return type", where callers read the return type it declares)
-    const bool lambdaCall = rc.lambdaTy != nullptr;
-    if (rc.member)
-    {
-      RecordInto into(&r->deps);
-      FunctionDecl* copy = impl->copyInstance(rc.source, rc.scope, rc.subst);
-      r->body = copy;
-      r->rootFile = rc.rootFile;
-      r->rootToken = rc.rootToken;
-      ResolveStats mine;
-      mine.fileIndex = rc.fileIndex;
-      mine.collectWhy = rc.collectWhy;
-      Impl::Walker member(*impl, mine, LocalStack(rc.source), *rc.file->tokens, rc.file->text);
-      member.file = rc.file;
-      member.scope = rc.scope;
-      member.thisType = rc.thisType;
-      member.activeSubst = &rc.subst;
-      member.instantiationDepth = rc.depth;
-      member.requestFile = rc.requestFile;
-      member.requestToken = rc.requestToken;
-      member.rootFile = rc.rootFile;
-      member.rootToken = rc.rootToken;
-      member.locals.items = rc.locals;
-      member.locals.classFrames = rc.classFrames;
-      member.returnFrames.push_back(nullptr);
-      member.walkDecl(copy);
-      const Ty* deduced = member.returnFrames.back();
-      member.returnFrames.pop_back();
-      r->deducedReturn = deduced ? impl->deducedShape(copy->returnType && !copy->trailingReturn ? member.typeOf(copy->returnType) : nullptr, deduced)
-                                 : nullptr;
-      mine.instExprsTyped += mine.exprsTyped;
-      mine.instExprsDependent += mine.exprsDependent;
-      mine.instExprsUnknown += mine.exprsUnknown;
-      impl->addInstanceStats(mine, r);
-    }
-    else if (rc.lambdaTy)
-    {
-      // A generic lambda's call operator: copied from the lambda as written and walked again (the
-      // lambda's own walk, if its file was walked again, registered it anew).
-      Impl::LambdaEnv env;
-      {
-        std::lock_guard lock(impl->lambdaEnvMutex);
-        auto it = impl->lambdaEnvs.find(rc.lambdaTy);
-        if (it == impl->lambdaEnvs.end())
-          return why = "a generic lambda's instance whose lambda is gone", false;
-        env = it->second;
-      }
-      if (!env.lambda || !env.tokens || !env.file || env.lambda->closure != r->of)
-        return why = "a generic lambda's instance whose lambda is gone", false;
-      Subst full = env.subst;
-      for (const Subst::Pair& p : rc.subst.pairs)
-        if (!full.find(p.param))
-          full.pairs.push_back(p);
-      RecordInto into(&r->deps);
-      ResolveStats stats;
-      stats.fileIndex = env.file->index;
-      impl->runLambdaInstance(r, env, full, &stats);
-    }
-    else
-    {
-      Impl::FunctionInstanceTask task = *rc.task;
-      const ParsedFile* f = task.def ? task.def->file : nullptr;
-      if (!f || !f->tokens)
-        return why = "an instance of a changed template without its file", false;
-      ResolveStats scratch;
-      Impl::Walker w(*impl, scratch, LocalStack(task.def), *f->tokens, f->text);
-      w.file = f;
-      w.runFunctionInstance(r, task); // (the record keeps a new Recheck, the same)
-    }
+    r->again = true;
+    r->owner = std::thread::id(); // (no thread's until it is checked)
+    r->state.store(1);
+  }
+  impl->againFailed.clear();
+  for (const Before& was : before)
+    if (was.record->again)
+      impl->checkAgain(was.record);
+  if (!impl->againFailed.empty())
+    return why = std::exchange(impl->againFailed, {}), false;
+  std::unordered_map<const void*, const void*> copies; // the old copies with the new ones (Impl::moveConstRuns)
+  for (const auto& [r, bodyBefore, lambdaBefore, deducedBefore, lambdaCall] : before)
+  {
     // What the body's first return gives is read by the instance's callers only when the function's return type is
     // `auto` (instantiateFunction's autoReturn, a generic lambda's call operator): one it declares is what they typed,
     // whatever the body now gives (kovarex, 2026-11-20: an error typed into the game's LuaHelper::pushContainer, an
@@ -6030,18 +6070,12 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       return why = "an instance of a changed template deduces another return type", false;
     if (bodyBefore && r->body)
     {
-      if (r->body != bodyBefore)
-        impl->copyReplaced(bodyBefore, r->body);
       copies[bodyBefore] = r->body;
       for (size_t i = 0; i < std::min(bodyBefore->params.size(), r->body->params.size()); ++i)
         copies[bodyBefore->params[i]] = r->body->params[i];
     }
     if (lambdaBefore && r->lambda)
-    {
-      if (r->lambda != lambdaBefore)
-        impl->copyReplaced(lambdaBefore, r->lambda);
       copies[lambdaBefore] = r->lambda;
-    }
   }
   if (!copies.empty())
   {
