@@ -1350,6 +1350,10 @@
   // another number of elements than its list has now (members(T), enumerators(E) of an edited class or enumeration): a build
   // from scratch makes them anew (endRewalk).
   std::atomic<bool> rewalkCopiesStale{false};
+  // A rewalk's generic lambda that names a local of the code around it which has another type now (namesOtherTypes): the
+  // instances of its call operator were checked with the old one, which is in the lambda's environment and in no recorded read,
+  // and the closure has the type that it had. A build from scratch checks them anew (endRewalk).
+  std::atomic<bool> rewalkClosuresStale{false};
   // The instances a rewalk made (a build from scratch makes them too; the report counts them in):
   // GlobalScope::rewalkCounts.
   std::mutex rewalkMadeMutex;
@@ -1651,6 +1655,25 @@
   };
   std::mutex lambdaEnvMutex;
   std::unordered_map<const Ty*, LambdaEnv> lambdaEnvs; // keyed by the lambda's type (one per enclosing instantiation)
+  // Whether a local that l names is of another type among now, the locals around it as a walk has them, than among before.
+  static bool namesOtherTypes(LambdaExpr* l, const LocalStack& before, const LocalStack& now)
+  {
+    auto last = [](const LocalStack& locals, uint32_t symbol)
+    {
+      auto it = std::find_if(locals.items.rbegin(), locals.items.rend(), [&](const LocalStack::Item& item) { return item.symbol == symbol; });
+      return it == locals.items.rend() ? nullptr : &*it;
+    };
+    bool other = false;
+    forEachNode(l, [&](Node* n)
+    {
+      if (other || n->kind != NodeKind::NameExpr || !static_cast<NameExpr*>(n)->name.alone())
+        return;
+      const uint32_t symbol = static_cast<NameExpr*>(n)->name.parts[0].symbol;
+      const LocalStack::Item *was = last(before, symbol), *is = last(now, symbol);
+      other = !was != !is || (was && was->type != is->type);
+    });
+    return other;
+  }
   // The arguments of the template instance a lambda's closure type was made in (its type's `instance`), by that type: what
   // types a variable it captures by name and does not use in that instance (closureSlots), whose declaration is the
   // template's own.

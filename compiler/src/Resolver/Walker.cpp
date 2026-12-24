@@ -25498,7 +25498,12 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         env.file = file ? file : lambdaFile;
         env.depth = instantiationDepth;
         std::lock_guard lock(impl.lambdaEnvMutex);
-        impl.lambdaEnvs[lambdaTy] = std::move(env);
+        Impl::LambdaEnv& noted = impl.lambdaEnvs[lambdaTy];
+        // Until 2026-12-24 a compile server's build kept the instances: after `i32 make()` was edited to return an i64,
+        // `auto x = make(); auto f = [&x](auto y) { return sizeof(x) + y; };` still had an i32 for x in f, silently.
+        if (generic && noted.lambda && impl.rewalking.load(std::memory_order_relaxed) && Impl::namesOtherTypes(l, noted.locals, env.locals))
+          impl.rewalkClosuresStale = true;
+        noted = std::move(env);
       }
       if ((thisReferenceWarningsOn() || (file && file->thisReference)) && file && !file->isImported && !probing)
         noteDefaultCaptureOfThis(l); // (after the body's walk: its names resolved, members among them)

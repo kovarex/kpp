@@ -1,0 +1,353 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "What an edit builds again"): an edit that gives a local another type (a function returns another) types a generic lambda that names the local anew, and its call operator's instances with it: held by reference, by copy, by an initializer, named by a lambda in the lambda, and in a `decltype` alone
+// found by a probe for the kpp of 2026-12-24; until then `x` stayed an i32 in `[&x](auto y) { return size(x) + y; }`: an error that a build from scratch does not give, or the old type's code, silently
+// steps: any
+//--- step: the program
+i32 main()
+{
+  std::println(byReference(1), " ", byCopy(1), " ", byInitializer(1), " ", inALambda(1), " ", inADecltype(1));
+  return 0;
+}
+// expect: 41 41 41 42 41
+//--- file: lambdas.kpp
+template<typename T>
+i32 size(const T&) { return i32(sizeof(T)) * 10; }
+
+i32 byReference(i32 by)
+{
+  auto x = makeA();
+  auto f = [&x](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 byCopy(i32 by)
+{
+  auto x = makeB();
+  auto f = [x](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 byInitializer(i32 by)
+{
+  auto f = [x = makeC()](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 inALambda(i32 by)
+{
+  auto [first, x] = makeD();
+  auto f = [&](auto y) { return [&](auto z) { return size(x) + i32(y) + i32(z); }(i8(1)); };
+  return f(by) + i32(first);
+}
+
+i32 inADecltype(i32 by)
+{
+  auto x = makeE();
+  auto f = [](auto y) { return i32(sizeof(decltype(x))) * 10 + i32(y); };
+  return f(by) + i32(x) * 0;
+}
+//--- file: make.kpp
+i32 makeA() { return 1; }
+i32 makeB() { return 1; }
+i32 makeC() { return 1; }
+std::Pair<i8, i32> makeD() { return {0, 1}; }
+i32 makeE() { return 1; }
+//--- step: what byReference holds is an i64
+i32 main()
+{
+  std::println(byReference(1), " ", byCopy(1), " ", byInitializer(1), " ", inALambda(1), " ", inADecltype(1));
+  return 0;
+}
+// expect: 81 41 41 42 41
+//--- file: lambdas.kpp
+template<typename T>
+i32 size(const T&) { return i32(sizeof(T)) * 10; }
+
+i32 byReference(i32 by)
+{
+  auto x = makeA();
+  auto f = [&x](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 byCopy(i32 by)
+{
+  auto x = makeB();
+  auto f = [x](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 byInitializer(i32 by)
+{
+  auto f = [x = makeC()](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 inALambda(i32 by)
+{
+  auto [first, x] = makeD();
+  auto f = [&](auto y) { return [&](auto z) { return size(x) + i32(y) + i32(z); }(i8(1)); };
+  return f(by) + i32(first);
+}
+
+i32 inADecltype(i32 by)
+{
+  auto x = makeE();
+  auto f = [](auto y) { return i32(sizeof(decltype(x))) * 10 + i32(y); };
+  return f(by) + i32(x) * 0;
+}
+//--- file: make.kpp
+i64 makeA() { return 1; }
+i32 makeB() { return 1; }
+i32 makeC() { return 1; }
+std::Pair<i8, i32> makeD() { return {0, 1}; }
+i32 makeE() { return 1; }
+//--- step: what byCopy holds is an i64
+i32 main()
+{
+  std::println(byReference(1), " ", byCopy(1), " ", byInitializer(1), " ", inALambda(1), " ", inADecltype(1));
+  return 0;
+}
+// expect: 81 81 41 42 41
+//--- file: lambdas.kpp
+template<typename T>
+i32 size(const T&) { return i32(sizeof(T)) * 10; }
+
+i32 byReference(i32 by)
+{
+  auto x = makeA();
+  auto f = [&x](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 byCopy(i32 by)
+{
+  auto x = makeB();
+  auto f = [x](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 byInitializer(i32 by)
+{
+  auto f = [x = makeC()](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 inALambda(i32 by)
+{
+  auto [first, x] = makeD();
+  auto f = [&](auto y) { return [&](auto z) { return size(x) + i32(y) + i32(z); }(i8(1)); };
+  return f(by) + i32(first);
+}
+
+i32 inADecltype(i32 by)
+{
+  auto x = makeE();
+  auto f = [](auto y) { return i32(sizeof(decltype(x))) * 10 + i32(y); };
+  return f(by) + i32(x) * 0;
+}
+//--- file: make.kpp
+i64 makeA() { return 1; }
+i64 makeB() { return 1; }
+i32 makeC() { return 1; }
+std::Pair<i8, i32> makeD() { return {0, 1}; }
+i32 makeE() { return 1; }
+//--- step: what byInitializer holds is an i64
+i32 main()
+{
+  std::println(byReference(1), " ", byCopy(1), " ", byInitializer(1), " ", inALambda(1), " ", inADecltype(1));
+  return 0;
+}
+// expect: 81 81 81 42 41
+//--- file: lambdas.kpp
+template<typename T>
+i32 size(const T&) { return i32(sizeof(T)) * 10; }
+
+i32 byReference(i32 by)
+{
+  auto x = makeA();
+  auto f = [&x](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 byCopy(i32 by)
+{
+  auto x = makeB();
+  auto f = [x](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 byInitializer(i32 by)
+{
+  auto f = [x = makeC()](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 inALambda(i32 by)
+{
+  auto [first, x] = makeD();
+  auto f = [&](auto y) { return [&](auto z) { return size(x) + i32(y) + i32(z); }(i8(1)); };
+  return f(by) + i32(first);
+}
+
+i32 inADecltype(i32 by)
+{
+  auto x = makeE();
+  auto f = [](auto y) { return i32(sizeof(decltype(x))) * 10 + i32(y); };
+  return f(by) + i32(x) * 0;
+}
+//--- file: make.kpp
+i64 makeA() { return 1; }
+i64 makeB() { return 1; }
+i64 makeC() { return 1; }
+std::Pair<i8, i32> makeD() { return {0, 1}; }
+i32 makeE() { return 1; }
+//--- step: inALambda's binding is an i64
+i32 main()
+{
+  std::println(byReference(1), " ", byCopy(1), " ", byInitializer(1), " ", inALambda(1), " ", inADecltype(1));
+  return 0;
+}
+// expect: 81 81 81 82 41
+//--- file: lambdas.kpp
+template<typename T>
+i32 size(const T&) { return i32(sizeof(T)) * 10; }
+
+i32 byReference(i32 by)
+{
+  auto x = makeA();
+  auto f = [&x](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 byCopy(i32 by)
+{
+  auto x = makeB();
+  auto f = [x](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 byInitializer(i32 by)
+{
+  auto f = [x = makeC()](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 inALambda(i32 by)
+{
+  auto [first, x] = makeD();
+  auto f = [&](auto y) { return [&](auto z) { return size(x) + i32(y) + i32(z); }(i8(1)); };
+  return f(by) + i32(first);
+}
+
+i32 inADecltype(i32 by)
+{
+  auto x = makeE();
+  auto f = [](auto y) { return i32(sizeof(decltype(x))) * 10 + i32(y); };
+  return f(by) + i32(x) * 0;
+}
+//--- file: make.kpp
+i64 makeA() { return 1; }
+i64 makeB() { return 1; }
+i64 makeC() { return 1; }
+std::Pair<i8, i64> makeD() { return {0, 1}; }
+i32 makeE() { return 1; }
+//--- step: inADecltype's local is an i64
+i32 main()
+{
+  std::println(byReference(1), " ", byCopy(1), " ", byInitializer(1), " ", inALambda(1), " ", inADecltype(1));
+  return 0;
+}
+// expect: 81 81 81 82 81
+//--- file: lambdas.kpp
+template<typename T>
+i32 size(const T&) { return i32(sizeof(T)) * 10; }
+
+i32 byReference(i32 by)
+{
+  auto x = makeA();
+  auto f = [&x](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 byCopy(i32 by)
+{
+  auto x = makeB();
+  auto f = [x](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 byInitializer(i32 by)
+{
+  auto f = [x = makeC()](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 inALambda(i32 by)
+{
+  auto [first, x] = makeD();
+  auto f = [&](auto y) { return [&](auto z) { return size(x) + i32(y) + i32(z); }(i8(1)); };
+  return f(by) + i32(first);
+}
+
+i32 inADecltype(i32 by)
+{
+  auto x = makeE();
+  auto f = [](auto y) { return i32(sizeof(decltype(x))) * 10 + i32(y); };
+  return f(by) + i32(x) * 0;
+}
+//--- file: make.kpp
+i64 makeA() { return 1; }
+i64 makeB() { return 1; }
+i64 makeC() { return 1; }
+std::Pair<i8, i64> makeD() { return {0, 1}; }
+i64 makeE() { return 1; }
+//--- step: two of them are an i16
+i32 main()
+{
+  std::println(byReference(1), " ", byCopy(1), " ", byInitializer(1), " ", inALambda(1), " ", inADecltype(1));
+  return 0;
+}
+// expect: 21 81 21 82 81
+//--- file: lambdas.kpp
+template<typename T>
+i32 size(const T&) { return i32(sizeof(T)) * 10; }
+
+i32 byReference(i32 by)
+{
+  auto x = makeA();
+  auto f = [&x](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 byCopy(i32 by)
+{
+  auto x = makeB();
+  auto f = [x](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 byInitializer(i32 by)
+{
+  auto f = [x = makeC()](auto y) { return size(x) + i32(y); };
+  return f(by);
+}
+
+i32 inALambda(i32 by)
+{
+  auto [first, x] = makeD();
+  auto f = [&](auto y) { return [&](auto z) { return size(x) + i32(y) + i32(z); }(i8(1)); };
+  return f(by) + i32(first);
+}
+
+i32 inADecltype(i32 by)
+{
+  auto x = makeE();
+  auto f = [](auto y) { return i32(sizeof(decltype(x))) * 10 + i32(y); };
+  return f(by) + i32(x) * 0;
+}
+//--- file: make.kpp
+i16 makeA() { return 1; }
+i64 makeB() { return 1; }
+i16 makeC() { return 1; }
+std::Pair<i8, i64> makeD() { return {0, 1}; }
+i64 makeE() { return 1; }
