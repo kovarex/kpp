@@ -7274,6 +7274,20 @@ auto GlobalScope::Impl::memberOperatorExact(FunctionDecl* f, const Subst& subst,
   return ranks.empty() || arity < 2 || ranks[1] == 0;
 }
 
+bool GlobalScope::Impl::callableAssignment(ClassDecl* def, FunctionDecl* f)
+{
+  if (!def || f->parent == def)
+    return true;
+  for (Decl* m : def->members)
+    if (m->kind == NodeKind::UsingNameDecl)
+    {
+      const QualifiedName& name = static_cast<UsingNameDecl*>(m)->name;
+      if (!name.empty() && name.last().special == 2 && P(name.last().opToken) == P::Assign)
+        return true;
+    }
+  return false;
+}
+
 auto GlobalScope::Impl::compareImplicitAssignment(ClassDecl* def, const Ty* self, FunctionDecl* f, const Subst& subst, const Ty* rhs) -> int
 {
   // A class that declares no copy assignment has an implicit one ([class.copy.assign] 2; deleted where the class
@@ -7288,7 +7302,9 @@ auto GlobalScope::Impl::compareImplicitAssignment(ClassDecl* def, const Ty* self
   // End<i32>&)` is End<i32>'s copy assignment, and End<u8>'s implicit one beats it for an End<u8> (the game's
   // WireDragSource, BasicWireEnd's instance beside WireEnd and PersistentWireEnd, whose `a = b` kpp sent through a
   // temporary WireEnd until 2026-11-30: classes/implicit_assignment_of_an_instance_beats_assignments_from_other_instances).
-  if (!def || !self || !f || !rhs || f->parent != def || f->params.size() != 1 || (f->templateParams.empty() && selfParameter(f->params[0], def, self)))
+  // So for a base's that a using-declaration brings in, which leaves the class its implicit ones ([class.copy.assign] 8):
+  // until 2026-12-22 `using Base::operator=;` of a `template<class U> Base& operator=(const U&)` took `b1 = b2`.
+  if (!def || !self || !f || !rhs || f->params.size() != 1 || (f->templateParams.empty() && selfParameter(f->params[0], def, self)))
     return -1;
   const SpecialMembers special = specialMembersOf(def, self);
   if (special.copyAssignDeclared || !rhs->isKnown() || types.isDependent(rhs))

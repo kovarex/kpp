@@ -858,6 +858,10 @@
   {
     return compareImplicitAssignment(def, self, f, subst, rhs) == 1;
   }
+  // Whether f, an operator= member lookup found for class def, is one `a = b` of a def calls: def's own, or a base's that a
+  // using-declaration in def brings in (BoolConfigItem's `using StorageConfigItem<bool>::operator=;`). Any other base's is
+  // hidden by def's implicit assignment.
+  static bool callableAssignment(ClassDecl* def, FunctionDecl* f);
   // Whether free operator free (freeSubst: its class's arguments, a friend's) takes lhs and rhs
   // strictly better than member operator member: no worse for either operand, better for one, or as
   // well where the member is a template's specialization and the free one is not. rhs null, arity 1: a unary operator.
