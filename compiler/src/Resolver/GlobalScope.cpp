@@ -1649,6 +1649,20 @@ std::vector<const void*> GlobalScope::countingUses(std::vector<const FunctionDec
   return out;
 }
 
+std::unordered_map<const void*, const void*> GlobalScope::olderCopies(const std::unordered_set<const void*>& of)
+{
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  std::unordered_map<const void*, const void*> older;
+  for (const void* copy : of)
+    if (auto it = impl->firstCopies.find(static_cast<const Node*>(copy)); it != impl->firstCopies.end())
+      older.emplace(it->second, copy);
+  if (!older.empty())
+    for (const auto& [copy, first] : impl->firstCopies)
+      if (auto it = older.find(first); it != older.end() && copy != it->second)
+        older.emplace(copy, it->second);
+  return older;
+}
+
 void GlobalScope::Impl::noteCounted()
 {
   if (std::exchange(countedNoted, true))
@@ -2493,12 +2507,9 @@ FunctionDecl* GlobalScope::enumOperator(uint32_t punctuator, const Ty* lhs, cons
 const Ty* GlobalScope::typeOfDecl(Decl* d) { return impl->declaredTypeOf(d, nullptr, 0); }
 const Ty* GlobalScope::bindingType(const VariableDecl* v, uint32_t symbol, const Ty* object) { return impl->bindingType(v, symbol, object, nullptr); }
 
-std::vector<const Ty*> GlobalScope::forgetTypesFromWalks(const std::vector<const Decl*>& decls)
+void GlobalScope::forgetTypesFromWalks(const std::vector<const Decl*>& decls)
 {
   impl->forgetDeclaredAnswers(); // (one may hold a type forgotten here)
-  std::vector<const Ty*> before;
-  for (const Decl* d : decls)
-    before.push_back(impl->declaredTypeOf(const_cast<Decl*>(d), nullptr, 0));
   for (const Decl* d : decls)
   {
     const_cast<Decl*>(d)->cachedType.store(nullptr, std::memory_order_release);
@@ -2546,7 +2557,6 @@ std::vector<const Ty*> GlobalScope::forgetTypesFromWalks(const std::vector<const
       impl->forgetErrorsOf({deps});
     }
   }
-  return before;
 }
 
 thread_local const std::vector<Token>* GlobalScope::Impl::fallbackTokens = nullptr;
@@ -3349,6 +3359,11 @@ std::optional<ConstValue> GlobalScope::variableTemplateValueFor(VariableDecl* so
   Impl::TokenScope tokenScope(file ? file->tokens : nullptr, file ? file->text : std::string_view());
   Lent lent(hooks);
   return impl->variableInstanceValue(source, std::move(s), true);
+}
+
+void GlobalScope::forgetMeasuredAnswers()
+{
+  impl->forgetCachedAnswers([](const CollectedUse& u) { return u.first == USE_MeasuredLayout; });
 }
 
 std::optional<ConstValue> GlobalScope::keptVariableTemplateValue(VariableDecl* source, const std::vector<std::pair<Decl*, const Ty*>>& args)
@@ -4554,8 +4569,11 @@ void GlobalScope::beginRewalk()
     impl->rewalkClasses.clear();
     impl->rewalkAskedLate.clear();
   }
+  {
+    std::lock_guard lock(impl->lambdasWalkedMutex);
+    impl->lambdasWalked.clear();
+  }
   impl->rewalkCopiesStale = false;
-  impl->rewalkClosuresStale = false;
   impl->countedNoted = false;
   impl->countedBefore.clear();
   impl->rewalking = true;
@@ -4573,9 +4591,7 @@ bool GlobalScope::endRewalk(std::string& why, std::vector<const Decl*>& instance
   impl->rewalking = false;
   if (impl->rewalkCopiesStale)
     return why = "a for constexpr's copies of its body are of another number of elements (members(T) or enumerators(E) changed)", false;
-  if (impl->rewalkClosuresStale)
-    return why = "a generic lambda names a local that has another type now", false;
-  return checked && impl->takeLateAsked(why);
+  return checked && impl->takeLateAsked(why) && impl->toldStand(why);
 }
 
 namespace
@@ -4851,13 +4867,21 @@ namespace
 // (Walker::tupleBindings). Until 2026-12-24 these stayed: after `make` was edited to return a Pair<i8, f64>, `auto [a, b] = make();`
 // had the i32& that b was before, an error that a build from scratch does not give, and `const auto [a, b]` the f64 converted to an
 // i32, silently.
+// Nor until 2026-12-24 the member functions of its local classes and enumerations: in a function template, `i32 at(decltype(level) x)` of
+// one took what `level` was before an edit elsewhere, and its walk said that an argument of the new type does not convert to the old one
+// (kpp/server_member_function_of_a_template_s_local_class_takes_the_new_type). A `decltype` is typed anew too: a member may be asked for by
+// the body of one before it, which the walk comes to first.
 static void forgetLocalTypes(Node* n)
 {
   auto forget = [](Node* m)
   {
-    if (m->kind != NodeKind::VariableDecl && m->kind != NodeKind::ParamDecl)
-      return;
-    static_cast<Decl*>(m)->cachedType.store(nullptr, std::memory_order_release);
+    const Decl* parent = m->kind == NodeKind::FunctionDecl ? static_cast<Decl*>(m)->parent : nullptr;
+    if (m->kind == NodeKind::VariableDecl || m->kind == NodeKind::ParamDecl ||
+        (parent && (parent->kind == NodeKind::EnumDecl || (parent->kind == NodeKind::ClassDecl && !static_cast<const ClassDecl*>(parent)->isClosure))))
+      static_cast<Decl*>(m)->cachedType.store(nullptr, std::memory_order_release);
+    if (m->kind == NodeKind::DecltypeType)
+      if (Expr* e = static_cast<DecltypeType*>(m)->expr)
+        e->ty = nullptr;
     if (m->kind == NodeKind::VariableDecl)
       for (Expr* b : static_cast<VariableDecl*>(m)->structuredBindings)
         if (Decl* own = b->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(b)->resolved : nullptr;
@@ -5988,7 +6012,11 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
         copies[bodyBefore->params[i]] = r->body->params[i];
     }
     if (lambdaBefore && r->lambda)
+    {
+      if (r->lambda != lambdaBefore)
+        impl->copyReplaced(lambdaBefore, r->lambda);
       copies[lambdaBefore] = r->lambda;
+    }
   }
   if (!copies.empty())
   {
@@ -6077,6 +6105,42 @@ namespace
       look(f->trailingReturn);
       if (!f->name.empty())
         look(f->name.last().convType); // (`operator Held<decltype(make())>()`)
+      for (Decl* p : f->params)
+        look(static_cast<ParamDecl*>(p)->type);
+    }
+    return found;
+  }
+
+  // Whether the declared type of a local class's member is made of what the walk of the function around it typed: itself, or by an
+  // expression in it (`u8 bytes[sizeof(level)];`) or a local alias (`using T = decltype(level); struct Local { T held; };`, of the
+  // names localAliases).
+  bool memberTypeFromWalk(const Decl* m, const std::unordered_set<uint32_t>& localAliases)
+  {
+    if (typeFromWalk(m))
+      return true;
+    bool found = false;
+    auto look = [&](Node* type)
+    {
+      if (type)
+        forEachNode(type, [&](Node* n)
+        {
+          found = found || n->kind == NodeKind::NameExpr ||
+                  (n->kind == NodeKind::NamedType && (static_cast<NamedType*>(n)->sizeofOperand || // (`sizeof(level)`, read as a type)
+                                                      (!static_cast<NamedType*>(n)->name.empty() &&
+                                                       localAliases.count(static_cast<NamedType*>(n)->name.parts[0].symbol))));
+        });
+    };
+    if (m->kind == NodeKind::VariableDecl)
+      look(static_cast<const VariableDecl*>(m)->type);
+    else if (m->kind == NodeKind::UsingAliasDecl)
+      look(static_cast<const UsingAliasDecl*>(m)->type);
+    else if (m->kind == NodeKind::FunctionDecl)
+    {
+      auto* f = static_cast<const FunctionDecl*>(m);
+      look(f->returnType);
+      look(f->trailingReturn);
+      if (!f->name.empty())
+        look(f->name.last().convType);
       for (Decl* p : f->params)
         look(static_cast<ParamDecl*>(p)->type);
     }
@@ -6812,6 +6876,18 @@ std::vector<const Decl*> GlobalScope::walksReading(const std::vector<ChangedName
   return out;
 }
 
+// The functions of the lambdas written outside any function in a variable's initializer (LambdaExpr::ownFunction), whose bodies the
+// variable's walk decides.
+static void lambdaFunctionsOf(const Decl* d, std::unordered_set<const void*>& into)
+{
+  if (d->kind == NodeKind::VariableDecl && static_cast<const VariableDecl*>(d)->init)
+    forEachNode(static_cast<const VariableDecl*>(d)->init, [&](Node* n)
+    {
+      if (n->kind == NodeKind::LambdaExpr && static_cast<LambdaExpr*>(n)->ownFunction)
+        into.insert(static_cast<LambdaExpr*>(n)->ownFunction);
+    });
+}
+
 bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, const std::vector<const Decl*>& decls, std::vector<const ParsedFile*>& files,
                                     std::vector<const Decl*>* walks, const std::vector<const Decl*>& bodies, std::string* why,
                                     std::vector<const void*>* instances, std::vector<const Decl*>* typedByWalk,
@@ -7076,10 +7152,14 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
       walkedAgain.insert(shardReading.begin(), shardReading.end());
     if (instances)
       for (const void* r : *instances)
-        walkedAgain.insert(static_cast<const Impl::InstanceRecord*>(r)->body);
+        walkedAgain.insert({static_cast<const Impl::InstanceRecord*>(r)->body, static_cast<const Impl::InstanceRecord*>(r)->lambda});
+    for (const std::vector<const Decl*>& shardReading : reading)
+      for (const Decl* d : shardReading)
+        lambdaFunctionsOf(d, walkedAgain);
     impl->forgetCachedAnswers([&](const CollectedUse& u)
                               { return (u.first == 0 && names.readsName(RecordedName(reinterpret_cast<uintptr_t>(u.second)))) ||
                                        (u.first == USE_RanBody && (ran.count(u.second) || walkedAgain.count(u.second))) ||
+                                       (u.first == USE_DeclaredIn && (ran.count(u.second) || walkedAgain.count(u.second))) ||
                                        (u.first == USE_ClassMembers && lists.count(u.second)) ||
                                        (u.first == USE_DeclaredType && types.count(u.second)) ||
                                        (u.first == USE_MeasuredLayout && !lists.empty()); });
@@ -7102,27 +7182,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
         for (Expr* measure : {static_cast<const VariableDecl*>(d)->alignment, static_cast<const VariableDecl*>(d)->bitfield})
           if (measure && Impl::typedByAWalk(measure))
             return fail("a data member's alignment or width, which its walk typed, read a changed name");
-      // A class declared in its body is laid out by what the walk typed there, as the function is walked again and the class stays.
-      const char* local = nullptr;
-      if (d->kind == NodeKind::FunctionDecl && static_cast<const FunctionDecl*>(d)->body)
-        forEachDefinitionNode(static_cast<const FunctionDecl*>(d), [&](Node* n)
-        {
-          if (n->kind != NodeKind::ClassDecl || !static_cast<ClassDecl*>(n)->isDefinition || static_cast<ClassDecl*>(n)->isClosure)
-            return;
-          auto* c = static_cast<ClassDecl*>(n);
-          if (Impl::headerFromWalk(c))
-            local = "a local class's base or alignment, which its function's walk typed, read a changed name";
-          for (const Decl* m : c->members)
-            if (typeFromWalk(m) && m->cachedType.load(std::memory_order_acquire))
-            {
-              if (typedByWalk)
-                typedByWalk->push_back(m);
-              else
-                local = "a local class's member whose type its function's walk gives (decltype, auto) read a changed name";
-            }
-        });
-      if (local)
-        return fail(local);
+      // (A class or an enumeration declared in its body stays as the walk is done again: what it is made of is compared, decisionsStand.)
       found.insert(d->file);
       if (walks)
         walks->push_back(d);
@@ -7143,15 +7203,26 @@ namespace
     const auto v = reinterpret_cast<uintptr_t>(d);
     return v > 8 && (v & 3) == 2 ? reinterpret_cast<const Ty*>(v & ~uintptr_t(3)) : nullptr;
   }
+  // What it gives for the answer of a requires-expression or of noexcept (-1: none yet), told from all of these.
+  const void* decidedAnswer(int answer) { return reinterpret_cast<const void*>(uintptr_t(answer + 2) << 3 | 4); }
+  // Whether a walk made the decisions: what no walk has reached has none (a body that this build put in).
+  bool walkDecided(const std::vector<const void*>& decisions)
+  {
+    return std::any_of(decisions.begin(), decisions.end(), [](const void* d) { return d && (reinterpret_cast<uintptr_t>(d) & 7) != 4; });
+  }
 
   // What a walk decided in the nodes under the roots, in their order (GlobalScope::Decisions): the declaration a name or a
   // member was found to be, the function an operator, an object's call or a subscript calls, a call's template arguments.
   // And the type it gave each expression, which the evaluator and a declared type take where a walk gave one.
   // A decision that is a declaration under the roots (a local, a parameter) is given as its place among them, so that an instance's
   // new copy, whose nodes are its own, decides alike where its old one did.
-  std::vector<const void*> decisionsUnder(std::initializer_list<Node*> roots)
+  // around: the locals that the roots see, each given as its place too.
+  std::vector<const void*> decisionsUnder(std::initializer_list<Node*> roots, const LocalStack* around = nullptr)
   {
     std::unordered_map<const void*, size_t> own;
+    if (around)
+      for (const LocalStack::Item& item : around->items)
+        own.emplace(item.decl, own.size());
     for (Node* root : roots)
       if (root)
         forEachNode(root, [&](Node* n)
@@ -7217,8 +7288,8 @@ namespace
             // (their answers. Until 2026-12-23 not compared, SILENT: `if constexpr (keeps<Item>())`, with `template<typename T> constexpr
             // bool keeps() { return requires (const T& t) { t.hidden(); }; }`, went on after an edit that gave Item a hidden: spec
             // kpp/server_requires_expression_in_a_constexpr_function_follows_an_edit)
-            case NodeKind::RequiresExpr: out.push_back(reinterpret_cast<const void*>(uintptr_t(static_cast<RequiresExpr*>(n)->value + 2))); break;
-            case NodeKind::NoexceptExpr: out.push_back(reinterpret_cast<const void*>(uintptr_t(static_cast<NoexceptExpr*>(n)->value + 2))); break;
+            case NodeKind::RequiresExpr: out.push_back(decidedAnswer(static_cast<RequiresExpr*>(n)->value)); break;
+            case NodeKind::NoexceptExpr: out.push_back(decidedAnswer(static_cast<NoexceptExpr*>(n)->value)); break;
             default: break;
           }
           // (Until 2026-12-23 not compared, SILENT where another file's walk came first: `requires (sizeof(made()) == 4)` of a made()
@@ -7233,14 +7304,147 @@ namespace
     return out;
   }
 
-  // The nodes that a declaration's declared type is made from (an alias's or a variable's type, a data member's width and
-  // alignment, a function's return and parameter types and its conditions, a template's parameters and requires clause, the
-  // arguments a specialization's name gives, a class's bases and alignment, an enumeration's values), and the others: a
-  // function's body, its member initializers and default arguments, a variable's initializer. A class's or an enumeration's
-  // members are walks of their own.
-  void nodesOfWalk(const Decl* d, std::vector<Node*>& typeNodes, std::vector<Node*>& restNodes)
+  // The nodes that a walk's declaration is made of: those of its declared type (declared), and the others (rest): walkDecisions.
+  void walkRoots(const Decl* d, std::vector<Node*>& declared, std::vector<Node*>& rest);
+
+  // What a class or an enumeration that a walk's nodes declare, in a function's body or in a lambda's, is made of, as that walk decided it:
+  // its bases, its alignment, its members' types, initializers and values, and what the locals are that these name: a variable's type, a
+  // constant's initializer, an alias's type, what a lambda holds. (A member function is compared as a walk's declaration is: decisionsOf.)
+  class LocalMaking
   {
-    typeNodes.insert(typeNodes.end(), d->templateParams.begin(), d->templateParams.end());
+  public:
+    explicit LocalMaking(const Decl* d)
+    {
+      if (d->kind == NodeKind::EnumDecl)
+      {
+        made(static_cast<const EnumDecl*>(d)->underlying);
+        for (Decl* m : static_cast<const EnumDecl*>(d)->enumerators)
+          made(m);
+        return;
+      }
+      auto* c = static_cast<const ClassDecl*>(d);
+      for (const ClassDecl::Base& b : c->bases)
+        made(b.type);
+      made(c->alignment);
+      for (Decl* m : c->members)
+        if (m->kind != NodeKind::FunctionDecl)
+          made(m);
+        else if (resultDeduced(static_cast<const FunctionDecl*>(m)))
+          made(static_cast<const FunctionDecl*>(m)->body);
+    }
+    // (so what the nodes under the roots are made of, a member function's: localDecisions)
+    explicit LocalMaking(const std::vector<Node*>& roots)
+    {
+      for (Node* root : roots)
+      {
+        made(root);
+        of.push_back(nullptr);
+      }
+    }
+
+    std::vector<const void*> of;
+
+  private:
+    static bool resultDeduced(const FunctionDecl* f)
+    {
+      bool found = false;
+      for (Node* type : {f->returnType, f->trailingReturn})
+        if (type)
+          forEachNode(type, [&](Node* n) { found = found || n->kind == NodeKind::AutoType; });
+      return found;
+    }
+    static bool inFunction(const Decl* d)
+    {
+      while (d && d->kind != NodeKind::FunctionDecl)
+        d = d->parent;
+      return d != nullptr;
+    }
+
+    void made(Node* root)
+    {
+      if (!root)
+        return;
+      const std::vector<const void*> decided = decisionsUnder({root});
+      of.insert(of.end(), decided.begin(), decided.end());
+      forEachNode(root, [&](Node* n)
+      {
+        const Decl* named = n->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(n)->resolved : n->kind == NodeKind::NamedType ? static_cast<NamedType*>(n)->resolved : nullptr;
+        if (named && inFunction(named->parent) && seen.insert(named).second)
+          local(named);
+      });
+    }
+    void local(const Decl* d)
+    {
+      if (d->kind == NodeKind::UsingAliasDecl)
+        return made(static_cast<const UsingAliasDecl*>(d)->type);
+      if (d->kind != NodeKind::VariableDecl && d->kind != NodeKind::ParamDecl)
+        return; // (another class or enumeration: compared by itself)
+      typed(d->cachedType.load(std::memory_order_acquire));
+      if (d->kind != NodeKind::VariableDecl)
+        return;
+      auto* v = static_cast<const VariableDecl*>(d);
+      if (d->flags & DF_Typedef)
+        return made(v->type);
+      if (v->init && !v->structuredBindings.empty())
+        typed(v->init->ty);
+      if (v->init && ((d->flags & DF_Constexpr) || (v->type && v->type->kind == NodeKind::ConstType)))
+        made(v->init);
+    }
+    void typed(const Ty* t)
+    {
+      of.push_back(t && t->isKnown() ? decidedType(t) : nullptr);
+      held(t);
+    }
+    // A lambda's type is the one it was as long as its parameters and its result are, whatever it holds.
+    void held(const Ty* t)
+    {
+      if (!t || !types.insert(t).second)
+        return;
+      if (t->kind == TyKind::Lambda && t->decl && t->decl->kind == NodeKind::ClassDecl && inFunction(t->decl->parent))
+        made(static_cast<const ClassDecl*>(t->decl)->lambda);
+      held(t->inner);
+      for (const Ty* a : t->args)
+        held(a);
+    }
+
+    std::unordered_set<const Decl*> seen;
+    std::unordered_set<const Ty*> types;
+  };
+
+  // The classes and enumerations that a walk's nodes declare, each with what it is made of. None of a template's walk: each instance has
+  // its own, in its copy.
+  std::vector<std::pair<const Decl*, std::vector<const void*>>> localTypes(const Decl* walk)
+  {
+    std::vector<std::pair<const Decl*, std::vector<const void*>>> out;
+    for (const Decl* d = walk; d; d = d->parent)
+      if (!d->templateParams.empty())
+        return out;
+    std::vector<Node*> roots, rest;
+    walkRoots(walk, roots, rest);
+    roots.insert(roots.end(), rest.begin(), rest.end());
+    if (walk->kind == NodeKind::StaticAssertDecl)
+      roots.push_back(static_cast<const StaticAssertDecl*>(walk)->cond);
+    std::unordered_set<const Decl*> seen; // (a node may stand in two of the roots)
+    for (Node* root : roots)
+      if (root)
+        forEachNode(root, [&](Node* n)
+        {
+          if ((n->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(n)->isDefinition) ||
+              (n->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(n)->isDefinition && !static_cast<ClassDecl*>(n)->isClosure))
+            if (auto* d = static_cast<const Decl*>(n); d != walk && seen.insert(d).second)
+              out.push_back({d, LocalMaking(d).of});
+        });
+    return out;
+  }
+
+  // A walk's decisions (GlobalScope::Decisions): in the nodes its declaration's declared type is made from (an alias's or a
+  // variable's type, a data member's width and alignment, a function's return and parameter types and its conditions, a template's
+  // parameters and requires clause, the arguments a specialization's name gives, a class's bases and alignment, an enumeration's
+  // values), and in the others: a function's body, its member initializers and default arguments, a variable's initializer. A
+  // class's or an enumeration's members are walks of their own.
+  void walkRoots(const Decl* d, std::vector<Node*>& typeNodes, std::vector<Node*>& restNodes)
+  {
+    typeNodes.assign(d->templateParams.begin(), d->templateParams.end());
     auto named = [&](const QualifiedName& name) // (`operator Held<decltype(limit)>()`, `struct Size<i32(sizeof(limit))>`)
     {
       for (const NamePart& part : name.parts)
@@ -7291,79 +7495,10 @@ namespace
     }
   }
 
-  // What the classes and enumerations declared under the roots (in a function's body, a lambda's) are made from: what each is at
-  // namespace scope in walks of its own, its members' declared types among them, and what those name of the body's own, its
-  // aliases, constants and variables (`decltype(x)`). Not those of a generic lambda's body: each instance has its own, made
-  // anew when what it read changed.
-  struct Shapes
-  {
-    std::vector<Node*> nodes;
-    std::vector<VariableDecl*> variables; // (their types say what no node of theirs does: `auto x = make();`)
-  };
-
-  Shapes shapesUnder(const std::vector<Node*>& roots)
-  {
-    Shapes out;
-    std::vector<Node*> others;
-    std::unordered_set<const Decl*> own, taken;
-    std::unordered_set<const Node*> genericBodies;
-    auto take = [&](Decl* d)
-    {
-      if (!d || !taken.insert(d).second)
-        return;
-      nodesOfWalk(d, out.nodes, others);
-      if (d->kind == NodeKind::VariableDecl)
-      {
-        out.nodes.push_back(static_cast<VariableDecl*>(d)->init);
-        out.variables.push_back(static_cast<VariableDecl*>(d));
-      }
-    };
-    for (Node* root : roots)
-      if (root)
-        forEachNodeExcept(root, [&](Node* n)
-        {
-          if (n->kind == NodeKind::VariableDecl || n->kind == NodeKind::UsingAliasDecl)
-            own.insert(static_cast<Decl*>(n));
-          else if (n->kind == NodeKind::LambdaExpr && !static_cast<LambdaExpr*>(n)->templateParams.empty())
-            genericBodies.insert(static_cast<LambdaExpr*>(n)->body);
-          else if (n->kind == NodeKind::EnumDecl)
-            take(static_cast<Decl*>(n));
-          else if (n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->isClosure)
-          {
-            take(static_cast<Decl*>(n));
-            for (Decl* m : static_cast<ClassDecl*>(n)->members)
-              if (m && (m->kind == NodeKind::VariableDecl || m->kind == NodeKind::FunctionDecl))
-                take(m);
-          }
-        },
-        [&](Node* n) { return genericBodies.count(n) != 0; });
-    for (size_t i = 0; i < out.nodes.size(); ++i) // (which grows by what they name)
-      if (out.nodes[i])
-        forEachNode(out.nodes[i], [&](Node* n)
-        {
-          Decl* named = n->kind == NodeKind::NameExpr    ? static_cast<NameExpr*>(n)->resolved
-                        : n->kind == NodeKind::NamedType ? static_cast<NamedType*>(n)->resolved
-                                                         : nullptr;
-          if (own.count(named))
-            take(named);
-        });
-    return out;
-  }
-
-  bool inTemplate(const Decl* d)
-  {
-    for (; d; d = d->parent)
-      if (!d->templateParams.empty())
-        return true;
-    return false;
-  }
-
-  // A walk's decisions (GlobalScope::Decisions), in the nodes of nodesOfWalk. typeOf: a variable's declared type.
-  void walkDecisions(const Decl* d, std::vector<const void*>& declared, std::vector<const void*>& rest, std::vector<const void*>& shapes,
-                     const std::function<const Ty*(VariableDecl*)>& typeOf)
+  void walkDecisions(const Decl* d, std::vector<const void*>& declared, std::vector<const void*>& rest)
   {
     std::vector<Node*> typeNodes, restNodes;
-    nodesOfWalk(d, typeNodes, restNodes);
+    walkRoots(d, typeNodes, restNodes);
     auto under = [](const std::vector<Node*>& nodes)
     {
       std::vector<const void*> out;
@@ -7377,16 +7512,16 @@ namespace
     };
     declared = under(typeNodes);
     rest = under(restNodes);
-    if (inTemplate(d)) // (as a generic lambda's: its instances' copies)
-      return;
-    typeNodes.insert(typeNodes.end(), restNodes.begin(), restNodes.end());
-    const Shapes made = shapesUnder(typeNodes);
-    shapes = under(made.nodes);
-    for (VariableDecl* v : made.variables)
-    {
-      const Ty* t = typeOf(v);
-      shapes.push_back(t ? decidedType(t) : nullptr);
-    }
+  }
+
+  // Those of a member function of a class that a walk's nodes declare, and what the locals are that it names: `return pick(LIMIT);` is
+  // decided as before when LIMIT has another value.
+  void localDecisions(const Decl* method, std::vector<const void*>& declared, std::vector<const void*>& rest)
+  {
+    std::vector<Node*> typeNodes, restNodes;
+    walkRoots(method, typeNodes, restNodes);
+    declared = LocalMaking(typeNodes).of;
+    rest = LocalMaking(restNodes).of;
   }
 
   // Whether two types are one, but for classes that an edit took out and put in again under their names (moved within a file, given
@@ -7425,6 +7560,17 @@ namespace
     return false;
   }
 
+  // The object of an answer among those told of one lambda (Impl::ToldAnswer), made the first time.
+  template<typename Told>
+  const Told* toldIn(std::vector<std::unique_ptr<Told>>& answers, std::vector<const void*> answer)
+  {
+    for (const std::unique_ptr<Told>& a : answers)
+      if (a->answer == answer)
+        return a.get();
+    answers.push_back(std::make_unique<Told>(std::move(answer)));
+    return answers.back().get();
+  }
+
   // An instance's copy that its check walked: a function's body, a variable's initializer, a generic lambda's call operator.
   template<typename Record>
   Node* instanceCopy(const Record* r)
@@ -7443,7 +7589,26 @@ GlobalScope::Decisions GlobalScope::decisionsOf(const std::vector<const Decl*>& 
       continue;
     Decisions::Unit u;
     u.walk = d;
-    walkDecisions(d, u.declared, u.rest, u.shapes, [](VariableDecl* v) { return v->cachedType.load(std::memory_order_acquire); });
+    walkDecisions(d, u.declared, u.rest);
+    // The classes and enumerations it declares, which keep their types as it is done again, and so what is kept of those: their layouts,
+    // values and instances. (Until 2026-12-23 `struct Local { u8 bytes[sizeof(level)]; };` kept its size when an edit elsewhere gave
+    // `auto level = made();` another type, SILENT, and so did what is made of a local alias, a base, an alignment, an enumerator's
+    // value: spec kpp/server_local_class_follows_the_type_of_a_local_it_is_made_of.)
+    u.locals = localTypes(d);
+    impl->addOwnValues(u.locals);
+    for (const auto& [type, made] : u.locals)
+      for (Decl* m : type->kind == NodeKind::EnumDecl ? static_cast<const EnumDecl*>(type)->members : static_cast<const ClassDecl*>(type)->members)
+        if (m->kind == NodeKind::FunctionDecl && !m->builtin)
+        {
+          Decisions::Unit method;
+          method.walk = m;
+          method.ran = static_cast<FunctionDecl*>(m)->body ? m : nullptr;
+          method.ofLocal = true;
+          localDecisions(m, method.declared, method.rest);
+          if (walkDecided(method.declared) || walkDecided(method.rest))
+            out.units.push_back(std::move(method));
+        }
+    std::erase_if(u.locals, [](const auto& local) { return !walkDecided(local.second); });
     // What the evaluator's runs record: a function's body (its definition's), and a constant's initializer, read through its
     // declared type (constValueOfDecl).
     if (d->kind == NodeKind::FunctionDecl && static_cast<const FunctionDecl*>(d)->body)
@@ -7464,7 +7629,9 @@ GlobalScope::Decisions GlobalScope::decisionsOf(const std::vector<const Decl*>& 
       continue;
     Decisions::Unit u;
     u.instance = r;
-    u.ran = record->body; // (the old copy, which the runs before record: Impl::ranBody)
+    u.ran = record->body; // (the old copy, which the runs before record: Impl::ranBody, constCallClosure)
+    if (!record->body)
+      u.ran = record->lambda;
     u.rest = decisionsUnder({copy});
     out.units.push_back(std::move(u));
   }
@@ -7472,6 +7639,241 @@ GlobalScope::Decisions GlobalScope::decisionsOf(const std::vector<const Decl*>& 
 }
 
 std::vector<const void*> GlobalScope::decisionsIn(Node* root) { return decisionsUnder({root}); }
+
+void GlobalScope::Impl::eachRecord(const std::function<void(Dependencies&)>& fn)
+{
+  forEachParallel(std::size(declDependencies), [&](size_t i)
+  {
+    DeclDependencyShard& shard = declDependencies[i];
+    std::lock_guard lock(shard.mutex);
+    for (auto& [key, deps] : shard.map)
+      fn(*deps);
+  });
+  {
+    std::lock_guard lock(typeDependenciesMutex);
+    const auto& owners = typeDependencyOwners;
+    constexpr size_t chunks = 256;
+    forEachParallel(chunks, [&](size_t c)
+    {
+      for (size_t k = owners.size() * c / chunks, end = owners.size() * (c + 1) / chunks; k < end; ++k)
+        fn(*owners[k].second);
+    });
+  }
+  forEachParallel(std::size(instanceShards), [&](size_t i)
+  {
+    InstanceShard& shard = instanceShards[i];
+    std::lock_guard lock(shard.mutex);
+    for (auto& [key, record] : shard.map)
+      fn(record->deps);
+  });
+  forEachParallel(std::size(instShards), [&](size_t i)
+  {
+    InstShard& shard = instShards[i];
+    std::lock_guard lock(shard.mutex);
+    for (auto& [key, inst] : shard.classes)
+      fn(inst->deps);
+  });
+  std::lock_guard lock(relationScopesMutex);
+  for (const Scope* s : relationScopes)
+    fn(const_cast<Scope*>(s)->relationDeps);
+}
+
+void GlobalScope::Impl::tellSlots(const Ty* lambdaTy, std::vector<const void*> answer)
+{
+  const ToldAnswer* told = nullptr;
+  {
+    ToldShard& shard = toldShard(lambdaTy);
+    std::lock_guard lock(shard.mutex);
+    told = toldIn(shard.slots[lambdaTy], std::move(answer));
+  }
+  recordUse(USE_ClassMembers, told);
+}
+
+void GlobalScope::Impl::tellEnvironment(const LambdaEnv& env)
+{
+  if (!recordingDependencies || !recordingInto || !env.type)
+    return;
+  const ToldAnswer* told = nullptr;
+  {
+    ToldShard& shard = toldShard(env.type);
+    std::lock_guard lock(shard.mutex);
+    told = toldIn(shard.environments[env.type], env.answers);
+  }
+  recordUse(USE_ClassMembers, told);
+}
+
+// What the walk around the generic lambda l gave the locals that it names, as every walk of the same text gives it again: the type of one
+// that the walk typed (`auto level = made();`), and what it decided in a constant's initializer, which an instance of the call operator may
+// evaluate. known: every one has a type (an error of the walk leaves one without).
+std::vector<const void*> GlobalScope::Impl::environmentAnswers(const LocalStack& locals, LambdaExpr* l, bool& known)
+{
+  known = true;
+  std::unordered_set<uint32_t> named;
+  auto name = [&](Node* n)
+  {
+    const QualifiedName* q = n->kind == NodeKind::NameExpr ? &static_cast<NameExpr*>(n)->name : n->kind == NodeKind::NamedType ? &static_cast<NamedType*>(n)->name : nullptr;
+    if (q && !q->empty())
+      named.insert(q->parts[0].symbol);
+  };
+  forEachNode(l, name);
+  for (const LambdaCapture& c : l->captures)
+    named.insert(c.symbol);
+  std::unordered_set<uint32_t> aliases; // (those of the walk, of which a local of a written type may be made)
+  for (const LocalStack::Item& item : locals.items)
+    if (item.decl && item.decl->kind == NodeKind::UsingAliasDecl && memberTypeFromWalk(item.decl, aliases))
+      aliases.insert(item.symbol);
+  std::vector<const void*> out;
+  auto typed = [&](const Ty* t)
+  {
+    known = known && t && t->isKnown();
+    out.push_back(t);
+  };
+  for (size_t i = locals.items.size(); i-- > 0;) // (a constant's initializer names what is declared before it)
+  {
+    const LocalStack::Item& item = locals.items[i];
+    Decl* d = item.decl;
+    if (!d || !named.count(item.symbol) || (d->kind != NodeKind::VariableDecl && d->kind != NodeKind::ParamDecl && d->kind != NodeKind::UsingAliasDecl))
+      continue;
+    if (!declaredInFunction(d))
+      continue; // (what a using-declaration brings in: found by its name)
+    if (d->kind == NodeKind::UsingAliasDecl) // (its type is kept nowhere: what it is made of)
+    {
+      Type* type = static_cast<UsingAliasDecl*>(d)->type;
+      forEachNode(type, [&](Node* n)
+      {
+        name(n);
+        if (n->kind == NodeKind::DecltypeType)
+          if (Expr* e = static_cast<DecltypeType*>(n)->expr; !e || !e->ty || !e->ty->isKnown())
+            known = false;
+      });
+      out.push_back(reinterpret_cast<const void*>(uintptr_t(item.symbol) << 1 | 1));
+      const std::vector<const void*> decided = decisionsUnder({type}, &locals);
+      out.insert(out.end(), decided.begin(), decided.end());
+      continue;
+    }
+    auto* v = d->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(d) : nullptr;
+    const bool ofWalk = d->kind == NodeKind::ParamDecl ? typedByAWalk(static_cast<ParamDecl*>(d)->type) : memberTypeFromWalk(d, aliases);
+    out.push_back(reinterpret_cast<const void*>(uintptr_t(item.symbol) << 1 | 1));
+    if (item.type || ofWalk)
+      typed(item.type ? item.type : d->cachedType.load(std::memory_order_acquire));
+    if (!v)
+      continue;
+    for (Expr* b : v->structuredBindings)
+      if (b && b->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(b)->name.empty() && static_cast<NameExpr*>(b)->name.last().symbol == item.symbol)
+        typed(b->ty);
+    if (v->init && !(v->flags & DF_Typedef) && ((v->flags & DF_Constexpr) || (v->type && v->type->kind == NodeKind::ConstType)))
+    {
+      forEachNode(v->init, name);
+      const std::vector<const void*> decided = decisionsUnder({v->init}, &locals);
+      out.insert(out.end(), decided.begin(), decided.end());
+    }
+  }
+  return out;
+}
+
+bool GlobalScope::Impl::toldStand(std::string& why)
+{
+  std::vector<const Ty*> walked;
+  {
+    std::lock_guard lock(lambdasWalkedMutex);
+    walked.swap(lambdasWalked);
+  }
+  std::sort(walked.begin(), walked.end());
+  walked.erase(std::unique(walked.begin(), walked.end()), walked.end());
+  std::mutex staleMutex;
+  std::unordered_map<const void*, const Ty*> stale; // what was told and is another now, and the lambda's type
+  bool closuresChanged = false;
+  forEachParallel(walked.size(), [&](size_t i)
+  {
+    const Ty* t = walked[i];
+    ToldShard& shard = toldShard(t);
+    auto compare = [&](std::unordered_map<const Ty*, std::vector<std::unique_ptr<ToldAnswer>>>& answers, const std::vector<const void*>& now)
+    {
+      std::lock_guard lock(shard.mutex);
+      if (auto it = answers.find(t); it != answers.end())
+        for (std::unique_ptr<ToldAnswer>& a : it->second)
+          if (a->answer != now)
+          {
+            {
+              std::lock_guard l(staleMutex);
+              stale.emplace(a.get(), t);
+              closuresChanged = closuresChanged || &answers == &shard.slots;
+            }
+            shard.forgotten.push_back(std::move(a)); // (held by nothing once this build is done: found below, or forgotten)
+          }
+      if (auto it = answers.find(t); it != answers.end())
+        std::erase_if(it->second, [](const std::unique_ptr<ToldAnswer>& a) { return !a; });
+    };
+    bool slots = false, environment = false;
+    {
+      std::lock_guard lock(shard.mutex);
+      slots = shard.slots.count(t) != 0;
+      environment = shard.environments.count(t) != 0;
+    }
+    // (What a walk with an error cannot tell is not compared: the error's correction walks it again, and tells it.)
+    if (slots)
+      if (const std::optional<std::vector<ClosureSlot>> now = slotsOfClosure(t))
+        compare(shard.slots, slotsTold(now));
+    if (environment)
+    {
+      std::vector<const void*> now;
+      bool known = false;
+      {
+        std::lock_guard lock(lambdaEnvMutex);
+        if (auto it = lambdaEnvs.find(t); it != lambdaEnvs.end())
+        {
+          now = it->second.answers;
+          known = it->second.answersKnown;
+        }
+      }
+      if (known)
+        compare(shard.environments, now);
+    }
+  });
+  if (stale.empty())
+    return true;
+  // Who holds one: a unit that was not walked again, or was checked again before the walk that tells another. (The one named is the first
+  // in the program's order.)
+  std::mutex foundMutex;
+  const Decl* found = nullptr;
+  auto at = [](const Decl* x) { return std::make_pair(x && x->file ? x->file->index : UINT32_MAX, x ? x->token : UINT32_MAX); };
+  eachRecord([&](Dependencies& d)
+  {
+    std::lock_guard lock(d.mutex);
+    for (auto& [kind, what] : d.list.uses)
+      if (auto it = kind == USE_ClassMembers ? stale.find(what) : stale.end(); it != stale.end())
+      {
+        std::lock_guard l(foundMutex);
+        if (const Decl* closure = it->second->decl; !found || at(closure) < at(found))
+          found = closure;
+      }
+  });
+  if (!found)
+  {
+    forgetCachedAnswers([&](const CollectedUse& u)
+                        { return (u.first == USE_ClassMembers && stale.count(u.second)) || (u.first == USE_MeasuredLayout && closuresChanged); });
+    return true;
+  }
+  why = locationOf(found->file, found->token) + ": what this lambda holds, or a local that a generic one names, is of another type now, and an instance or a constant was made for the old one";
+  return false;
+}
+
+// The values of the enumerators, as the last walk found them, among what the local enumerations are made of: none, or two numbers (told
+// from a node's address, as decidedAnswer's) for each one written.
+void GlobalScope::Impl::addOwnValues(std::vector<std::pair<const Decl*, std::vector<const void*>>>& locals)
+{
+  for (auto& [type, made] : locals)
+    if (type->kind == NodeKind::EnumDecl)
+    {
+      std::lock_guard lock(ownEnumeratorsMutex);
+      for (const Decl* en : static_cast<const EnumDecl*>(type)->enumerators)
+        if (auto it = ownEnumerators.find(en); it != ownEnumerators.end())
+          for (uint64_t half : {uint64_t(it->second) >> 32, uint64_t(it->second) & UINT32_MAX})
+            made.push_back(reinterpret_cast<const void*>(uintptr_t(half << 3 | 4)));
+        else
+          made.push_back(nullptr);
+    }
+}
 
 bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
 {
@@ -7495,43 +7897,70 @@ bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
   };
   // (the one named of several is the first in the program's order, whichever order the units or the threads come in)
   auto at = [](const Decl* x) { return std::make_pair(x && x->file ? x->file->index : UINT32_MAX, x ? x->token : UINT32_MAX); };
+  const std::function<bool(const Decl*, const Decl*)> neither = [](const Decl*, const Decl*) { return false; };
+  const Decl* localAnew = nullptr; // a class or an enumeration that a walk declares, made of something else now
+  for (const Decisions::Unit& u : before.units)
+  {
+    if (u.locals.empty())
+      continue;
+    std::unordered_map<const Decl*, std::vector<const void*>> now;
+    auto locals = localTypes(u.walk);
+    impl->addOwnValues(locals);
+    for (auto& [type, made] : locals)
+      now.emplace(type, std::move(made));
+    for (const auto& [type, made] : u.locals)
+      if (auto it = now.find(type); it == now.end() || decidedAnew(made, it->second, true, neither))
+        if (!localAnew || at(type) < at(localAnew))
+          localAnew = type;
+  }
+  if (localAnew)
+  {
+    why = Impl::locationOf(localAnew->file, localAnew->token) + ": this class or enumeration, declared in a body, is made of a type or a value that is another now";
+    return false;
+  }
   // A declared type that read a decision made anew: what its readers have may be the old one's (a type its readers' walks
   // got before the declaration's walk was done again, or kept when no name it recorded changed).
   const Decl* declaredAnew = nullptr;
-  // A walk whose classes or enumerations are made from something else now: the class is the same declaration, whose bases, layout
-  // and values are kept as they were made. (Until 2026-12-24 no one asked: after `make` was edited to return an i64,
-  // `struct In { decltype(make()) v = 1; };` in another file's function had the 4 bytes it had before, silently, where one at
-  // namespace scope made the program from scratch.)
-  const Decl* shapedAnew = nullptr;
   std::unordered_map<const void*, const Decl*> ran; // a body or a constant whose decisions changed -> its walk's declaration
   for (const Decisions::Unit& u : before.units)
   {
-    std::vector<const void*> declared, rest, shapes;
+    std::vector<const void*> declared, rest;
     if (u.walk)
-      walkDecisions(u.walk, declared, rest, shapes, [&](VariableDecl* v)
-      {
-        // (a data member's type is made when it is asked for, a local's by the walk)
-        const Ty* walked = v->cachedType.load(std::memory_order_acquire);
-        return walked || !v->parent || v->parent->kind != NodeKind::ClassDecl ? walked : impl->declaredTypeOf(v, nullptr, 0);
-      });
+      (u.ofLocal ? localDecisions : walkDecisions)(u.walk, declared, rest);
     else if (Node* copy = instanceCopy(static_cast<const Impl::InstanceRecord*>(u.instance)))
       rest = decisionsUnder({copy});
     // (an edited enumeration's new enumerators, grafted into it, were not walked before)
     if (u.walk && decidedAnew(u.declared, declared, u.walk->kind != NodeKind::EnumDecl, replaced) && (!declaredAnew || at(u.walk) < at(declaredAnew)))
       declaredAnew = u.walk;
-    if (u.walk && decidedAnew(u.shapes, shapes, false, replaced) && (!shapedAnew || at(u.walk) < at(shapedAnew)))
-      shapedAnew = u.walk;
     if (u.ran && decidedAnew(u.rest, rest, false, replaced))
       ran.emplace(u.ran, u.walk ? u.walk : static_cast<const Impl::InstanceRecord*>(u.instance)->of);
+  }
+  impl->addOlderCopies(ran);
+  // The instances' copies as they are now too, for the units that ran one and that the edit did not follow: a walk done again only because
+  // another in its file read the change has the new answer, and its code the old one's. Until 2026-12-24 not looked for, SILENT:
+  // `if constexpr (keeps<Item>())` below an Item that the edit gave what keeps<Item> asks for (spec
+  // kpp/server_function_beside_the_edit_follows_what_an_instance_decides).
+  std::unordered_map<const void*, const Decl*> ranNow;
+  std::unordered_set<const Dependencies*> followed; // the records of what the edit followed or made
+  if (!ran.empty())
+    for (const Decisions::Unit& u : before.units)
+    {
+      auto* r = static_cast<const Impl::InstanceRecord*>(u.instance);
+      if (r || !u.ofLocal) // (a local class's function is of the walk of the function around it)
+        followed.insert(r ? &r->deps : impl->dependenciesOf(u.walk, Impl::UNIT_Walk));
+      const Node* now = !r || !u.ran || !ran.count(u.ran) ? nullptr : r->body ? static_cast<const Node*>(r->body) : static_cast<const Node*>(r->lambda);
+      if (now && now != u.ran)
+        ranNow.emplace(now, r->of);
+    }
+  if (!ranNow.empty())
+  {
+    std::lock_guard made(impl->rewalkMadeMutex);
+    for (const Impl::InstanceRecord* r : impl->rewalkRecords)
+      followed.insert(&r->deps);
   }
   if (declaredAnew)
   {
     why = named(declaredAnew) + " decided anew what its declared type evaluates (a name in an array bound or a constant template argument)";
-    return false;
-  }
-  if (shapedAnew)
-  {
-    why = named(shapedAnew) + " decided anew what a class or an enumeration that it declares is made from (a member's type, a base, a value)";
     return false;
   }
   if (ran.empty())
@@ -7548,55 +7977,25 @@ bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
     for (auto& [kind, what] : d.list.uses)
     {
       auto it = kind == USE_RanBody || kind == USE_DeclaredType ? ran.find(what) : ran.end();
+      const Decl* walk = nullptr;
       // (a declared type's use reads a constant's value: a function's is its callers' typing, no run)
-      if (it == ran.end() || (kind == USE_DeclaredType && static_cast<const Decl*>(it->first)->kind != NodeKind::VariableDecl))
+      if (it != ran.end() && (kind == USE_RanBody || static_cast<const Decl*>(it->first)->kind == NodeKind::VariableDecl))
+        walk = it->second;
+      else if (auto now = kind == USE_RanBody ? ranNow.find(what) : ranNow.end(); now != ranNow.end() && !followed.count(&d))
+        walk = now->second;
+      if (!walk)
         continue;
       std::lock_guard l(foundMutex);
-      if (!found || at(it->second) < at(found))
-        found = it->second;
+      if (!found || at(walk) < at(found))
+        found = walk;
       read = true;
     }
   };
-  forEachParallel(std::size(impl->declDependencies), [&](size_t i)
-  {
-    Impl::DeclDependencyShard& shard = impl->declDependencies[i];
-    std::lock_guard lock(shard.mutex);
-    for (auto& [key, deps] : shard.map)
-      runs(*deps);
-  });
-  {
-    std::lock_guard lock(impl->typeDependenciesMutex);
-    const auto& owners = impl->typeDependencyOwners;
-    constexpr size_t chunks = 256;
-    forEachParallel(chunks, [&](size_t c)
-    {
-      for (size_t k = owners.size() * c / chunks, end = owners.size() * (c + 1) / chunks; k < end; ++k)
-        runs(*owners[k].second);
-    });
-  }
-  forEachParallel(std::size(impl->instanceShards), [&](size_t i)
-  {
-    Impl::InstanceShard& shard = impl->instanceShards[i];
-    std::lock_guard lock(shard.mutex);
-    for (auto& [key, record] : shard.map)
-      runs(record->deps);
-  });
-  forEachParallel(std::size(impl->instShards), [&](size_t i)
-  {
-    Impl::InstShard& shard = impl->instShards[i];
-    std::lock_guard lock(shard.mutex);
-    for (auto& [key, inst] : shard.classes)
-      runs(inst->deps);
-  });
-  {
-    std::lock_guard lock(impl->relationScopesMutex);
-    for (const Scope* s : impl->relationScopes)
-      runs(const_cast<Scope*>(s)->relationDeps);
-  }
+  impl->eachRecord(runs);
   {
     std::lock_guard lock(impl->ranOutsideMutex);
     for (auto& [what, walk] : ran)
-      if (impl->ranOutside.count(static_cast<const Decl*>(what)) && (!found || at(walk) < at(found)))
+      if (impl->ranOutside.count(static_cast<const Node*>(what)) && (!found || at(walk) < at(found)))
       {
         found = walk;
         read = true;

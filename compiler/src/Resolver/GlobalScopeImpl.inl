@@ -389,6 +389,7 @@
   {
     for (const auto& [before, now] : copies)
     {
+      copyReplaced(static_cast<const Node*>(before), static_cast<const Node*>(now));
       if (!usedCopies.contains(before))
         continue;
       usedCopies.insert(now);
@@ -429,21 +430,41 @@
   // uses of an answer kept (replayUses) name the older one, and the errors are the current one's. Until 2026-12-22 a static_assert
   // that an edit made fail in a function which only a global constant's evaluation runs was no error in the server's build, where one
   // from scratch has it (spec kpp/server_error_in_an_instance_that_only_a_global_constant_runs).
-  std::unordered_map<const FunctionDecl*, const FunctionDecl*> firstCopies, currentCopies;
+  // (A generic lambda's copies for its calls too, LambdaExpr's.)
+  std::unordered_map<const Node*, const Node*> firstCopies, currentCopies;
   const FunctionDecl* currentCopy(const FunctionDecl* f) const
   {
     if (currentCopies.empty())
       return f;
     auto first = firstCopies.find(f);
     auto now = currentCopies.find(first == firstCopies.end() ? f : first->second);
-    return now == currentCopies.end() ? f : now->second;
+    return now == currentCopies.end() ? f : static_cast<const FunctionDecl*>(now->second);
   }
-  void copyReplaced(const FunctionDecl* before, const FunctionDecl* now)
+  void copyReplaced(const Node* before, const Node* now)
   {
     auto it = firstCopies.find(before);
-    const FunctionDecl* first = it == firstCopies.end() ? before : it->second;
+    const Node* first = it == firstCopies.end() ? before : it->second;
     firstCopies[now] = first;
     currentCopies[first] = now;
+  }
+  // What was run, with the walk it is of: the copies that the instances among them had before too. A unit that ran an instance names the
+  // copy of then, and is not walked again when a check gives a new copy with the same decisions. Until 2026-12-23 it was not found when
+  // a later one decided otherwise, SILENT: `if constexpr (runs(3) == 3)` (spec
+  // kpp/server_instance_checked_again_before_is_followed_to_who_ran_it).
+  void addOlderCopies(std::unordered_map<const void*, const Decl*>& ran) const
+  {
+    std::unordered_map<const Node*, const Decl*> firsts;
+    if (!firstCopies.empty())
+      for (const auto& [what, walk] : ran)
+        if (auto it = firstCopies.find(static_cast<const Node*>(what)); it != firstCopies.end())
+          firsts.emplace(it->second, walk);
+    if (firsts.empty())
+      return;
+    for (const auto& [copy, first] : firstCopies)
+      if (auto it = firsts.find(first); it != firsts.end() && copy != currentCopies.find(first)->second)
+        ran.emplace(copy, it->second);
+    for (const auto& [first, walk] : firsts)
+      ran.emplace(first, walk);
   }
   // The copies those count (countedByConstant), computed again once they or what code generation emitted changed.
   mutable std::unordered_set<const void*> constCounted;
@@ -1454,10 +1475,6 @@
   // another number of elements than its list has now (members(T), enumerators(E) of an edited class or enumeration): a build
   // from scratch makes them anew (endRewalk).
   std::atomic<bool> rewalkCopiesStale{false};
-  // A rewalk's generic lambda that names a local of the code around it which has another type now (namesOtherTypes): the
-  // instances of its call operator were checked with the old one, which is in the lambda's environment and in no recorded read,
-  // and the closure has the type that it had. A build from scratch checks them anew (endRewalk).
-  std::atomic<bool> rewalkClosuresStale{false};
   // The instances a rewalk made (a build from scratch makes them too; the report counts them in):
   // GlobalScope::rewalkCounts.
   std::mutex rewalkMadeMutex;
@@ -1768,11 +1785,11 @@
   // The bodies the checker's evaluator ran, and the constants' initializers it read, outside any unit while recording
   // (nothing records that it did): an edit of one is built from scratch.
   std::mutex ranOutsideMutex;
-  std::unordered_set<const Decl*> ranOutside;
+  std::unordered_set<const Node*> ranOutside; // (functions, variables and the copies of generic lambdas)
   // The constants whose initializers an enumeration's values read (readInitializer while enumeratorValues is set), and the
   // bodies they ran (ranForKept): those values are kept for the GlobalScope's life (keptEnumerators, enumValueRange), so an edit
   // of one is built from scratch.
-  std::unordered_set<const Decl*> readByEnumerations; // (under ranOutsideMutex)
+  std::unordered_set<const Node*> readByEnumerations; // (under ranOutsideMutex)
   // What else they read (GlobalScope::EnumeratorReads), by the enumeration: the classes measured (`Bytes = sizeof(Header)`) or
   // whose members were read or looked up, the declared types. Until 2026-12-24 nothing noted it: a compile server kept such a
   // value after an edit of Header, silently, in a switch, a template's argument, an array's bound.
@@ -1787,7 +1804,7 @@
   std::unordered_map<const Ty*, std::unique_ptr<Dependencies>> layoutRecords;
   // The constants whose initializers a class's layout read (readInitializer under GlobalScope::LayoutReads), and the bodies it
   // ran (ranForKept): the layouts are kept, codegen's and the evaluator's, so an edit of one is built from scratch.
-  std::unordered_set<const Decl*> readByLayouts; // (under ranOutsideMutex)
+  std::unordered_set<const Node*> readByLayouts; // (under ranOutsideMutex)
   std::unordered_map<const Decl*, const Decl*> keptCopySources; // (under ranOutsideMutex) ranForKept's copies, each with its function (or null)
   std::unordered_set<const ParsedFile*> keptCopiesUnplaced; // (under ranOutsideMutex) the files of those whose functions were not found
   // The functions the evaluator ran from their own bodies while recording, where it makes no copy that would say so (an enum's
@@ -1834,28 +1851,48 @@
     std::string_view text;
     const ParsedFile* file = nullptr; // where its errors are reported
     int depth = 0;
+    const Ty* type = nullptr; // the lambda's, a generic one's, and what the walk gave the locals it names (environmentAnswers)
+    std::vector<const void*> answers;
+    bool answersKnown = false;
   };
   std::mutex lambdaEnvMutex;
   std::unordered_map<const Ty*, LambdaEnv> lambdaEnvs; // keyed by the lambda's type (one per enclosing instantiation)
-  // Whether a local that l names is of another type among now, the locals around it as a walk has them, than among before.
-  static bool namesOtherTypes(LambdaExpr* l, const LocalStack& before, const LocalStack& now)
+
+  // ---- what the walk around a lambda tells of it, which others keep ----
+  // The slots of its closure (closureSlots), which a template's instance measures (`if constexpr (sizeof(F) > 16)`) and the evaluator
+  // lays out, and the types that the walk gave the locals a generic lambda names, for which its call operator's instances are typed
+  // (LambdaEnv::answers). A function that is walked again as an edit elsewhere gave `auto level = made();` another type keeps its
+  // nodes, and so its closures' types, but tells something else of them. So while a compile server records what is read, each answer
+  // told is an object of its own, which the asking unit and a kept answer record as they record a member list they read
+  // (USE_ClassMembers, whose reader looks at the kind of a Node), and at the walks' end what was told is compared with what they tell
+  // now (toldStand). The code generator is told the slots of each closure it lays out, and keeps none: the answers that measured one with
+  // its hooks (USE_MeasuredLayout) are forgotten once they are others. Until 2026-12-23 nothing was compared, SILENT:
+  // `[level](auto k) { return pick(level); }` still called the pick for level's old type, and a template kept the size it had measured of
+  // `[level] { return level; }` (specs kpp/server_generic_lambda_follows_the_type_of_a_local_it_names,
+  // kpp/server_template_that_measured_a_lambda_follows_what_it_holds).
+  struct ToldAnswer : Node
   {
-    auto last = [](const LocalStack& locals, uint32_t symbol)
-    {
-      auto it = std::find_if(locals.items.rbegin(), locals.items.rend(), [&](const LocalStack::Item& item) { return item.symbol == symbol; });
-      return it == locals.items.rend() ? nullptr : &*it;
-    };
-    bool other = false;
-    forEachNode(l, [&](Node* n)
-    {
-      if (other || n->kind != NodeKind::NameExpr || !static_cast<NameExpr*>(n)->name.alone())
-        return;
-      const uint32_t symbol = static_cast<NameExpr*>(n)->name.parts[0].symbol;
-      const LocalStack::Item *was = last(before, symbol), *is = last(now, symbol);
-      other = !was != !is || (was && was->type != is->type);
-    });
-    return other;
-  }
+    explicit ToldAnswer(std::vector<const void*>&& told) : Node{NodeKind::LambdaExpr, 0}, answer(std::move(told)) {}
+
+    std::vector<const void*> answer;
+  };
+  struct ToldShard
+  {
+    std::mutex mutex;
+    std::unordered_map<const Ty*, std::vector<std::unique_ptr<ToldAnswer>>> slots, environments; // by the lambda's type, the server's life long
+    std::vector<std::unique_ptr<ToldAnswer>> forgotten; // what nothing holds any more, compared no more
+  };
+  ToldShard toldShards[64];
+  ToldShard& toldShard(const Ty* lambdaTy) { return toldShards[(reinterpret_cast<uintptr_t>(lambdaTy) >> 4) % std::size(toldShards)]; }
+  std::mutex lambdasWalkedMutex;
+  std::vector<const Ty*> lambdasWalked; // (by a rewalk, by their types)
+  void tellSlots(const Ty* lambdaTy, std::vector<const void*> answer);
+  void tellEnvironment(const LambdaEnv& env);
+  std::vector<const void*> environmentAnswers(const LocalStack& locals, LambdaExpr* l, bool& known);
+  bool toldStand(std::string& why);
+  // Each unit's record of what it read, on the machine's threads: the walks' and the declared types', the instances', the class
+  // instances' and the scopes' relations.
+  void eachRecord(const std::function<void(Dependencies&)>& fn);
   // The arguments of the template instance a lambda's closure type was made in (its type's `instance`), by that type: what
   // types a variable it captures by name and does not use in that instance (closureSlots), whose declaration is the
   // template's own.

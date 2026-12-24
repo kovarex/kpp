@@ -2781,6 +2781,7 @@
   const Ty* runLambdaInstance(InstanceRecord* inst, const LambdaEnv& env, const Subst& full, ResolveStats* statsInto, LambdaExpr** body = nullptr)
   {
     LambdaExpr* original = env.lambda;
+    tellEnvironment(env);
     OwnBudget budget;
     OrdinaryLayout ordinary; // (whoever asks first: subCheck)
     LambdaExpr* l = InstanceCopier(instanceArena()).lambdaInstance(original);

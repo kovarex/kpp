@@ -1,0 +1,373 @@
+// spec: A condition that ran an instance of a function template, a class template's method or a generic lambda follows the instance through
+// spec: two edits, the first of which has it checked again and changes nothing in it (an overload it does not call is added), and the second
+// spec: changes what it calls. Until 2026-12-23 a compile server's build no longer found the condition at the second one, as the check made
+// spec: a new copy of the instance and the condition had run the old one, and kept its value, without a message, until the next full build
+//--- step: the program
+i32 main()
+{
+  std::println("", function(), " ", method(), " ", lambda());
+  return 0;
+}
+// expect: 1 1 1
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+struct Other { i32 a = 0; };
+//--- file: types.kpp
+i32 nearFunction(i32) { return 4; }
+i64 nearFunction(i64) { return 5; }
+i32 nearMethod(i32) { return 4; }
+i64 nearMethod(i64) { return 5; }
+i32 nearLambda(i32) { return 4; }
+i64 nearLambda(i64) { return 5; }
+//--- file: used.kpp
+// Each is an instance that calls the overload for what a function of another file returns.
+template<typename T>
+constexpr i32 ofFunction(T x) { return pick(decltype(nearFunction(x))(1)); }
+template<typename T>
+struct Runner
+{
+  static constexpr i32 run(T x) { return pick(decltype(nearMethod(x))(1)); }
+};
+constexpr auto ofLambda() { return [](auto x) { return pick(decltype(nearLambda(x))(1)); }; }
+//--- file: constants.kpp
+i32 function()
+{
+  if constexpr (ofFunction(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+i32 method()
+{
+  if constexpr (Runner<i32>::run(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+i32 lambda()
+{
+  if constexpr (ofLambda()(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+//--- step: an overload that the function's instance does not call
+i32 main()
+{
+  std::println("", function(), " ", method(), " ", lambda());
+  return 0;
+}
+// expect: 1 1 1
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+struct Other { i32 a = 0; };
+//--- file: types.kpp
+i32 nearFunction(i32) { return 4; }
+i64 nearFunction(i64) { return 5; }
+i32 nearFunction(const Other& o) { return o.a; }
+i32 nearMethod(i32) { return 4; }
+i64 nearMethod(i64) { return 5; }
+i32 nearLambda(i32) { return 4; }
+i64 nearLambda(i64) { return 5; }
+//--- file: used.kpp
+// Each is an instance that calls the overload for what a function of another file returns.
+template<typename T>
+constexpr i32 ofFunction(T x) { return pick(decltype(nearFunction(x))(1)); }
+template<typename T>
+struct Runner
+{
+  static constexpr i32 run(T x) { return pick(decltype(nearMethod(x))(1)); }
+};
+constexpr auto ofLambda() { return [](auto x) { return pick(decltype(nearLambda(x))(1)); }; }
+//--- file: constants.kpp
+i32 function()
+{
+  if constexpr (ofFunction(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+i32 method()
+{
+  if constexpr (Runner<i32>::run(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+i32 lambda()
+{
+  if constexpr (ofLambda()(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+//--- step: another type for the one it calls
+i32 main()
+{
+  std::println("", function(), " ", method(), " ", lambda());
+  return 0;
+}
+// expect: 0 1 1
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+struct Other { i32 a = 0; };
+//--- file: types.kpp
+i16 nearFunction(i32) { return 4; }
+i64 nearFunction(i64) { return 5; }
+i32 nearFunction(const Other& o) { return o.a; }
+i32 nearMethod(i32) { return 4; }
+i64 nearMethod(i64) { return 5; }
+i32 nearLambda(i32) { return 4; }
+i64 nearLambda(i64) { return 5; }
+//--- file: used.kpp
+// Each is an instance that calls the overload for what a function of another file returns.
+template<typename T>
+constexpr i32 ofFunction(T x) { return pick(decltype(nearFunction(x))(1)); }
+template<typename T>
+struct Runner
+{
+  static constexpr i32 run(T x) { return pick(decltype(nearMethod(x))(1)); }
+};
+constexpr auto ofLambda() { return [](auto x) { return pick(decltype(nearLambda(x))(1)); }; }
+//--- file: constants.kpp
+i32 function()
+{
+  if constexpr (ofFunction(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+i32 method()
+{
+  if constexpr (Runner<i32>::run(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+i32 lambda()
+{
+  if constexpr (ofLambda()(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+//--- step: an overload that the method's does not call
+i32 main()
+{
+  std::println("", function(), " ", method(), " ", lambda());
+  return 0;
+}
+// expect: 0 1 1
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+struct Other { i32 a = 0; };
+//--- file: types.kpp
+i16 nearFunction(i32) { return 4; }
+i64 nearFunction(i64) { return 5; }
+i32 nearFunction(const Other& o) { return o.a; }
+i32 nearMethod(i32) { return 4; }
+i64 nearMethod(i64) { return 5; }
+i32 nearMethod(const Other& o) { return o.a; }
+i32 nearLambda(i32) { return 4; }
+i64 nearLambda(i64) { return 5; }
+//--- file: used.kpp
+// Each is an instance that calls the overload for what a function of another file returns.
+template<typename T>
+constexpr i32 ofFunction(T x) { return pick(decltype(nearFunction(x))(1)); }
+template<typename T>
+struct Runner
+{
+  static constexpr i32 run(T x) { return pick(decltype(nearMethod(x))(1)); }
+};
+constexpr auto ofLambda() { return [](auto x) { return pick(decltype(nearLambda(x))(1)); }; }
+//--- file: constants.kpp
+i32 function()
+{
+  if constexpr (ofFunction(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+i32 method()
+{
+  if constexpr (Runner<i32>::run(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+i32 lambda()
+{
+  if constexpr (ofLambda()(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+//--- step: another type for the one it calls
+i32 main()
+{
+  std::println("", function(), " ", method(), " ", lambda());
+  return 0;
+}
+// expect: 0 0 1
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+struct Other { i32 a = 0; };
+//--- file: types.kpp
+i16 nearFunction(i32) { return 4; }
+i64 nearFunction(i64) { return 5; }
+i32 nearFunction(const Other& o) { return o.a; }
+i16 nearMethod(i32) { return 4; }
+i64 nearMethod(i64) { return 5; }
+i32 nearMethod(const Other& o) { return o.a; }
+i32 nearLambda(i32) { return 4; }
+i64 nearLambda(i64) { return 5; }
+//--- file: used.kpp
+// Each is an instance that calls the overload for what a function of another file returns.
+template<typename T>
+constexpr i32 ofFunction(T x) { return pick(decltype(nearFunction(x))(1)); }
+template<typename T>
+struct Runner
+{
+  static constexpr i32 run(T x) { return pick(decltype(nearMethod(x))(1)); }
+};
+constexpr auto ofLambda() { return [](auto x) { return pick(decltype(nearLambda(x))(1)); }; }
+//--- file: constants.kpp
+i32 function()
+{
+  if constexpr (ofFunction(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+i32 method()
+{
+  if constexpr (Runner<i32>::run(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+i32 lambda()
+{
+  if constexpr (ofLambda()(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+//--- step: an overload that the lambda's does not call
+i32 main()
+{
+  std::println("", function(), " ", method(), " ", lambda());
+  return 0;
+}
+// expect: 0 0 1
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+struct Other { i32 a = 0; };
+//--- file: types.kpp
+i16 nearFunction(i32) { return 4; }
+i64 nearFunction(i64) { return 5; }
+i32 nearFunction(const Other& o) { return o.a; }
+i16 nearMethod(i32) { return 4; }
+i64 nearMethod(i64) { return 5; }
+i32 nearMethod(const Other& o) { return o.a; }
+i32 nearLambda(i32) { return 4; }
+i64 nearLambda(i64) { return 5; }
+i32 nearLambda(const Other& o) { return o.a; }
+//--- file: used.kpp
+// Each is an instance that calls the overload for what a function of another file returns.
+template<typename T>
+constexpr i32 ofFunction(T x) { return pick(decltype(nearFunction(x))(1)); }
+template<typename T>
+struct Runner
+{
+  static constexpr i32 run(T x) { return pick(decltype(nearMethod(x))(1)); }
+};
+constexpr auto ofLambda() { return [](auto x) { return pick(decltype(nearLambda(x))(1)); }; }
+//--- file: constants.kpp
+i32 function()
+{
+  if constexpr (ofFunction(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+i32 method()
+{
+  if constexpr (Runner<i32>::run(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+i32 lambda()
+{
+  if constexpr (ofLambda()(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+//--- step: another type for the one it calls
+i32 main()
+{
+  std::println("", function(), " ", method(), " ", lambda());
+  return 0;
+}
+// expect: 0 0 0
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+struct Other { i32 a = 0; };
+//--- file: types.kpp
+i16 nearFunction(i32) { return 4; }
+i64 nearFunction(i64) { return 5; }
+i32 nearFunction(const Other& o) { return o.a; }
+i16 nearMethod(i32) { return 4; }
+i64 nearMethod(i64) { return 5; }
+i32 nearMethod(const Other& o) { return o.a; }
+i16 nearLambda(i32) { return 4; }
+i64 nearLambda(i64) { return 5; }
+i32 nearLambda(const Other& o) { return o.a; }
+//--- file: used.kpp
+// Each is an instance that calls the overload for what a function of another file returns.
+template<typename T>
+constexpr i32 ofFunction(T x) { return pick(decltype(nearFunction(x))(1)); }
+template<typename T>
+struct Runner
+{
+  static constexpr i32 run(T x) { return pick(decltype(nearMethod(x))(1)); }
+};
+constexpr auto ofLambda() { return [](auto x) { return pick(decltype(nearLambda(x))(1)); }; }
+//--- file: constants.kpp
+i32 function()
+{
+  if constexpr (ofFunction(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+i32 method()
+{
+  if constexpr (Runner<i32>::run(3) == 3)
+    return 1;
+  else
+    return 0;
+}
+i32 lambda()
+{
+  if constexpr (ofLambda()(3) == 3)
+    return 1;
+  else
+    return 0;
+}

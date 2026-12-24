@@ -85,6 +85,9 @@ struct Decl : Node
   // The list of functions and classes that audience or labelAudience is, AUDIENCE_List: its number from 1 in
   // ParsedFile::audienceLists. 0: none.
   uint16_t audienceList = 0;
+  // One that a copy of the code declares, an instantiation's, a constant's or a `for constexpr` element's (InstanceCopier): what
+  // computing its cachedType reads is the asker's, the walk of the copy (declaredTypeOf); it has no typeDependencies.
+  bool inCopy = false;
   Decl* parent = nullptr;     // Lexically enclosing declaration, set by the parser.
   Scope* ownScope = nullptr;  // Set by the resolver for namespaces, classes and enums.
   std::atomic<const Ty*> cachedType{nullptr}; // Declared type, filled lazily by the type checker (non-dependent only).

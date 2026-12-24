@@ -1,0 +1,319 @@
+// spec: A constant that runs a generic lambda, in an array's bound, through a function template, in an `if constexpr`, in a function,
+// spec: follows the functions that the lambda's instance calls when an edit of another file gives one another type and thereby another
+// spec: overload is chosen in the lambda. Until 2026-12-23 a compile server's build kept the constant's old value, without a message, until
+// spec: the next full build: what had run it was noted for the lambda as written, and the instance was a copy of it
+//--- step: the program
+i32 main()
+{
+  std::println("", bound(), " ", total(), " ", branch(), " ", local());
+  return 0;
+}
+// expect: 9 109 1 15
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+template<typename F>
+constexpr i32 runs(F f) { return f(3) + 100; }
+//--- file: types.kpp
+i32 nearBound(i32) { return 4; }
+i64 nearBound(i64) { return 5; }
+i32 nearTotal(i32) { return 4; }
+i64 nearTotal(i64) { return 5; }
+i32 nearBranch(i32) { return 4; }
+i64 nearBranch(i64) { return 5; }
+i32 nearLocal(i32) { return 4; }
+i64 nearLocal(i64) { return 5; }
+//--- file: used.kpp
+// Each gives a lambda whose instance for an i32 chooses by the type of what another file's function returns.
+constexpr auto bounding() { return [](auto x) { return i32(x) * pick(decltype(nearBound(x))(1)); }; }
+constexpr auto totalling() { return [](auto x) { return i32(x) * pick(decltype(nearTotal(x))(1)); }; }
+constexpr auto branching() { return [](auto x) { return i32(x) * pick(decltype(nearBranch(x))(1)); }; }
+constexpr auto sizing() { return [](auto x) { return i32(x) * pick(decltype(nearLocal(x))(1)); }; }
+//--- file: constants.kpp
+struct Block { u8 bytes[bounding()(3)]; };
+i32 bound() { return i32(sizeof(Block)); }
+constexpr i32 TOTAL = runs(totalling());
+i32 total() { return TOTAL; }
+i32 branch()
+{
+  if constexpr (branching()(2) > 5)
+    return 1;
+  else
+    return 0;
+}
+i32 local()
+{
+  constexpr i32 size = sizing()(5);
+  return size;
+}
+//--- step: an array's bound that ran one
+i32 main()
+{
+  std::println("", bound(), " ", total(), " ", branch(), " ", local());
+  return 0;
+}
+// expect: 6 109 1 15
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+template<typename F>
+constexpr i32 runs(F f) { return f(3) + 100; }
+//--- file: types.kpp
+i16 nearBound(i32) { return 4; }
+i64 nearBound(i64) { return 5; }
+i32 nearTotal(i32) { return 4; }
+i64 nearTotal(i64) { return 5; }
+i32 nearBranch(i32) { return 4; }
+i64 nearBranch(i64) { return 5; }
+i32 nearLocal(i32) { return 4; }
+i64 nearLocal(i64) { return 5; }
+//--- file: used.kpp
+// Each gives a lambda whose instance for an i32 chooses by the type of what another file's function returns.
+constexpr auto bounding() { return [](auto x) { return i32(x) * pick(decltype(nearBound(x))(1)); }; }
+constexpr auto totalling() { return [](auto x) { return i32(x) * pick(decltype(nearTotal(x))(1)); }; }
+constexpr auto branching() { return [](auto x) { return i32(x) * pick(decltype(nearBranch(x))(1)); }; }
+constexpr auto sizing() { return [](auto x) { return i32(x) * pick(decltype(nearLocal(x))(1)); }; }
+//--- file: constants.kpp
+struct Block { u8 bytes[bounding()(3)]; };
+i32 bound() { return i32(sizeof(Block)); }
+constexpr i32 TOTAL = runs(totalling());
+i32 total() { return TOTAL; }
+i32 branch()
+{
+  if constexpr (branching()(2) > 5)
+    return 1;
+  else
+    return 0;
+}
+i32 local()
+{
+  constexpr i32 size = sizing()(5);
+  return size;
+}
+//--- step: a constant that a template ran it for
+i32 main()
+{
+  std::println("", bound(), " ", total(), " ", branch(), " ", local());
+  return 0;
+}
+// expect: 6 106 1 15
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+template<typename F>
+constexpr i32 runs(F f) { return f(3) + 100; }
+//--- file: types.kpp
+i16 nearBound(i32) { return 4; }
+i64 nearBound(i64) { return 5; }
+i16 nearTotal(i32) { return 4; }
+i64 nearTotal(i64) { return 5; }
+i32 nearBranch(i32) { return 4; }
+i64 nearBranch(i64) { return 5; }
+i32 nearLocal(i32) { return 4; }
+i64 nearLocal(i64) { return 5; }
+//--- file: used.kpp
+// Each gives a lambda whose instance for an i32 chooses by the type of what another file's function returns.
+constexpr auto bounding() { return [](auto x) { return i32(x) * pick(decltype(nearBound(x))(1)); }; }
+constexpr auto totalling() { return [](auto x) { return i32(x) * pick(decltype(nearTotal(x))(1)); }; }
+constexpr auto branching() { return [](auto x) { return i32(x) * pick(decltype(nearBranch(x))(1)); }; }
+constexpr auto sizing() { return [](auto x) { return i32(x) * pick(decltype(nearLocal(x))(1)); }; }
+//--- file: constants.kpp
+struct Block { u8 bytes[bounding()(3)]; };
+i32 bound() { return i32(sizeof(Block)); }
+constexpr i32 TOTAL = runs(totalling());
+i32 total() { return TOTAL; }
+i32 branch()
+{
+  if constexpr (branching()(2) > 5)
+    return 1;
+  else
+    return 0;
+}
+i32 local()
+{
+  constexpr i32 size = sizing()(5);
+  return size;
+}
+//--- step: a condition
+i32 main()
+{
+  std::println("", bound(), " ", total(), " ", branch(), " ", local());
+  return 0;
+}
+// expect: 6 106 0 15
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+template<typename F>
+constexpr i32 runs(F f) { return f(3) + 100; }
+//--- file: types.kpp
+i16 nearBound(i32) { return 4; }
+i64 nearBound(i64) { return 5; }
+i16 nearTotal(i32) { return 4; }
+i64 nearTotal(i64) { return 5; }
+i16 nearBranch(i32) { return 4; }
+i64 nearBranch(i64) { return 5; }
+i32 nearLocal(i32) { return 4; }
+i64 nearLocal(i64) { return 5; }
+//--- file: used.kpp
+// Each gives a lambda whose instance for an i32 chooses by the type of what another file's function returns.
+constexpr auto bounding() { return [](auto x) { return i32(x) * pick(decltype(nearBound(x))(1)); }; }
+constexpr auto totalling() { return [](auto x) { return i32(x) * pick(decltype(nearTotal(x))(1)); }; }
+constexpr auto branching() { return [](auto x) { return i32(x) * pick(decltype(nearBranch(x))(1)); }; }
+constexpr auto sizing() { return [](auto x) { return i32(x) * pick(decltype(nearLocal(x))(1)); }; }
+//--- file: constants.kpp
+struct Block { u8 bytes[bounding()(3)]; };
+i32 bound() { return i32(sizeof(Block)); }
+constexpr i32 TOTAL = runs(totalling());
+i32 total() { return TOTAL; }
+i32 branch()
+{
+  if constexpr (branching()(2) > 5)
+    return 1;
+  else
+    return 0;
+}
+i32 local()
+{
+  constexpr i32 size = sizing()(5);
+  return size;
+}
+//--- step: a constant in a function
+i32 main()
+{
+  std::println("", bound(), " ", total(), " ", branch(), " ", local());
+  return 0;
+}
+// expect: 6 106 0 10
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+template<typename F>
+constexpr i32 runs(F f) { return f(3) + 100; }
+//--- file: types.kpp
+i16 nearBound(i32) { return 4; }
+i64 nearBound(i64) { return 5; }
+i16 nearTotal(i32) { return 4; }
+i64 nearTotal(i64) { return 5; }
+i16 nearBranch(i32) { return 4; }
+i64 nearBranch(i64) { return 5; }
+i16 nearLocal(i32) { return 4; }
+i64 nearLocal(i64) { return 5; }
+//--- file: used.kpp
+// Each gives a lambda whose instance for an i32 chooses by the type of what another file's function returns.
+constexpr auto bounding() { return [](auto x) { return i32(x) * pick(decltype(nearBound(x))(1)); }; }
+constexpr auto totalling() { return [](auto x) { return i32(x) * pick(decltype(nearTotal(x))(1)); }; }
+constexpr auto branching() { return [](auto x) { return i32(x) * pick(decltype(nearBranch(x))(1)); }; }
+constexpr auto sizing() { return [](auto x) { return i32(x) * pick(decltype(nearLocal(x))(1)); }; }
+//--- file: constants.kpp
+struct Block { u8 bytes[bounding()(3)]; };
+i32 bound() { return i32(sizeof(Block)); }
+constexpr i32 TOTAL = runs(totalling());
+i32 total() { return TOTAL; }
+i32 branch()
+{
+  if constexpr (branching()(2) > 5)
+    return 1;
+  else
+    return 0;
+}
+i32 local()
+{
+  constexpr i32 size = sizing()(5);
+  return size;
+}
+//--- step: the first back
+i32 main()
+{
+  std::println("", bound(), " ", total(), " ", branch(), " ", local());
+  return 0;
+}
+// expect: 9 106 0 10
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+template<typename F>
+constexpr i32 runs(F f) { return f(3) + 100; }
+//--- file: types.kpp
+i32 nearBound(i32) { return 4; }
+i64 nearBound(i64) { return 5; }
+i16 nearTotal(i32) { return 4; }
+i64 nearTotal(i64) { return 5; }
+i16 nearBranch(i32) { return 4; }
+i64 nearBranch(i64) { return 5; }
+i16 nearLocal(i32) { return 4; }
+i64 nearLocal(i64) { return 5; }
+//--- file: used.kpp
+// Each gives a lambda whose instance for an i32 chooses by the type of what another file's function returns.
+constexpr auto bounding() { return [](auto x) { return i32(x) * pick(decltype(nearBound(x))(1)); }; }
+constexpr auto totalling() { return [](auto x) { return i32(x) * pick(decltype(nearTotal(x))(1)); }; }
+constexpr auto branching() { return [](auto x) { return i32(x) * pick(decltype(nearBranch(x))(1)); }; }
+constexpr auto sizing() { return [](auto x) { return i32(x) * pick(decltype(nearLocal(x))(1)); }; }
+//--- file: constants.kpp
+struct Block { u8 bytes[bounding()(3)]; };
+i32 bound() { return i32(sizeof(Block)); }
+constexpr i32 TOTAL = runs(totalling());
+i32 total() { return TOTAL; }
+i32 branch()
+{
+  if constexpr (branching()(2) > 5)
+    return 1;
+  else
+    return 0;
+}
+i32 local()
+{
+  constexpr i32 size = sizing()(5);
+  return size;
+}
+//--- step: the second
+i32 main()
+{
+  std::println("", bound(), " ", total(), " ", branch(), " ", local());
+  return 0;
+}
+// expect: 9 112 0 10
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+template<typename F>
+constexpr i32 runs(F f) { return f(3) + 100; }
+//--- file: types.kpp
+i32 nearBound(i32) { return 4; }
+i64 nearBound(i64) { return 5; }
+i64 nearTotal(i32) { return 4; }
+i64 nearTotal(i64) { return 5; }
+i16 nearBranch(i32) { return 4; }
+i64 nearBranch(i64) { return 5; }
+i16 nearLocal(i32) { return 4; }
+i64 nearLocal(i64) { return 5; }
+//--- file: used.kpp
+// Each gives a lambda whose instance for an i32 chooses by the type of what another file's function returns.
+constexpr auto bounding() { return [](auto x) { return i32(x) * pick(decltype(nearBound(x))(1)); }; }
+constexpr auto totalling() { return [](auto x) { return i32(x) * pick(decltype(nearTotal(x))(1)); }; }
+constexpr auto branching() { return [](auto x) { return i32(x) * pick(decltype(nearBranch(x))(1)); }; }
+constexpr auto sizing() { return [](auto x) { return i32(x) * pick(decltype(nearLocal(x))(1)); }; }
+//--- file: constants.kpp
+struct Block { u8 bytes[bounding()(3)]; };
+i32 bound() { return i32(sizeof(Block)); }
+constexpr i32 TOTAL = runs(totalling());
+i32 total() { return TOTAL; }
+i32 branch()
+{
+  if constexpr (branching()(2) > 5)
+    return 1;
+  else
+    return 0;
+}
+i32 local()
+{
+  constexpr i32 size = sizing()(5);
+  return size;
+}

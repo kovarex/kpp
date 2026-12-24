@@ -22167,6 +22167,22 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         {
           walkExpr(static_cast<EnumeratorDecl*>(en)->value);
           checkEnumeratorFits(e, static_cast<EnumeratorDecl*>(en), count);
+          // (a function's own: its values kept for a compile server, whose edits compare them once this walk is done again. Until 2026-12-23
+          // `enum class Kind : u8 { A = level };`, with `constexpr i32 level = chosen(made());`, kept its values, SILENT, in Kind::values, in
+          // str() and in the code of another function, when an edit elsewhere gave made() another type: spec
+          // kpp/server_local_enumeration_follows_the_values_it_is_made_of)
+          if (Expr* value = static_cast<EnumeratorDecl*>(en)->value; value && value->kind != NodeKind::LiteralExpr && recordingDependencies &&
+                                                                     !activeSubst && !probing && !probesSharedNodes() && impl.declaredInFunction(e))
+          {
+            const std::string savedWhy = Impl::constWhy();
+            const std::optional<ConstValue> v = impl.constValue(value, ctx());
+            Impl::constWhy() = savedWhy;
+            std::lock_guard lock(impl.ownEnumeratorsMutex);
+            if (v && v->kind == ConstValue::Kind::Int)
+              impl.ownEnumerators[en] = v->i;
+            else
+              impl.ownEnumerators.erase(en);
+          }
           if (inFunction)
             locals.push(static_cast<EnumeratorDecl*>(en)->name, en); // (for the values after it: Impl::pushEnumeratorsBefore)
         }
@@ -25613,13 +25629,16 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         env.text = text;
         env.file = file ? file : lambdaFile;
         env.depth = instantiationDepth;
+        env.type = lambdaTy;
+        if (generic && recordingDependencies)
+          env.answers = impl.environmentAnswers(env.locals, l, env.answersKnown);
         std::lock_guard lock(impl.lambdaEnvMutex);
-        Impl::LambdaEnv& noted = impl.lambdaEnvs[lambdaTy];
-        // Until 2026-12-24 a compile server's build kept the instances: after `i32 make()` was edited to return an i64,
-        // `auto x = make(); auto f = [&x](auto y) { return sizeof(x) + y; };` still had an i32 for x in f, silently.
-        if (generic && noted.lambda && impl.rewalking.load(std::memory_order_relaxed) && Impl::namesOtherTypes(l, noted.locals, env.locals))
-          impl.rewalkClosuresStale = true;
-        noted = std::move(env);
+        impl.lambdaEnvs[lambdaTy] = std::move(env);
+      }
+      if (impl.rewalking.load(std::memory_order_relaxed) && (generic || l->defaultCapture || !l->captures.empty()))
+      {
+        std::lock_guard lock(impl.lambdasWalkedMutex);
+        impl.lambdasWalked.push_back(lambdaTy);
       }
       if ((thisReferenceWarningsOn() || (file && file->thisReference)) && file && !file->isImported && !probing)
         noteDefaultCaptureOfThis(l); // (after the body's walk: its names resolved, members among them)

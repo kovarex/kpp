@@ -84,11 +84,16 @@ auto GlobalScope::Impl::byteLayoutOf(const Ty* t, int depth) -> std::shared_ptr<
   if ((t->kind != TyKind::Class && t->kind != TyKind::Lambda) || !t->decl || types.isDependent(t))
     return nullptr;
   bool keep = constEvaluating() > 0 || ByteLayoutScope::depth() > 0;
+  const uint64_t unit = recordingInto ? unitNumber : 0, collection = usesCollector ? collectionNumber : 0;
   if (keep)
   {
     ++layoutReads; // (keptCalls: computed at its first read in the evaluation, and kept for the next)
-    if (auto known = byteLayouts().find(t); known != byteLayouts().end())
-      return known->second;
+    // (One that this unit and collection read. Until 2026-12-23 it was taken by any: `u8 bytes[sizeof(Data) + TOTAL]` had read Data's
+    // layout when TOTAL's copy was typed, whose record did not have it, and an edit of Data's members left the copy as it was: spec
+    // kpp/server_constant_that_measures_a_class_in_its_lambda_follows_an_edit.)
+    if (auto known = byteLayouts().find(t); known != byteLayouts().end() && (!unit || known->second.unit == unit) &&
+                                            (!collection || known->second.collection == collection))
+      return known->second.layout;
   }
   // A class that holds itself, through a member or a base (codegen's "which contains itself"), has no layout.
   static thread_local std::vector<const Ty*> underWay;
@@ -101,7 +106,7 @@ auto GlobalScope::Impl::byteLayoutOf(const Ty* t, int depth) -> std::shared_ptr<
     return nullptr;
   auto shared = std::make_shared<const ByteLayout>(std::move(*l));
   if (keep)
-    byteLayouts().emplace(t, shared);
+    byteLayouts().insert_or_assign(t, KeptByteLayout{shared, unit, collection});
   return shared;
 }
 

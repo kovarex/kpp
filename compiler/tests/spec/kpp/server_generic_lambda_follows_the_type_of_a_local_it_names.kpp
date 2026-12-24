@@ -1,0 +1,580 @@
+// spec: A generic lambda that names a local of the function around it follows the local's type when an edit of another file changes it: its
+// spec: call operator's instances are typed with what that function's walk gave the local, a captured one, one taken by reference, a
+// spec: constant, a structured binding, a loop's variable or an alias. Until 2026-12-23 a compile server's build kept the instances of the
+// spec: old type: `pick(level)` still called the function for an i16 where level was an i64, without a message, until the next full build
+//--- step: the program
+i32 main()
+{
+  std::println("", byCopy(), " ", byReference(), " ", ofConstant(), " ", ofBinding(), " ", ofLoop(), " ", ofAlias());
+  return 0;
+}
+// expect: 21 21 1 26 42 21
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i64) { return 4; }
+//--- file: types.kpp
+i16 copied() { return 5; }
+i16 referred() { return 5; }
+constexpr i16 measured() { return 5; }
+std::Pair<i32, i16> paired() { return {5, 6}; }
+std::Vector<i16> listed() { return {5, 6}; }
+i16 aliased() { return 5; }
+//--- file: used.kpp
+// Each names a local whose type another file gives, in a generic lambda.
+i32 byCopy()
+{
+  auto level = copied();
+  auto f = [level](auto k) { return pick(level) * 10 + i32(k); };
+  return f(1);
+}
+i32 byReference()
+{
+  auto level = referred();
+  auto f = [&](auto k) { return pick(level) * 10 + i32(k); };
+  return f(1);
+}
+i32 ofConstant()
+{
+  constexpr i32 WIDTH = chosen(measured());
+  auto f = [](auto k)
+  {
+    if constexpr (WIDTH > 2)
+      return i32(k) + 100;
+    else
+      return i32(k);
+  };
+  return f(1);
+}
+i32 ofBinding()
+{
+  auto [first, second] = paired();
+  auto f = [first, second](auto k) { return pick(second) * 10 + i32(first) + i32(k); };
+  return f(1);
+}
+i32 ofLoop()
+{
+  i32 n = 0;
+  for (auto level : listed())
+  {
+    auto f = [level](auto k) { return pick(level) * 10 + i32(k); };
+    n += f(1);
+  }
+  return n;
+}
+i32 ofAlias()
+{
+  using Named = decltype(aliased());
+  auto f = [](auto k)
+  {
+    Named n{};
+    return pick(n) * 10 + i32(k);
+  };
+  return f(1);
+}
+//--- step: a captured local of another type
+i32 main()
+{
+  std::println("", byCopy(), " ", byReference(), " ", ofConstant(), " ", ofBinding(), " ", ofLoop(), " ", ofAlias());
+  return 0;
+}
+// expect: 41 21 1 26 42 21
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i64) { return 4; }
+//--- file: types.kpp
+i64 copied() { return 5; }
+i16 referred() { return 5; }
+constexpr i16 measured() { return 5; }
+std::Pair<i32, i16> paired() { return {5, 6}; }
+std::Vector<i16> listed() { return {5, 6}; }
+i16 aliased() { return 5; }
+//--- file: used.kpp
+// Each names a local whose type another file gives, in a generic lambda.
+i32 byCopy()
+{
+  auto level = copied();
+  auto f = [level](auto k) { return pick(level) * 10 + i32(k); };
+  return f(1);
+}
+i32 byReference()
+{
+  auto level = referred();
+  auto f = [&](auto k) { return pick(level) * 10 + i32(k); };
+  return f(1);
+}
+i32 ofConstant()
+{
+  constexpr i32 WIDTH = chosen(measured());
+  auto f = [](auto k)
+  {
+    if constexpr (WIDTH > 2)
+      return i32(k) + 100;
+    else
+      return i32(k);
+  };
+  return f(1);
+}
+i32 ofBinding()
+{
+  auto [first, second] = paired();
+  auto f = [first, second](auto k) { return pick(second) * 10 + i32(first) + i32(k); };
+  return f(1);
+}
+i32 ofLoop()
+{
+  i32 n = 0;
+  for (auto level : listed())
+  {
+    auto f = [level](auto k) { return pick(level) * 10 + i32(k); };
+    n += f(1);
+  }
+  return n;
+}
+i32 ofAlias()
+{
+  using Named = decltype(aliased());
+  auto f = [](auto k)
+  {
+    Named n{};
+    return pick(n) * 10 + i32(k);
+  };
+  return f(1);
+}
+//--- step: one taken by reference
+i32 main()
+{
+  std::println("", byCopy(), " ", byReference(), " ", ofConstant(), " ", ofBinding(), " ", ofLoop(), " ", ofAlias());
+  return 0;
+}
+// expect: 41 41 1 26 42 21
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i64) { return 4; }
+//--- file: types.kpp
+i64 copied() { return 5; }
+i64 referred() { return 5; }
+constexpr i16 measured() { return 5; }
+std::Pair<i32, i16> paired() { return {5, 6}; }
+std::Vector<i16> listed() { return {5, 6}; }
+i16 aliased() { return 5; }
+//--- file: used.kpp
+// Each names a local whose type another file gives, in a generic lambda.
+i32 byCopy()
+{
+  auto level = copied();
+  auto f = [level](auto k) { return pick(level) * 10 + i32(k); };
+  return f(1);
+}
+i32 byReference()
+{
+  auto level = referred();
+  auto f = [&](auto k) { return pick(level) * 10 + i32(k); };
+  return f(1);
+}
+i32 ofConstant()
+{
+  constexpr i32 WIDTH = chosen(measured());
+  auto f = [](auto k)
+  {
+    if constexpr (WIDTH > 2)
+      return i32(k) + 100;
+    else
+      return i32(k);
+  };
+  return f(1);
+}
+i32 ofBinding()
+{
+  auto [first, second] = paired();
+  auto f = [first, second](auto k) { return pick(second) * 10 + i32(first) + i32(k); };
+  return f(1);
+}
+i32 ofLoop()
+{
+  i32 n = 0;
+  for (auto level : listed())
+  {
+    auto f = [level](auto k) { return pick(level) * 10 + i32(k); };
+    n += f(1);
+  }
+  return n;
+}
+i32 ofAlias()
+{
+  using Named = decltype(aliased());
+  auto f = [](auto k)
+  {
+    Named n{};
+    return pick(n) * 10 + i32(k);
+  };
+  return f(1);
+}
+//--- step: a constant of another value
+i32 main()
+{
+  std::println("", byCopy(), " ", byReference(), " ", ofConstant(), " ", ofBinding(), " ", ofLoop(), " ", ofAlias());
+  return 0;
+}
+// expect: 41 41 101 26 42 21
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i64) { return 4; }
+//--- file: types.kpp
+i64 copied() { return 5; }
+i64 referred() { return 5; }
+constexpr i64 measured() { return 5; }
+std::Pair<i32, i16> paired() { return {5, 6}; }
+std::Vector<i16> listed() { return {5, 6}; }
+i16 aliased() { return 5; }
+//--- file: used.kpp
+// Each names a local whose type another file gives, in a generic lambda.
+i32 byCopy()
+{
+  auto level = copied();
+  auto f = [level](auto k) { return pick(level) * 10 + i32(k); };
+  return f(1);
+}
+i32 byReference()
+{
+  auto level = referred();
+  auto f = [&](auto k) { return pick(level) * 10 + i32(k); };
+  return f(1);
+}
+i32 ofConstant()
+{
+  constexpr i32 WIDTH = chosen(measured());
+  auto f = [](auto k)
+  {
+    if constexpr (WIDTH > 2)
+      return i32(k) + 100;
+    else
+      return i32(k);
+  };
+  return f(1);
+}
+i32 ofBinding()
+{
+  auto [first, second] = paired();
+  auto f = [first, second](auto k) { return pick(second) * 10 + i32(first) + i32(k); };
+  return f(1);
+}
+i32 ofLoop()
+{
+  i32 n = 0;
+  for (auto level : listed())
+  {
+    auto f = [level](auto k) { return pick(level) * 10 + i32(k); };
+    n += f(1);
+  }
+  return n;
+}
+i32 ofAlias()
+{
+  using Named = decltype(aliased());
+  auto f = [](auto k)
+  {
+    Named n{};
+    return pick(n) * 10 + i32(k);
+  };
+  return f(1);
+}
+//--- step: a binding of another type
+i32 main()
+{
+  std::println("", byCopy(), " ", byReference(), " ", ofConstant(), " ", ofBinding(), " ", ofLoop(), " ", ofAlias());
+  return 0;
+}
+// expect: 41 41 101 46 42 21
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i64) { return 4; }
+//--- file: types.kpp
+i64 copied() { return 5; }
+i64 referred() { return 5; }
+constexpr i64 measured() { return 5; }
+std::Pair<i32, i64> paired() { return {5, 6}; }
+std::Vector<i16> listed() { return {5, 6}; }
+i16 aliased() { return 5; }
+//--- file: used.kpp
+// Each names a local whose type another file gives, in a generic lambda.
+i32 byCopy()
+{
+  auto level = copied();
+  auto f = [level](auto k) { return pick(level) * 10 + i32(k); };
+  return f(1);
+}
+i32 byReference()
+{
+  auto level = referred();
+  auto f = [&](auto k) { return pick(level) * 10 + i32(k); };
+  return f(1);
+}
+i32 ofConstant()
+{
+  constexpr i32 WIDTH = chosen(measured());
+  auto f = [](auto k)
+  {
+    if constexpr (WIDTH > 2)
+      return i32(k) + 100;
+    else
+      return i32(k);
+  };
+  return f(1);
+}
+i32 ofBinding()
+{
+  auto [first, second] = paired();
+  auto f = [first, second](auto k) { return pick(second) * 10 + i32(first) + i32(k); };
+  return f(1);
+}
+i32 ofLoop()
+{
+  i32 n = 0;
+  for (auto level : listed())
+  {
+    auto f = [level](auto k) { return pick(level) * 10 + i32(k); };
+    n += f(1);
+  }
+  return n;
+}
+i32 ofAlias()
+{
+  using Named = decltype(aliased());
+  auto f = [](auto k)
+  {
+    Named n{};
+    return pick(n) * 10 + i32(k);
+  };
+  return f(1);
+}
+//--- step: a loop's variable of another type
+i32 main()
+{
+  std::println("", byCopy(), " ", byReference(), " ", ofConstant(), " ", ofBinding(), " ", ofLoop(), " ", ofAlias());
+  return 0;
+}
+// expect: 41 41 101 46 82 21
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i64) { return 4; }
+//--- file: types.kpp
+i64 copied() { return 5; }
+i64 referred() { return 5; }
+constexpr i64 measured() { return 5; }
+std::Pair<i32, i64> paired() { return {5, 6}; }
+std::Vector<i64> listed() { return {5, 6}; }
+i16 aliased() { return 5; }
+//--- file: used.kpp
+// Each names a local whose type another file gives, in a generic lambda.
+i32 byCopy()
+{
+  auto level = copied();
+  auto f = [level](auto k) { return pick(level) * 10 + i32(k); };
+  return f(1);
+}
+i32 byReference()
+{
+  auto level = referred();
+  auto f = [&](auto k) { return pick(level) * 10 + i32(k); };
+  return f(1);
+}
+i32 ofConstant()
+{
+  constexpr i32 WIDTH = chosen(measured());
+  auto f = [](auto k)
+  {
+    if constexpr (WIDTH > 2)
+      return i32(k) + 100;
+    else
+      return i32(k);
+  };
+  return f(1);
+}
+i32 ofBinding()
+{
+  auto [first, second] = paired();
+  auto f = [first, second](auto k) { return pick(second) * 10 + i32(first) + i32(k); };
+  return f(1);
+}
+i32 ofLoop()
+{
+  i32 n = 0;
+  for (auto level : listed())
+  {
+    auto f = [level](auto k) { return pick(level) * 10 + i32(k); };
+    n += f(1);
+  }
+  return n;
+}
+i32 ofAlias()
+{
+  using Named = decltype(aliased());
+  auto f = [](auto k)
+  {
+    Named n{};
+    return pick(n) * 10 + i32(k);
+  };
+  return f(1);
+}
+//--- step: a local alias of another type
+i32 main()
+{
+  std::println("", byCopy(), " ", byReference(), " ", ofConstant(), " ", ofBinding(), " ", ofLoop(), " ", ofAlias());
+  return 0;
+}
+// expect: 41 41 101 46 82 41
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i64) { return 4; }
+//--- file: types.kpp
+i64 copied() { return 5; }
+i64 referred() { return 5; }
+constexpr i64 measured() { return 5; }
+std::Pair<i32, i64> paired() { return {5, 6}; }
+std::Vector<i64> listed() { return {5, 6}; }
+i64 aliased() { return 5; }
+//--- file: used.kpp
+// Each names a local whose type another file gives, in a generic lambda.
+i32 byCopy()
+{
+  auto level = copied();
+  auto f = [level](auto k) { return pick(level) * 10 + i32(k); };
+  return f(1);
+}
+i32 byReference()
+{
+  auto level = referred();
+  auto f = [&](auto k) { return pick(level) * 10 + i32(k); };
+  return f(1);
+}
+i32 ofConstant()
+{
+  constexpr i32 WIDTH = chosen(measured());
+  auto f = [](auto k)
+  {
+    if constexpr (WIDTH > 2)
+      return i32(k) + 100;
+    else
+      return i32(k);
+  };
+  return f(1);
+}
+i32 ofBinding()
+{
+  auto [first, second] = paired();
+  auto f = [first, second](auto k) { return pick(second) * 10 + i32(first) + i32(k); };
+  return f(1);
+}
+i32 ofLoop()
+{
+  i32 n = 0;
+  for (auto level : listed())
+  {
+    auto f = [level](auto k) { return pick(level) * 10 + i32(k); };
+    n += f(1);
+  }
+  return n;
+}
+i32 ofAlias()
+{
+  using Named = decltype(aliased());
+  auto f = [](auto k)
+  {
+    Named n{};
+    return pick(n) * 10 + i32(k);
+  };
+  return f(1);
+}
+//--- step: the first back
+i32 main()
+{
+  std::println("", byCopy(), " ", byReference(), " ", ofConstant(), " ", ofBinding(), " ", ofLoop(), " ", ofAlias());
+  return 0;
+}
+// expect: 21 41 101 46 82 41
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+constexpr i32 chosen(i16) { return 2; }
+constexpr i32 chosen(i64) { return 4; }
+//--- file: types.kpp
+i16 copied() { return 5; }
+i64 referred() { return 5; }
+constexpr i64 measured() { return 5; }
+std::Pair<i32, i64> paired() { return {5, 6}; }
+std::Vector<i64> listed() { return {5, 6}; }
+i64 aliased() { return 5; }
+//--- file: used.kpp
+// Each names a local whose type another file gives, in a generic lambda.
+i32 byCopy()
+{
+  auto level = copied();
+  auto f = [level](auto k) { return pick(level) * 10 + i32(k); };
+  return f(1);
+}
+i32 byReference()
+{
+  auto level = referred();
+  auto f = [&](auto k) { return pick(level) * 10 + i32(k); };
+  return f(1);
+}
+i32 ofConstant()
+{
+  constexpr i32 WIDTH = chosen(measured());
+  auto f = [](auto k)
+  {
+    if constexpr (WIDTH > 2)
+      return i32(k) + 100;
+    else
+      return i32(k);
+  };
+  return f(1);
+}
+i32 ofBinding()
+{
+  auto [first, second] = paired();
+  auto f = [first, second](auto k) { return pick(second) * 10 + i32(first) + i32(k); };
+  return f(1);
+}
+i32 ofLoop()
+{
+  i32 n = 0;
+  for (auto level : listed())
+  {
+    auto f = [level](auto k) { return pick(level) * 10 + i32(k); };
+    n += f(1);
+  }
+  return n;
+}
+i32 ofAlias()
+{
+  using Named = decltype(aliased());
+  auto f = [](auto k)
+  {
+    Named n{};
+    return pick(n) * 10 + i32(k);
+  };
+  return f(1);
+}

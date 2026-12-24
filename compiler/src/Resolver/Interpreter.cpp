@@ -35,6 +35,18 @@ auto GlobalScope::Impl::constStaticData() -> bool
   return hooks && hooks->data && hooks->mode == ConstMode::Fold && !constRequired && cachedLevels == 0;
 }
 
+auto GlobalScope::Impl::readUnder(const Decl* d, const Decl* ownFunction) -> void
+{
+  if (!recordingDependencies || !usesCollector)
+    return;
+  const Decl* around = ownFunction;
+  for (const Decl* p = d->parent; p; p = p->parent)
+    if (p->kind == NodeKind::FunctionDecl)
+      around = p;
+  if (CollectedUse u{USE_DeclaredIn, around}; around && !collectedAlready(u))
+    collect(u);
+}
+
 auto GlobalScope::Impl::ranBody(const FunctionDecl* def) -> void
 {
   if (const ConstHooks* h = constHooks(); h && h->ran)
@@ -42,6 +54,7 @@ auto GlobalScope::Impl::ranBody(const FunctionDecl* def) -> void
   else if (def->instanceMark) // (an instance's copy, run for the checker)
     ranInChecker(def);
   recordUse(USE_RanBody, def); // (and into a cached answer's collection)
+  readUnder(def);
   if (!recordingDependencies)
     return;
   // A body a class's layout runs (its member's type `Bytes<outer()>`, an alignment) or an enumeration's values run (`Second =
@@ -66,7 +79,25 @@ auto GlobalScope::Impl::ranBody(const FunctionDecl* def) -> void
   }
 }
 
-auto GlobalScope::Impl::ranForKept(const FunctionDecl* def, std::unordered_set<const Decl*>& into) -> void
+auto GlobalScope::Impl::ranLambda(const LambdaExpr* copy) -> void
+{
+  if (!recordingDependencies)
+    return;
+  recordUse(USE_RanBody, static_cast<const Node*>(copy));
+  bool outside = !recordingInto && !constHooks();
+  if (outside || enumeratorValues || layoutsUnderWay)
+  {
+    std::lock_guard lock(ranOutsideMutex);
+    if (outside)
+      ranOutside.insert(copy);
+    if (enumeratorValues)
+      readByEnumerations.insert(copy);
+    if (layoutsUnderWay)
+      readByLayouts.insert(copy);
+  }
+}
+
+auto GlobalScope::Impl::ranForKept(const FunctionDecl* def, std::unordered_set<const Node*>& into) -> void
 {
   if (!(def->attributes & ATTR_InstanceCopy))
   {
@@ -136,6 +167,7 @@ auto GlobalScope::Impl::readInitializer(const VariableDecl* def) -> void
   if (const ConstHooks* h = constHooks(); h && h->read)
     h->read(def);
   recordUse(USE_RanBody, static_cast<const Decl*>(def)); // (and into a cached answer's collection)
+  readUnder(def);
   if (!recordingDependencies)
     return;
   bool outside = !recordingInto && !constHooks();
@@ -226,6 +258,7 @@ auto GlobalScope::Impl::readEnumerator(const Decl* enumerator) -> void
   if (const ConstHooks* h = constHooks(); h && h->read)
     h->read(enumerator);
   recordUse(USE_RanBody, enumerator); // (and into a cached answer's collection)
+  readUnder(enumerator);
 }
 
 auto GlobalScope::Impl::ranInChecker(const void* copy) -> void
@@ -333,6 +366,8 @@ auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses) -> voi
       readInitializer(static_cast<const VariableDecl*>(d));
     else if (d->kind == NodeKind::EnumeratorDecl)
       readEnumerator(d);
+    else if (d->kind == NodeKind::LambdaExpr) // (a generic lambda's copy for a call: constCallClosure)
+      recordUse(USE_RanBody, what);
     else
       ranBody(currentCopy(static_cast<const FunctionDecl*>(d)));
   };
@@ -1300,9 +1335,9 @@ auto GlobalScope::Impl::constNamedReturns() -> std::unordered_map<const Stmt*, V
   return candidates;
 }
 
-auto GlobalScope::Impl::byteLayouts() -> std::unordered_map<const Ty*, std::shared_ptr<const ByteLayout>>&
+auto GlobalScope::Impl::byteLayouts() -> std::unordered_map<const Ty*, KeptByteLayout>&
 {
-  static thread_local std::unordered_map<const Ty*, std::shared_ptr<const ByteLayout>> layouts;
+  static thread_local std::unordered_map<const Ty*, KeptByteLayout> layouts;
   return layouts;
 }
 
@@ -10675,6 +10710,14 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   for (const Subst::Pair& p : instance.pairs)
     if (p.param && p.param->kind == NodeKind::TemplateParamDecl)
       instanceParams.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
+  // (Its body is what the walk of the function around it decided; a generic one's copy, what that copy's own check did: a run of it is
+  // noted as a function's. Until 2026-12-23 it was not, and `u8 bytes[maker()(3)]` kept its bound, SILENT, when an edit elsewhere gave
+  // the overload that the lambda of maker calls for an i32 another type: spec
+  // kpp/server_constant_that_ran_a_generic_lambda_follows_what_its_copy_calls.)
+  if (l->closure)
+    readUnder(l->closure, l->ownFunction);
+  if (run != l)
+    ranLambda(run);
   std::vector<ConstValue> values;
   std::vector<std::optional<ConstPlace>> places; // what reference parameters refer to
   std::vector<uint8_t> categories;

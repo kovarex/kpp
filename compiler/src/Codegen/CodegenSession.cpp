@@ -3330,10 +3330,16 @@ static std::vector<const void*> usesGone(Shared& sh, const std::vector<std::uniq
   for (const FunctionDecl* f : functions)
     if (!sh.definedIn.count(e.functionName(const_cast<FunctionDecl*>(f), {}, nullptr)))
       wanted.insert(f);
+  // (code that an edit left as it was names the copies that its instances had when it was emitted)
+  const std::unordered_map<const void*, const void*> older = e.global.olderCopies(wanted);
   auto found = [&](const std::vector<const void*>& used)
   {
     for (const void* copy : used)
+    {
       wanted.erase(copy);
+      if (auto now = older.find(copy); now != older.end())
+        wanted.erase(now->second);
+    }
   };
   for (const auto& em : emitters)
     for (const auto& [name, used] : em->failedUses)
@@ -3342,7 +3348,9 @@ static std::vector<const void*> usesGone(Shared& sh, const std::vector<std::uniq
   for (const auto& [name, global] : sh.constantGlobals)
     if (!wanted.empty())
       found(global.ran);
-  const uint64_t bits = Shared::listBits(wanted);
+  uint64_t bits = Shared::listBits(wanted);
+  for (const auto& [copy, now] : older)
+    bits |= Shared::listBit(copy);
   for (unsigned k = 0; k < sh.moduleCount && !wanted.empty(); ++k)
     for (const Shared::Definition& d : sh.definitions[k])
       if (d.inlinedBits & bits && !unreached.count(d.owner))
@@ -4029,6 +4037,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   for (const Decl* g : changedGlobals)
     if (g->kind == NodeKind::ParamDecl || (g->kind == NodeKind::VariableDecl && !sh.globalInitsOf.count(g)))
       edited.insert(g);
+  // (and the functions of the lambdas in its initializer or default argument, LambdaExpr::ownFunction: the member functions of a class
+  // that such a lambda's body declares are emitted by themselves, instanceOfEdited, and others may hold them, Emitter::functionAround)
+  for (const Decl* g : changedGlobals)
+    if (Expr* written = g->kind == NodeKind::VariableDecl ? static_cast<const VariableDecl*>(g)->init
+                        : g->kind == NodeKind::ParamDecl  ? static_cast<const ParamDecl*>(g)->defaultValue
+                                                          : nullptr)
+      forEachNode(written, [&](Node* n)
+      {
+        if (n->kind == NodeKind::LambdaExpr && static_cast<LambdaExpr*>(n)->ownFunction)
+          edited.insert(static_cast<LambdaExpr*>(n)->ownFunction);
+      });
   // (and the parameters of a template one of whose instances read a change, whose default arguments its calls hold: Emitter::noteDefault;
   // and the enumerators of a class template whose written values read one, typed for an instance: Emitter::enumeratorValue)
   for (const Decl* d : instancesOf)
@@ -6053,6 +6072,19 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     droppedTypes.insert(t);
     droppedTypes.insert(e.types.unqualified(t));
   }
+  // A closure that no function writes, laid out for its size or its traits alone, as the evaluator ran the initializer or the default
+  // argument that its lambda stands in: nothing emitted again says that what it holds is of another type now, or that it holds
+  // something else (`[=] { if constexpr (sizeof(level) > 4) ... }`). Until 2026-12-23 it kept its layout, and a constant made anew the size
+  // of the old one, SILENT: spec kpp/server_template_that_measured_a_lambda_follows_what_it_holds.
+  for (auto* closure : entriesWhere(sh.closures, [&](const auto& closure)
+       {
+         return closure.second.laidOut && !closure.second.fieldTypes.empty() && !sh.closureWriters.count(closure.first) && !droppedTypes.count(closure.first);
+       }))
+    if (!e.closureFieldsStand(closure->first, closure->second))
+    {
+      out.declined = "the closure of " + e.irString(closure->first) + ", which no function writes, holds another type now";
+      return out;
+    }
   if (!droppedTypes.empty() || oldCopies)
   {
     // (each type once, to any depth: a type that keeps a name it should give back gets `.2` beside it)

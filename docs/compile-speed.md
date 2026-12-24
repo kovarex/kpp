@@ -513,17 +513,20 @@ reads the program as it is now (the evaluator runs a plain function's copy too, 
 declaration's declared type and the compile-time evaluator take what a walk found for a name (the function a call in
 an array bound calls, the one a body run at compile time calls) without a lookup of their own, so the record holds no
 name of theirs for it: the walks and checks done again are compared with what they found before, and one that finds
-another declaration where such a reader took its old answer makes the build one from scratch. So does a generic lambda
-walked again that names a local of another type than before (`auto x = make();`, make edited): its call operator's
-instances have the types of the locals around it from the walk that made the lambda, a read that the record does not
-hold. So does a function walked again whose body declares a class or an enumeration that is made from something else
-now (`struct In { decltype(make()) v; };`, a base, an alignment, an enumerator's value): it is the same declaration,
-whose layout and values are kept as they were made. (An instance of a template, or of a generic lambda, has copies of
-its own of them, made anew with the instance.) A walk also rewrites some of the nodes it types (it packs a Text's
-pieces into one argument, arranges a call's arguments by type for its defaults, makes a cast's or an Optional's value
-explicit): a unit's record keeps each field of a file's node it rewrote as it was written, and puts it back before the
-unit is walked or checked again, which so decides anew from the code as written. Only a server's builds record, so a
-build in its own process pays nothing for it.
+another declaration where such a reader took its old answer makes the build one from scratch. So it is with what a
+walk tells of a lambda: the slots of its closure, which a template that is given it may measure, and the types of the
+locals that a generic one names, for which its call operator's instances are typed. Whoever asks records the answer,
+and where a walk done again tells another while a kept unit holds the old one, the build is one from scratch. And so
+it is with a class or an enumeration that a function's body declares, which stays the same declaration as the walk is
+done again: what the walk makes it of (its members' types, sizes and alignments, its enumerators' values) is compared,
+and another makes the build one from scratch. (An instance of a template, or of a generic lambda, has copies of its
+own of them, made anew with the instance.) The copy of a constant's initializer that the evaluator types for itself,
+and that of a generic lambda it runs, is a unit of its own, as an instance is: its walk records what it reads whatever
+evaluation asked for it. A walk also rewrites some of the nodes it types (it packs a Text's pieces into one argument,
+arranges a call's arguments by type for its defaults, makes a cast's or an Optional's value explicit): a unit's record
+keeps each field of a file's node it rewrote as it was written, and puts it back before the unit is walked or checked
+again, which so decides anew from the code as written. Only a server's builds record, so a build in its own process
+pays nothing for it.
 
 An instance that a walk done again no longer asks for, with what it asked for, goes when nothing else asks for it: when no
 walk and no declared type asks for it, itself or through instances that ask for one another, as a build from scratch never

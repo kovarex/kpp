@@ -129,7 +129,10 @@ auto codegen::Emitter::foldHooks(Node* at, bool& layoutFailed) -> ConstHooks
   hooks.ran = [this](const FunctionDecl* f)
   {
     if (f->instanceMark) // (an instance's copy)
+    {
       useCopy(f);
+      noteAround(f);
+    }
     else
       noteInlined(f);
   };

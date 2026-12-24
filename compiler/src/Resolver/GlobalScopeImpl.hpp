@@ -121,6 +121,10 @@ enum : uint8_t { USE_UsedCopy = 8 };
 // collected so that the code generator's hooks are told it for each later asker too (Impl::tookValue), as the asker that computed the
 // answer told them. 9: its address plus 9 lies in it too.
 enum : uint8_t { USE_TakenValue = 9 };
+// Nor this: the function whose body declares what a cached answer's computation ran or read, a local class's member function, a local
+// constant, a lambda (Impl::readUnder). What those are, the function's walk decides: the answer goes when it is done again
+// (GlobalScope::invalidateReaders). 10: no function's address plus 10 is another node's plus its kind, which would lie within it.
+enum : uint8_t { USE_DeclaredIn = 10 };
 
 // A recorded name: a symbol looked up in a namespace's or an enumeration's scope (or coarsely, by
 // the symbol alone), or a symbol looked up in a class's scope with that scope (memberName): an edit
@@ -554,6 +558,11 @@ inline void replayCollected(const std::vector<CollectedUse>& uses)
   for (const auto& [kind, what] : uses)
     if (kind == 0)
       takeName(RecordedName(reinterpret_cast<uintptr_t>(what)));
+    else if (kind == USE_DeclaredIn)
+    {
+      if (CollectedUse u{kind, what}; usesCollector && !collectedAlready(u))
+        collect(u);
+    }
     else if (kind != USE_ReportedError && kind != USE_MeasuredLayout && kind != USE_UsedCopy && kind != USE_TakenValue) // (Impl::replayUses replays those, which collects them again)
       recordUse(kind, what);
 }

@@ -3611,6 +3611,12 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       logBuildNote("not incremental: " + path + " is walked again and has an error reported outside its walks");
       return false;
     }
+  // A reading walk's declaration typed by that walk (decltype, auto), and a local class's member typed by its function's: its type
+  // before, compared with what the walk gives now (changed, what read it is out of date: from scratch). (Before what the walks gave the
+  // locals is forgotten, of which such a member's type is made.)
+  std::vector<const Ty*> typesBefore;
+  for (const Decl* d : typedByWalk)
+    typesBefore.push_back(global.typeOfDecl(const_cast<Decl*>(d)));
   std::vector<std::vector<const void*>> before(walked.size());
   for (size_t n = 0; n < walked.size(); ++n)
   {
@@ -3629,9 +3635,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     aloneBefore[n] = global.instancesWalkUses(alone[n]);
     global.forgetWalk(alone[n]);
   }
-  // A reading walk's declaration typed by that walk (decltype, auto): its type before, compared
-  // with what the walk gives now (changed, what read it is out of date: from scratch).
-  std::vector<const Ty*> typesBefore = global.forgetTypesFromWalks(typedByWalk);
+  global.forgetTypesFromWalks(typedByWalk);
   global.beginRewalk();
   // A template's changed body: its instances copied anew and checked again, their statistics
   // replacing theirs (the kept total is made again from every instance walk's own). Before the

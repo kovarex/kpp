@@ -1,0 +1,760 @@
+// spec: An enumeration declared in a function, or in a lambda of a variable's initializer, follows the constants, functions and classes
+// spec: that its enumerators' values are made of when an edit of another file changes them: `E::values`, `E::Last` in a template that
+// spec: is given it, a variable template's value, an array's bound. Until 2026-12-23 a compile server's build walked the function again and
+// spec: kept what had been made of the old values, without a message, until the next full build
+//--- step: the program
+i32 main()
+{
+  std::println("", ofConstant(), " ", ofType(), " ", ofSize(), " ", ofVariable());
+  std::println("", ofPlain(), " ", ofMember(), " ", ofFixed());
+  return 0;
+}
+// expect: 34 23 15 20
+// expect: 4 34 34
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<typename E>
+i32 listed()
+{
+  i32 sum = 0;
+  for (E e : E::values)
+    sum = sum * 10 + i32(e);
+  return sum;
+}
+template<typename E>
+i32 lastOf() { return i32(E::Last) * 3; }
+template<typename E>
+constexpr i32 LAST = i32(E::Last) * 5;
+//--- file: types.kpp
+constexpr i32 LISTED_LIMIT = 3;
+constexpr i16 made() { return 1; }
+struct Item { i32 a = 0; };
+constexpr i32 VARIABLE_LIMIT = 3;
+constexpr i32 PLAIN_LIMIT = 3;
+constexpr i32 MEMBER_LIMIT = 3;
+constexpr i32 FIXED_LIMIT = 3;
+//--- file: used.kpp
+// Each declares an enumeration whose values are made of what another file gives.
+i32 ofConstant()
+{
+  constexpr i32 level = LISTED_LIMIT;
+  enum class Listed : u8 { First = level, Last };
+  return listed<Listed>();
+}
+i32 ofType()
+{
+  enum class Typed : u8 { First = pick(made()), Last };
+  return listed<Typed>();
+}
+i32 ofSize()
+{
+  constexpr i32 level = i32(sizeof(Item));
+  enum class Sized : u8 { First = level, Last };
+  return lastOf<Sized>();
+}
+i32 ofVariable()
+{
+  constexpr i32 level = VARIABLE_LIMIT;
+  enum class Taken : u8 { First = level, Last };
+  return (LAST<Taken>);
+}
+i32 ofPlain()
+{
+  enum Plain { First = PLAIN_LIMIT, Last };
+  u8 cells[Last] = {};
+  return i32(sizeof(cells));
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = MEMBER_LIMIT;
+    enum class Held : u8 { First = level, Last };
+    return listed<Held>();
+  }();
+};
+i32 ofMember() { return Holder().n; }
+struct Fixed
+{
+  static constexpr i32 N = []
+  {
+    constexpr i32 level = FIXED_LIMIT;
+    enum class Kept : u8 { First = level, Last };
+    return i32(Kept::First) * 10 + i32(Kept::Last);
+  }();
+};
+i32 ofFixed() { return Fixed::N; }
+//--- step: a value made of a constant of another value
+i32 main()
+{
+  std::println("", ofConstant(), " ", ofType(), " ", ofSize(), " ", ofVariable());
+  std::println("", ofPlain(), " ", ofMember(), " ", ofFixed());
+  return 0;
+}
+// expect: 56 23 15 20
+// expect: 4 34 34
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<typename E>
+i32 listed()
+{
+  i32 sum = 0;
+  for (E e : E::values)
+    sum = sum * 10 + i32(e);
+  return sum;
+}
+template<typename E>
+i32 lastOf() { return i32(E::Last) * 3; }
+template<typename E>
+constexpr i32 LAST = i32(E::Last) * 5;
+//--- file: types.kpp
+constexpr i32 LISTED_LIMIT = 5;
+constexpr i16 made() { return 1; }
+struct Item { i32 a = 0; };
+constexpr i32 VARIABLE_LIMIT = 3;
+constexpr i32 PLAIN_LIMIT = 3;
+constexpr i32 MEMBER_LIMIT = 3;
+constexpr i32 FIXED_LIMIT = 3;
+//--- file: used.kpp
+// Each declares an enumeration whose values are made of what another file gives.
+i32 ofConstant()
+{
+  constexpr i32 level = LISTED_LIMIT;
+  enum class Listed : u8 { First = level, Last };
+  return listed<Listed>();
+}
+i32 ofType()
+{
+  enum class Typed : u8 { First = pick(made()), Last };
+  return listed<Typed>();
+}
+i32 ofSize()
+{
+  constexpr i32 level = i32(sizeof(Item));
+  enum class Sized : u8 { First = level, Last };
+  return lastOf<Sized>();
+}
+i32 ofVariable()
+{
+  constexpr i32 level = VARIABLE_LIMIT;
+  enum class Taken : u8 { First = level, Last };
+  return (LAST<Taken>);
+}
+i32 ofPlain()
+{
+  enum Plain { First = PLAIN_LIMIT, Last };
+  u8 cells[Last] = {};
+  return i32(sizeof(cells));
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = MEMBER_LIMIT;
+    enum class Held : u8 { First = level, Last };
+    return listed<Held>();
+  }();
+};
+i32 ofMember() { return Holder().n; }
+struct Fixed
+{
+  static constexpr i32 N = []
+  {
+    constexpr i32 level = FIXED_LIMIT;
+    enum class Kept : u8 { First = level, Last };
+    return i32(Kept::First) * 10 + i32(Kept::Last);
+  }();
+};
+i32 ofFixed() { return Fixed::N; }
+//--- step: one made by a function that another type chooses
+i32 main()
+{
+  std::println("", ofConstant(), " ", ofType(), " ", ofSize(), " ", ofVariable());
+  std::println("", ofPlain(), " ", ofMember(), " ", ofFixed());
+  return 0;
+}
+// expect: 56 45 15 20
+// expect: 4 34 34
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<typename E>
+i32 listed()
+{
+  i32 sum = 0;
+  for (E e : E::values)
+    sum = sum * 10 + i32(e);
+  return sum;
+}
+template<typename E>
+i32 lastOf() { return i32(E::Last) * 3; }
+template<typename E>
+constexpr i32 LAST = i32(E::Last) * 5;
+//--- file: types.kpp
+constexpr i32 LISTED_LIMIT = 5;
+constexpr i64 made() { return 1; }
+struct Item { i32 a = 0; };
+constexpr i32 VARIABLE_LIMIT = 3;
+constexpr i32 PLAIN_LIMIT = 3;
+constexpr i32 MEMBER_LIMIT = 3;
+constexpr i32 FIXED_LIMIT = 3;
+//--- file: used.kpp
+// Each declares an enumeration whose values are made of what another file gives.
+i32 ofConstant()
+{
+  constexpr i32 level = LISTED_LIMIT;
+  enum class Listed : u8 { First = level, Last };
+  return listed<Listed>();
+}
+i32 ofType()
+{
+  enum class Typed : u8 { First = pick(made()), Last };
+  return listed<Typed>();
+}
+i32 ofSize()
+{
+  constexpr i32 level = i32(sizeof(Item));
+  enum class Sized : u8 { First = level, Last };
+  return lastOf<Sized>();
+}
+i32 ofVariable()
+{
+  constexpr i32 level = VARIABLE_LIMIT;
+  enum class Taken : u8 { First = level, Last };
+  return (LAST<Taken>);
+}
+i32 ofPlain()
+{
+  enum Plain { First = PLAIN_LIMIT, Last };
+  u8 cells[Last] = {};
+  return i32(sizeof(cells));
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = MEMBER_LIMIT;
+    enum class Held : u8 { First = level, Last };
+    return listed<Held>();
+  }();
+};
+i32 ofMember() { return Holder().n; }
+struct Fixed
+{
+  static constexpr i32 N = []
+  {
+    constexpr i32 level = FIXED_LIMIT;
+    enum class Kept : u8 { First = level, Last };
+    return i32(Kept::First) * 10 + i32(Kept::Last);
+  }();
+};
+i32 ofFixed() { return Fixed::N; }
+//--- step: one made of a class's size
+i32 main()
+{
+  std::println("", ofConstant(), " ", ofType(), " ", ofSize(), " ", ofVariable());
+  std::println("", ofPlain(), " ", ofMember(), " ", ofFixed());
+  return 0;
+}
+// expect: 56 45 27 20
+// expect: 4 34 34
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<typename E>
+i32 listed()
+{
+  i32 sum = 0;
+  for (E e : E::values)
+    sum = sum * 10 + i32(e);
+  return sum;
+}
+template<typename E>
+i32 lastOf() { return i32(E::Last) * 3; }
+template<typename E>
+constexpr i32 LAST = i32(E::Last) * 5;
+//--- file: types.kpp
+constexpr i32 LISTED_LIMIT = 5;
+constexpr i64 made() { return 1; }
+struct Item { i32 a = 0; i32 b = 0; };
+constexpr i32 VARIABLE_LIMIT = 3;
+constexpr i32 PLAIN_LIMIT = 3;
+constexpr i32 MEMBER_LIMIT = 3;
+constexpr i32 FIXED_LIMIT = 3;
+//--- file: used.kpp
+// Each declares an enumeration whose values are made of what another file gives.
+i32 ofConstant()
+{
+  constexpr i32 level = LISTED_LIMIT;
+  enum class Listed : u8 { First = level, Last };
+  return listed<Listed>();
+}
+i32 ofType()
+{
+  enum class Typed : u8 { First = pick(made()), Last };
+  return listed<Typed>();
+}
+i32 ofSize()
+{
+  constexpr i32 level = i32(sizeof(Item));
+  enum class Sized : u8 { First = level, Last };
+  return lastOf<Sized>();
+}
+i32 ofVariable()
+{
+  constexpr i32 level = VARIABLE_LIMIT;
+  enum class Taken : u8 { First = level, Last };
+  return (LAST<Taken>);
+}
+i32 ofPlain()
+{
+  enum Plain { First = PLAIN_LIMIT, Last };
+  u8 cells[Last] = {};
+  return i32(sizeof(cells));
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = MEMBER_LIMIT;
+    enum class Held : u8 { First = level, Last };
+    return listed<Held>();
+  }();
+};
+i32 ofMember() { return Holder().n; }
+struct Fixed
+{
+  static constexpr i32 N = []
+  {
+    constexpr i32 level = FIXED_LIMIT;
+    enum class Kept : u8 { First = level, Last };
+    return i32(Kept::First) * 10 + i32(Kept::Last);
+  }();
+};
+i32 ofFixed() { return Fixed::N; }
+//--- step: one that a variable template takes
+i32 main()
+{
+  std::println("", ofConstant(), " ", ofType(), " ", ofSize(), " ", ofVariable());
+  std::println("", ofPlain(), " ", ofMember(), " ", ofFixed());
+  return 0;
+}
+// expect: 56 45 27 30
+// expect: 4 34 34
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<typename E>
+i32 listed()
+{
+  i32 sum = 0;
+  for (E e : E::values)
+    sum = sum * 10 + i32(e);
+  return sum;
+}
+template<typename E>
+i32 lastOf() { return i32(E::Last) * 3; }
+template<typename E>
+constexpr i32 LAST = i32(E::Last) * 5;
+//--- file: types.kpp
+constexpr i32 LISTED_LIMIT = 5;
+constexpr i64 made() { return 1; }
+struct Item { i32 a = 0; i32 b = 0; };
+constexpr i32 VARIABLE_LIMIT = 5;
+constexpr i32 PLAIN_LIMIT = 3;
+constexpr i32 MEMBER_LIMIT = 3;
+constexpr i32 FIXED_LIMIT = 3;
+//--- file: used.kpp
+// Each declares an enumeration whose values are made of what another file gives.
+i32 ofConstant()
+{
+  constexpr i32 level = LISTED_LIMIT;
+  enum class Listed : u8 { First = level, Last };
+  return listed<Listed>();
+}
+i32 ofType()
+{
+  enum class Typed : u8 { First = pick(made()), Last };
+  return listed<Typed>();
+}
+i32 ofSize()
+{
+  constexpr i32 level = i32(sizeof(Item));
+  enum class Sized : u8 { First = level, Last };
+  return lastOf<Sized>();
+}
+i32 ofVariable()
+{
+  constexpr i32 level = VARIABLE_LIMIT;
+  enum class Taken : u8 { First = level, Last };
+  return (LAST<Taken>);
+}
+i32 ofPlain()
+{
+  enum Plain { First = PLAIN_LIMIT, Last };
+  u8 cells[Last] = {};
+  return i32(sizeof(cells));
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = MEMBER_LIMIT;
+    enum class Held : u8 { First = level, Last };
+    return listed<Held>();
+  }();
+};
+i32 ofMember() { return Holder().n; }
+struct Fixed
+{
+  static constexpr i32 N = []
+  {
+    constexpr i32 level = FIXED_LIMIT;
+    enum class Kept : u8 { First = level, Last };
+    return i32(Kept::First) * 10 + i32(Kept::Last);
+  }();
+};
+i32 ofFixed() { return Fixed::N; }
+//--- step: one that is an array's bound
+i32 main()
+{
+  std::println("", ofConstant(), " ", ofType(), " ", ofSize(), " ", ofVariable());
+  std::println("", ofPlain(), " ", ofMember(), " ", ofFixed());
+  return 0;
+}
+// expect: 56 45 27 30
+// expect: 6 34 34
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<typename E>
+i32 listed()
+{
+  i32 sum = 0;
+  for (E e : E::values)
+    sum = sum * 10 + i32(e);
+  return sum;
+}
+template<typename E>
+i32 lastOf() { return i32(E::Last) * 3; }
+template<typename E>
+constexpr i32 LAST = i32(E::Last) * 5;
+//--- file: types.kpp
+constexpr i32 LISTED_LIMIT = 5;
+constexpr i64 made() { return 1; }
+struct Item { i32 a = 0; i32 b = 0; };
+constexpr i32 VARIABLE_LIMIT = 5;
+constexpr i32 PLAIN_LIMIT = 5;
+constexpr i32 MEMBER_LIMIT = 3;
+constexpr i32 FIXED_LIMIT = 3;
+//--- file: used.kpp
+// Each declares an enumeration whose values are made of what another file gives.
+i32 ofConstant()
+{
+  constexpr i32 level = LISTED_LIMIT;
+  enum class Listed : u8 { First = level, Last };
+  return listed<Listed>();
+}
+i32 ofType()
+{
+  enum class Typed : u8 { First = pick(made()), Last };
+  return listed<Typed>();
+}
+i32 ofSize()
+{
+  constexpr i32 level = i32(sizeof(Item));
+  enum class Sized : u8 { First = level, Last };
+  return lastOf<Sized>();
+}
+i32 ofVariable()
+{
+  constexpr i32 level = VARIABLE_LIMIT;
+  enum class Taken : u8 { First = level, Last };
+  return (LAST<Taken>);
+}
+i32 ofPlain()
+{
+  enum Plain { First = PLAIN_LIMIT, Last };
+  u8 cells[Last] = {};
+  return i32(sizeof(cells));
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = MEMBER_LIMIT;
+    enum class Held : u8 { First = level, Last };
+    return listed<Held>();
+  }();
+};
+i32 ofMember() { return Holder().n; }
+struct Fixed
+{
+  static constexpr i32 N = []
+  {
+    constexpr i32 level = FIXED_LIMIT;
+    enum class Kept : u8 { First = level, Last };
+    return i32(Kept::First) * 10 + i32(Kept::Last);
+  }();
+};
+i32 ofFixed() { return Fixed::N; }
+//--- step: in a data member's initializer
+i32 main()
+{
+  std::println("", ofConstant(), " ", ofType(), " ", ofSize(), " ", ofVariable());
+  std::println("", ofPlain(), " ", ofMember(), " ", ofFixed());
+  return 0;
+}
+// expect: 56 45 27 30
+// expect: 6 56 34
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<typename E>
+i32 listed()
+{
+  i32 sum = 0;
+  for (E e : E::values)
+    sum = sum * 10 + i32(e);
+  return sum;
+}
+template<typename E>
+i32 lastOf() { return i32(E::Last) * 3; }
+template<typename E>
+constexpr i32 LAST = i32(E::Last) * 5;
+//--- file: types.kpp
+constexpr i32 LISTED_LIMIT = 5;
+constexpr i64 made() { return 1; }
+struct Item { i32 a = 0; i32 b = 0; };
+constexpr i32 VARIABLE_LIMIT = 5;
+constexpr i32 PLAIN_LIMIT = 5;
+constexpr i32 MEMBER_LIMIT = 5;
+constexpr i32 FIXED_LIMIT = 3;
+//--- file: used.kpp
+// Each declares an enumeration whose values are made of what another file gives.
+i32 ofConstant()
+{
+  constexpr i32 level = LISTED_LIMIT;
+  enum class Listed : u8 { First = level, Last };
+  return listed<Listed>();
+}
+i32 ofType()
+{
+  enum class Typed : u8 { First = pick(made()), Last };
+  return listed<Typed>();
+}
+i32 ofSize()
+{
+  constexpr i32 level = i32(sizeof(Item));
+  enum class Sized : u8 { First = level, Last };
+  return lastOf<Sized>();
+}
+i32 ofVariable()
+{
+  constexpr i32 level = VARIABLE_LIMIT;
+  enum class Taken : u8 { First = level, Last };
+  return (LAST<Taken>);
+}
+i32 ofPlain()
+{
+  enum Plain { First = PLAIN_LIMIT, Last };
+  u8 cells[Last] = {};
+  return i32(sizeof(cells));
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = MEMBER_LIMIT;
+    enum class Held : u8 { First = level, Last };
+    return listed<Held>();
+  }();
+};
+i32 ofMember() { return Holder().n; }
+struct Fixed
+{
+  static constexpr i32 N = []
+  {
+    constexpr i32 level = FIXED_LIMIT;
+    enum class Kept : u8 { First = level, Last };
+    return i32(Kept::First) * 10 + i32(Kept::Last);
+  }();
+};
+i32 ofFixed() { return Fixed::N; }
+//--- step: in a constant's
+i32 main()
+{
+  std::println("", ofConstant(), " ", ofType(), " ", ofSize(), " ", ofVariable());
+  std::println("", ofPlain(), " ", ofMember(), " ", ofFixed());
+  return 0;
+}
+// expect: 56 45 27 30
+// expect: 6 56 56
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<typename E>
+i32 listed()
+{
+  i32 sum = 0;
+  for (E e : E::values)
+    sum = sum * 10 + i32(e);
+  return sum;
+}
+template<typename E>
+i32 lastOf() { return i32(E::Last) * 3; }
+template<typename E>
+constexpr i32 LAST = i32(E::Last) * 5;
+//--- file: types.kpp
+constexpr i32 LISTED_LIMIT = 5;
+constexpr i64 made() { return 1; }
+struct Item { i32 a = 0; i32 b = 0; };
+constexpr i32 VARIABLE_LIMIT = 5;
+constexpr i32 PLAIN_LIMIT = 5;
+constexpr i32 MEMBER_LIMIT = 5;
+constexpr i32 FIXED_LIMIT = 5;
+//--- file: used.kpp
+// Each declares an enumeration whose values are made of what another file gives.
+i32 ofConstant()
+{
+  constexpr i32 level = LISTED_LIMIT;
+  enum class Listed : u8 { First = level, Last };
+  return listed<Listed>();
+}
+i32 ofType()
+{
+  enum class Typed : u8 { First = pick(made()), Last };
+  return listed<Typed>();
+}
+i32 ofSize()
+{
+  constexpr i32 level = i32(sizeof(Item));
+  enum class Sized : u8 { First = level, Last };
+  return lastOf<Sized>();
+}
+i32 ofVariable()
+{
+  constexpr i32 level = VARIABLE_LIMIT;
+  enum class Taken : u8 { First = level, Last };
+  return (LAST<Taken>);
+}
+i32 ofPlain()
+{
+  enum Plain { First = PLAIN_LIMIT, Last };
+  u8 cells[Last] = {};
+  return i32(sizeof(cells));
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = MEMBER_LIMIT;
+    enum class Held : u8 { First = level, Last };
+    return listed<Held>();
+  }();
+};
+i32 ofMember() { return Holder().n; }
+struct Fixed
+{
+  static constexpr i32 N = []
+  {
+    constexpr i32 level = FIXED_LIMIT;
+    enum class Kept : u8 { First = level, Last };
+    return i32(Kept::First) * 10 + i32(Kept::Last);
+  }();
+};
+i32 ofFixed() { return Fixed::N; }
+//--- step: the first back
+i32 main()
+{
+  std::println("", ofConstant(), " ", ofType(), " ", ofSize(), " ", ofVariable());
+  std::println("", ofPlain(), " ", ofMember(), " ", ofFixed());
+  return 0;
+}
+// expect: 34 45 27 30
+// expect: 6 56 56
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<typename E>
+i32 listed()
+{
+  i32 sum = 0;
+  for (E e : E::values)
+    sum = sum * 10 + i32(e);
+  return sum;
+}
+template<typename E>
+i32 lastOf() { return i32(E::Last) * 3; }
+template<typename E>
+constexpr i32 LAST = i32(E::Last) * 5;
+//--- file: types.kpp
+constexpr i32 LISTED_LIMIT = 3;
+constexpr i64 made() { return 1; }
+struct Item { i32 a = 0; i32 b = 0; };
+constexpr i32 VARIABLE_LIMIT = 5;
+constexpr i32 PLAIN_LIMIT = 5;
+constexpr i32 MEMBER_LIMIT = 5;
+constexpr i32 FIXED_LIMIT = 5;
+//--- file: used.kpp
+// Each declares an enumeration whose values are made of what another file gives.
+i32 ofConstant()
+{
+  constexpr i32 level = LISTED_LIMIT;
+  enum class Listed : u8 { First = level, Last };
+  return listed<Listed>();
+}
+i32 ofType()
+{
+  enum class Typed : u8 { First = pick(made()), Last };
+  return listed<Typed>();
+}
+i32 ofSize()
+{
+  constexpr i32 level = i32(sizeof(Item));
+  enum class Sized : u8 { First = level, Last };
+  return lastOf<Sized>();
+}
+i32 ofVariable()
+{
+  constexpr i32 level = VARIABLE_LIMIT;
+  enum class Taken : u8 { First = level, Last };
+  return (LAST<Taken>);
+}
+i32 ofPlain()
+{
+  enum Plain { First = PLAIN_LIMIT, Last };
+  u8 cells[Last] = {};
+  return i32(sizeof(cells));
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = MEMBER_LIMIT;
+    enum class Held : u8 { First = level, Last };
+    return listed<Held>();
+  }();
+};
+i32 ofMember() { return Holder().n; }
+struct Fixed
+{
+  static constexpr i32 N = []
+  {
+    constexpr i32 level = FIXED_LIMIT;
+    enum class Kept : u8 { First = level, Last };
+    return i32(Kept::First) * 10 + i32(Kept::Last);
+  }();
+};
+i32 ofFixed() { return Fixed::N; }

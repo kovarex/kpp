@@ -348,6 +348,8 @@ Decl* InstanceCopier::decl(const Decl* d)
   // copied cached is one element's, or the whole pack's.)
   if (!keepTypes || elementBodyDepth > 0)
     copy->cachedType.store(nullptr, std::memory_order_relaxed); // typed again, for this instantiation
+  copy->typeDependencies.store(nullptr, std::memory_order_relaxed);
+  copy->inCopy = true;
   if (copy != d && d->when)
   {
     copy->when = expr(d->when);

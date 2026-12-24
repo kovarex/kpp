@@ -471,6 +471,11 @@
   std::mutex enumeratorTablesMutex;
   std::unordered_map<const Ty*, std::shared_ptr<const EnumeratorTable>> enumeratorTables;
   std::shared_ptr<const EnumeratorTable> keptEnumerators(const Ty* enumType);
+  // The values that the last walk of a function found for the enumerators that an enumeration of its body writes (EnumDecl's walk; not in a
+  // template's, nor the plain literals), and into what each local enumeration is made of (GlobalScope::decisionsOf, decisionsStand).
+  std::mutex ownEnumeratorsMutex;
+  std::unordered_map<const Decl*, int64_t> ownEnumerators;
+  void addOwnValues(std::vector<std::pair<const Decl*, std::vector<const void*>>>& locals);
 
   std::optional<ConstValue> constValueOfDecl(Decl* d, const TypeContext& ctx, int depth, const Subst* classSubst = nullptr);
 

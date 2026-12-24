@@ -1,0 +1,1149 @@
+// spec: What a template's instance holds of a class that a function declares, a member's initial value, a static member, the body of a
+// spec: member function that is called in place, a default argument, a conversion, follows the locals of that function which it is made of,
+// spec: when an edit of another file changes their type: in a function, and in a lambda of a data member's, a global's or a static local's
+// spec: initializer or of a default argument. Until 2026-12-23 a compile server's build kept the code of the instance with the old value,
+// spec: without a message, until the next full build
+//--- step: the program
+i32 main()
+{
+  std::println("", ofDefault(), " ", ofStatic(), " ", ofMethod(), " ", ofArgument(), " ", ofConversion());
+  std::println("", ofMember(), " ", ofGlobal(), " ", ofKept(), " ", ofGiven());
+  return 0;
+}
+// expect: 14 10 6 6 3
+// expect: 6 14 23 1006
+//--- file: tools.kpp
+template<typename T>
+i32 defaulted() { return T().n * 7; }
+template<typename T>
+i32 staticOf() { return T::N * 5; }
+template<typename T>
+i32 sized(const T& t) { return t.size() * 3; }
+template<typename T>
+i32 converted(const T& t)
+{
+  i32 n = t;
+  return n + 1;
+}
+//--- file: types.kpp
+using DefaultNumber = i16;
+using StaticNumber = i16;
+i16 methodNumber() { return 1; }
+i16 argumentNumber() { return 1; }
+i16 conversionNumber() { return 1; }
+i16 memberNumber() { return 1; }
+using GlobalNumber = i16;
+i16 keptNumber() { return 1; }
+i16 givenNumber() { return 1; }
+//--- file: used.kpp
+// Each declares a class that a template's instance holds code or a value of, made of a type of another file.
+i32 ofDefault()
+{
+  constexpr i32 level = i32(sizeof(DefaultNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}
+i32 ofStatic()
+{
+  constexpr i32 level = i32(sizeof(StaticNumber));
+  struct Local { static constexpr i32 N = level; };
+  return staticOf<Local>();
+}
+i32 ofMethod()
+{
+  constexpr i32 level = i32(sizeof(decltype(methodNumber())));
+  struct Local { i32 size() const { return level; } };
+  return sized(Local());
+}
+i32 ofArgument()
+{
+  constexpr i32 level = i32(sizeof(decltype(argumentNumber())));
+  struct Local { i32 size(i32 n = level) const { return n; } };
+  return sized(Local());
+}
+i32 ofConversion()
+{
+  constexpr i32 level = i32(sizeof(decltype(conversionNumber())));
+  struct Local { implicit operator i32() const { return level; } };
+  return converted(Local());
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(memberNumber())));
+    struct Local { i32 size() const { return level; } };
+    return sized(Local());
+  }();
+};
+i32 ofMember() { return Holder().n; }
+i32 total = []
+{
+  constexpr i32 level = i32(sizeof(GlobalNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}();
+i32 ofGlobal() { return total; }
+i32 ofKept()
+{
+  static i32 kept = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(keptNumber())));
+    struct Local { i32 size() const { return level; } };
+    auto f = [](auto k) { return i32(k) + Local().size() * 10; };
+    return f(3);
+  }();
+  return kept;
+}
+i32 give(i32 n = []
+{
+  constexpr i32 level = i32(sizeof(decltype(givenNumber())));
+  struct Local
+  {
+    static constexpr i32 N = level;
+    i32 size() const { return level; }
+  };
+  return staticOf<Local>() * 100 + sized(Local());
+}()) { return n; }
+i32 ofGiven() { return give(); }
+//--- step: a member's initializer
+i32 main()
+{
+  std::println("", ofDefault(), " ", ofStatic(), " ", ofMethod(), " ", ofArgument(), " ", ofConversion());
+  std::println("", ofMember(), " ", ofGlobal(), " ", ofKept(), " ", ofGiven());
+  return 0;
+}
+// expect: 56 10 6 6 3
+// expect: 6 14 23 1006
+//--- file: tools.kpp
+template<typename T>
+i32 defaulted() { return T().n * 7; }
+template<typename T>
+i32 staticOf() { return T::N * 5; }
+template<typename T>
+i32 sized(const T& t) { return t.size() * 3; }
+template<typename T>
+i32 converted(const T& t)
+{
+  i32 n = t;
+  return n + 1;
+}
+//--- file: types.kpp
+using DefaultNumber = i64;
+using StaticNumber = i16;
+i16 methodNumber() { return 1; }
+i16 argumentNumber() { return 1; }
+i16 conversionNumber() { return 1; }
+i16 memberNumber() { return 1; }
+using GlobalNumber = i16;
+i16 keptNumber() { return 1; }
+i16 givenNumber() { return 1; }
+//--- file: used.kpp
+// Each declares a class that a template's instance holds code or a value of, made of a type of another file.
+i32 ofDefault()
+{
+  constexpr i32 level = i32(sizeof(DefaultNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}
+i32 ofStatic()
+{
+  constexpr i32 level = i32(sizeof(StaticNumber));
+  struct Local { static constexpr i32 N = level; };
+  return staticOf<Local>();
+}
+i32 ofMethod()
+{
+  constexpr i32 level = i32(sizeof(decltype(methodNumber())));
+  struct Local { i32 size() const { return level; } };
+  return sized(Local());
+}
+i32 ofArgument()
+{
+  constexpr i32 level = i32(sizeof(decltype(argumentNumber())));
+  struct Local { i32 size(i32 n = level) const { return n; } };
+  return sized(Local());
+}
+i32 ofConversion()
+{
+  constexpr i32 level = i32(sizeof(decltype(conversionNumber())));
+  struct Local { implicit operator i32() const { return level; } };
+  return converted(Local());
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(memberNumber())));
+    struct Local { i32 size() const { return level; } };
+    return sized(Local());
+  }();
+};
+i32 ofMember() { return Holder().n; }
+i32 total = []
+{
+  constexpr i32 level = i32(sizeof(GlobalNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}();
+i32 ofGlobal() { return total; }
+i32 ofKept()
+{
+  static i32 kept = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(keptNumber())));
+    struct Local { i32 size() const { return level; } };
+    auto f = [](auto k) { return i32(k) + Local().size() * 10; };
+    return f(3);
+  }();
+  return kept;
+}
+i32 give(i32 n = []
+{
+  constexpr i32 level = i32(sizeof(decltype(givenNumber())));
+  struct Local
+  {
+    static constexpr i32 N = level;
+    i32 size() const { return level; }
+  };
+  return staticOf<Local>() * 100 + sized(Local());
+}()) { return n; }
+i32 ofGiven() { return give(); }
+//--- step: a static member
+i32 main()
+{
+  std::println("", ofDefault(), " ", ofStatic(), " ", ofMethod(), " ", ofArgument(), " ", ofConversion());
+  std::println("", ofMember(), " ", ofGlobal(), " ", ofKept(), " ", ofGiven());
+  return 0;
+}
+// expect: 56 40 6 6 3
+// expect: 6 14 23 1006
+//--- file: tools.kpp
+template<typename T>
+i32 defaulted() { return T().n * 7; }
+template<typename T>
+i32 staticOf() { return T::N * 5; }
+template<typename T>
+i32 sized(const T& t) { return t.size() * 3; }
+template<typename T>
+i32 converted(const T& t)
+{
+  i32 n = t;
+  return n + 1;
+}
+//--- file: types.kpp
+using DefaultNumber = i64;
+using StaticNumber = i64;
+i16 methodNumber() { return 1; }
+i16 argumentNumber() { return 1; }
+i16 conversionNumber() { return 1; }
+i16 memberNumber() { return 1; }
+using GlobalNumber = i16;
+i16 keptNumber() { return 1; }
+i16 givenNumber() { return 1; }
+//--- file: used.kpp
+// Each declares a class that a template's instance holds code or a value of, made of a type of another file.
+i32 ofDefault()
+{
+  constexpr i32 level = i32(sizeof(DefaultNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}
+i32 ofStatic()
+{
+  constexpr i32 level = i32(sizeof(StaticNumber));
+  struct Local { static constexpr i32 N = level; };
+  return staticOf<Local>();
+}
+i32 ofMethod()
+{
+  constexpr i32 level = i32(sizeof(decltype(methodNumber())));
+  struct Local { i32 size() const { return level; } };
+  return sized(Local());
+}
+i32 ofArgument()
+{
+  constexpr i32 level = i32(sizeof(decltype(argumentNumber())));
+  struct Local { i32 size(i32 n = level) const { return n; } };
+  return sized(Local());
+}
+i32 ofConversion()
+{
+  constexpr i32 level = i32(sizeof(decltype(conversionNumber())));
+  struct Local { implicit operator i32() const { return level; } };
+  return converted(Local());
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(memberNumber())));
+    struct Local { i32 size() const { return level; } };
+    return sized(Local());
+  }();
+};
+i32 ofMember() { return Holder().n; }
+i32 total = []
+{
+  constexpr i32 level = i32(sizeof(GlobalNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}();
+i32 ofGlobal() { return total; }
+i32 ofKept()
+{
+  static i32 kept = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(keptNumber())));
+    struct Local { i32 size() const { return level; } };
+    auto f = [](auto k) { return i32(k) + Local().size() * 10; };
+    return f(3);
+  }();
+  return kept;
+}
+i32 give(i32 n = []
+{
+  constexpr i32 level = i32(sizeof(decltype(givenNumber())));
+  struct Local
+  {
+    static constexpr i32 N = level;
+    i32 size() const { return level; }
+  };
+  return staticOf<Local>() * 100 + sized(Local());
+}()) { return n; }
+i32 ofGiven() { return give(); }
+//--- step: a member function
+i32 main()
+{
+  std::println("", ofDefault(), " ", ofStatic(), " ", ofMethod(), " ", ofArgument(), " ", ofConversion());
+  std::println("", ofMember(), " ", ofGlobal(), " ", ofKept(), " ", ofGiven());
+  return 0;
+}
+// expect: 56 40 24 6 3
+// expect: 6 14 23 1006
+//--- file: tools.kpp
+template<typename T>
+i32 defaulted() { return T().n * 7; }
+template<typename T>
+i32 staticOf() { return T::N * 5; }
+template<typename T>
+i32 sized(const T& t) { return t.size() * 3; }
+template<typename T>
+i32 converted(const T& t)
+{
+  i32 n = t;
+  return n + 1;
+}
+//--- file: types.kpp
+using DefaultNumber = i64;
+using StaticNumber = i64;
+i64 methodNumber() { return 1; }
+i16 argumentNumber() { return 1; }
+i16 conversionNumber() { return 1; }
+i16 memberNumber() { return 1; }
+using GlobalNumber = i16;
+i16 keptNumber() { return 1; }
+i16 givenNumber() { return 1; }
+//--- file: used.kpp
+// Each declares a class that a template's instance holds code or a value of, made of a type of another file.
+i32 ofDefault()
+{
+  constexpr i32 level = i32(sizeof(DefaultNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}
+i32 ofStatic()
+{
+  constexpr i32 level = i32(sizeof(StaticNumber));
+  struct Local { static constexpr i32 N = level; };
+  return staticOf<Local>();
+}
+i32 ofMethod()
+{
+  constexpr i32 level = i32(sizeof(decltype(methodNumber())));
+  struct Local { i32 size() const { return level; } };
+  return sized(Local());
+}
+i32 ofArgument()
+{
+  constexpr i32 level = i32(sizeof(decltype(argumentNumber())));
+  struct Local { i32 size(i32 n = level) const { return n; } };
+  return sized(Local());
+}
+i32 ofConversion()
+{
+  constexpr i32 level = i32(sizeof(decltype(conversionNumber())));
+  struct Local { implicit operator i32() const { return level; } };
+  return converted(Local());
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(memberNumber())));
+    struct Local { i32 size() const { return level; } };
+    return sized(Local());
+  }();
+};
+i32 ofMember() { return Holder().n; }
+i32 total = []
+{
+  constexpr i32 level = i32(sizeof(GlobalNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}();
+i32 ofGlobal() { return total; }
+i32 ofKept()
+{
+  static i32 kept = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(keptNumber())));
+    struct Local { i32 size() const { return level; } };
+    auto f = [](auto k) { return i32(k) + Local().size() * 10; };
+    return f(3);
+  }();
+  return kept;
+}
+i32 give(i32 n = []
+{
+  constexpr i32 level = i32(sizeof(decltype(givenNumber())));
+  struct Local
+  {
+    static constexpr i32 N = level;
+    i32 size() const { return level; }
+  };
+  return staticOf<Local>() * 100 + sized(Local());
+}()) { return n; }
+i32 ofGiven() { return give(); }
+//--- step: a default argument
+i32 main()
+{
+  std::println("", ofDefault(), " ", ofStatic(), " ", ofMethod(), " ", ofArgument(), " ", ofConversion());
+  std::println("", ofMember(), " ", ofGlobal(), " ", ofKept(), " ", ofGiven());
+  return 0;
+}
+// expect: 56 40 24 24 3
+// expect: 6 14 23 1006
+//--- file: tools.kpp
+template<typename T>
+i32 defaulted() { return T().n * 7; }
+template<typename T>
+i32 staticOf() { return T::N * 5; }
+template<typename T>
+i32 sized(const T& t) { return t.size() * 3; }
+template<typename T>
+i32 converted(const T& t)
+{
+  i32 n = t;
+  return n + 1;
+}
+//--- file: types.kpp
+using DefaultNumber = i64;
+using StaticNumber = i64;
+i64 methodNumber() { return 1; }
+i64 argumentNumber() { return 1; }
+i16 conversionNumber() { return 1; }
+i16 memberNumber() { return 1; }
+using GlobalNumber = i16;
+i16 keptNumber() { return 1; }
+i16 givenNumber() { return 1; }
+//--- file: used.kpp
+// Each declares a class that a template's instance holds code or a value of, made of a type of another file.
+i32 ofDefault()
+{
+  constexpr i32 level = i32(sizeof(DefaultNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}
+i32 ofStatic()
+{
+  constexpr i32 level = i32(sizeof(StaticNumber));
+  struct Local { static constexpr i32 N = level; };
+  return staticOf<Local>();
+}
+i32 ofMethod()
+{
+  constexpr i32 level = i32(sizeof(decltype(methodNumber())));
+  struct Local { i32 size() const { return level; } };
+  return sized(Local());
+}
+i32 ofArgument()
+{
+  constexpr i32 level = i32(sizeof(decltype(argumentNumber())));
+  struct Local { i32 size(i32 n = level) const { return n; } };
+  return sized(Local());
+}
+i32 ofConversion()
+{
+  constexpr i32 level = i32(sizeof(decltype(conversionNumber())));
+  struct Local { implicit operator i32() const { return level; } };
+  return converted(Local());
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(memberNumber())));
+    struct Local { i32 size() const { return level; } };
+    return sized(Local());
+  }();
+};
+i32 ofMember() { return Holder().n; }
+i32 total = []
+{
+  constexpr i32 level = i32(sizeof(GlobalNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}();
+i32 ofGlobal() { return total; }
+i32 ofKept()
+{
+  static i32 kept = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(keptNumber())));
+    struct Local { i32 size() const { return level; } };
+    auto f = [](auto k) { return i32(k) + Local().size() * 10; };
+    return f(3);
+  }();
+  return kept;
+}
+i32 give(i32 n = []
+{
+  constexpr i32 level = i32(sizeof(decltype(givenNumber())));
+  struct Local
+  {
+    static constexpr i32 N = level;
+    i32 size() const { return level; }
+  };
+  return staticOf<Local>() * 100 + sized(Local());
+}()) { return n; }
+i32 ofGiven() { return give(); }
+//--- step: a conversion
+i32 main()
+{
+  std::println("", ofDefault(), " ", ofStatic(), " ", ofMethod(), " ", ofArgument(), " ", ofConversion());
+  std::println("", ofMember(), " ", ofGlobal(), " ", ofKept(), " ", ofGiven());
+  return 0;
+}
+// expect: 56 40 24 24 9
+// expect: 6 14 23 1006
+//--- file: tools.kpp
+template<typename T>
+i32 defaulted() { return T().n * 7; }
+template<typename T>
+i32 staticOf() { return T::N * 5; }
+template<typename T>
+i32 sized(const T& t) { return t.size() * 3; }
+template<typename T>
+i32 converted(const T& t)
+{
+  i32 n = t;
+  return n + 1;
+}
+//--- file: types.kpp
+using DefaultNumber = i64;
+using StaticNumber = i64;
+i64 methodNumber() { return 1; }
+i64 argumentNumber() { return 1; }
+i64 conversionNumber() { return 1; }
+i16 memberNumber() { return 1; }
+using GlobalNumber = i16;
+i16 keptNumber() { return 1; }
+i16 givenNumber() { return 1; }
+//--- file: used.kpp
+// Each declares a class that a template's instance holds code or a value of, made of a type of another file.
+i32 ofDefault()
+{
+  constexpr i32 level = i32(sizeof(DefaultNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}
+i32 ofStatic()
+{
+  constexpr i32 level = i32(sizeof(StaticNumber));
+  struct Local { static constexpr i32 N = level; };
+  return staticOf<Local>();
+}
+i32 ofMethod()
+{
+  constexpr i32 level = i32(sizeof(decltype(methodNumber())));
+  struct Local { i32 size() const { return level; } };
+  return sized(Local());
+}
+i32 ofArgument()
+{
+  constexpr i32 level = i32(sizeof(decltype(argumentNumber())));
+  struct Local { i32 size(i32 n = level) const { return n; } };
+  return sized(Local());
+}
+i32 ofConversion()
+{
+  constexpr i32 level = i32(sizeof(decltype(conversionNumber())));
+  struct Local { implicit operator i32() const { return level; } };
+  return converted(Local());
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(memberNumber())));
+    struct Local { i32 size() const { return level; } };
+    return sized(Local());
+  }();
+};
+i32 ofMember() { return Holder().n; }
+i32 total = []
+{
+  constexpr i32 level = i32(sizeof(GlobalNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}();
+i32 ofGlobal() { return total; }
+i32 ofKept()
+{
+  static i32 kept = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(keptNumber())));
+    struct Local { i32 size() const { return level; } };
+    auto f = [](auto k) { return i32(k) + Local().size() * 10; };
+    return f(3);
+  }();
+  return kept;
+}
+i32 give(i32 n = []
+{
+  constexpr i32 level = i32(sizeof(decltype(givenNumber())));
+  struct Local
+  {
+    static constexpr i32 N = level;
+    i32 size() const { return level; }
+  };
+  return staticOf<Local>() * 100 + sized(Local());
+}()) { return n; }
+i32 ofGiven() { return give(); }
+//--- step: a class of a data member's initializer
+i32 main()
+{
+  std::println("", ofDefault(), " ", ofStatic(), " ", ofMethod(), " ", ofArgument(), " ", ofConversion());
+  std::println("", ofMember(), " ", ofGlobal(), " ", ofKept(), " ", ofGiven());
+  return 0;
+}
+// expect: 56 40 24 24 9
+// expect: 24 14 23 1006
+//--- file: tools.kpp
+template<typename T>
+i32 defaulted() { return T().n * 7; }
+template<typename T>
+i32 staticOf() { return T::N * 5; }
+template<typename T>
+i32 sized(const T& t) { return t.size() * 3; }
+template<typename T>
+i32 converted(const T& t)
+{
+  i32 n = t;
+  return n + 1;
+}
+//--- file: types.kpp
+using DefaultNumber = i64;
+using StaticNumber = i64;
+i64 methodNumber() { return 1; }
+i64 argumentNumber() { return 1; }
+i64 conversionNumber() { return 1; }
+i64 memberNumber() { return 1; }
+using GlobalNumber = i16;
+i16 keptNumber() { return 1; }
+i16 givenNumber() { return 1; }
+//--- file: used.kpp
+// Each declares a class that a template's instance holds code or a value of, made of a type of another file.
+i32 ofDefault()
+{
+  constexpr i32 level = i32(sizeof(DefaultNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}
+i32 ofStatic()
+{
+  constexpr i32 level = i32(sizeof(StaticNumber));
+  struct Local { static constexpr i32 N = level; };
+  return staticOf<Local>();
+}
+i32 ofMethod()
+{
+  constexpr i32 level = i32(sizeof(decltype(methodNumber())));
+  struct Local { i32 size() const { return level; } };
+  return sized(Local());
+}
+i32 ofArgument()
+{
+  constexpr i32 level = i32(sizeof(decltype(argumentNumber())));
+  struct Local { i32 size(i32 n = level) const { return n; } };
+  return sized(Local());
+}
+i32 ofConversion()
+{
+  constexpr i32 level = i32(sizeof(decltype(conversionNumber())));
+  struct Local { implicit operator i32() const { return level; } };
+  return converted(Local());
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(memberNumber())));
+    struct Local { i32 size() const { return level; } };
+    return sized(Local());
+  }();
+};
+i32 ofMember() { return Holder().n; }
+i32 total = []
+{
+  constexpr i32 level = i32(sizeof(GlobalNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}();
+i32 ofGlobal() { return total; }
+i32 ofKept()
+{
+  static i32 kept = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(keptNumber())));
+    struct Local { i32 size() const { return level; } };
+    auto f = [](auto k) { return i32(k) + Local().size() * 10; };
+    return f(3);
+  }();
+  return kept;
+}
+i32 give(i32 n = []
+{
+  constexpr i32 level = i32(sizeof(decltype(givenNumber())));
+  struct Local
+  {
+    static constexpr i32 N = level;
+    i32 size() const { return level; }
+  };
+  return staticOf<Local>() * 100 + sized(Local());
+}()) { return n; }
+i32 ofGiven() { return give(); }
+//--- step: one of a global's
+i32 main()
+{
+  std::println("", ofDefault(), " ", ofStatic(), " ", ofMethod(), " ", ofArgument(), " ", ofConversion());
+  std::println("", ofMember(), " ", ofGlobal(), " ", ofKept(), " ", ofGiven());
+  return 0;
+}
+// expect: 56 40 24 24 9
+// expect: 24 56 23 1006
+//--- file: tools.kpp
+template<typename T>
+i32 defaulted() { return T().n * 7; }
+template<typename T>
+i32 staticOf() { return T::N * 5; }
+template<typename T>
+i32 sized(const T& t) { return t.size() * 3; }
+template<typename T>
+i32 converted(const T& t)
+{
+  i32 n = t;
+  return n + 1;
+}
+//--- file: types.kpp
+using DefaultNumber = i64;
+using StaticNumber = i64;
+i64 methodNumber() { return 1; }
+i64 argumentNumber() { return 1; }
+i64 conversionNumber() { return 1; }
+i64 memberNumber() { return 1; }
+using GlobalNumber = i64;
+i16 keptNumber() { return 1; }
+i16 givenNumber() { return 1; }
+//--- file: used.kpp
+// Each declares a class that a template's instance holds code or a value of, made of a type of another file.
+i32 ofDefault()
+{
+  constexpr i32 level = i32(sizeof(DefaultNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}
+i32 ofStatic()
+{
+  constexpr i32 level = i32(sizeof(StaticNumber));
+  struct Local { static constexpr i32 N = level; };
+  return staticOf<Local>();
+}
+i32 ofMethod()
+{
+  constexpr i32 level = i32(sizeof(decltype(methodNumber())));
+  struct Local { i32 size() const { return level; } };
+  return sized(Local());
+}
+i32 ofArgument()
+{
+  constexpr i32 level = i32(sizeof(decltype(argumentNumber())));
+  struct Local { i32 size(i32 n = level) const { return n; } };
+  return sized(Local());
+}
+i32 ofConversion()
+{
+  constexpr i32 level = i32(sizeof(decltype(conversionNumber())));
+  struct Local { implicit operator i32() const { return level; } };
+  return converted(Local());
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(memberNumber())));
+    struct Local { i32 size() const { return level; } };
+    return sized(Local());
+  }();
+};
+i32 ofMember() { return Holder().n; }
+i32 total = []
+{
+  constexpr i32 level = i32(sizeof(GlobalNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}();
+i32 ofGlobal() { return total; }
+i32 ofKept()
+{
+  static i32 kept = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(keptNumber())));
+    struct Local { i32 size() const { return level; } };
+    auto f = [](auto k) { return i32(k) + Local().size() * 10; };
+    return f(3);
+  }();
+  return kept;
+}
+i32 give(i32 n = []
+{
+  constexpr i32 level = i32(sizeof(decltype(givenNumber())));
+  struct Local
+  {
+    static constexpr i32 N = level;
+    i32 size() const { return level; }
+  };
+  return staticOf<Local>() * 100 + sized(Local());
+}()) { return n; }
+i32 ofGiven() { return give(); }
+//--- step: one of a static local's
+i32 main()
+{
+  std::println("", ofDefault(), " ", ofStatic(), " ", ofMethod(), " ", ofArgument(), " ", ofConversion());
+  std::println("", ofMember(), " ", ofGlobal(), " ", ofKept(), " ", ofGiven());
+  return 0;
+}
+// expect: 56 40 24 24 9
+// expect: 24 56 83 1006
+//--- file: tools.kpp
+template<typename T>
+i32 defaulted() { return T().n * 7; }
+template<typename T>
+i32 staticOf() { return T::N * 5; }
+template<typename T>
+i32 sized(const T& t) { return t.size() * 3; }
+template<typename T>
+i32 converted(const T& t)
+{
+  i32 n = t;
+  return n + 1;
+}
+//--- file: types.kpp
+using DefaultNumber = i64;
+using StaticNumber = i64;
+i64 methodNumber() { return 1; }
+i64 argumentNumber() { return 1; }
+i64 conversionNumber() { return 1; }
+i64 memberNumber() { return 1; }
+using GlobalNumber = i64;
+i64 keptNumber() { return 1; }
+i16 givenNumber() { return 1; }
+//--- file: used.kpp
+// Each declares a class that a template's instance holds code or a value of, made of a type of another file.
+i32 ofDefault()
+{
+  constexpr i32 level = i32(sizeof(DefaultNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}
+i32 ofStatic()
+{
+  constexpr i32 level = i32(sizeof(StaticNumber));
+  struct Local { static constexpr i32 N = level; };
+  return staticOf<Local>();
+}
+i32 ofMethod()
+{
+  constexpr i32 level = i32(sizeof(decltype(methodNumber())));
+  struct Local { i32 size() const { return level; } };
+  return sized(Local());
+}
+i32 ofArgument()
+{
+  constexpr i32 level = i32(sizeof(decltype(argumentNumber())));
+  struct Local { i32 size(i32 n = level) const { return n; } };
+  return sized(Local());
+}
+i32 ofConversion()
+{
+  constexpr i32 level = i32(sizeof(decltype(conversionNumber())));
+  struct Local { implicit operator i32() const { return level; } };
+  return converted(Local());
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(memberNumber())));
+    struct Local { i32 size() const { return level; } };
+    return sized(Local());
+  }();
+};
+i32 ofMember() { return Holder().n; }
+i32 total = []
+{
+  constexpr i32 level = i32(sizeof(GlobalNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}();
+i32 ofGlobal() { return total; }
+i32 ofKept()
+{
+  static i32 kept = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(keptNumber())));
+    struct Local { i32 size() const { return level; } };
+    auto f = [](auto k) { return i32(k) + Local().size() * 10; };
+    return f(3);
+  }();
+  return kept;
+}
+i32 give(i32 n = []
+{
+  constexpr i32 level = i32(sizeof(decltype(givenNumber())));
+  struct Local
+  {
+    static constexpr i32 N = level;
+    i32 size() const { return level; }
+  };
+  return staticOf<Local>() * 100 + sized(Local());
+}()) { return n; }
+i32 ofGiven() { return give(); }
+//--- step: one of a parameter's default argument
+i32 main()
+{
+  std::println("", ofDefault(), " ", ofStatic(), " ", ofMethod(), " ", ofArgument(), " ", ofConversion());
+  std::println("", ofMember(), " ", ofGlobal(), " ", ofKept(), " ", ofGiven());
+  return 0;
+}
+// expect: 56 40 24 24 9
+// expect: 24 56 83 4024
+//--- file: tools.kpp
+template<typename T>
+i32 defaulted() { return T().n * 7; }
+template<typename T>
+i32 staticOf() { return T::N * 5; }
+template<typename T>
+i32 sized(const T& t) { return t.size() * 3; }
+template<typename T>
+i32 converted(const T& t)
+{
+  i32 n = t;
+  return n + 1;
+}
+//--- file: types.kpp
+using DefaultNumber = i64;
+using StaticNumber = i64;
+i64 methodNumber() { return 1; }
+i64 argumentNumber() { return 1; }
+i64 conversionNumber() { return 1; }
+i64 memberNumber() { return 1; }
+using GlobalNumber = i64;
+i64 keptNumber() { return 1; }
+i64 givenNumber() { return 1; }
+//--- file: used.kpp
+// Each declares a class that a template's instance holds code or a value of, made of a type of another file.
+i32 ofDefault()
+{
+  constexpr i32 level = i32(sizeof(DefaultNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}
+i32 ofStatic()
+{
+  constexpr i32 level = i32(sizeof(StaticNumber));
+  struct Local { static constexpr i32 N = level; };
+  return staticOf<Local>();
+}
+i32 ofMethod()
+{
+  constexpr i32 level = i32(sizeof(decltype(methodNumber())));
+  struct Local { i32 size() const { return level; } };
+  return sized(Local());
+}
+i32 ofArgument()
+{
+  constexpr i32 level = i32(sizeof(decltype(argumentNumber())));
+  struct Local { i32 size(i32 n = level) const { return n; } };
+  return sized(Local());
+}
+i32 ofConversion()
+{
+  constexpr i32 level = i32(sizeof(decltype(conversionNumber())));
+  struct Local { implicit operator i32() const { return level; } };
+  return converted(Local());
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(memberNumber())));
+    struct Local { i32 size() const { return level; } };
+    return sized(Local());
+  }();
+};
+i32 ofMember() { return Holder().n; }
+i32 total = []
+{
+  constexpr i32 level = i32(sizeof(GlobalNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}();
+i32 ofGlobal() { return total; }
+i32 ofKept()
+{
+  static i32 kept = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(keptNumber())));
+    struct Local { i32 size() const { return level; } };
+    auto f = [](auto k) { return i32(k) + Local().size() * 10; };
+    return f(3);
+  }();
+  return kept;
+}
+i32 give(i32 n = []
+{
+  constexpr i32 level = i32(sizeof(decltype(givenNumber())));
+  struct Local
+  {
+    static constexpr i32 N = level;
+    i32 size() const { return level; }
+  };
+  return staticOf<Local>() * 100 + sized(Local());
+}()) { return n; }
+i32 ofGiven() { return give(); }
+//--- step: the first back
+i32 main()
+{
+  std::println("", ofDefault(), " ", ofStatic(), " ", ofMethod(), " ", ofArgument(), " ", ofConversion());
+  std::println("", ofMember(), " ", ofGlobal(), " ", ofKept(), " ", ofGiven());
+  return 0;
+}
+// expect: 14 40 24 24 9
+// expect: 24 56 83 4024
+//--- file: tools.kpp
+template<typename T>
+i32 defaulted() { return T().n * 7; }
+template<typename T>
+i32 staticOf() { return T::N * 5; }
+template<typename T>
+i32 sized(const T& t) { return t.size() * 3; }
+template<typename T>
+i32 converted(const T& t)
+{
+  i32 n = t;
+  return n + 1;
+}
+//--- file: types.kpp
+using DefaultNumber = i16;
+using StaticNumber = i64;
+i64 methodNumber() { return 1; }
+i64 argumentNumber() { return 1; }
+i64 conversionNumber() { return 1; }
+i64 memberNumber() { return 1; }
+using GlobalNumber = i64;
+i64 keptNumber() { return 1; }
+i64 givenNumber() { return 1; }
+//--- file: used.kpp
+// Each declares a class that a template's instance holds code or a value of, made of a type of another file.
+i32 ofDefault()
+{
+  constexpr i32 level = i32(sizeof(DefaultNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}
+i32 ofStatic()
+{
+  constexpr i32 level = i32(sizeof(StaticNumber));
+  struct Local { static constexpr i32 N = level; };
+  return staticOf<Local>();
+}
+i32 ofMethod()
+{
+  constexpr i32 level = i32(sizeof(decltype(methodNumber())));
+  struct Local { i32 size() const { return level; } };
+  return sized(Local());
+}
+i32 ofArgument()
+{
+  constexpr i32 level = i32(sizeof(decltype(argumentNumber())));
+  struct Local { i32 size(i32 n = level) const { return n; } };
+  return sized(Local());
+}
+i32 ofConversion()
+{
+  constexpr i32 level = i32(sizeof(decltype(conversionNumber())));
+  struct Local { implicit operator i32() const { return level; } };
+  return converted(Local());
+}
+// (in lambdas outside any function)
+struct Holder
+{
+  i32 n = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(memberNumber())));
+    struct Local { i32 size() const { return level; } };
+    return sized(Local());
+  }();
+};
+i32 ofMember() { return Holder().n; }
+i32 total = []
+{
+  constexpr i32 level = i32(sizeof(GlobalNumber));
+  struct Local { i32 n = level; };
+  return defaulted<Local>();
+}();
+i32 ofGlobal() { return total; }
+i32 ofKept()
+{
+  static i32 kept = []
+  {
+    constexpr i32 level = i32(sizeof(decltype(keptNumber())));
+    struct Local { i32 size() const { return level; } };
+    auto f = [](auto k) { return i32(k) + Local().size() * 10; };
+    return f(3);
+  }();
+  return kept;
+}
+i32 give(i32 n = []
+{
+  constexpr i32 level = i32(sizeof(decltype(givenNumber())));
+  struct Local
+  {
+    static constexpr i32 N = level;
+    i32 size() const { return level; }
+  };
+  return staticOf<Local>() * 100 + sized(Local());
+}()) { return n; }
+i32 ofGiven() { return give(); }

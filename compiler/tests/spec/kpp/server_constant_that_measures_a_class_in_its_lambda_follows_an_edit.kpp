@@ -1,0 +1,427 @@
+// spec: A constant that a lambda computes from a class's size follows an edit that gives the class a member or takes it out: in the length
+// spec: of an array of the lambda's, in what a lambda of the lambda's decides, in a local's type, and where the constant that reads it
+// spec: measures the class too. Until 2026-12-23 a build from scratch said "an array without a length, or whose length is itself no constant,
+// spec: has no size" where an array's bound or a template argument of another file read such a constant
+//--- step: an array whose length is a constant of the lambda
+i32 main()
+{
+  std::println("", used(), " ", elements(), " ", ask(i64(1)));
+  return 0;
+}
+// expect: 8 4 12
+//--- file: constant.kpp
+constexpr i32 TOTAL = []
+{
+  constexpr i32 level = i32(sizeof(Data));
+  u8 bytes[level] = {};
+  return i32(sizeof(bytes));
+}();
+//--- file: data.kpp
+struct Data { i32 a = 0; };
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<i32 N>
+struct Num { i32 count = N; };
+//--- file: used.kpp
+constexpr i32 TWICE = TOTAL * 2;
+template<typename T>
+i32 ask(T)
+{
+  u8 bytes[TOTAL + sizeof(T)] = {};
+  return i32(sizeof(bytes));
+}
+i32 used() { return TWICE; }
+i32 elements()
+{
+  Num<TOTAL> n;
+  return n.count;
+}
+//--- step: the class gets a member
+i32 main()
+{
+  std::println("", used(), " ", elements(), " ", ask(i64(1)));
+  return 0;
+}
+// expect: 16 8 16
+//--- file: constant.kpp
+constexpr i32 TOTAL = []
+{
+  constexpr i32 level = i32(sizeof(Data));
+  u8 bytes[level] = {};
+  return i32(sizeof(bytes));
+}();
+//--- file: data.kpp
+struct Data { i32 a = 0; i32 b = 0; };
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<i32 N>
+struct Num { i32 count = N; };
+//--- file: used.kpp
+constexpr i32 TWICE = TOTAL * 2;
+template<typename T>
+i32 ask(T)
+{
+  u8 bytes[TOTAL + sizeof(T)] = {};
+  return i32(sizeof(bytes));
+}
+i32 used() { return TWICE; }
+i32 elements()
+{
+  Num<TOTAL> n;
+  return n.count;
+}
+//--- step: the member is taken out
+i32 main()
+{
+  std::println("", used(), " ", elements(), " ", ask(i64(1)));
+  return 0;
+}
+// expect: 8 4 12
+//--- file: constant.kpp
+constexpr i32 TOTAL = []
+{
+  constexpr i32 level = i32(sizeof(Data));
+  u8 bytes[level] = {};
+  return i32(sizeof(bytes));
+}();
+//--- file: data.kpp
+struct Data { i32 a = 0; };
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<i32 N>
+struct Num { i32 count = N; };
+//--- file: used.kpp
+constexpr i32 TWICE = TOTAL * 2;
+template<typename T>
+i32 ask(T)
+{
+  u8 bytes[TOTAL + sizeof(T)] = {};
+  return i32(sizeof(bytes));
+}
+i32 used() { return TWICE; }
+i32 elements()
+{
+  Num<TOTAL> n;
+  return n.count;
+}
+//--- step: what a lambda of the lambda decides
+i32 main()
+{
+  std::println("", used(), " ", elements(), " ", ask(i64(1)));
+  return 0;
+}
+// expect: 2 1 9
+//--- file: constant.kpp
+constexpr i32 TOTAL = []
+{
+  constexpr i32 level = i32(sizeof(Data));
+  i32 a = 1;
+  i32 b = 2;
+  auto f = [=] { if constexpr (level > 4) return a + b; else return a; };
+  return f();
+}();
+//--- file: data.kpp
+struct Data { i32 a = 0; };
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<i32 N>
+struct Num { i32 count = N; };
+//--- file: used.kpp
+constexpr i32 TWICE = TOTAL * 2;
+template<typename T>
+i32 ask(T)
+{
+  u8 bytes[TOTAL + sizeof(T)] = {};
+  return i32(sizeof(bytes));
+}
+i32 used() { return TWICE; }
+i32 elements()
+{
+  Num<TOTAL> n;
+  return n.count;
+}
+//--- step: the class gets a member
+i32 main()
+{
+  std::println("", used(), " ", elements(), " ", ask(i64(1)));
+  return 0;
+}
+// expect: 6 3 11
+//--- file: constant.kpp
+constexpr i32 TOTAL = []
+{
+  constexpr i32 level = i32(sizeof(Data));
+  i32 a = 1;
+  i32 b = 2;
+  auto f = [=] { if constexpr (level > 4) return a + b; else return a; };
+  return f();
+}();
+//--- file: data.kpp
+struct Data { i32 a = 0; i32 b = 0; };
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<i32 N>
+struct Num { i32 count = N; };
+//--- file: used.kpp
+constexpr i32 TWICE = TOTAL * 2;
+template<typename T>
+i32 ask(T)
+{
+  u8 bytes[TOTAL + sizeof(T)] = {};
+  return i32(sizeof(bytes));
+}
+i32 used() { return TWICE; }
+i32 elements()
+{
+  Num<TOTAL> n;
+  return n.count;
+}
+//--- step: the member is taken out
+i32 main()
+{
+  std::println("", used(), " ", elements(), " ", ask(i64(1)));
+  return 0;
+}
+// expect: 2 1 9
+//--- file: constant.kpp
+constexpr i32 TOTAL = []
+{
+  constexpr i32 level = i32(sizeof(Data));
+  i32 a = 1;
+  i32 b = 2;
+  auto f = [=] { if constexpr (level > 4) return a + b; else return a; };
+  return f();
+}();
+//--- file: data.kpp
+struct Data { i32 a = 0; };
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<i32 N>
+struct Num { i32 count = N; };
+//--- file: used.kpp
+constexpr i32 TWICE = TOTAL * 2;
+template<typename T>
+i32 ask(T)
+{
+  u8 bytes[TOTAL + sizeof(T)] = {};
+  return i32(sizeof(bytes));
+}
+i32 used() { return TWICE; }
+i32 elements()
+{
+  Num<TOTAL> n;
+  return n.count;
+}
+//--- step: a local's type
+i32 main()
+{
+  std::println("", used(), " ", elements(), " ", ask(i64(1)));
+  return 0;
+}
+// expect: 4 2 10
+//--- file: constant.kpp
+constexpr i32 TOTAL = []
+{
+  std::Conditional<(sizeof(Data) > 4), i64, i16> x = 1;
+  return pick(x);
+}();
+//--- file: data.kpp
+struct Data { i32 a = 0; };
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<i32 N>
+struct Num { i32 count = N; };
+//--- file: used.kpp
+constexpr i32 TWICE = TOTAL * 2;
+template<typename T>
+i32 ask(T)
+{
+  u8 bytes[TOTAL + sizeof(T)] = {};
+  return i32(sizeof(bytes));
+}
+i32 used() { return TWICE; }
+i32 elements()
+{
+  Num<TOTAL> n;
+  return n.count;
+}
+//--- step: the class gets a member
+i32 main()
+{
+  std::println("", used(), " ", elements(), " ", ask(i64(1)));
+  return 0;
+}
+// expect: 8 4 12
+//--- file: constant.kpp
+constexpr i32 TOTAL = []
+{
+  std::Conditional<(sizeof(Data) > 4), i64, i16> x = 1;
+  return pick(x);
+}();
+//--- file: data.kpp
+struct Data { i32 a = 0; i32 b = 0; };
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<i32 N>
+struct Num { i32 count = N; };
+//--- file: used.kpp
+constexpr i32 TWICE = TOTAL * 2;
+template<typename T>
+i32 ask(T)
+{
+  u8 bytes[TOTAL + sizeof(T)] = {};
+  return i32(sizeof(bytes));
+}
+i32 used() { return TWICE; }
+i32 elements()
+{
+  Num<TOTAL> n;
+  return n.count;
+}
+//--- step: the member is taken out
+i32 main()
+{
+  std::println("", used(), " ", elements(), " ", ask(i64(1)));
+  return 0;
+}
+// expect: 4 2 10
+//--- file: constant.kpp
+constexpr i32 TOTAL = []
+{
+  std::Conditional<(sizeof(Data) > 4), i64, i16> x = 1;
+  return pick(x);
+}();
+//--- file: data.kpp
+struct Data { i32 a = 0; };
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<i32 N>
+struct Num { i32 count = N; };
+//--- file: used.kpp
+constexpr i32 TWICE = TOTAL * 2;
+template<typename T>
+i32 ask(T)
+{
+  u8 bytes[TOTAL + sizeof(T)] = {};
+  return i32(sizeof(bytes));
+}
+i32 used() { return TWICE; }
+i32 elements()
+{
+  Num<TOTAL> n;
+  return n.count;
+}
+//--- step: the class measured beside the constant that measures it
+i32 main()
+{
+  std::println("", used(), " ", elements(), " ", ask(i64(1)));
+  return 0;
+}
+// expect: 808 404 412
+//--- file: constant.kpp
+constexpr i32 TOTAL = i32(sizeof(Data)) * 100 + MEASURED;
+constexpr i32 MEASURED = []
+{
+  u8 bytes[sizeof(Data)] = {};
+  return i32(sizeof(bytes));
+}();
+//--- file: data.kpp
+struct Data { i32 a = 0; };
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<i32 N>
+struct Num { i32 count = N; };
+//--- file: used.kpp
+constexpr i32 TWICE = TOTAL * 2;
+template<typename T>
+i32 ask(T)
+{
+  u8 bytes[TOTAL + sizeof(T)] = {};
+  return i32(sizeof(bytes));
+}
+i32 used() { return TWICE; }
+i32 elements()
+{
+  Num<TOTAL> n;
+  return n.count;
+}
+//--- step: the class gets a member
+i32 main()
+{
+  std::println("", used(), " ", elements(), " ", ask(i64(1)));
+  return 0;
+}
+// expect: 1616 808 816
+//--- file: constant.kpp
+constexpr i32 TOTAL = i32(sizeof(Data)) * 100 + MEASURED;
+constexpr i32 MEASURED = []
+{
+  u8 bytes[sizeof(Data)] = {};
+  return i32(sizeof(bytes));
+}();
+//--- file: data.kpp
+struct Data { i32 a = 0; i32 b = 0; };
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<i32 N>
+struct Num { i32 count = N; };
+//--- file: used.kpp
+constexpr i32 TWICE = TOTAL * 2;
+template<typename T>
+i32 ask(T)
+{
+  u8 bytes[TOTAL + sizeof(T)] = {};
+  return i32(sizeof(bytes));
+}
+i32 used() { return TWICE; }
+i32 elements()
+{
+  Num<TOTAL> n;
+  return n.count;
+}
+//--- step: the member is taken out
+i32 main()
+{
+  std::println("", used(), " ", elements(), " ", ask(i64(1)));
+  return 0;
+}
+// expect: 808 404 412
+//--- file: constant.kpp
+constexpr i32 TOTAL = i32(sizeof(Data)) * 100 + MEASURED;
+constexpr i32 MEASURED = []
+{
+  u8 bytes[sizeof(Data)] = {};
+  return i32(sizeof(bytes));
+}();
+//--- file: data.kpp
+struct Data { i32 a = 0; };
+//--- file: tools.kpp
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 4; }
+template<i32 N>
+struct Num { i32 count = N; };
+//--- file: used.kpp
+constexpr i32 TWICE = TOTAL * 2;
+template<typename T>
+i32 ask(T)
+{
+  u8 bytes[TOTAL + sizeof(T)] = {};
+  return i32(sizeof(bytes));
+}
+i32 used() { return TWICE; }
+i32 elements()
+{
+  Num<TOTAL> n;
+  return n.count;
+}

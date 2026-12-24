@@ -33,6 +33,8 @@
   // asked (its hooks' ran: an incremental build emits that text again after an edit of the body).
   // A cached answer's bodies are replayed through here for each asker it answers.
   void ranBody(const FunctionDecl* def);
+  // So the body of a generic lambda's instance: its copy (checkLambdaInstance), which the check of that instance decides.
+  void ranLambda(const LambdaExpr* copy);
   // The evaluator reads the initializer of a namespace's or a class's constant (def: its definition, constValueOfDecl): what
   // the current unit computes depends on that initializer now, as on a body it runs (USE_RanBody, keyed by the variable), and so
   // does the code generator's text (its hooks' read), so that a compile server's edit of the initializer (BodyGraft) finds them.
@@ -41,6 +43,9 @@
   // So for the written value of an enumerator of a class template's instance (its copy typed for the instance: constWalkedCopy, whose
   // record a compile server checks again when it read a change, and gives by the enumerator).
   void readEnumerator(const Decl* enumerator);
+  // The evaluator ran or read d, which a function's body may declare: into a cached answer's collection, by that function (the outermost
+  // one, ownFunction for a lambda outside any: LambdaExpr::ownFunction), whose walk decides what d is (USE_DeclaredIn).
+  static void readUnder(const Decl* d, const Decl* ownFunction = nullptr);
   // The evaluator uses a copy of a template instance's code that is no function's: what is wrong in it counts where the
   // evaluation does, as in an instance's function that it runs (ranInChecker, the code generator's hooks' used). Replayed as
   // measuredLayout is (USE_UsedCopy).
@@ -60,7 +65,7 @@
   // (readByLayouts, readByEnumerations), an instance's copy by the function it copies, found beside it (its parent's declarations,
   // at its place), which is the body an edit changes: the copy is made anew, and one kept does not move with its function's
   // lines (remapKeptFile). One not found beside its function is noted by its file (keptCopiesUnplaced).
-  void ranForKept(const FunctionDecl* def, std::unordered_set<const Decl*>& into);
+  void ranForKept(const FunctionDecl* def, std::unordered_set<const Node*>& into);
 
   // The evaluator took t's layout (its size, its alignment, a member's offset: constSizeOf, constAlignOf, constFieldOffset):
   // into a cached answer's collection (USE_MeasuredLayout), and replayed through here for each asker it answers, so that the
@@ -273,8 +278,15 @@
   // was computed again for each sizeof and alignof of each class around it, three to four times the work with each
   // level of nesting (spec templates/size_of_classes_nested_through_their_sizes_is_computed_once). Begin and end with
   // the evaluation, as a compile server's next build may put another type at the same address; outside one, with the
-  // outermost sizeof, alignof or offsetof (ByteLayoutScope).
-  static std::unordered_map<const Ty*, std::shared_ptr<const ByteLayout>>& byteLayouts();
+  // outermost sizeof, alignof or offsetof (ByteLayoutScope). Each with the unit and the collection that its computation's reads
+  // are in (0: none): another one, a walk that the evaluation asked for, computes it for itself.
+  struct KeptByteLayout
+  {
+    std::shared_ptr<const ByteLayout> layout;
+    uint64_t unit = 0;
+    uint64_t collection = 0;
+  };
+  static std::unordered_map<const Ty*, KeptByteLayout>& byteLayouts();
   template<class Evaluate>
   std::optional<ConstValue> constOutermost(Evaluate&& evaluate, int depth)
   {

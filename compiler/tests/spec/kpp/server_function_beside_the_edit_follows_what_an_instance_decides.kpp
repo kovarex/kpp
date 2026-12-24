@@ -1,0 +1,688 @@
+// spec: What a function asks a template about a class at compile time, whether it has a member function `hidden`, follows an edit that puts
+// spec: one into the class or takes it out, also where the function stands in the file of the edit and names nothing that the edit changes:
+// spec: the condition of its `if constexpr`, an array's bound, a template argument, a constant, decided by an instance of a function
+// spec: template, of a class template's function or constructor, of a generic lambda, of a variable template. Until 2026-12-24 a compile
+// spec: server's build kept such a function's code, without a message, until the next full build: it read the function again with the rest
+// spec: of the file and had the new answer, but it did not write the function's code again, as only the instance had read what changed.
+//--- step: the program
+struct Told
+{
+  i32 value = 3;
+};
+struct Made
+{
+  i32 value = 3;
+};
+struct Built
+{
+  i32 value = 3;
+};
+struct Shown
+{
+  i32 value = 3;
+};
+struct Passed
+{
+  i32 value = 3;
+};
+struct Kept
+{
+  i32 value = 3;
+};
+i32 told()
+{
+  if constexpr (keeps<Told>(3))
+    return 8;
+  else
+    return 4;
+}
+i32 made()
+{
+  u8 bytes[Asker<Made>().keeps() ? 8 : 4] = {};
+  return i32(sizeof(bytes));
+}
+i32 built() { return given<Asker<Built>().b>(); }
+i32 shown()
+{
+  if constexpr (SHOWS(Shown()))
+    return 8;
+  else
+    return 4;
+}
+i32 passed()
+{
+  constexpr i32 N = passes() ? 8 : 4;
+  return N;
+}
+i32 kept()
+{
+  if constexpr (KEEPS<Kept>)
+    return 8;
+  else
+    return 4;
+}
+i32 main()
+{
+  std::println("", told(), " ", made(), " ", built(), " ", shown(), " ", passed(), " ", kept());
+  return 0;
+}
+// expect: 4 4 4 4 4 4
+//--- file: asks.kpp
+template<typename T>
+constexpr bool keeps(i32 n) { return n > 1 && requires (const T& t) { t.hidden(); }; }
+template<typename T>
+struct Asker
+{
+  bool b;
+
+  constexpr Asker() : b(requires (const T& t) { t.hidden(); }) {}
+  constexpr bool keeps() const { return requires (const T& t) { t.hidden(); }; }
+};
+constexpr auto SHOWS = [](auto t) { return requires { t.hidden(); }; };
+constexpr bool passes() { return keeps<Passed>(2); }
+template<typename T>
+constexpr bool KEEPS = keeps<T>(2);
+template<bool B>
+i32 given() { return B ? 8 : 4; }
+//--- step: a function put in that a function template asks for
+struct Told
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Made
+{
+  i32 value = 3;
+};
+struct Built
+{
+  i32 value = 3;
+};
+struct Shown
+{
+  i32 value = 3;
+};
+struct Passed
+{
+  i32 value = 3;
+};
+struct Kept
+{
+  i32 value = 3;
+};
+i32 told()
+{
+  if constexpr (keeps<Told>(3))
+    return 8;
+  else
+    return 4;
+}
+i32 made()
+{
+  u8 bytes[Asker<Made>().keeps() ? 8 : 4] = {};
+  return i32(sizeof(bytes));
+}
+i32 built() { return given<Asker<Built>().b>(); }
+i32 shown()
+{
+  if constexpr (SHOWS(Shown()))
+    return 8;
+  else
+    return 4;
+}
+i32 passed()
+{
+  constexpr i32 N = passes() ? 8 : 4;
+  return N;
+}
+i32 kept()
+{
+  if constexpr (KEEPS<Kept>)
+    return 8;
+  else
+    return 4;
+}
+i32 main()
+{
+  std::println("", told(), " ", made(), " ", built(), " ", shown(), " ", passed(), " ", kept());
+  return 0;
+}
+// expect: 8 4 4 4 4 4
+//--- file: asks.kpp
+template<typename T>
+constexpr bool keeps(i32 n) { return n > 1 && requires (const T& t) { t.hidden(); }; }
+template<typename T>
+struct Asker
+{
+  bool b;
+
+  constexpr Asker() : b(requires (const T& t) { t.hidden(); }) {}
+  constexpr bool keeps() const { return requires (const T& t) { t.hidden(); }; }
+};
+constexpr auto SHOWS = [](auto t) { return requires { t.hidden(); }; };
+constexpr bool passes() { return keeps<Passed>(2); }
+template<typename T>
+constexpr bool KEEPS = keeps<T>(2);
+template<bool B>
+i32 given() { return B ? 8 : 4; }
+//--- step: one that a class template's function asks for
+struct Told
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Made
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Built
+{
+  i32 value = 3;
+};
+struct Shown
+{
+  i32 value = 3;
+};
+struct Passed
+{
+  i32 value = 3;
+};
+struct Kept
+{
+  i32 value = 3;
+};
+i32 told()
+{
+  if constexpr (keeps<Told>(3))
+    return 8;
+  else
+    return 4;
+}
+i32 made()
+{
+  u8 bytes[Asker<Made>().keeps() ? 8 : 4] = {};
+  return i32(sizeof(bytes));
+}
+i32 built() { return given<Asker<Built>().b>(); }
+i32 shown()
+{
+  if constexpr (SHOWS(Shown()))
+    return 8;
+  else
+    return 4;
+}
+i32 passed()
+{
+  constexpr i32 N = passes() ? 8 : 4;
+  return N;
+}
+i32 kept()
+{
+  if constexpr (KEEPS<Kept>)
+    return 8;
+  else
+    return 4;
+}
+i32 main()
+{
+  std::println("", told(), " ", made(), " ", built(), " ", shown(), " ", passed(), " ", kept());
+  return 0;
+}
+// expect: 8 8 4 4 4 4
+//--- file: asks.kpp
+template<typename T>
+constexpr bool keeps(i32 n) { return n > 1 && requires (const T& t) { t.hidden(); }; }
+template<typename T>
+struct Asker
+{
+  bool b;
+
+  constexpr Asker() : b(requires (const T& t) { t.hidden(); }) {}
+  constexpr bool keeps() const { return requires (const T& t) { t.hidden(); }; }
+};
+constexpr auto SHOWS = [](auto t) { return requires { t.hidden(); }; };
+constexpr bool passes() { return keeps<Passed>(2); }
+template<typename T>
+constexpr bool KEEPS = keeps<T>(2);
+template<bool B>
+i32 given() { return B ? 8 : 4; }
+//--- step: one that a constructor asks for
+struct Told
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Made
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Built
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Shown
+{
+  i32 value = 3;
+};
+struct Passed
+{
+  i32 value = 3;
+};
+struct Kept
+{
+  i32 value = 3;
+};
+i32 told()
+{
+  if constexpr (keeps<Told>(3))
+    return 8;
+  else
+    return 4;
+}
+i32 made()
+{
+  u8 bytes[Asker<Made>().keeps() ? 8 : 4] = {};
+  return i32(sizeof(bytes));
+}
+i32 built() { return given<Asker<Built>().b>(); }
+i32 shown()
+{
+  if constexpr (SHOWS(Shown()))
+    return 8;
+  else
+    return 4;
+}
+i32 passed()
+{
+  constexpr i32 N = passes() ? 8 : 4;
+  return N;
+}
+i32 kept()
+{
+  if constexpr (KEEPS<Kept>)
+    return 8;
+  else
+    return 4;
+}
+i32 main()
+{
+  std::println("", told(), " ", made(), " ", built(), " ", shown(), " ", passed(), " ", kept());
+  return 0;
+}
+// expect: 8 8 8 4 4 4
+//--- file: asks.kpp
+template<typename T>
+constexpr bool keeps(i32 n) { return n > 1 && requires (const T& t) { t.hidden(); }; }
+template<typename T>
+struct Asker
+{
+  bool b;
+
+  constexpr Asker() : b(requires (const T& t) { t.hidden(); }) {}
+  constexpr bool keeps() const { return requires (const T& t) { t.hidden(); }; }
+};
+constexpr auto SHOWS = [](auto t) { return requires { t.hidden(); }; };
+constexpr bool passes() { return keeps<Passed>(2); }
+template<typename T>
+constexpr bool KEEPS = keeps<T>(2);
+template<bool B>
+i32 given() { return B ? 8 : 4; }
+//--- step: one that a generic lambda asks for
+struct Told
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Made
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Built
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Shown
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Passed
+{
+  i32 value = 3;
+};
+struct Kept
+{
+  i32 value = 3;
+};
+i32 told()
+{
+  if constexpr (keeps<Told>(3))
+    return 8;
+  else
+    return 4;
+}
+i32 made()
+{
+  u8 bytes[Asker<Made>().keeps() ? 8 : 4] = {};
+  return i32(sizeof(bytes));
+}
+i32 built() { return given<Asker<Built>().b>(); }
+i32 shown()
+{
+  if constexpr (SHOWS(Shown()))
+    return 8;
+  else
+    return 4;
+}
+i32 passed()
+{
+  constexpr i32 N = passes() ? 8 : 4;
+  return N;
+}
+i32 kept()
+{
+  if constexpr (KEEPS<Kept>)
+    return 8;
+  else
+    return 4;
+}
+i32 main()
+{
+  std::println("", told(), " ", made(), " ", built(), " ", shown(), " ", passed(), " ", kept());
+  return 0;
+}
+// expect: 8 8 8 8 4 4
+//--- file: asks.kpp
+template<typename T>
+constexpr bool keeps(i32 n) { return n > 1 && requires (const T& t) { t.hidden(); }; }
+template<typename T>
+struct Asker
+{
+  bool b;
+
+  constexpr Asker() : b(requires (const T& t) { t.hidden(); }) {}
+  constexpr bool keeps() const { return requires (const T& t) { t.hidden(); }; }
+};
+constexpr auto SHOWS = [](auto t) { return requires { t.hidden(); }; };
+constexpr bool passes() { return keeps<Passed>(2); }
+template<typename T>
+constexpr bool KEEPS = keeps<T>(2);
+template<bool B>
+i32 given() { return B ? 8 : 4; }
+//--- step: one that a function template asks for that a plain function calls
+struct Told
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Made
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Built
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Shown
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Passed
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Kept
+{
+  i32 value = 3;
+};
+i32 told()
+{
+  if constexpr (keeps<Told>(3))
+    return 8;
+  else
+    return 4;
+}
+i32 made()
+{
+  u8 bytes[Asker<Made>().keeps() ? 8 : 4] = {};
+  return i32(sizeof(bytes));
+}
+i32 built() { return given<Asker<Built>().b>(); }
+i32 shown()
+{
+  if constexpr (SHOWS(Shown()))
+    return 8;
+  else
+    return 4;
+}
+i32 passed()
+{
+  constexpr i32 N = passes() ? 8 : 4;
+  return N;
+}
+i32 kept()
+{
+  if constexpr (KEEPS<Kept>)
+    return 8;
+  else
+    return 4;
+}
+i32 main()
+{
+  std::println("", told(), " ", made(), " ", built(), " ", shown(), " ", passed(), " ", kept());
+  return 0;
+}
+// expect: 8 8 8 8 8 4
+//--- file: asks.kpp
+template<typename T>
+constexpr bool keeps(i32 n) { return n > 1 && requires (const T& t) { t.hidden(); }; }
+template<typename T>
+struct Asker
+{
+  bool b;
+
+  constexpr Asker() : b(requires (const T& t) { t.hidden(); }) {}
+  constexpr bool keeps() const { return requires (const T& t) { t.hidden(); }; }
+};
+constexpr auto SHOWS = [](auto t) { return requires { t.hidden(); }; };
+constexpr bool passes() { return keeps<Passed>(2); }
+template<typename T>
+constexpr bool KEEPS = keeps<T>(2);
+template<bool B>
+i32 given() { return B ? 8 : 4; }
+//--- step: one that a variable template's value asks for
+struct Told
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Made
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Built
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Shown
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Passed
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+struct Kept
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+i32 told()
+{
+  if constexpr (keeps<Told>(3))
+    return 8;
+  else
+    return 4;
+}
+i32 made()
+{
+  u8 bytes[Asker<Made>().keeps() ? 8 : 4] = {};
+  return i32(sizeof(bytes));
+}
+i32 built() { return given<Asker<Built>().b>(); }
+i32 shown()
+{
+  if constexpr (SHOWS(Shown()))
+    return 8;
+  else
+    return 4;
+}
+i32 passed()
+{
+  constexpr i32 N = passes() ? 8 : 4;
+  return N;
+}
+i32 kept()
+{
+  if constexpr (KEEPS<Kept>)
+    return 8;
+  else
+    return 4;
+}
+i32 main()
+{
+  std::println("", told(), " ", made(), " ", built(), " ", shown(), " ", passed(), " ", kept());
+  return 0;
+}
+// expect: 8 8 8 8 8 8
+//--- file: asks.kpp
+template<typename T>
+constexpr bool keeps(i32 n) { return n > 1 && requires (const T& t) { t.hidden(); }; }
+template<typename T>
+struct Asker
+{
+  bool b;
+
+  constexpr Asker() : b(requires (const T& t) { t.hidden(); }) {}
+  constexpr bool keeps() const { return requires (const T& t) { t.hidden(); }; }
+};
+constexpr auto SHOWS = [](auto t) { return requires { t.hidden(); }; };
+constexpr bool passes() { return keeps<Passed>(2); }
+template<typename T>
+constexpr bool KEEPS = keeps<T>(2);
+template<bool B>
+i32 given() { return B ? 8 : 4; }
+//--- step: all taken out
+struct Told
+{
+  i32 value = 3;
+};
+struct Made
+{
+  i32 value = 3;
+};
+struct Built
+{
+  i32 value = 3;
+};
+struct Shown
+{
+  i32 value = 3;
+};
+struct Passed
+{
+  i32 value = 3;
+};
+struct Kept
+{
+  i32 value = 3;
+};
+i32 told()
+{
+  if constexpr (keeps<Told>(3))
+    return 8;
+  else
+    return 4;
+}
+i32 made()
+{
+  u8 bytes[Asker<Made>().keeps() ? 8 : 4] = {};
+  return i32(sizeof(bytes));
+}
+i32 built() { return given<Asker<Built>().b>(); }
+i32 shown()
+{
+  if constexpr (SHOWS(Shown()))
+    return 8;
+  else
+    return 4;
+}
+i32 passed()
+{
+  constexpr i32 N = passes() ? 8 : 4;
+  return N;
+}
+i32 kept()
+{
+  if constexpr (KEEPS<Kept>)
+    return 8;
+  else
+    return 4;
+}
+i32 main()
+{
+  std::println("", told(), " ", made(), " ", built(), " ", shown(), " ", passed(), " ", kept());
+  return 0;
+}
+// expect: 4 4 4 4 4 4
+//--- file: asks.kpp
+template<typename T>
+constexpr bool keeps(i32 n) { return n > 1 && requires (const T& t) { t.hidden(); }; }
+template<typename T>
+struct Asker
+{
+  bool b;
+
+  constexpr Asker() : b(requires (const T& t) { t.hidden(); }) {}
+  constexpr bool keeps() const { return requires (const T& t) { t.hidden(); }; }
+};
+constexpr auto SHOWS = [](auto t) { return requires { t.hidden(); }; };
+constexpr bool passes() { return keeps<Passed>(2); }
+template<typename T>
+constexpr bool KEEPS = keeps<T>(2);
+template<bool B>
+i32 given() { return B ? 8 : 4; }

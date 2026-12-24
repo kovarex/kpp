@@ -248,7 +248,17 @@
     // function being emitted then depends on that body (Shared::Definition::inlined). Or a
     // constant whose initializer a fold read (the evaluator's read hook: its definition), on which
     // the function depends as on a body it inlined.
-    void noteInlined(const Decl* written) { noteHeld(written); }
+    void noteInlined(const Decl* written)
+    {
+      noteHeld(written);
+      noteAround(written);
+    }
+    void noteAround(const Decl* written)
+    {
+      if (GlobalScope::recordsDependencies())
+        if (const Decl* around = functionAround(written))
+          noteHeld(around);
+    }
     // The code of the function being emitted uses a copy of a template instance's code (GlobalScope::copyUsed): what is wrong
     // in the copy counts, in a compile server's later builds while that function's definition stays.
     void useCopy(const void* copy)
@@ -278,6 +288,26 @@
     }
     // What the emissions used that failed, which left no definition: each by the name of its function.
     std::vector<std::pair<std::string, std::vector<const void*>>> failedUses;
+    // The function whose body declares written, a local class's member function, a local constant, an enumerator: null for any other,
+    // and in an instance's copy, whose check again makes its classes new ones. Its walk decides what written is, and a compile server
+    // names that function alone once the walk is done again. (Not for a class itself, which a trait's value names; a parameter's default
+    // argument is what the function around its own decides.) Until 2026-12-23 nothing noted it: `defaulted<Local>()` kept the member
+    // initializer `i32 n = level;` of the Local that another function declares, and a folded constant the value of `return level;`,
+    // SILENT, when an edit elsewhere changed `constexpr i32 level = i32(sizeof(Amount));` (spec
+    // kpp/server_code_that_holds_what_a_function_declares_follows_that_function_s_walk).
+    static const Decl* functionAround(const Decl* written)
+    {
+      if (written->kind == NodeKind::ClassDecl)
+        return nullptr;
+      const Decl* around = nullptr;
+      const Decl* p = written->parent;
+      if (written->kind == NodeKind::ParamDecl && p)
+        p = p->parent;
+      for (; p && p->kind != NodeKind::NamespaceDecl; p = p->parent)
+        if (p->kind == NodeKind::FunctionDecl)
+          around = p;
+      return around && !(around->attributes & ATTR_InstanceCopy) ? around : nullptr;
+    }
     // A call that leaves parameter p out holds its default argument's code: it depends on it as on a body it inlined, by the
     // parameter as written, which the server gives where its function's walk read a change (BodyGraft.cpp, changedDefaults). (Until
     // 2026-12-23 nothing did, and `f()` of `i32 f(i32 n = sizeof(Item::Count))` passed the old size after an edit of Count's alias or of

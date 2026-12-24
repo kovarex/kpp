@@ -601,7 +601,10 @@
     Expr* init;
     bool byRef;
   };
+  // slotsOfClosure as whoever asks keeps it: noted as told (toldStand).
   std::optional<std::vector<ClosureSlot>> closureSlots(const Ty* lambdaTy);
+  std::optional<std::vector<ClosureSlot>> slotsOfClosure(const Ty* lambdaTy);
+  static std::vector<const void*> slotsTold(const std::optional<std::vector<ClosureSlot>>& slots);
   // The closure type t is, or holds as elements of an array, when its lambda has a lambda-capture
   // (`[=]` with nothing to take counts, [expr.prim.lambda.closure] 13: no default constructor, a
   // deleted copy assignment); null otherwise.

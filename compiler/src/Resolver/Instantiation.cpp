@@ -4463,11 +4463,15 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
     }
   // What computing it reads belongs to the declaration's type, which any later asker shares;
   // seen through a substitution it is the asker's own (and not cached).
+  // A copy's declaration is its walk's, which asks first and is done again as a whole, with a new copy. Until 2026-12-23 the copy
+  // shared the record of the declaration it was copied from, as whose the reads were taken: `u8 bytes[sizeof(Data)]` in the copy of a
+  // constant's lambda kept its length when an edit gave Data a member, SILENT (spec
+  // kpp/server_constant_that_measures_a_class_in_its_lambda_follows_an_edit).
   std::optional<RecordInto> into;
   std::optional<CollectNothing> apart;
-  if (useCache && recordingDependencies)
+  if (useCache && recordingDependencies && !d->inCopy)
     into.emplace(typeDependenciesOf(d));
-  if (useCache)
+  if (useCache && !d->inCopy)
     apart.emplace();
   // A declaration whose type this thread is computing already (a C struct's member `UOW UOW;`, whose
   // type's name finds the member first, then the typedef): no type from here, at once, and the way

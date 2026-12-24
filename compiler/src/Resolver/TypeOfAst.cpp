@@ -5845,6 +5845,27 @@ auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<s
 
 auto GlobalScope::Impl::closureSlots(const Ty* lambdaTy) -> std::optional<std::vector<ClosureSlot>>
 {
+  std::optional<std::vector<ClosureSlot>> slots = slotsOfClosure(lambdaTy);
+  if (recordingDependencies && lambdaTy)
+    if (const LambdaExpr* l = lambdaOf(types.unqualified(lambdaTy)); l && (l->defaultCapture || !l->captures.empty()))
+      tellSlots(types.unqualified(lambdaTy), slotsTold(slots));
+  return slots;
+}
+
+auto GlobalScope::Impl::slotsTold(const std::optional<std::vector<ClosureSlot>>& slots) -> std::vector<const void*>
+{
+  std::vector<const void*> told;
+  if (slots)
+  {
+    told.push_back(reinterpret_cast<const void*>(uintptr_t(1))); // (known, as no list with nothing in it is)
+    for (const ClosureSlot& s : *slots)
+      told.push_back(s.byRef ? nullptr : s.type);
+  }
+  return told;
+}
+
+auto GlobalScope::Impl::slotsOfClosure(const Ty* lambdaTy) -> std::optional<std::vector<ClosureSlot>>
+{
   LambdaExpr* l = lambdaTy ? lambdaOf(types.unqualified(lambdaTy)) : nullptr;
   if (!l)
     return std::nullopt;

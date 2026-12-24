@@ -1,0 +1,984 @@
+// spec: A template that is given a lambda and measures it (its size in an `if constexpr`, a constraint, a constant template or a class's
+// spec: member, whether it can be copied as bytes) follows what the lambda holds when an edit of another file gives a captured local another
+// spec: type: the lambda's own type stays, as its text does. Until 2026-12-23 a compile server's build kept the size that the template had
+// spec: measured, without a message, until the next full build: std::Function kept a lambda that had grown in the bytes of the old one
+//--- step: the program
+i32 main()
+{
+  std::println("", ofBranch(), " ", ofTrait(), " ", ofConstant(), " ", ofConstraint());
+  std::println("", ofMember(), " ", ofFunction(), " ", initial, " ", byName);
+  return 0;
+}
+// expect: 1 1 2 1
+// expect: 4 8 2 4
+//--- file: tools.kpp
+struct Small { i32 v = 1; };
+struct Large { i64 v[9] = {1, 2, 3, 4, 5, 6, 7, 8, 9}; };
+template<typename F>
+i32 branched(const F&)
+{
+  if constexpr (sizeof(F) > 4)
+    return 1000;
+  else
+    return 1;
+}
+template<typename F>
+i32 copied(const F&) { return std::isTriviallyCopyable<F> ? 1 : 2; }
+template<typename F>
+constexpr i32 BYTES = i32(sizeof(F));
+template<typename F>
+i32 counted(const F&) { return BYTES<F>; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) <= 4) { return 1; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) > 4) { return 2; }
+template<typename F>
+struct Kept
+{
+  F f;
+  u8 more = 1;
+};
+template<typename F>
+i32 kept(const F& f)
+{
+  Kept<F> k{f};
+  return i32(sizeof(k));
+}
+//--- file: types.kpp
+i16 branchLevel() { return 5; }
+i32 traitLevel() { return 5; }
+i16 constantLevel() { return 5; }
+i16 constraintLevel() { return 5; }
+i16 memberLevel() { return 5; }
+Small functionLevel() { return Small(); }
+i16 initialLevel() { return 5; }
+i16 nameLevel() { return 5; }
+//--- file: used.kpp
+// Each gives a lambda to a template that measures it, whose capture is of a type that another file gives.
+i32 ofBranch()
+{
+  auto level = branchLevel();
+  return branched([level] { return i32(sizeof(level)); });
+}
+i32 ofTrait()
+{
+  auto level = traitLevel();
+  return copied([level] { return i32(sizeof(level)); });
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}
+i32 ofConstraint()
+{
+  auto level = constraintLevel();
+  return overloaded([level] { return i32(sizeof(level)); });
+}
+i32 ofMember()
+{
+  auto level = memberLevel();
+  return kept([level] { return i32(sizeof(level)); });
+}
+i32 ofFunction()
+{
+  auto level = functionLevel();
+  std::Function<i32()> f = [level] { return i32(sizeof(level)); };
+  std::Function<i32()> g = f;
+  return f() + g();
+}
+// (in a variable's initializer that is a constant: no function's code makes the lambda)
+i32 initial = []
+{
+  auto level = initialLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}();
+// (what the lambda holds by itself, as its body names it)
+i32 byName = []
+{
+  auto level = nameLevel();
+  i32 more = 7;
+  return counted([=] { if constexpr (sizeof(level) > 4) return more + i32(level); else return more; });
+}();
+//--- step: one that an if constexpr measures
+i32 main()
+{
+  std::println("", ofBranch(), " ", ofTrait(), " ", ofConstant(), " ", ofConstraint());
+  std::println("", ofMember(), " ", ofFunction(), " ", initial, " ", byName);
+  return 0;
+}
+// expect: 1000 1 2 1
+// expect: 4 8 2 4
+//--- file: tools.kpp
+struct Small { i32 v = 1; };
+struct Large { i64 v[9] = {1, 2, 3, 4, 5, 6, 7, 8, 9}; };
+template<typename F>
+i32 branched(const F&)
+{
+  if constexpr (sizeof(F) > 4)
+    return 1000;
+  else
+    return 1;
+}
+template<typename F>
+i32 copied(const F&) { return std::isTriviallyCopyable<F> ? 1 : 2; }
+template<typename F>
+constexpr i32 BYTES = i32(sizeof(F));
+template<typename F>
+i32 counted(const F&) { return BYTES<F>; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) <= 4) { return 1; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) > 4) { return 2; }
+template<typename F>
+struct Kept
+{
+  F f;
+  u8 more = 1;
+};
+template<typename F>
+i32 kept(const F& f)
+{
+  Kept<F> k{f};
+  return i32(sizeof(k));
+}
+//--- file: types.kpp
+i64 branchLevel() { return 5; }
+i32 traitLevel() { return 5; }
+i16 constantLevel() { return 5; }
+i16 constraintLevel() { return 5; }
+i16 memberLevel() { return 5; }
+Small functionLevel() { return Small(); }
+i16 initialLevel() { return 5; }
+i16 nameLevel() { return 5; }
+//--- file: used.kpp
+// Each gives a lambda to a template that measures it, whose capture is of a type that another file gives.
+i32 ofBranch()
+{
+  auto level = branchLevel();
+  return branched([level] { return i32(sizeof(level)); });
+}
+i32 ofTrait()
+{
+  auto level = traitLevel();
+  return copied([level] { return i32(sizeof(level)); });
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}
+i32 ofConstraint()
+{
+  auto level = constraintLevel();
+  return overloaded([level] { return i32(sizeof(level)); });
+}
+i32 ofMember()
+{
+  auto level = memberLevel();
+  return kept([level] { return i32(sizeof(level)); });
+}
+i32 ofFunction()
+{
+  auto level = functionLevel();
+  std::Function<i32()> f = [level] { return i32(sizeof(level)); };
+  std::Function<i32()> g = f;
+  return f() + g();
+}
+// (in a variable's initializer that is a constant: no function's code makes the lambda)
+i32 initial = []
+{
+  auto level = initialLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}();
+// (what the lambda holds by itself, as its body names it)
+i32 byName = []
+{
+  auto level = nameLevel();
+  i32 more = 7;
+  return counted([=] { if constexpr (sizeof(level) > 4) return more + i32(level); else return more; });
+}();
+//--- step: one that a trait asks about
+i32 main()
+{
+  std::println("", ofBranch(), " ", ofTrait(), " ", ofConstant(), " ", ofConstraint());
+  std::println("", ofMember(), " ", ofFunction(), " ", initial, " ", byName);
+  return 0;
+}
+// expect: 1000 2 2 1
+// expect: 4 8 2 4
+//--- file: tools.kpp
+struct Small { i32 v = 1; };
+struct Large { i64 v[9] = {1, 2, 3, 4, 5, 6, 7, 8, 9}; };
+template<typename F>
+i32 branched(const F&)
+{
+  if constexpr (sizeof(F) > 4)
+    return 1000;
+  else
+    return 1;
+}
+template<typename F>
+i32 copied(const F&) { return std::isTriviallyCopyable<F> ? 1 : 2; }
+template<typename F>
+constexpr i32 BYTES = i32(sizeof(F));
+template<typename F>
+i32 counted(const F&) { return BYTES<F>; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) <= 4) { return 1; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) > 4) { return 2; }
+template<typename F>
+struct Kept
+{
+  F f;
+  u8 more = 1;
+};
+template<typename F>
+i32 kept(const F& f)
+{
+  Kept<F> k{f};
+  return i32(sizeof(k));
+}
+//--- file: types.kpp
+i64 branchLevel() { return 5; }
+std::String traitLevel() { return "five"; }
+i16 constantLevel() { return 5; }
+i16 constraintLevel() { return 5; }
+i16 memberLevel() { return 5; }
+Small functionLevel() { return Small(); }
+i16 initialLevel() { return 5; }
+i16 nameLevel() { return 5; }
+//--- file: used.kpp
+// Each gives a lambda to a template that measures it, whose capture is of a type that another file gives.
+i32 ofBranch()
+{
+  auto level = branchLevel();
+  return branched([level] { return i32(sizeof(level)); });
+}
+i32 ofTrait()
+{
+  auto level = traitLevel();
+  return copied([level] { return i32(sizeof(level)); });
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}
+i32 ofConstraint()
+{
+  auto level = constraintLevel();
+  return overloaded([level] { return i32(sizeof(level)); });
+}
+i32 ofMember()
+{
+  auto level = memberLevel();
+  return kept([level] { return i32(sizeof(level)); });
+}
+i32 ofFunction()
+{
+  auto level = functionLevel();
+  std::Function<i32()> f = [level] { return i32(sizeof(level)); };
+  std::Function<i32()> g = f;
+  return f() + g();
+}
+// (in a variable's initializer that is a constant: no function's code makes the lambda)
+i32 initial = []
+{
+  auto level = initialLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}();
+// (what the lambda holds by itself, as its body names it)
+i32 byName = []
+{
+  auto level = nameLevel();
+  i32 more = 7;
+  return counted([=] { if constexpr (sizeof(level) > 4) return more + i32(level); else return more; });
+}();
+//--- step: one that a constant template measures
+i32 main()
+{
+  std::println("", ofBranch(), " ", ofTrait(), " ", ofConstant(), " ", ofConstraint());
+  std::println("", ofMember(), " ", ofFunction(), " ", initial, " ", byName);
+  return 0;
+}
+// expect: 1000 2 8 1
+// expect: 4 8 2 4
+//--- file: tools.kpp
+struct Small { i32 v = 1; };
+struct Large { i64 v[9] = {1, 2, 3, 4, 5, 6, 7, 8, 9}; };
+template<typename F>
+i32 branched(const F&)
+{
+  if constexpr (sizeof(F) > 4)
+    return 1000;
+  else
+    return 1;
+}
+template<typename F>
+i32 copied(const F&) { return std::isTriviallyCopyable<F> ? 1 : 2; }
+template<typename F>
+constexpr i32 BYTES = i32(sizeof(F));
+template<typename F>
+i32 counted(const F&) { return BYTES<F>; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) <= 4) { return 1; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) > 4) { return 2; }
+template<typename F>
+struct Kept
+{
+  F f;
+  u8 more = 1;
+};
+template<typename F>
+i32 kept(const F& f)
+{
+  Kept<F> k{f};
+  return i32(sizeof(k));
+}
+//--- file: types.kpp
+i64 branchLevel() { return 5; }
+std::String traitLevel() { return "five"; }
+i64 constantLevel() { return 5; }
+i16 constraintLevel() { return 5; }
+i16 memberLevel() { return 5; }
+Small functionLevel() { return Small(); }
+i16 initialLevel() { return 5; }
+i16 nameLevel() { return 5; }
+//--- file: used.kpp
+// Each gives a lambda to a template that measures it, whose capture is of a type that another file gives.
+i32 ofBranch()
+{
+  auto level = branchLevel();
+  return branched([level] { return i32(sizeof(level)); });
+}
+i32 ofTrait()
+{
+  auto level = traitLevel();
+  return copied([level] { return i32(sizeof(level)); });
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}
+i32 ofConstraint()
+{
+  auto level = constraintLevel();
+  return overloaded([level] { return i32(sizeof(level)); });
+}
+i32 ofMember()
+{
+  auto level = memberLevel();
+  return kept([level] { return i32(sizeof(level)); });
+}
+i32 ofFunction()
+{
+  auto level = functionLevel();
+  std::Function<i32()> f = [level] { return i32(sizeof(level)); };
+  std::Function<i32()> g = f;
+  return f() + g();
+}
+// (in a variable's initializer that is a constant: no function's code makes the lambda)
+i32 initial = []
+{
+  auto level = initialLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}();
+// (what the lambda holds by itself, as its body names it)
+i32 byName = []
+{
+  auto level = nameLevel();
+  i32 more = 7;
+  return counted([=] { if constexpr (sizeof(level) > 4) return more + i32(level); else return more; });
+}();
+//--- step: one that a constraint measures
+i32 main()
+{
+  std::println("", ofBranch(), " ", ofTrait(), " ", ofConstant(), " ", ofConstraint());
+  std::println("", ofMember(), " ", ofFunction(), " ", initial, " ", byName);
+  return 0;
+}
+// expect: 1000 2 8 2
+// expect: 4 8 2 4
+//--- file: tools.kpp
+struct Small { i32 v = 1; };
+struct Large { i64 v[9] = {1, 2, 3, 4, 5, 6, 7, 8, 9}; };
+template<typename F>
+i32 branched(const F&)
+{
+  if constexpr (sizeof(F) > 4)
+    return 1000;
+  else
+    return 1;
+}
+template<typename F>
+i32 copied(const F&) { return std::isTriviallyCopyable<F> ? 1 : 2; }
+template<typename F>
+constexpr i32 BYTES = i32(sizeof(F));
+template<typename F>
+i32 counted(const F&) { return BYTES<F>; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) <= 4) { return 1; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) > 4) { return 2; }
+template<typename F>
+struct Kept
+{
+  F f;
+  u8 more = 1;
+};
+template<typename F>
+i32 kept(const F& f)
+{
+  Kept<F> k{f};
+  return i32(sizeof(k));
+}
+//--- file: types.kpp
+i64 branchLevel() { return 5; }
+std::String traitLevel() { return "five"; }
+i64 constantLevel() { return 5; }
+i64 constraintLevel() { return 5; }
+i16 memberLevel() { return 5; }
+Small functionLevel() { return Small(); }
+i16 initialLevel() { return 5; }
+i16 nameLevel() { return 5; }
+//--- file: used.kpp
+// Each gives a lambda to a template that measures it, whose capture is of a type that another file gives.
+i32 ofBranch()
+{
+  auto level = branchLevel();
+  return branched([level] { return i32(sizeof(level)); });
+}
+i32 ofTrait()
+{
+  auto level = traitLevel();
+  return copied([level] { return i32(sizeof(level)); });
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}
+i32 ofConstraint()
+{
+  auto level = constraintLevel();
+  return overloaded([level] { return i32(sizeof(level)); });
+}
+i32 ofMember()
+{
+  auto level = memberLevel();
+  return kept([level] { return i32(sizeof(level)); });
+}
+i32 ofFunction()
+{
+  auto level = functionLevel();
+  std::Function<i32()> f = [level] { return i32(sizeof(level)); };
+  std::Function<i32()> g = f;
+  return f() + g();
+}
+// (in a variable's initializer that is a constant: no function's code makes the lambda)
+i32 initial = []
+{
+  auto level = initialLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}();
+// (what the lambda holds by itself, as its body names it)
+i32 byName = []
+{
+  auto level = nameLevel();
+  i32 more = 7;
+  return counted([=] { if constexpr (sizeof(level) > 4) return more + i32(level); else return more; });
+}();
+//--- step: one that a class template holds
+i32 main()
+{
+  std::println("", ofBranch(), " ", ofTrait(), " ", ofConstant(), " ", ofConstraint());
+  std::println("", ofMember(), " ", ofFunction(), " ", initial, " ", byName);
+  return 0;
+}
+// expect: 1000 2 8 2
+// expect: 16 8 2 4
+//--- file: tools.kpp
+struct Small { i32 v = 1; };
+struct Large { i64 v[9] = {1, 2, 3, 4, 5, 6, 7, 8, 9}; };
+template<typename F>
+i32 branched(const F&)
+{
+  if constexpr (sizeof(F) > 4)
+    return 1000;
+  else
+    return 1;
+}
+template<typename F>
+i32 copied(const F&) { return std::isTriviallyCopyable<F> ? 1 : 2; }
+template<typename F>
+constexpr i32 BYTES = i32(sizeof(F));
+template<typename F>
+i32 counted(const F&) { return BYTES<F>; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) <= 4) { return 1; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) > 4) { return 2; }
+template<typename F>
+struct Kept
+{
+  F f;
+  u8 more = 1;
+};
+template<typename F>
+i32 kept(const F& f)
+{
+  Kept<F> k{f};
+  return i32(sizeof(k));
+}
+//--- file: types.kpp
+i64 branchLevel() { return 5; }
+std::String traitLevel() { return "five"; }
+i64 constantLevel() { return 5; }
+i64 constraintLevel() { return 5; }
+i64 memberLevel() { return 5; }
+Small functionLevel() { return Small(); }
+i16 initialLevel() { return 5; }
+i16 nameLevel() { return 5; }
+//--- file: used.kpp
+// Each gives a lambda to a template that measures it, whose capture is of a type that another file gives.
+i32 ofBranch()
+{
+  auto level = branchLevel();
+  return branched([level] { return i32(sizeof(level)); });
+}
+i32 ofTrait()
+{
+  auto level = traitLevel();
+  return copied([level] { return i32(sizeof(level)); });
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}
+i32 ofConstraint()
+{
+  auto level = constraintLevel();
+  return overloaded([level] { return i32(sizeof(level)); });
+}
+i32 ofMember()
+{
+  auto level = memberLevel();
+  return kept([level] { return i32(sizeof(level)); });
+}
+i32 ofFunction()
+{
+  auto level = functionLevel();
+  std::Function<i32()> f = [level] { return i32(sizeof(level)); };
+  std::Function<i32()> g = f;
+  return f() + g();
+}
+// (in a variable's initializer that is a constant: no function's code makes the lambda)
+i32 initial = []
+{
+  auto level = initialLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}();
+// (what the lambda holds by itself, as its body names it)
+i32 byName = []
+{
+  auto level = nameLevel();
+  i32 more = 7;
+  return counted([=] { if constexpr (sizeof(level) > 4) return more + i32(level); else return more; });
+}();
+//--- step: one that std::Function holds
+i32 main()
+{
+  std::println("", ofBranch(), " ", ofTrait(), " ", ofConstant(), " ", ofConstraint());
+  std::println("", ofMember(), " ", ofFunction(), " ", initial, " ", byName);
+  return 0;
+}
+// expect: 1000 2 8 2
+// expect: 16 144 2 4
+//--- file: tools.kpp
+struct Small { i32 v = 1; };
+struct Large { i64 v[9] = {1, 2, 3, 4, 5, 6, 7, 8, 9}; };
+template<typename F>
+i32 branched(const F&)
+{
+  if constexpr (sizeof(F) > 4)
+    return 1000;
+  else
+    return 1;
+}
+template<typename F>
+i32 copied(const F&) { return std::isTriviallyCopyable<F> ? 1 : 2; }
+template<typename F>
+constexpr i32 BYTES = i32(sizeof(F));
+template<typename F>
+i32 counted(const F&) { return BYTES<F>; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) <= 4) { return 1; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) > 4) { return 2; }
+template<typename F>
+struct Kept
+{
+  F f;
+  u8 more = 1;
+};
+template<typename F>
+i32 kept(const F& f)
+{
+  Kept<F> k{f};
+  return i32(sizeof(k));
+}
+//--- file: types.kpp
+i64 branchLevel() { return 5; }
+std::String traitLevel() { return "five"; }
+i64 constantLevel() { return 5; }
+i64 constraintLevel() { return 5; }
+i64 memberLevel() { return 5; }
+Large functionLevel() { return Large(); }
+i16 initialLevel() { return 5; }
+i16 nameLevel() { return 5; }
+//--- file: used.kpp
+// Each gives a lambda to a template that measures it, whose capture is of a type that another file gives.
+i32 ofBranch()
+{
+  auto level = branchLevel();
+  return branched([level] { return i32(sizeof(level)); });
+}
+i32 ofTrait()
+{
+  auto level = traitLevel();
+  return copied([level] { return i32(sizeof(level)); });
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}
+i32 ofConstraint()
+{
+  auto level = constraintLevel();
+  return overloaded([level] { return i32(sizeof(level)); });
+}
+i32 ofMember()
+{
+  auto level = memberLevel();
+  return kept([level] { return i32(sizeof(level)); });
+}
+i32 ofFunction()
+{
+  auto level = functionLevel();
+  std::Function<i32()> f = [level] { return i32(sizeof(level)); };
+  std::Function<i32()> g = f;
+  return f() + g();
+}
+// (in a variable's initializer that is a constant: no function's code makes the lambda)
+i32 initial = []
+{
+  auto level = initialLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}();
+// (what the lambda holds by itself, as its body names it)
+i32 byName = []
+{
+  auto level = nameLevel();
+  i32 more = 7;
+  return counted([=] { if constexpr (sizeof(level) > 4) return more + i32(level); else return more; });
+}();
+//--- step: one in a constant initializer
+i32 main()
+{
+  std::println("", ofBranch(), " ", ofTrait(), " ", ofConstant(), " ", ofConstraint());
+  std::println("", ofMember(), " ", ofFunction(), " ", initial, " ", byName);
+  return 0;
+}
+// expect: 1000 2 8 2
+// expect: 16 144 8 4
+//--- file: tools.kpp
+struct Small { i32 v = 1; };
+struct Large { i64 v[9] = {1, 2, 3, 4, 5, 6, 7, 8, 9}; };
+template<typename F>
+i32 branched(const F&)
+{
+  if constexpr (sizeof(F) > 4)
+    return 1000;
+  else
+    return 1;
+}
+template<typename F>
+i32 copied(const F&) { return std::isTriviallyCopyable<F> ? 1 : 2; }
+template<typename F>
+constexpr i32 BYTES = i32(sizeof(F));
+template<typename F>
+i32 counted(const F&) { return BYTES<F>; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) <= 4) { return 1; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) > 4) { return 2; }
+template<typename F>
+struct Kept
+{
+  F f;
+  u8 more = 1;
+};
+template<typename F>
+i32 kept(const F& f)
+{
+  Kept<F> k{f};
+  return i32(sizeof(k));
+}
+//--- file: types.kpp
+i64 branchLevel() { return 5; }
+std::String traitLevel() { return "five"; }
+i64 constantLevel() { return 5; }
+i64 constraintLevel() { return 5; }
+i64 memberLevel() { return 5; }
+Large functionLevel() { return Large(); }
+i64 initialLevel() { return 5; }
+i16 nameLevel() { return 5; }
+//--- file: used.kpp
+// Each gives a lambda to a template that measures it, whose capture is of a type that another file gives.
+i32 ofBranch()
+{
+  auto level = branchLevel();
+  return branched([level] { return i32(sizeof(level)); });
+}
+i32 ofTrait()
+{
+  auto level = traitLevel();
+  return copied([level] { return i32(sizeof(level)); });
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}
+i32 ofConstraint()
+{
+  auto level = constraintLevel();
+  return overloaded([level] { return i32(sizeof(level)); });
+}
+i32 ofMember()
+{
+  auto level = memberLevel();
+  return kept([level] { return i32(sizeof(level)); });
+}
+i32 ofFunction()
+{
+  auto level = functionLevel();
+  std::Function<i32()> f = [level] { return i32(sizeof(level)); };
+  std::Function<i32()> g = f;
+  return f() + g();
+}
+// (in a variable's initializer that is a constant: no function's code makes the lambda)
+i32 initial = []
+{
+  auto level = initialLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}();
+// (what the lambda holds by itself, as its body names it)
+i32 byName = []
+{
+  auto level = nameLevel();
+  i32 more = 7;
+  return counted([=] { if constexpr (sizeof(level) > 4) return more + i32(level); else return more; });
+}();
+//--- step: one there that holds what its body names
+i32 main()
+{
+  std::println("", ofBranch(), " ", ofTrait(), " ", ofConstant(), " ", ofConstraint());
+  std::println("", ofMember(), " ", ofFunction(), " ", initial, " ", byName);
+  return 0;
+}
+// expect: 1000 2 8 2
+// expect: 16 144 8 16
+//--- file: tools.kpp
+struct Small { i32 v = 1; };
+struct Large { i64 v[9] = {1, 2, 3, 4, 5, 6, 7, 8, 9}; };
+template<typename F>
+i32 branched(const F&)
+{
+  if constexpr (sizeof(F) > 4)
+    return 1000;
+  else
+    return 1;
+}
+template<typename F>
+i32 copied(const F&) { return std::isTriviallyCopyable<F> ? 1 : 2; }
+template<typename F>
+constexpr i32 BYTES = i32(sizeof(F));
+template<typename F>
+i32 counted(const F&) { return BYTES<F>; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) <= 4) { return 1; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) > 4) { return 2; }
+template<typename F>
+struct Kept
+{
+  F f;
+  u8 more = 1;
+};
+template<typename F>
+i32 kept(const F& f)
+{
+  Kept<F> k{f};
+  return i32(sizeof(k));
+}
+//--- file: types.kpp
+i64 branchLevel() { return 5; }
+std::String traitLevel() { return "five"; }
+i64 constantLevel() { return 5; }
+i64 constraintLevel() { return 5; }
+i64 memberLevel() { return 5; }
+Large functionLevel() { return Large(); }
+i64 initialLevel() { return 5; }
+i64 nameLevel() { return 5; }
+//--- file: used.kpp
+// Each gives a lambda to a template that measures it, whose capture is of a type that another file gives.
+i32 ofBranch()
+{
+  auto level = branchLevel();
+  return branched([level] { return i32(sizeof(level)); });
+}
+i32 ofTrait()
+{
+  auto level = traitLevel();
+  return copied([level] { return i32(sizeof(level)); });
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}
+i32 ofConstraint()
+{
+  auto level = constraintLevel();
+  return overloaded([level] { return i32(sizeof(level)); });
+}
+i32 ofMember()
+{
+  auto level = memberLevel();
+  return kept([level] { return i32(sizeof(level)); });
+}
+i32 ofFunction()
+{
+  auto level = functionLevel();
+  std::Function<i32()> f = [level] { return i32(sizeof(level)); };
+  std::Function<i32()> g = f;
+  return f() + g();
+}
+// (in a variable's initializer that is a constant: no function's code makes the lambda)
+i32 initial = []
+{
+  auto level = initialLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}();
+// (what the lambda holds by itself, as its body names it)
+i32 byName = []
+{
+  auto level = nameLevel();
+  i32 more = 7;
+  return counted([=] { if constexpr (sizeof(level) > 4) return more + i32(level); else return more; });
+}();
+//--- step: the constant template's back
+i32 main()
+{
+  std::println("", ofBranch(), " ", ofTrait(), " ", ofConstant(), " ", ofConstraint());
+  std::println("", ofMember(), " ", ofFunction(), " ", initial, " ", byName);
+  return 0;
+}
+// expect: 1000 2 2 2
+// expect: 16 144 8 16
+//--- file: tools.kpp
+struct Small { i32 v = 1; };
+struct Large { i64 v[9] = {1, 2, 3, 4, 5, 6, 7, 8, 9}; };
+template<typename F>
+i32 branched(const F&)
+{
+  if constexpr (sizeof(F) > 4)
+    return 1000;
+  else
+    return 1;
+}
+template<typename F>
+i32 copied(const F&) { return std::isTriviallyCopyable<F> ? 1 : 2; }
+template<typename F>
+constexpr i32 BYTES = i32(sizeof(F));
+template<typename F>
+i32 counted(const F&) { return BYTES<F>; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) <= 4) { return 1; }
+template<typename F>
+i32 overloaded(const F&) requires (sizeof(F) > 4) { return 2; }
+template<typename F>
+struct Kept
+{
+  F f;
+  u8 more = 1;
+};
+template<typename F>
+i32 kept(const F& f)
+{
+  Kept<F> k{f};
+  return i32(sizeof(k));
+}
+//--- file: types.kpp
+i64 branchLevel() { return 5; }
+std::String traitLevel() { return "five"; }
+i16 constantLevel() { return 5; }
+i64 constraintLevel() { return 5; }
+i64 memberLevel() { return 5; }
+Large functionLevel() { return Large(); }
+i64 initialLevel() { return 5; }
+i64 nameLevel() { return 5; }
+//--- file: used.kpp
+// Each gives a lambda to a template that measures it, whose capture is of a type that another file gives.
+i32 ofBranch()
+{
+  auto level = branchLevel();
+  return branched([level] { return i32(sizeof(level)); });
+}
+i32 ofTrait()
+{
+  auto level = traitLevel();
+  return copied([level] { return i32(sizeof(level)); });
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}
+i32 ofConstraint()
+{
+  auto level = constraintLevel();
+  return overloaded([level] { return i32(sizeof(level)); });
+}
+i32 ofMember()
+{
+  auto level = memberLevel();
+  return kept([level] { return i32(sizeof(level)); });
+}
+i32 ofFunction()
+{
+  auto level = functionLevel();
+  std::Function<i32()> f = [level] { return i32(sizeof(level)); };
+  std::Function<i32()> g = f;
+  return f() + g();
+}
+// (in a variable's initializer that is a constant: no function's code makes the lambda)
+i32 initial = []
+{
+  auto level = initialLevel();
+  return counted([level] { return i32(sizeof(level)); });
+}();
+// (what the lambda holds by itself, as its body names it)
+i32 byName = []
+{
+  auto level = nameLevel();
+  i32 more = 7;
+  return counted([=] { if constexpr (sizeof(level) > 4) return more + i32(level); else return more; });
+}();

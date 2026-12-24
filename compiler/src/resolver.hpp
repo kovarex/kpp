@@ -465,6 +465,8 @@ public:
   static bool declaredInCopy(const FunctionDecl* f);
   // Those of them that no code has now count no more. False: nor does an error or a warning that counted by them in the build before.
   bool forgetUses(const std::vector<const void*>& copies);
+  // The copies that the ones in of had before an edit had their instances checked again, each with its one of now.
+  std::unordered_map<const void*, const void*> olderCopies(const std::unordered_set<const void*>& of);
   // How many static_asserts failed in instances' functions that the program does not use (all of them, when no code is generated).
   size_t unusedFailedAsserts();
   // Whether this build generated code (a compile server's kept program: the last build's code
@@ -778,7 +780,7 @@ public:
   // reason it is false. instances: the function and member instances that read them, to be checked
   // again (recheckInstancesOf); without it such an instance makes it false. typedByWalk: the
   // declarations among the reading walks whose type the walk gives (decltype, a deduced auto), to be
-  // compared after the walk (forgetTypesFromWalks); without it such a declaration makes it false.
+  // compared after the walk (typeOfDecl, forgetTypesFromWalks); without it such a declaration makes it false.
   // retyped: the functions whose declared types it forgot, each with the type it had (codegen named the
   // function, and its callers' calls, by it).
   bool invalidateReaders(const std::vector<ChangedName>& changed, const std::vector<const Decl*>& decls, std::vector<const ParsedFile*>& files,
@@ -786,9 +788,9 @@ public:
                          std::vector<const void*>* instances = nullptr, std::vector<const Decl*>* typedByWalk = nullptr,
                          const std::vector<const Decl*>& classes = {}, std::vector<std::pair<const Decl*, const Ty*>>* retyped = nullptr,
                          std::vector<const Ty*>* layouts = nullptr);
-  // Their declared types as they are, then forgotten (with what computing them read): after their
-  // walks, typeOfDecl gives them anew, and a build that changed one is built from scratch.
-  std::vector<const Ty*> forgetTypesFromWalks(const std::vector<const Decl*>& decls);
+  // Their declared types forgotten (with what computing them read): after their walks, typeOfDecl gives them anew, and a build
+  // that changed one is built from scratch.
+  void forgetTypesFromWalks(const std::vector<const Decl*>& decls);
   // What the walks and the instances' checks that read a change decided in their nodes, before they are walked and checked
   // again: the declaration each name and member was found to be, the function each operator, call of an object and subscript
   // calls, each call's template arguments (the walk's annotations). Another computation reads such a decision without a
@@ -805,10 +807,11 @@ public:
     {
       const Decl* walk = nullptr;         // a walk's declaration, or
       const void* instance = nullptr;     // an instance's record (checked again, its body is a new copy)
-      const Decl* ran = nullptr;          // what the evaluator's runs of its body or initializer record (null: none runs)
+      const Node* ran = nullptr;          // what the evaluator's runs of its body or initializer record (null: none runs)
       std::vector<const void*> declared;  // the decisions in the nodes its declared type is made from
       std::vector<const void*> rest;      // in the others (a body, an initializer)
-      std::vector<const void*> shapes;    // what a walk's classes and enumerations are made from (those a body declares)
+      std::vector<std::pair<const Decl*, std::vector<const void*>>> locals; // the classes and enumerations in them, and what each is made of
+      bool ofLocal = false; // the member function of such a class: its decisions, and what the locals are that it names
     };
     std::vector<Unit> units;
   };
@@ -1298,6 +1301,11 @@ public:
   // it (ConstHooks::variable gave both): kept, or computed again with what it reads now.
   std::optional<ConstValue> variableTemplateValueFor(VariableDecl* source, const std::vector<std::pair<Decl*, const Ty*>>& args,
                                                      const ConstHooks& hooks);
+  // The answers that measured a layout (the code generator's, by its hooks) forgotten, all of them: as it lays everything out anew. A
+  // rebuild of a compile server's that gave up may have asked for one with the layouts it had kept (rebuildLLVM). (Until 2026-12-23
+  // `i32 bytes = [] { auto level = made(); return measured([level] { ... }); }();`, whose measured() takes a variable template's value,
+  // kept the size of the lambda that held the old type: spec kpp/server_template_that_measured_a_lambda_follows_what_it_holds.)
+  void forgetMeasuredAnswers();
   // That value as the resolver keeps it, computing nothing (none: not kept, as after an edit of what computing it read).
   std::optional<ConstValue> keptVariableTemplateValue(VariableDecl* source, const std::vector<std::pair<Decl*, const Ty*>>& args);
   // A built-in trait's value for these arguments (ConstHooks::trait gave both) as the resolver keeps it, computing nothing

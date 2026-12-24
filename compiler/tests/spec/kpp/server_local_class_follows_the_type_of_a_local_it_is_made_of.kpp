@@ -1,0 +1,1383 @@
+// spec: A class or an enumeration declared in a function, or in a lambda of a variable's initializer or of a default argument, is made of
+// spec: the locals it names: their types give it `u8 bytes[sizeof(level)]`, a base, an alignment, a bit-field's width, a member's
+// spec: initializer, an enumerator's value. An edit of another file that changes such a type gives the class another make-up, though the
+// spec: function's own text stays. Until 2026-12-23 a compile server's build kept the class, and what was made for it, as it was, without a
+// spec: message, until the next full build
+//--- step: the program
+i32 main()
+{
+  std::println("", ofBytes(), " ", ofAlias(), " ", ofParameter(), " ", ofBase(), " ", ofAlignment(), " ", ofWidth());
+  std::println("", ofInitializer(), " ", ofConstant(), " ", ofEnumeration(), " ", inConstant, " ", inDefault());
+  return 0;
+}
+// expect: 7 42 2 7 7 9
+// expect: 7 7 8 2 2
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+struct Narrow { i16 n = 1; };
+struct Wide { i64 n = 2; i64 more = 3; };
+template<typename T>
+i32 measured(const T&) { return i32(sizeof(T)); }
+template<typename T>
+i32 defaulted() { return T().n; }
+template<typename T>
+i32 constantOf() { return T::N; }
+template<typename E>
+i32 lastOf() { return i32(E::values[E::count - 1]); }
+//--- file: types.kpp
+i16 bytesLevel() { return 5; }
+i16 aliasLevel() { return 5; }
+i16 parameterLevel() { return 5; }
+i16 baseLevel() { return 5; }
+i16 alignmentLevel() { return 5; }
+i16 widthLevel() { return 5; }
+i16 initializerLevel() { return 5; }
+i16 constantLevel() { return 5; }
+i16 enumerationLevel() { return 5; }
+i16 initialLevel() { return 5; }
+i16 defaultLevel() { return 5; }
+//--- file: used.kpp
+// Each declares a class or an enumeration made of a local whose type another file gives.
+i32 ofBytes()
+{
+  auto level = bytesLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return i32(sizeof(Local)) + i32(level);
+}
+i32 ofAlias()
+{
+  auto level = aliasLevel();
+  using Named = decltype(level);
+  struct Local { Named held; u8 more = 1; };
+  Local local{level};
+  return i32(sizeof(local)) * 10 + pick(local.held);
+}
+i32 ofParameter()
+{
+  auto level = parameterLevel();
+  using Named = decltype(level);
+  struct Local { i32 taken(Named n) const { return pick(n); } };
+  return Local().taken(level);
+}
+i32 ofBase()
+{
+  auto level = baseLevel();
+  struct Local : public std::Conditional<(sizeof(level) > 4), Wide, Narrow> {};
+  return measured(Local()) + i32(level);
+}
+i32 ofAlignment()
+{
+  auto level = alignmentLevel();
+  struct alignas(i32(sizeof(level))) Local { u8 n = 1; };
+  return measured(Local()) + i32(level);
+}
+i32 ofWidth()
+{
+  auto level = widthLevel();
+  struct Local { u32 a : i32(sizeof(level)); u32 b : 28; };
+  return measured(Local()) + i32(level);
+}
+i32 ofInitializer()
+{
+  auto level = initializerLevel();
+  struct Local { i32 n = i32(sizeof(level)); };
+  return defaulted<Local>() + i32(level);
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  struct Local { static constexpr i32 N = i32(sizeof(level)); };
+  return constantOf<Local>() + i32(level);
+}
+i32 ofEnumeration()
+{
+  auto level = enumerationLevel();
+  enum class Kind : i32 { Size = i32(sizeof(level)), Other };
+  return lastOf<Kind>() + i32(level);
+}
+i32 inConstant = []
+{
+  auto level = initialLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return measured(Local());
+}();
+i32 inDefault(i32 n = []
+{
+  auto level = defaultLevel();
+  struct Local { i32 size() const { return i32(sizeof(level)); } };
+  return Local().size();
+}()) { return n; }
+//--- step: an array measured by a local of another type
+i32 main()
+{
+  std::println("", ofBytes(), " ", ofAlias(), " ", ofParameter(), " ", ofBase(), " ", ofAlignment(), " ", ofWidth());
+  std::println("", ofInitializer(), " ", ofConstant(), " ", ofEnumeration(), " ", inConstant, " ", inDefault());
+  return 0;
+}
+// expect: 13 42 2 7 7 9
+// expect: 7 7 8 2 2
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+struct Narrow { i16 n = 1; };
+struct Wide { i64 n = 2; i64 more = 3; };
+template<typename T>
+i32 measured(const T&) { return i32(sizeof(T)); }
+template<typename T>
+i32 defaulted() { return T().n; }
+template<typename T>
+i32 constantOf() { return T::N; }
+template<typename E>
+i32 lastOf() { return i32(E::values[E::count - 1]); }
+//--- file: types.kpp
+i64 bytesLevel() { return 5; }
+i16 aliasLevel() { return 5; }
+i16 parameterLevel() { return 5; }
+i16 baseLevel() { return 5; }
+i16 alignmentLevel() { return 5; }
+i16 widthLevel() { return 5; }
+i16 initializerLevel() { return 5; }
+i16 constantLevel() { return 5; }
+i16 enumerationLevel() { return 5; }
+i16 initialLevel() { return 5; }
+i16 defaultLevel() { return 5; }
+//--- file: used.kpp
+// Each declares a class or an enumeration made of a local whose type another file gives.
+i32 ofBytes()
+{
+  auto level = bytesLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return i32(sizeof(Local)) + i32(level);
+}
+i32 ofAlias()
+{
+  auto level = aliasLevel();
+  using Named = decltype(level);
+  struct Local { Named held; u8 more = 1; };
+  Local local{level};
+  return i32(sizeof(local)) * 10 + pick(local.held);
+}
+i32 ofParameter()
+{
+  auto level = parameterLevel();
+  using Named = decltype(level);
+  struct Local { i32 taken(Named n) const { return pick(n); } };
+  return Local().taken(level);
+}
+i32 ofBase()
+{
+  auto level = baseLevel();
+  struct Local : public std::Conditional<(sizeof(level) > 4), Wide, Narrow> {};
+  return measured(Local()) + i32(level);
+}
+i32 ofAlignment()
+{
+  auto level = alignmentLevel();
+  struct alignas(i32(sizeof(level))) Local { u8 n = 1; };
+  return measured(Local()) + i32(level);
+}
+i32 ofWidth()
+{
+  auto level = widthLevel();
+  struct Local { u32 a : i32(sizeof(level)); u32 b : 28; };
+  return measured(Local()) + i32(level);
+}
+i32 ofInitializer()
+{
+  auto level = initializerLevel();
+  struct Local { i32 n = i32(sizeof(level)); };
+  return defaulted<Local>() + i32(level);
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  struct Local { static constexpr i32 N = i32(sizeof(level)); };
+  return constantOf<Local>() + i32(level);
+}
+i32 ofEnumeration()
+{
+  auto level = enumerationLevel();
+  enum class Kind : i32 { Size = i32(sizeof(level)), Other };
+  return lastOf<Kind>() + i32(level);
+}
+i32 inConstant = []
+{
+  auto level = initialLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return measured(Local());
+}();
+i32 inDefault(i32 n = []
+{
+  auto level = defaultLevel();
+  struct Local { i32 size() const { return i32(sizeof(level)); } };
+  return Local().size();
+}()) { return n; }
+//--- step: a member of a local alias of another type
+i32 main()
+{
+  std::println("", ofBytes(), " ", ofAlias(), " ", ofParameter(), " ", ofBase(), " ", ofAlignment(), " ", ofWidth());
+  std::println("", ofInitializer(), " ", ofConstant(), " ", ofEnumeration(), " ", inConstant, " ", inDefault());
+  return 0;
+}
+// expect: 13 164 2 7 7 9
+// expect: 7 7 8 2 2
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+struct Narrow { i16 n = 1; };
+struct Wide { i64 n = 2; i64 more = 3; };
+template<typename T>
+i32 measured(const T&) { return i32(sizeof(T)); }
+template<typename T>
+i32 defaulted() { return T().n; }
+template<typename T>
+i32 constantOf() { return T::N; }
+template<typename E>
+i32 lastOf() { return i32(E::values[E::count - 1]); }
+//--- file: types.kpp
+i64 bytesLevel() { return 5; }
+i64 aliasLevel() { return 5; }
+i16 parameterLevel() { return 5; }
+i16 baseLevel() { return 5; }
+i16 alignmentLevel() { return 5; }
+i16 widthLevel() { return 5; }
+i16 initializerLevel() { return 5; }
+i16 constantLevel() { return 5; }
+i16 enumerationLevel() { return 5; }
+i16 initialLevel() { return 5; }
+i16 defaultLevel() { return 5; }
+//--- file: used.kpp
+// Each declares a class or an enumeration made of a local whose type another file gives.
+i32 ofBytes()
+{
+  auto level = bytesLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return i32(sizeof(Local)) + i32(level);
+}
+i32 ofAlias()
+{
+  auto level = aliasLevel();
+  using Named = decltype(level);
+  struct Local { Named held; u8 more = 1; };
+  Local local{level};
+  return i32(sizeof(local)) * 10 + pick(local.held);
+}
+i32 ofParameter()
+{
+  auto level = parameterLevel();
+  using Named = decltype(level);
+  struct Local { i32 taken(Named n) const { return pick(n); } };
+  return Local().taken(level);
+}
+i32 ofBase()
+{
+  auto level = baseLevel();
+  struct Local : public std::Conditional<(sizeof(level) > 4), Wide, Narrow> {};
+  return measured(Local()) + i32(level);
+}
+i32 ofAlignment()
+{
+  auto level = alignmentLevel();
+  struct alignas(i32(sizeof(level))) Local { u8 n = 1; };
+  return measured(Local()) + i32(level);
+}
+i32 ofWidth()
+{
+  auto level = widthLevel();
+  struct Local { u32 a : i32(sizeof(level)); u32 b : 28; };
+  return measured(Local()) + i32(level);
+}
+i32 ofInitializer()
+{
+  auto level = initializerLevel();
+  struct Local { i32 n = i32(sizeof(level)); };
+  return defaulted<Local>() + i32(level);
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  struct Local { static constexpr i32 N = i32(sizeof(level)); };
+  return constantOf<Local>() + i32(level);
+}
+i32 ofEnumeration()
+{
+  auto level = enumerationLevel();
+  enum class Kind : i32 { Size = i32(sizeof(level)), Other };
+  return lastOf<Kind>() + i32(level);
+}
+i32 inConstant = []
+{
+  auto level = initialLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return measured(Local());
+}();
+i32 inDefault(i32 n = []
+{
+  auto level = defaultLevel();
+  struct Local { i32 size() const { return i32(sizeof(level)); } };
+  return Local().size();
+}()) { return n; }
+//--- step: a parameter of one
+i32 main()
+{
+  std::println("", ofBytes(), " ", ofAlias(), " ", ofParameter(), " ", ofBase(), " ", ofAlignment(), " ", ofWidth());
+  std::println("", ofInitializer(), " ", ofConstant(), " ", ofEnumeration(), " ", inConstant, " ", inDefault());
+  return 0;
+}
+// expect: 13 164 4 7 7 9
+// expect: 7 7 8 2 2
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+struct Narrow { i16 n = 1; };
+struct Wide { i64 n = 2; i64 more = 3; };
+template<typename T>
+i32 measured(const T&) { return i32(sizeof(T)); }
+template<typename T>
+i32 defaulted() { return T().n; }
+template<typename T>
+i32 constantOf() { return T::N; }
+template<typename E>
+i32 lastOf() { return i32(E::values[E::count - 1]); }
+//--- file: types.kpp
+i64 bytesLevel() { return 5; }
+i64 aliasLevel() { return 5; }
+i64 parameterLevel() { return 5; }
+i16 baseLevel() { return 5; }
+i16 alignmentLevel() { return 5; }
+i16 widthLevel() { return 5; }
+i16 initializerLevel() { return 5; }
+i16 constantLevel() { return 5; }
+i16 enumerationLevel() { return 5; }
+i16 initialLevel() { return 5; }
+i16 defaultLevel() { return 5; }
+//--- file: used.kpp
+// Each declares a class or an enumeration made of a local whose type another file gives.
+i32 ofBytes()
+{
+  auto level = bytesLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return i32(sizeof(Local)) + i32(level);
+}
+i32 ofAlias()
+{
+  auto level = aliasLevel();
+  using Named = decltype(level);
+  struct Local { Named held; u8 more = 1; };
+  Local local{level};
+  return i32(sizeof(local)) * 10 + pick(local.held);
+}
+i32 ofParameter()
+{
+  auto level = parameterLevel();
+  using Named = decltype(level);
+  struct Local { i32 taken(Named n) const { return pick(n); } };
+  return Local().taken(level);
+}
+i32 ofBase()
+{
+  auto level = baseLevel();
+  struct Local : public std::Conditional<(sizeof(level) > 4), Wide, Narrow> {};
+  return measured(Local()) + i32(level);
+}
+i32 ofAlignment()
+{
+  auto level = alignmentLevel();
+  struct alignas(i32(sizeof(level))) Local { u8 n = 1; };
+  return measured(Local()) + i32(level);
+}
+i32 ofWidth()
+{
+  auto level = widthLevel();
+  struct Local { u32 a : i32(sizeof(level)); u32 b : 28; };
+  return measured(Local()) + i32(level);
+}
+i32 ofInitializer()
+{
+  auto level = initializerLevel();
+  struct Local { i32 n = i32(sizeof(level)); };
+  return defaulted<Local>() + i32(level);
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  struct Local { static constexpr i32 N = i32(sizeof(level)); };
+  return constantOf<Local>() + i32(level);
+}
+i32 ofEnumeration()
+{
+  auto level = enumerationLevel();
+  enum class Kind : i32 { Size = i32(sizeof(level)), Other };
+  return lastOf<Kind>() + i32(level);
+}
+i32 inConstant = []
+{
+  auto level = initialLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return measured(Local());
+}();
+i32 inDefault(i32 n = []
+{
+  auto level = defaultLevel();
+  struct Local { i32 size() const { return i32(sizeof(level)); } };
+  return Local().size();
+}()) { return n; }
+//--- step: a base chosen by one
+i32 main()
+{
+  std::println("", ofBytes(), " ", ofAlias(), " ", ofParameter(), " ", ofBase(), " ", ofAlignment(), " ", ofWidth());
+  std::println("", ofInitializer(), " ", ofConstant(), " ", ofEnumeration(), " ", inConstant, " ", inDefault());
+  return 0;
+}
+// expect: 13 164 4 21 7 9
+// expect: 7 7 8 2 2
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+struct Narrow { i16 n = 1; };
+struct Wide { i64 n = 2; i64 more = 3; };
+template<typename T>
+i32 measured(const T&) { return i32(sizeof(T)); }
+template<typename T>
+i32 defaulted() { return T().n; }
+template<typename T>
+i32 constantOf() { return T::N; }
+template<typename E>
+i32 lastOf() { return i32(E::values[E::count - 1]); }
+//--- file: types.kpp
+i64 bytesLevel() { return 5; }
+i64 aliasLevel() { return 5; }
+i64 parameterLevel() { return 5; }
+i64 baseLevel() { return 5; }
+i16 alignmentLevel() { return 5; }
+i16 widthLevel() { return 5; }
+i16 initializerLevel() { return 5; }
+i16 constantLevel() { return 5; }
+i16 enumerationLevel() { return 5; }
+i16 initialLevel() { return 5; }
+i16 defaultLevel() { return 5; }
+//--- file: used.kpp
+// Each declares a class or an enumeration made of a local whose type another file gives.
+i32 ofBytes()
+{
+  auto level = bytesLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return i32(sizeof(Local)) + i32(level);
+}
+i32 ofAlias()
+{
+  auto level = aliasLevel();
+  using Named = decltype(level);
+  struct Local { Named held; u8 more = 1; };
+  Local local{level};
+  return i32(sizeof(local)) * 10 + pick(local.held);
+}
+i32 ofParameter()
+{
+  auto level = parameterLevel();
+  using Named = decltype(level);
+  struct Local { i32 taken(Named n) const { return pick(n); } };
+  return Local().taken(level);
+}
+i32 ofBase()
+{
+  auto level = baseLevel();
+  struct Local : public std::Conditional<(sizeof(level) > 4), Wide, Narrow> {};
+  return measured(Local()) + i32(level);
+}
+i32 ofAlignment()
+{
+  auto level = alignmentLevel();
+  struct alignas(i32(sizeof(level))) Local { u8 n = 1; };
+  return measured(Local()) + i32(level);
+}
+i32 ofWidth()
+{
+  auto level = widthLevel();
+  struct Local { u32 a : i32(sizeof(level)); u32 b : 28; };
+  return measured(Local()) + i32(level);
+}
+i32 ofInitializer()
+{
+  auto level = initializerLevel();
+  struct Local { i32 n = i32(sizeof(level)); };
+  return defaulted<Local>() + i32(level);
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  struct Local { static constexpr i32 N = i32(sizeof(level)); };
+  return constantOf<Local>() + i32(level);
+}
+i32 ofEnumeration()
+{
+  auto level = enumerationLevel();
+  enum class Kind : i32 { Size = i32(sizeof(level)), Other };
+  return lastOf<Kind>() + i32(level);
+}
+i32 inConstant = []
+{
+  auto level = initialLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return measured(Local());
+}();
+i32 inDefault(i32 n = []
+{
+  auto level = defaultLevel();
+  struct Local { i32 size() const { return i32(sizeof(level)); } };
+  return Local().size();
+}()) { return n; }
+//--- step: an alignment
+i32 main()
+{
+  std::println("", ofBytes(), " ", ofAlias(), " ", ofParameter(), " ", ofBase(), " ", ofAlignment(), " ", ofWidth());
+  std::println("", ofInitializer(), " ", ofConstant(), " ", ofEnumeration(), " ", inConstant, " ", inDefault());
+  return 0;
+}
+// expect: 13 164 4 21 13 9
+// expect: 7 7 8 2 2
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+struct Narrow { i16 n = 1; };
+struct Wide { i64 n = 2; i64 more = 3; };
+template<typename T>
+i32 measured(const T&) { return i32(sizeof(T)); }
+template<typename T>
+i32 defaulted() { return T().n; }
+template<typename T>
+i32 constantOf() { return T::N; }
+template<typename E>
+i32 lastOf() { return i32(E::values[E::count - 1]); }
+//--- file: types.kpp
+i64 bytesLevel() { return 5; }
+i64 aliasLevel() { return 5; }
+i64 parameterLevel() { return 5; }
+i64 baseLevel() { return 5; }
+i64 alignmentLevel() { return 5; }
+i16 widthLevel() { return 5; }
+i16 initializerLevel() { return 5; }
+i16 constantLevel() { return 5; }
+i16 enumerationLevel() { return 5; }
+i16 initialLevel() { return 5; }
+i16 defaultLevel() { return 5; }
+//--- file: used.kpp
+// Each declares a class or an enumeration made of a local whose type another file gives.
+i32 ofBytes()
+{
+  auto level = bytesLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return i32(sizeof(Local)) + i32(level);
+}
+i32 ofAlias()
+{
+  auto level = aliasLevel();
+  using Named = decltype(level);
+  struct Local { Named held; u8 more = 1; };
+  Local local{level};
+  return i32(sizeof(local)) * 10 + pick(local.held);
+}
+i32 ofParameter()
+{
+  auto level = parameterLevel();
+  using Named = decltype(level);
+  struct Local { i32 taken(Named n) const { return pick(n); } };
+  return Local().taken(level);
+}
+i32 ofBase()
+{
+  auto level = baseLevel();
+  struct Local : public std::Conditional<(sizeof(level) > 4), Wide, Narrow> {};
+  return measured(Local()) + i32(level);
+}
+i32 ofAlignment()
+{
+  auto level = alignmentLevel();
+  struct alignas(i32(sizeof(level))) Local { u8 n = 1; };
+  return measured(Local()) + i32(level);
+}
+i32 ofWidth()
+{
+  auto level = widthLevel();
+  struct Local { u32 a : i32(sizeof(level)); u32 b : 28; };
+  return measured(Local()) + i32(level);
+}
+i32 ofInitializer()
+{
+  auto level = initializerLevel();
+  struct Local { i32 n = i32(sizeof(level)); };
+  return defaulted<Local>() + i32(level);
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  struct Local { static constexpr i32 N = i32(sizeof(level)); };
+  return constantOf<Local>() + i32(level);
+}
+i32 ofEnumeration()
+{
+  auto level = enumerationLevel();
+  enum class Kind : i32 { Size = i32(sizeof(level)), Other };
+  return lastOf<Kind>() + i32(level);
+}
+i32 inConstant = []
+{
+  auto level = initialLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return measured(Local());
+}();
+i32 inDefault(i32 n = []
+{
+  auto level = defaultLevel();
+  struct Local { i32 size() const { return i32(sizeof(level)); } };
+  return Local().size();
+}()) { return n; }
+//--- step: a bit-field's width
+i32 main()
+{
+  std::println("", ofBytes(), " ", ofAlias(), " ", ofParameter(), " ", ofBase(), " ", ofAlignment(), " ", ofWidth());
+  std::println("", ofInitializer(), " ", ofConstant(), " ", ofEnumeration(), " ", inConstant, " ", inDefault());
+  return 0;
+}
+// expect: 13 164 4 21 13 13
+// expect: 7 7 8 2 2
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+struct Narrow { i16 n = 1; };
+struct Wide { i64 n = 2; i64 more = 3; };
+template<typename T>
+i32 measured(const T&) { return i32(sizeof(T)); }
+template<typename T>
+i32 defaulted() { return T().n; }
+template<typename T>
+i32 constantOf() { return T::N; }
+template<typename E>
+i32 lastOf() { return i32(E::values[E::count - 1]); }
+//--- file: types.kpp
+i64 bytesLevel() { return 5; }
+i64 aliasLevel() { return 5; }
+i64 parameterLevel() { return 5; }
+i64 baseLevel() { return 5; }
+i64 alignmentLevel() { return 5; }
+i64 widthLevel() { return 5; }
+i16 initializerLevel() { return 5; }
+i16 constantLevel() { return 5; }
+i16 enumerationLevel() { return 5; }
+i16 initialLevel() { return 5; }
+i16 defaultLevel() { return 5; }
+//--- file: used.kpp
+// Each declares a class or an enumeration made of a local whose type another file gives.
+i32 ofBytes()
+{
+  auto level = bytesLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return i32(sizeof(Local)) + i32(level);
+}
+i32 ofAlias()
+{
+  auto level = aliasLevel();
+  using Named = decltype(level);
+  struct Local { Named held; u8 more = 1; };
+  Local local{level};
+  return i32(sizeof(local)) * 10 + pick(local.held);
+}
+i32 ofParameter()
+{
+  auto level = parameterLevel();
+  using Named = decltype(level);
+  struct Local { i32 taken(Named n) const { return pick(n); } };
+  return Local().taken(level);
+}
+i32 ofBase()
+{
+  auto level = baseLevel();
+  struct Local : public std::Conditional<(sizeof(level) > 4), Wide, Narrow> {};
+  return measured(Local()) + i32(level);
+}
+i32 ofAlignment()
+{
+  auto level = alignmentLevel();
+  struct alignas(i32(sizeof(level))) Local { u8 n = 1; };
+  return measured(Local()) + i32(level);
+}
+i32 ofWidth()
+{
+  auto level = widthLevel();
+  struct Local { u32 a : i32(sizeof(level)); u32 b : 28; };
+  return measured(Local()) + i32(level);
+}
+i32 ofInitializer()
+{
+  auto level = initializerLevel();
+  struct Local { i32 n = i32(sizeof(level)); };
+  return defaulted<Local>() + i32(level);
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  struct Local { static constexpr i32 N = i32(sizeof(level)); };
+  return constantOf<Local>() + i32(level);
+}
+i32 ofEnumeration()
+{
+  auto level = enumerationLevel();
+  enum class Kind : i32 { Size = i32(sizeof(level)), Other };
+  return lastOf<Kind>() + i32(level);
+}
+i32 inConstant = []
+{
+  auto level = initialLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return measured(Local());
+}();
+i32 inDefault(i32 n = []
+{
+  auto level = defaultLevel();
+  struct Local { i32 size() const { return i32(sizeof(level)); } };
+  return Local().size();
+}()) { return n; }
+//--- step: a member's initializer
+i32 main()
+{
+  std::println("", ofBytes(), " ", ofAlias(), " ", ofParameter(), " ", ofBase(), " ", ofAlignment(), " ", ofWidth());
+  std::println("", ofInitializer(), " ", ofConstant(), " ", ofEnumeration(), " ", inConstant, " ", inDefault());
+  return 0;
+}
+// expect: 13 164 4 21 13 13
+// expect: 13 7 8 2 2
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+struct Narrow { i16 n = 1; };
+struct Wide { i64 n = 2; i64 more = 3; };
+template<typename T>
+i32 measured(const T&) { return i32(sizeof(T)); }
+template<typename T>
+i32 defaulted() { return T().n; }
+template<typename T>
+i32 constantOf() { return T::N; }
+template<typename E>
+i32 lastOf() { return i32(E::values[E::count - 1]); }
+//--- file: types.kpp
+i64 bytesLevel() { return 5; }
+i64 aliasLevel() { return 5; }
+i64 parameterLevel() { return 5; }
+i64 baseLevel() { return 5; }
+i64 alignmentLevel() { return 5; }
+i64 widthLevel() { return 5; }
+i64 initializerLevel() { return 5; }
+i16 constantLevel() { return 5; }
+i16 enumerationLevel() { return 5; }
+i16 initialLevel() { return 5; }
+i16 defaultLevel() { return 5; }
+//--- file: used.kpp
+// Each declares a class or an enumeration made of a local whose type another file gives.
+i32 ofBytes()
+{
+  auto level = bytesLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return i32(sizeof(Local)) + i32(level);
+}
+i32 ofAlias()
+{
+  auto level = aliasLevel();
+  using Named = decltype(level);
+  struct Local { Named held; u8 more = 1; };
+  Local local{level};
+  return i32(sizeof(local)) * 10 + pick(local.held);
+}
+i32 ofParameter()
+{
+  auto level = parameterLevel();
+  using Named = decltype(level);
+  struct Local { i32 taken(Named n) const { return pick(n); } };
+  return Local().taken(level);
+}
+i32 ofBase()
+{
+  auto level = baseLevel();
+  struct Local : public std::Conditional<(sizeof(level) > 4), Wide, Narrow> {};
+  return measured(Local()) + i32(level);
+}
+i32 ofAlignment()
+{
+  auto level = alignmentLevel();
+  struct alignas(i32(sizeof(level))) Local { u8 n = 1; };
+  return measured(Local()) + i32(level);
+}
+i32 ofWidth()
+{
+  auto level = widthLevel();
+  struct Local { u32 a : i32(sizeof(level)); u32 b : 28; };
+  return measured(Local()) + i32(level);
+}
+i32 ofInitializer()
+{
+  auto level = initializerLevel();
+  struct Local { i32 n = i32(sizeof(level)); };
+  return defaulted<Local>() + i32(level);
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  struct Local { static constexpr i32 N = i32(sizeof(level)); };
+  return constantOf<Local>() + i32(level);
+}
+i32 ofEnumeration()
+{
+  auto level = enumerationLevel();
+  enum class Kind : i32 { Size = i32(sizeof(level)), Other };
+  return lastOf<Kind>() + i32(level);
+}
+i32 inConstant = []
+{
+  auto level = initialLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return measured(Local());
+}();
+i32 inDefault(i32 n = []
+{
+  auto level = defaultLevel();
+  struct Local { i32 size() const { return i32(sizeof(level)); } };
+  return Local().size();
+}()) { return n; }
+//--- step: a static constant
+i32 main()
+{
+  std::println("", ofBytes(), " ", ofAlias(), " ", ofParameter(), " ", ofBase(), " ", ofAlignment(), " ", ofWidth());
+  std::println("", ofInitializer(), " ", ofConstant(), " ", ofEnumeration(), " ", inConstant, " ", inDefault());
+  return 0;
+}
+// expect: 13 164 4 21 13 13
+// expect: 13 13 8 2 2
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+struct Narrow { i16 n = 1; };
+struct Wide { i64 n = 2; i64 more = 3; };
+template<typename T>
+i32 measured(const T&) { return i32(sizeof(T)); }
+template<typename T>
+i32 defaulted() { return T().n; }
+template<typename T>
+i32 constantOf() { return T::N; }
+template<typename E>
+i32 lastOf() { return i32(E::values[E::count - 1]); }
+//--- file: types.kpp
+i64 bytesLevel() { return 5; }
+i64 aliasLevel() { return 5; }
+i64 parameterLevel() { return 5; }
+i64 baseLevel() { return 5; }
+i64 alignmentLevel() { return 5; }
+i64 widthLevel() { return 5; }
+i64 initializerLevel() { return 5; }
+i64 constantLevel() { return 5; }
+i16 enumerationLevel() { return 5; }
+i16 initialLevel() { return 5; }
+i16 defaultLevel() { return 5; }
+//--- file: used.kpp
+// Each declares a class or an enumeration made of a local whose type another file gives.
+i32 ofBytes()
+{
+  auto level = bytesLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return i32(sizeof(Local)) + i32(level);
+}
+i32 ofAlias()
+{
+  auto level = aliasLevel();
+  using Named = decltype(level);
+  struct Local { Named held; u8 more = 1; };
+  Local local{level};
+  return i32(sizeof(local)) * 10 + pick(local.held);
+}
+i32 ofParameter()
+{
+  auto level = parameterLevel();
+  using Named = decltype(level);
+  struct Local { i32 taken(Named n) const { return pick(n); } };
+  return Local().taken(level);
+}
+i32 ofBase()
+{
+  auto level = baseLevel();
+  struct Local : public std::Conditional<(sizeof(level) > 4), Wide, Narrow> {};
+  return measured(Local()) + i32(level);
+}
+i32 ofAlignment()
+{
+  auto level = alignmentLevel();
+  struct alignas(i32(sizeof(level))) Local { u8 n = 1; };
+  return measured(Local()) + i32(level);
+}
+i32 ofWidth()
+{
+  auto level = widthLevel();
+  struct Local { u32 a : i32(sizeof(level)); u32 b : 28; };
+  return measured(Local()) + i32(level);
+}
+i32 ofInitializer()
+{
+  auto level = initializerLevel();
+  struct Local { i32 n = i32(sizeof(level)); };
+  return defaulted<Local>() + i32(level);
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  struct Local { static constexpr i32 N = i32(sizeof(level)); };
+  return constantOf<Local>() + i32(level);
+}
+i32 ofEnumeration()
+{
+  auto level = enumerationLevel();
+  enum class Kind : i32 { Size = i32(sizeof(level)), Other };
+  return lastOf<Kind>() + i32(level);
+}
+i32 inConstant = []
+{
+  auto level = initialLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return measured(Local());
+}();
+i32 inDefault(i32 n = []
+{
+  auto level = defaultLevel();
+  struct Local { i32 size() const { return i32(sizeof(level)); } };
+  return Local().size();
+}()) { return n; }
+//--- step: an enumerator's value
+i32 main()
+{
+  std::println("", ofBytes(), " ", ofAlias(), " ", ofParameter(), " ", ofBase(), " ", ofAlignment(), " ", ofWidth());
+  std::println("", ofInitializer(), " ", ofConstant(), " ", ofEnumeration(), " ", inConstant, " ", inDefault());
+  return 0;
+}
+// expect: 13 164 4 21 13 13
+// expect: 13 13 14 2 2
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+struct Narrow { i16 n = 1; };
+struct Wide { i64 n = 2; i64 more = 3; };
+template<typename T>
+i32 measured(const T&) { return i32(sizeof(T)); }
+template<typename T>
+i32 defaulted() { return T().n; }
+template<typename T>
+i32 constantOf() { return T::N; }
+template<typename E>
+i32 lastOf() { return i32(E::values[E::count - 1]); }
+//--- file: types.kpp
+i64 bytesLevel() { return 5; }
+i64 aliasLevel() { return 5; }
+i64 parameterLevel() { return 5; }
+i64 baseLevel() { return 5; }
+i64 alignmentLevel() { return 5; }
+i64 widthLevel() { return 5; }
+i64 initializerLevel() { return 5; }
+i64 constantLevel() { return 5; }
+i64 enumerationLevel() { return 5; }
+i16 initialLevel() { return 5; }
+i16 defaultLevel() { return 5; }
+//--- file: used.kpp
+// Each declares a class or an enumeration made of a local whose type another file gives.
+i32 ofBytes()
+{
+  auto level = bytesLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return i32(sizeof(Local)) + i32(level);
+}
+i32 ofAlias()
+{
+  auto level = aliasLevel();
+  using Named = decltype(level);
+  struct Local { Named held; u8 more = 1; };
+  Local local{level};
+  return i32(sizeof(local)) * 10 + pick(local.held);
+}
+i32 ofParameter()
+{
+  auto level = parameterLevel();
+  using Named = decltype(level);
+  struct Local { i32 taken(Named n) const { return pick(n); } };
+  return Local().taken(level);
+}
+i32 ofBase()
+{
+  auto level = baseLevel();
+  struct Local : public std::Conditional<(sizeof(level) > 4), Wide, Narrow> {};
+  return measured(Local()) + i32(level);
+}
+i32 ofAlignment()
+{
+  auto level = alignmentLevel();
+  struct alignas(i32(sizeof(level))) Local { u8 n = 1; };
+  return measured(Local()) + i32(level);
+}
+i32 ofWidth()
+{
+  auto level = widthLevel();
+  struct Local { u32 a : i32(sizeof(level)); u32 b : 28; };
+  return measured(Local()) + i32(level);
+}
+i32 ofInitializer()
+{
+  auto level = initializerLevel();
+  struct Local { i32 n = i32(sizeof(level)); };
+  return defaulted<Local>() + i32(level);
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  struct Local { static constexpr i32 N = i32(sizeof(level)); };
+  return constantOf<Local>() + i32(level);
+}
+i32 ofEnumeration()
+{
+  auto level = enumerationLevel();
+  enum class Kind : i32 { Size = i32(sizeof(level)), Other };
+  return lastOf<Kind>() + i32(level);
+}
+i32 inConstant = []
+{
+  auto level = initialLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return measured(Local());
+}();
+i32 inDefault(i32 n = []
+{
+  auto level = defaultLevel();
+  struct Local { i32 size() const { return i32(sizeof(level)); } };
+  return Local().size();
+}()) { return n; }
+//--- step: in a variable's initializer
+i32 main()
+{
+  std::println("", ofBytes(), " ", ofAlias(), " ", ofParameter(), " ", ofBase(), " ", ofAlignment(), " ", ofWidth());
+  std::println("", ofInitializer(), " ", ofConstant(), " ", ofEnumeration(), " ", inConstant, " ", inDefault());
+  return 0;
+}
+// expect: 13 164 4 21 13 13
+// expect: 13 13 14 8 2
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+struct Narrow { i16 n = 1; };
+struct Wide { i64 n = 2; i64 more = 3; };
+template<typename T>
+i32 measured(const T&) { return i32(sizeof(T)); }
+template<typename T>
+i32 defaulted() { return T().n; }
+template<typename T>
+i32 constantOf() { return T::N; }
+template<typename E>
+i32 lastOf() { return i32(E::values[E::count - 1]); }
+//--- file: types.kpp
+i64 bytesLevel() { return 5; }
+i64 aliasLevel() { return 5; }
+i64 parameterLevel() { return 5; }
+i64 baseLevel() { return 5; }
+i64 alignmentLevel() { return 5; }
+i64 widthLevel() { return 5; }
+i64 initializerLevel() { return 5; }
+i64 constantLevel() { return 5; }
+i64 enumerationLevel() { return 5; }
+i64 initialLevel() { return 5; }
+i16 defaultLevel() { return 5; }
+//--- file: used.kpp
+// Each declares a class or an enumeration made of a local whose type another file gives.
+i32 ofBytes()
+{
+  auto level = bytesLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return i32(sizeof(Local)) + i32(level);
+}
+i32 ofAlias()
+{
+  auto level = aliasLevel();
+  using Named = decltype(level);
+  struct Local { Named held; u8 more = 1; };
+  Local local{level};
+  return i32(sizeof(local)) * 10 + pick(local.held);
+}
+i32 ofParameter()
+{
+  auto level = parameterLevel();
+  using Named = decltype(level);
+  struct Local { i32 taken(Named n) const { return pick(n); } };
+  return Local().taken(level);
+}
+i32 ofBase()
+{
+  auto level = baseLevel();
+  struct Local : public std::Conditional<(sizeof(level) > 4), Wide, Narrow> {};
+  return measured(Local()) + i32(level);
+}
+i32 ofAlignment()
+{
+  auto level = alignmentLevel();
+  struct alignas(i32(sizeof(level))) Local { u8 n = 1; };
+  return measured(Local()) + i32(level);
+}
+i32 ofWidth()
+{
+  auto level = widthLevel();
+  struct Local { u32 a : i32(sizeof(level)); u32 b : 28; };
+  return measured(Local()) + i32(level);
+}
+i32 ofInitializer()
+{
+  auto level = initializerLevel();
+  struct Local { i32 n = i32(sizeof(level)); };
+  return defaulted<Local>() + i32(level);
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  struct Local { static constexpr i32 N = i32(sizeof(level)); };
+  return constantOf<Local>() + i32(level);
+}
+i32 ofEnumeration()
+{
+  auto level = enumerationLevel();
+  enum class Kind : i32 { Size = i32(sizeof(level)), Other };
+  return lastOf<Kind>() + i32(level);
+}
+i32 inConstant = []
+{
+  auto level = initialLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return measured(Local());
+}();
+i32 inDefault(i32 n = []
+{
+  auto level = defaultLevel();
+  struct Local { i32 size() const { return i32(sizeof(level)); } };
+  return Local().size();
+}()) { return n; }
+//--- step: in a default argument
+i32 main()
+{
+  std::println("", ofBytes(), " ", ofAlias(), " ", ofParameter(), " ", ofBase(), " ", ofAlignment(), " ", ofWidth());
+  std::println("", ofInitializer(), " ", ofConstant(), " ", ofEnumeration(), " ", inConstant, " ", inDefault());
+  return 0;
+}
+// expect: 13 164 4 21 13 13
+// expect: 13 13 14 8 8
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+struct Narrow { i16 n = 1; };
+struct Wide { i64 n = 2; i64 more = 3; };
+template<typename T>
+i32 measured(const T&) { return i32(sizeof(T)); }
+template<typename T>
+i32 defaulted() { return T().n; }
+template<typename T>
+i32 constantOf() { return T::N; }
+template<typename E>
+i32 lastOf() { return i32(E::values[E::count - 1]); }
+//--- file: types.kpp
+i64 bytesLevel() { return 5; }
+i64 aliasLevel() { return 5; }
+i64 parameterLevel() { return 5; }
+i64 baseLevel() { return 5; }
+i64 alignmentLevel() { return 5; }
+i64 widthLevel() { return 5; }
+i64 initializerLevel() { return 5; }
+i64 constantLevel() { return 5; }
+i64 enumerationLevel() { return 5; }
+i64 initialLevel() { return 5; }
+i64 defaultLevel() { return 5; }
+//--- file: used.kpp
+// Each declares a class or an enumeration made of a local whose type another file gives.
+i32 ofBytes()
+{
+  auto level = bytesLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return i32(sizeof(Local)) + i32(level);
+}
+i32 ofAlias()
+{
+  auto level = aliasLevel();
+  using Named = decltype(level);
+  struct Local { Named held; u8 more = 1; };
+  Local local{level};
+  return i32(sizeof(local)) * 10 + pick(local.held);
+}
+i32 ofParameter()
+{
+  auto level = parameterLevel();
+  using Named = decltype(level);
+  struct Local { i32 taken(Named n) const { return pick(n); } };
+  return Local().taken(level);
+}
+i32 ofBase()
+{
+  auto level = baseLevel();
+  struct Local : public std::Conditional<(sizeof(level) > 4), Wide, Narrow> {};
+  return measured(Local()) + i32(level);
+}
+i32 ofAlignment()
+{
+  auto level = alignmentLevel();
+  struct alignas(i32(sizeof(level))) Local { u8 n = 1; };
+  return measured(Local()) + i32(level);
+}
+i32 ofWidth()
+{
+  auto level = widthLevel();
+  struct Local { u32 a : i32(sizeof(level)); u32 b : 28; };
+  return measured(Local()) + i32(level);
+}
+i32 ofInitializer()
+{
+  auto level = initializerLevel();
+  struct Local { i32 n = i32(sizeof(level)); };
+  return defaulted<Local>() + i32(level);
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  struct Local { static constexpr i32 N = i32(sizeof(level)); };
+  return constantOf<Local>() + i32(level);
+}
+i32 ofEnumeration()
+{
+  auto level = enumerationLevel();
+  enum class Kind : i32 { Size = i32(sizeof(level)), Other };
+  return lastOf<Kind>() + i32(level);
+}
+i32 inConstant = []
+{
+  auto level = initialLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return measured(Local());
+}();
+i32 inDefault(i32 n = []
+{
+  auto level = defaultLevel();
+  struct Local { i32 size() const { return i32(sizeof(level)); } };
+  return Local().size();
+}()) { return n; }
+//--- step: the first back
+i32 main()
+{
+  std::println("", ofBytes(), " ", ofAlias(), " ", ofParameter(), " ", ofBase(), " ", ofAlignment(), " ", ofWidth());
+  std::println("", ofInitializer(), " ", ofConstant(), " ", ofEnumeration(), " ", inConstant, " ", inDefault());
+  return 0;
+}
+// expect: 7 164 4 21 13 13
+// expect: 13 13 14 8 8
+//--- file: tools.kpp
+i32 pick(i16) { return 2; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+struct Narrow { i16 n = 1; };
+struct Wide { i64 n = 2; i64 more = 3; };
+template<typename T>
+i32 measured(const T&) { return i32(sizeof(T)); }
+template<typename T>
+i32 defaulted() { return T().n; }
+template<typename T>
+i32 constantOf() { return T::N; }
+template<typename E>
+i32 lastOf() { return i32(E::values[E::count - 1]); }
+//--- file: types.kpp
+i16 bytesLevel() { return 5; }
+i64 aliasLevel() { return 5; }
+i64 parameterLevel() { return 5; }
+i64 baseLevel() { return 5; }
+i64 alignmentLevel() { return 5; }
+i64 widthLevel() { return 5; }
+i64 initializerLevel() { return 5; }
+i64 constantLevel() { return 5; }
+i64 enumerationLevel() { return 5; }
+i64 initialLevel() { return 5; }
+i64 defaultLevel() { return 5; }
+//--- file: used.kpp
+// Each declares a class or an enumeration made of a local whose type another file gives.
+i32 ofBytes()
+{
+  auto level = bytesLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return i32(sizeof(Local)) + i32(level);
+}
+i32 ofAlias()
+{
+  auto level = aliasLevel();
+  using Named = decltype(level);
+  struct Local { Named held; u8 more = 1; };
+  Local local{level};
+  return i32(sizeof(local)) * 10 + pick(local.held);
+}
+i32 ofParameter()
+{
+  auto level = parameterLevel();
+  using Named = decltype(level);
+  struct Local { i32 taken(Named n) const { return pick(n); } };
+  return Local().taken(level);
+}
+i32 ofBase()
+{
+  auto level = baseLevel();
+  struct Local : public std::Conditional<(sizeof(level) > 4), Wide, Narrow> {};
+  return measured(Local()) + i32(level);
+}
+i32 ofAlignment()
+{
+  auto level = alignmentLevel();
+  struct alignas(i32(sizeof(level))) Local { u8 n = 1; };
+  return measured(Local()) + i32(level);
+}
+i32 ofWidth()
+{
+  auto level = widthLevel();
+  struct Local { u32 a : i32(sizeof(level)); u32 b : 28; };
+  return measured(Local()) + i32(level);
+}
+i32 ofInitializer()
+{
+  auto level = initializerLevel();
+  struct Local { i32 n = i32(sizeof(level)); };
+  return defaulted<Local>() + i32(level);
+}
+i32 ofConstant()
+{
+  auto level = constantLevel();
+  struct Local { static constexpr i32 N = i32(sizeof(level)); };
+  return constantOf<Local>() + i32(level);
+}
+i32 ofEnumeration()
+{
+  auto level = enumerationLevel();
+  enum class Kind : i32 { Size = i32(sizeof(level)), Other };
+  return lastOf<Kind>() + i32(level);
+}
+i32 inConstant = []
+{
+  auto level = initialLevel();
+  struct Local { u8 bytes[sizeof(level)] = {}; };
+  return measured(Local());
+}();
+i32 inDefault(i32 n = []
+{
+  auto level = defaultLevel();
+  struct Local { i32 size() const { return i32(sizeof(level)); } };
+  return Local().size();
+}()) { return n; }

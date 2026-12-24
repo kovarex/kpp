@@ -1,0 +1,229 @@
+// spec: A member function of a class or an enumeration that a template's body declares takes what the body's locals are after an edit elsewhere
+// spec: has given them another type. (Until 2026-12-24 the walk of the template kept the type the member function had: "copy-initialising
+// spec: int32 from Plain ...", for an argument that has the parameter's own type.)
+// steps: incremental
+//--- step: a number
+i32 main()
+{
+  std::println("", ofFunctions(), " ", ofMembers());
+  return 0;
+}
+// expect: 101 101
+//--- file: tools.kpp
+// Which overload an argument chooses tells its type.
+i32 pick(i32) { return 1; }
+i32 pick(i64) { return 2; }
+template<typename T>
+i32 pick(const T& t) { return 10 + i32(sizeof(t)); }
+//--- file: types.kpp
+struct Plain { i64 v = 0; Plain(i32 a) : v(a) {} operator i32() const { return i32(this.v); } };
+using Level = i32;
+Level made() { return Level(5); }
+//--- file: used.kpp
+template<typename T>
+i32 function(T)
+{
+  Level level = Level(5);
+  struct Local
+  {
+    i32 at(decltype(level) x) const { return pick(x); }
+    static i32 of(i32 a, decltype(level) x) { return a + pick(x); }
+  };
+  return Local().at(level) * 100 + Local::of(0, level);
+}
+i32 ofFunctions() { return function(i32(1)); }
+
+template<typename T>
+struct Runner
+{
+  T n{};
+  i32 run() const
+  {
+    auto level = made();
+    using Near = decltype(level);
+    enum class Kind : u8 { { First, Second } i32 at(Near x) const { return pick(x) + i32(this); } };
+    struct Local { struct Inner { i32 at(Near x) const { return pick(x); } }; Inner inner; };
+    return Kind::First.at(level) * 100 + Local().inner.at(level);
+  }
+};
+i32 ofMembers() { return Runner<i32>().run(); }
+//--- step: a class
+i32 main()
+{
+  std::println("", ofFunctions(), " ", ofMembers());
+  return 0;
+}
+// expect: 1818 1818
+//--- file: tools.kpp
+// Which overload an argument chooses tells its type.
+i32 pick(i32) { return 1; }
+i32 pick(i64) { return 2; }
+template<typename T>
+i32 pick(const T& t) { return 10 + i32(sizeof(t)); }
+//--- file: types.kpp
+struct Plain { i64 v = 0; Plain(i32 a) : v(a) {} operator i32() const { return i32(this.v); } };
+using Level = Plain;
+Level made() { return Level(5); }
+//--- file: used.kpp
+template<typename T>
+i32 function(T)
+{
+  Level level = Level(5);
+  struct Local
+  {
+    i32 at(decltype(level) x) const { return pick(x); }
+    static i32 of(i32 a, decltype(level) x) { return a + pick(x); }
+  };
+  return Local().at(level) * 100 + Local::of(0, level);
+}
+i32 ofFunctions() { return function(i32(1)); }
+
+template<typename T>
+struct Runner
+{
+  T n{};
+  i32 run() const
+  {
+    auto level = made();
+    using Near = decltype(level);
+    enum class Kind : u8 { { First, Second } i32 at(Near x) const { return pick(x) + i32(this); } };
+    struct Local { struct Inner { i32 at(Near x) const { return pick(x); } }; Inner inner; };
+    return Kind::First.at(level) * 100 + Local().inner.at(level);
+  }
+};
+i32 ofMembers() { return Runner<i32>().run(); }
+//--- step: a wider number
+i32 main()
+{
+  std::println("", ofFunctions(), " ", ofMembers());
+  return 0;
+}
+// expect: 202 202
+//--- file: tools.kpp
+// Which overload an argument chooses tells its type.
+i32 pick(i32) { return 1; }
+i32 pick(i64) { return 2; }
+template<typename T>
+i32 pick(const T& t) { return 10 + i32(sizeof(t)); }
+//--- file: types.kpp
+struct Plain { i64 v = 0; Plain(i32 a) : v(a) {} operator i32() const { return i32(this.v); } };
+using Level = i64;
+Level made() { return Level(5); }
+//--- file: used.kpp
+template<typename T>
+i32 function(T)
+{
+  Level level = Level(5);
+  struct Local
+  {
+    i32 at(decltype(level) x) const { return pick(x); }
+    static i32 of(i32 a, decltype(level) x) { return a + pick(x); }
+  };
+  return Local().at(level) * 100 + Local::of(0, level);
+}
+i32 ofFunctions() { return function(i32(1)); }
+
+template<typename T>
+struct Runner
+{
+  T n{};
+  i32 run() const
+  {
+    auto level = made();
+    using Near = decltype(level);
+    enum class Kind : u8 { { First, Second } i32 at(Near x) const { return pick(x) + i32(this); } };
+    struct Local { struct Inner { i32 at(Near x) const { return pick(x); } }; Inner inner; };
+    return Kind::First.at(level) * 100 + Local().inner.at(level);
+  }
+};
+i32 ofMembers() { return Runner<i32>().run(); }
+//--- step: the class again
+i32 main()
+{
+  std::println("", ofFunctions(), " ", ofMembers());
+  return 0;
+}
+// expect: 1818 1818
+//--- file: tools.kpp
+// Which overload an argument chooses tells its type.
+i32 pick(i32) { return 1; }
+i32 pick(i64) { return 2; }
+template<typename T>
+i32 pick(const T& t) { return 10 + i32(sizeof(t)); }
+//--- file: types.kpp
+struct Plain { i64 v = 0; Plain(i32 a) : v(a) {} operator i32() const { return i32(this.v); } };
+using Level = Plain;
+Level made() { return Level(5); }
+//--- file: used.kpp
+template<typename T>
+i32 function(T)
+{
+  Level level = Level(5);
+  struct Local
+  {
+    i32 at(decltype(level) x) const { return pick(x); }
+    static i32 of(i32 a, decltype(level) x) { return a + pick(x); }
+  };
+  return Local().at(level) * 100 + Local::of(0, level);
+}
+i32 ofFunctions() { return function(i32(1)); }
+
+template<typename T>
+struct Runner
+{
+  T n{};
+  i32 run() const
+  {
+    auto level = made();
+    using Near = decltype(level);
+    enum class Kind : u8 { { First, Second } i32 at(Near x) const { return pick(x) + i32(this); } };
+    struct Local { struct Inner { i32 at(Near x) const { return pick(x); } }; Inner inner; };
+    return Kind::First.at(level) * 100 + Local().inner.at(level);
+  }
+};
+i32 ofMembers() { return Runner<i32>().run(); }
+//--- step: the number again
+i32 main()
+{
+  std::println("", ofFunctions(), " ", ofMembers());
+  return 0;
+}
+// expect: 101 101
+//--- file: tools.kpp
+// Which overload an argument chooses tells its type.
+i32 pick(i32) { return 1; }
+i32 pick(i64) { return 2; }
+template<typename T>
+i32 pick(const T& t) { return 10 + i32(sizeof(t)); }
+//--- file: types.kpp
+struct Plain { i64 v = 0; Plain(i32 a) : v(a) {} operator i32() const { return i32(this.v); } };
+using Level = i32;
+Level made() { return Level(5); }
+//--- file: used.kpp
+template<typename T>
+i32 function(T)
+{
+  Level level = Level(5);
+  struct Local
+  {
+    i32 at(decltype(level) x) const { return pick(x); }
+    static i32 of(i32 a, decltype(level) x) { return a + pick(x); }
+  };
+  return Local().at(level) * 100 + Local::of(0, level);
+}
+i32 ofFunctions() { return function(i32(1)); }
+
+template<typename T>
+struct Runner
+{
+  T n{};
+  i32 run() const
+  {
+    auto level = made();
+    using Near = decltype(level);
+    enum class Kind : u8 { { First, Second } i32 at(Near x) const { return pick(x) + i32(this); } };
+    struct Local { struct Inner { i32 at(Near x) const { return pick(x); } }; Inner inner; };
+    return Kind::First.at(level) * 100 + Local().inner.at(level);
+  }
+};
+i32 ofMembers() { return Runner<i32>().run(); }
