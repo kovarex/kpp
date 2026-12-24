@@ -3023,9 +3023,16 @@ LambdaExpr* GlobalScope::elementLambda(const Ty* t, TemplateArgs& args)
   return element->lambda;
 }
 
+std::vector<ElementOfLambda> GlobalScope::elementsAround(const Ty* t)
+{
+  std::lock_guard lock(impl->lambdaEnvMutex);
+  auto it = impl->lambdaEnvs.find(impl->types.unqualified(t));
+  return it == impl->lambdaEnvs.end() ? std::vector<ElementOfLambda>() : it->second.elements;
+}
+
 ElementClosure::ElementClosure(const LambdaExpr* lambda, const std::vector<Decl*>& packs, const std::vector<std::pair<Decl*, const Ty*>>& args,
                                uint32_t index)
-  : lambda(lambda), index(index), around(elementClosures)
+  : ElementOfLambda{lambda, {}, index}, around(elementClosures)
 {
   for (const auto& [param, type] : args)
     if (type && type->kind == TyKind::Pack && index < type->args.size() && std::find(packs.begin(), packs.end(), param) != packs.end())
@@ -3033,9 +3040,35 @@ ElementClosure::ElementClosure(const LambdaExpr* lambda, const std::vector<Decl*
   elementClosures = this;
 }
 
+ElementClosure::ElementClosure(const ElementOfLambda& element) : ElementOfLambda(element), around(elementClosures)
+{
+  elementClosures = this;
+}
+
 ElementClosure::~ElementClosure()
 {
   elementClosures = around;
+}
+
+ElementClosures::ElementClosures(const std::vector<ElementOfLambda>& elements)
+{
+  auto inEffect = [](const ElementOfLambda& e)
+  {
+    const ElementClosure* c = elementClosures;
+    while (c && !sameLambda(c->lambda, e.lambda))
+      c = c->around;
+    return c && c->index == e.index && c->packs.size() == e.packs.size() &&
+           std::all_of(e.packs.begin(), e.packs.end(), [&](const auto& pack) { return std::find(c->packs.begin(), c->packs.end(), pack) != c->packs.end(); });
+  };
+  if (!std::all_of(elements.begin(), elements.end(), inEffect))
+    for (const ElementOfLambda& e : elements)
+      added.emplace_back(e);
+}
+
+ElementClosures::~ElementClosures()
+{
+  while (!added.empty())
+    added.pop_back(); // (the innermost first)
 }
 
 const Ty* GlobalScope::typeOfDeclIn(Decl* d, const TemplateArgs& args)
@@ -3702,12 +3735,13 @@ auto GlobalScope::Impl::constantsCallOperator(LambdaExpr* body, const Ty* lambda
     w.scope = env.scope;
     w.thisType = env.thisType;
     w.activeSubst = &full;
+    const Walker::LambdaElement element(w, copy, env);
     w.instantiationDepth = env.depth + 1;
     w.constCopyCaptures = env.constCopies;
     nameOwnCaptures(w, copy, env);
     std::vector<const Ty*> params;
     const Ty* result = nullptr;
-    walkCallOperator(w, copy, full, params, result);
+    walkCallOperator(w, copy, params, result);
     return copy;
   }));
 }
@@ -4356,15 +4390,30 @@ VariableDecl* GlobalScope::specializedVariableTemplate(VariableDecl* v)
   return Impl::primaryVariableTemplate(l);
 }
 
+// args, the arguments of the instance that made the closure of env's lambda, name the element that it is one for, as the code
+// generator's arguments do in the body of a lambda in an expansion's pattern.
+template<typename LambdaEnv>
+static void nameElement(const LambdaEnv& env, TemplateArgs& args)
+{
+  if (env.elements.empty() || !sameLambda(env.elements.back().lambda, env.lambda))
+    return;
+  const ElementOfLambda& own = env.elements.back();
+  for (const auto& [pack, whole] : own.packs)
+    args.elementPacks.push_back(pack);
+  args.elementIndex = own.index;
+  args.elementPattern = env.lambda;
+}
+
 const Ty* GlobalScope::lambdaInstance(const Ty* lambdaTy, const TemplateArgs& own, TemplateArgs* fullArgs, LambdaExpr** body)
 {
   Subst s = toSubst(own), full;
   const Ty* callTy = impl->checkLambdaInstance(lambdaTy, s, &full, nullptr, body);
   if (fullArgs)
   {
-    fullArgs->pairs.clear();
-    for (const auto& p : full.pairs)
-      fullArgs->pairs.push_back({p.param, p.type});
+    *fullArgs = {};
+    fullArgs->pairs = Impl::argumentsOf(full);
+    if (Impl::LambdaEnv env; lambdaTy->count > 0 && impl->lambdaEnvOf(lambdaTy, env))
+      nameElement(env, *fullArgs);
   }
   return callTy;
 }
@@ -4385,6 +4434,7 @@ bool GlobalScope::closurePlace(const Ty* lambdaTy, TemplateArgs& args, const Ty*
     return false;
   args = {};
   args.pairs = Impl::argumentsOf(env.subst);
+  nameElement(env, args);
   const Ty* self = env.thisType && env.thisType->kind == TyKind::Pointer ? env.thisType->inner : env.thisType;
   classType = self ? impl->types.unqualified(impl->types.stripRef(self)) : nullptr;
   return true;

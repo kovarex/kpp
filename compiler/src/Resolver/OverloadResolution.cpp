@@ -4748,6 +4748,8 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
     else
       probe.expansionTrail.push_back(ctx.elementIndex);
   }
+  else if (ctx.elementTrail && ctx.wholePacks) // (one element that ctx.subst binds the packs to)
+    probe.expansionTrail = *ctx.elementTrail;
   if (f)
     for (Decl* p : f->params)
       probe.locals.push(static_cast<ParamDecl*>(p)->name, p);
@@ -4818,12 +4820,14 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   return t;
 }
 
-auto GlobalScope::Impl::decidedFor(Expr* e, const TypeContext& ctx) -> int8_t
+auto GlobalScope::Impl::localsThatDecide(Expr* e, const TypeContext& ctx) -> std::optional<LocalStack>
 {
-  // A template parameter in scope that has no argument makes a walk a template's own, which decides nothing: not one that e
-  // does not name, such as the one whose default argument e is in and those after it. (Among the names of the run that asks,
-  // if one does: `(count(requires { requires sizeof(n) == sizeof(Ts); }) + ...)` of a local n in a constant.)
-  LocalStack locals = constNames(ctx);
+  auto withoutArgument = [&](const LocalStack::Item& i) {
+    return i.decl && i.decl->kind == NodeKind::TemplateParamDecl && (!ctx.subst || !ctx.subst->find(i.decl));
+  };
+  if (!ctx.locals || !ctx.locals->classFrames.empty() || std::none_of(ctx.locals->items.begin(), ctx.locals->items.end(), withoutArgument))
+    return std::nullopt;
+  LocalStack locals = *ctx.locals;
   std::unordered_set<uint32_t> named;
   bool variable = false; // (whose type may name what e does not)
   forEachNode(e, [&](Node* n) {
@@ -4836,11 +4840,21 @@ auto GlobalScope::Impl::decidedFor(Expr* e, const TypeContext& ctx) -> int8_t
     Decl* d = locals.find(name.parts[0].symbol);
     variable = variable || (d && d->kind != NodeKind::TemplateParamDecl);
   });
-  if (!variable && locals.classFrames.empty())
-    std::erase_if(locals.items, [&](const LocalStack::Item& i) {
-      return i.decl && i.decl->kind == NodeKind::TemplateParamDecl && !named.count(i.symbol) && (!ctx.subst || !ctx.subst->find(i.decl));
-    });
+  if (variable)
+    return std::nullopt;
+  std::erase_if(locals.items, [&](const LocalStack::Item& i) { return withoutArgument(i) && !named.count(i.symbol); });
+  return locals;
+}
+
+auto GlobalScope::Impl::decidedFor(Expr* e, const TypeContext& ctx) -> int8_t
+{
+  const std::optional<LocalStack> deciding = localsThatDecide(e, ctx);
   TypeContext here = ctx;
+  if (deciding)
+    here.locals = &*deciding;
+  // (among the names of the run that asks, if one does: `(count(requires { requires sizeof(n) == sizeof(Ts); }) + ...)` of a
+  // local n in a constant)
+  const LocalStack locals = constNames(here);
   here.locals = &locals;
   // (what does not form leaves it not decided, which the constant that it is a part of reports: `Flag<noexcept(T().get())>*`
   // in the signature of a template is no error but no candidate)

@@ -401,7 +401,7 @@
   LocalStack constNames(const TypeContext& ctx);
   // pattern typed for one element of elementPacks (ctx.subst binding them whole), trail's last (TypeContext::elementTrail), with
   // runLocals in scope, as the code generator retypes it: a copy, the template's nodes untouched. Null, with a reason in
-  // constWhy, where it has no type.
+  // constWhy, where it has no known type for the element.
   Expr* constPatternFor(Expr* pattern, const TypeContext& ctx, const LocalStack& runLocals, const std::vector<Decl*>& elementPacks, const std::vector<uint32_t>& trail);
   // A lambda of such a pattern as constPatternFor typed it for one element, by the type of that element's closure: what the
   // closure runs in a constant, and what its call operator is emitted from where a constant alone makes it
@@ -2304,6 +2304,7 @@
     ConstLoopElement(const ConstLoopElement&) = delete;
 
     Subst bound;
+    Subst boundWhole; // (in a lambda in an expansion's pattern: beside its packs whole too)
     LocalStack locals;
     TypeContext ctx;
     ConstHidden hidden;

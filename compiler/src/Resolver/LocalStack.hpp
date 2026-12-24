@@ -53,7 +53,7 @@ struct LocalStack
   static constexpr uint32_t parameterInScope = UINT32_MAX - 3;
   // Code of d's, no locals yet: it sees the private names of the file it is written in (writtenIn) and those of the lists that
   // name it (code).
-  explicit LocalStack(const Decl* d) : writtenIn(d ? d->file : nullptr), code(d), codeKnown(d), typeOf(aliasOf(d)) {}
+  explicit LocalStack(const Decl* d) : writtenIn(d ? d->file : nullptr), code(d), codeKnown(d), typeOf(aliasOf(d)), enumeratorValuesOf(valuesAround(d)) {}
   // Code of file's in no declaration (an explicit instantiation's).
   explicit LocalStack(const ParsedFile* file) : writtenIn(file) {}
   // Code that is not known here, of file's where that is known.
@@ -71,6 +71,7 @@ struct LocalStack
     codeKnown = stack.codeKnown;
     befriending = stack.befriending;
     typeOf = stack.typeOf;
+    enumeratorValuesOf = stack.enumeratorValuesOf;
   }
   // The same code without its locals: for a name looked up past them, in a class's scope or a namespace's.
   LocalStack withoutLocals() const
@@ -168,4 +169,22 @@ struct LocalStack
   // The scope of the enum whose enumerators' values are walked or evaluated: `This` there names the class around the
   // enum (design.md 23c: the enum only in its methods), as the converter writes a static member there.
   const Scope* enumeratorValuesOf = nullptr;
+  // That of a lambda written in such a value, and of what it declares (`R = [] { return This::size; }()`): d is the lambda's
+  // class, its function or a declaration in it. An enum's method, and a lambda in a static member's initializer, is in none.
+  static const Scope* valuesAround(const Decl* d)
+  {
+    for (; d && d->parent; d = d->parent)
+      if (d->parent->kind == NodeKind::EnumDecl && (d->kind == NodeKind::ClassDecl || (d->kind == NodeKind::FunctionDecl && !static_cast<const FunctionDecl*>(d)->returnType)))
+      {
+        auto* e = static_cast<const EnumDecl*>(d->parent);
+        const Decl* last = nullptr; // (the last enumerator or member that begins before d: the one that d is written in)
+        for (const Span<Decl*>& written : {e->enumerators, e->members})
+          for (const Decl* x : written)
+            if (x && x->token <= d->token && (!last || x->token > last->token))
+              last = x;
+        if (last && last->kind == NodeKind::EnumeratorDecl)
+          return e->ownScope;
+      }
+    return nullptr;
+  }
 };

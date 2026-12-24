@@ -1657,7 +1657,14 @@
     std::vector<Decl*> constCopies; // (Walker::constCopyCaptures there)
     Scope* scope = nullptr;
     const Ty* thisType = nullptr;
-    Subst subst;                          // the enclosing instantiation's arguments
+    Subst subst;                          // the enclosing instantiation's arguments, their packs whole
+    // Of one in an expansion's pattern: the lambdas of patterns around it, itself the last, each with the element whose closure
+    // this is (elementsAround), and those elements as a closure's type is made of them (Walker::expansionTrail). (Until
+    // 2026-12-23 subst bound the packs to the element: `(([](auto k) { return k + Holder::count; }(Ts(1))) + ...)` in a
+    // member function of Holder<Ts...> read the count of a Holder of one type, silently, and `sizeof...(Ts)`, a fold or an
+    // expansion in such a body was an error.)
+    std::vector<ElementOfLambda> elements;
+    std::vector<uint32_t> trail;
     const std::vector<Token>* tokens = nullptr;
     std::string_view text;
     const ParsedFile* file = nullptr; // where its errors are reported

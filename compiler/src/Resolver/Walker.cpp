@@ -3090,7 +3090,8 @@ auto GlobalScope::Impl::Walker::checkElidedBound(VariableDecl* v, const Ty* decl
   if (const Ty* et = types.unqualified(t->inner); et->kind != TyKind::Array && et->kind != TyKind::Class)
     return; // (elements whose braces no value elides: an element for each value, or a string's characters)
   Span<Expr*> values = static_cast<BraceInitExpr*>(v->init)->args;
-  size_t count = impl.elementsFromValues(t->inner, values, [&](Expr* x) { return x->ty; }, activeSubst, &locals);
+  Subst whole;
+  const size_t count = impl.elementsFromValues(t->inner, values, [&](Expr* x) { return x->ty; }, impl.withPacksWhole(ctx(), whole), &locals);
   if (count != t->count)
   {
     std::string name = v->name.empty() ? std::string("?") : impl.namePartText(v->name.last());
@@ -19099,6 +19100,17 @@ auto GlobalScope::Impl::Walker::elementOf(const Node* pattern) const -> PatternE
   return {};
 }
 
+auto GlobalScope::Impl::Walker::packsOfElement() const -> std::vector<Decl*>
+{
+  std::vector<Decl*> packs;
+  if (activeSubst && expansionWhole)
+    for (const Subst::Pair& p : expansionWhole->pairs)
+      if (p.type && p.type->kind == TyKind::Pack)
+        if (const Ty* bound = activeSubst->find(p.param); bound && bound != p.type)
+          packs.push_back(p.param);
+  return packs;
+}
+
 GlobalScope::Impl::Walker::ElementScope::ElementScope(Walker& w, Node* pattern)
   : walker(w), args(w.elementArgs), packs(w.elementPacks), index(w.elementIndex), locals(w.locals.mark())
 {
@@ -19155,6 +19167,11 @@ GlobalScope::Impl::Walker::ElementBinding::ElementBinding(Walker& w, const Lambd
       for (const auto& [pack, all] : own->packs)
         if (p.param == pack)
           p.type = all->args[own->index];
+  // (its body is typed for its element alone where the code generator emits it outside any expansion there: TemplateArgs::
+  // elementPattern is the lambda then)
+  if (const Node* emitted = lambda && w.elementArgs ? w.elementArgs->elementPattern : nullptr;
+      emitted && emitted->kind == NodeKind::LambdaExpr && sameLambda(static_cast<const LambdaExpr*>(emitted), lambda))
+    w.elementArgs->patternTyped = true;
   w.activeSubst = &bound;
   w.expansionWhole = whole ? whole : subst;
   w.elementPacks = nullptr;
@@ -19167,6 +19184,21 @@ GlobalScope::Impl::Walker::ElementBinding::~ElementBinding()
   walker.expansionWhole = whole;
   walker.elementPacks = packs;
   walker.keepConstexprBranches = branches;
+}
+
+GlobalScope::Impl::Walker::LambdaElement::LambdaElement(Walker& w, const LambdaExpr* l, const LambdaEnv& env)
+{
+  if (env.trail.empty())
+    return;
+  w.expansionTrail = env.trail;
+  around.emplace(env.elements);
+  const ElementClosure* own = elementClosures;
+  while (own && !sameLambda(own->lambda, l))
+    own = own->around;
+  if (own)
+    binding.emplace(w, l, own);
+  else
+    w.expansionWhole = w.activeSubst; // (of an expansion that names an init-capture's pack alone: no pack to bind)
 }
 
 GlobalScope::Impl::Walker::ElementPacksWhole::ElementPacksWhole(Walker& w) : walker(w), subst(w.activeSubst)
@@ -24564,6 +24596,12 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
         if (ofElement && elementRewrites)
           elementRewrites->putBack(rewritesBefore); // (the body as it is written for the others, and for this one again)
         Subst bound = activeSubst ? *activeSubst : Subst{};
+        // (in the pattern of an expansion, a lambda's body, with the packs whole too: what an expansion in the loop's body, or a
+        // closure made there, is typed under)
+        Subst boundWhole = expansionWhole ? *expansionWhole : Subst{};
+        const Subst* const savedWhole = expansionWhole;
+        if (expansionWhole)
+          expansionWhole = &boundWhole;
         const Subst* saved = activeSubst;
         plainElementWalks += !saved;
         // What the elements decide is gathered from here, the outermost loop, over each element's walk (a branch some
@@ -24579,6 +24617,7 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
         for (size_t i = 0; i < elements.size(); ++i)
         {
           bound.bind(v, elements[i]);
+          boundWhole.bind(v, elements[i]);
           size_t inner = locals.mark();
           size_t errorsBefore = 0;
           if (everyAlternative)
@@ -24625,6 +24664,7 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
         }
         --elementWalks;
         activeSubst = saved;
+        expansionWhole = savedWhole;
         plainElementWalks -= !saved;
         // What is emitted next is this element's: its nodes, the types of its closures. Until 2026-12-24 the variable had
         // two arguments in the others' walks, this one's and theirs, and the last of them left the nodes: `apply([](auto k)
@@ -25832,7 +25872,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       auto* l = static_cast<LambdaExpr*>(e);
       bool generic = !l->templateParams.empty(); // a template: its call operator is typed per call
       const ElementClosure* own = activeSubst ? elementClosure : nullptr;
-      while (own && (own->lambda->token != l->token || !Impl::sameInstance(*own, *activeSubst)))
+      while (own && (!sameLambda(own->lambda, l) || !Impl::sameInstance(*own, *activeSubst)))
         own = own->around;
       std::optional<ElementBinding> elementBinding;
       if (activeSubst && (own || elementPacks))
@@ -25850,8 +25890,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           classesOfElements.push_back(first);
       }
       std::optional<ElementClosure> elementWalked; // (in an instance's walk, which binds the packs to the element: forEachElement)
-      if (!elementBinding && activeSubst && expandedPacks && expansionWhole && !expansionTrail.empty())
-        elementWalked.emplace(l, *expandedPacks, Impl::argumentsOf(*expansionWhole), expansionTrail.back());
+      if (!elementBinding && activeSubst && expansionWhole && !expansionTrail.empty())
+        elementWalked.emplace(l, packsOfElement(), Impl::argumentsOf(*expansionWhole), expansionTrail.back());
       // What the lambda can see, kept for typing its body for each call, or, of one whose call operator may be emitted on
       // its own, for each element of an expansion in it (GlobalScope::retypeLambdaFor: one written outside any function,
       // one in or around a `for constexpr`, whose nodes hold the types of the element walked last), and for its default
@@ -26118,10 +26158,13 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         env.constCopies = std::move(constCopies);
         env.scope = scope;
         env.thisType = thisType;
-        if (activeSubst)
-          env.subst = *activeSubst;
-        // (in the pattern the code generator types for one element too, its packs bound to that element, ElementBinding: the
-        // call operator's instances are typed alike whichever walk recorded the closure last)
+        if (instanceArgs)
+          env.subst = *instanceArgs;
+        // (in the pattern the code generator types for one element too: the call operator's instances are typed alike whichever
+        // walk recorded the closure last)
+        env.trail = expansionTrail;
+        if (instanceArgs && !expansionTrail.empty())
+          env.elements = Impl::elementsAround(l, *instanceArgs);
         env.tokens = &tokens;
         env.text = text;
         env.file = file ? file : lambdaFile;

@@ -1049,6 +1049,11 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
       spelledName = genericOperatorName(t, own, callTy);
     }
   }
+  // In a pack expansion's pattern: what it declares is of the element's types, that of the closure, a generic one's wherever its
+  // instance is emitted first.
+  std::optional<ElementClosures> elements;
+  if (t->count > 0 && args && !l->templateParams.empty())
+    elements.emplace(global.elementsAround(t));
   if (args)
   {
     // A generic lambda's call operator that expands a pack, or has a `for constexpr`, is emitted
@@ -1102,10 +1107,14 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
     // retypeLambdaFor's). For a lambda emitted on demand codegen chooses.
     choicesRecorded = !l->templateParams.empty() || retyped.lambda || !args->elementPacks.empty(); // (lambdaOfElement's: typed for it)
   }
-  // In a pack expansion's pattern: what it declares is of the element's types, that of the closure.
   std::optional<ElementClosure> element;
-  if (t->count > 0 && currentArgs && !currentArgs->elementPacks.empty())
+  std::optional<TemplateArgs> inBody; // (its body names its element, and each expansion there takes its packs whole)
+  if (t->count > 0 && currentArgs && !currentArgs->elementPacks.empty() && !elements)
+  {
     element.emplace(l, currentArgs->elementPacks, currentArgs->pairs, currentArgs->elementIndex);
+    inBody = argsOfElement(*currentArgs, currentArgs->elementPacks, currentArgs->elementIndex, l);
+    currentArgs = &*inBody;
+  }
   if (l->closure && l->closure->file)
     currentFile = l->closure->file;
   if (sh.debugInfo)
@@ -1722,6 +1731,9 @@ auto codegen::Emitter::callClosure(Value closure, Span<Expr*> callArgs, const st
     }
     if (genericBody)
       args = instanceArgs;
+    std::optional<ElementClosures> elements; // (one in a pack expansion's pattern, whoever calls it: emitLambda)
+    if (t->count > 0)
+      elements.emplace(global.elementsAround(t));
     OwnNodes own(*this);
     const Span<Decl*> params = parametersOfDefault(declared, t, parameter, args);
     Expr* value = static_cast<ParamDecl*>(params[parameter])->defaultValue;

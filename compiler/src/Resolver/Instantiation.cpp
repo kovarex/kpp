@@ -5942,6 +5942,22 @@ auto GlobalScope::Impl::sameInstance(const ElementClosure& c, const Subst& s) ->
   });
 }
 
+auto GlobalScope::Impl::elementsAround(const LambdaExpr* l, const Subst& whole) -> std::vector<ElementOfLambda>
+{
+  std::vector<ElementOfLambda> elements;
+  for (const ElementClosure* c = elementClosures; c; c = c->around)
+  {
+    if (!sameLambda(c->lambda, l) && !(l->closure && declaredIn(c->lambda, l->closure)))
+      continue;
+    // (not one of another instance of the same template, whose walk this one's is made in)
+    if (c->packs.empty() || !std::all_of(c->packs.begin(), c->packs.end(), [&](const auto& pack) { return whole.find(pack.first) == pack.second; }))
+      continue;
+    if (std::none_of(elements.begin(), elements.end(), [&](const ElementOfLambda& e) { return sameLambda(e.lambda, c->lambda); }))
+      elements.insert(elements.begin(), *c); // (the innermost of a lambda is the one in effect)
+  }
+  return elements;
+}
+
 auto GlobalScope::Impl::declaredIn(const LambdaExpr* l, const Decl* d) -> bool
 {
   if (!d->file || !l->closure || l->closure->file != d->file || d->token <= l->token)

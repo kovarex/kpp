@@ -8,6 +8,7 @@
 #include "TypeTable.hpp"
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -35,7 +36,9 @@ struct TemplateArgs
   uint32_t elementIndex = 0;
   // The pattern of that expansion (the instance's copy's node; a member initializer's first argument): it alone is typed
   // for the element. An expansion inside it takes its packs whole (`sumAll(args, args...)...`: each element and all of
-  // them, [temp.variadic] 5), and so does everything around it. The walk notes that it met it.
+  // them, [temp.variadic] 5), and so does everything around it. The walk notes that it met it. In the body of a lambda in
+  // the pattern, outside any expansion there: the lambda (LambdaExpr), whose body names the element and whose expansions
+  // take their packs whole.
   const Node* elementPattern = nullptr;
   mutable bool patternTyped = false;
   // Where that expansion is in the pattern of others, or in a lambda in it: their patterns, each with the packs it expands and
@@ -50,21 +53,46 @@ struct TemplateArgs
   std::vector<PatternAround> patternsAround;
 };
 
-// A lambda in a pack expansion's pattern whose body this thread types or emits for one element, for as long as the object
-// lives: what the lambda declares (`([&] { T copy = args; ... }(), ...)`: a variable, an alias, a constant) is that element's,
-// also where an expansion in its body names it for an element of its own.
-struct ElementClosure
+// A lambda in a pack expansion's pattern, and the element that its closure is one for.
+struct ElementOfLambda
+{
+  const LambdaExpr* lambda = nullptr;
+  std::vector<std::pair<Decl*, const Ty*>> packs; // the packs the expansion expands, each with its type, the pack whole
+  uint32_t index = 0;
+};
+
+// Whether a and b are one lambda of the program, a copy of it or not.
+inline bool sameLambda(const LambdaExpr* a, const LambdaExpr* b)
+{
+  return a->token == b->token && a->closure && b->closure && a->closure->file == b->closure->file;
+}
+
+// Such a lambda whose body this thread types or emits for its element, for as long as the object lives: what the lambda
+// declares (`([&] { T copy = args; ... }(), ...)`: a variable, an alias, a constant) is that element's, also where an
+// expansion in its body names it for an element of its own.
+struct ElementClosure : ElementOfLambda
 {
   // args: the arguments that bind the packs whole.
   ElementClosure(const LambdaExpr* lambda, const std::vector<Decl*>& packs, const std::vector<std::pair<Decl*, const Ty*>>& args, uint32_t index);
+  explicit ElementClosure(const ElementOfLambda& element);
   ~ElementClosure();
   ElementClosure(const ElementClosure&) = delete;
   ElementClosure& operator=(const ElementClosure&) = delete;
 
-  const LambdaExpr* lambda;
-  std::vector<std::pair<Decl*, const Ty*>> packs; // each with its type, the pack whole
-  uint32_t index;
   const ElementClosure* around; // the one the thread was in before
+};
+
+// The same of each lambda of a pattern that a lambda is in, itself the last (GlobalScope::elementsAround): where its body or a
+// default argument of it is typed or emitted away from where it is written, a generic one's where it is called. None is added
+// where the thread is in them already, below the lambdas of patterns in that body.
+struct ElementClosures
+{
+  explicit ElementClosures(const std::vector<ElementOfLambda>& elements);
+  ~ElementClosures();
+  ElementClosures(const ElementClosures&) = delete;
+  ElementClosures& operator=(const ElementClosures&) = delete;
+
+  std::deque<ElementClosure> added;
 };
 
 // Fields of nodes as they were before walks rewrote them (Walker::noteRewrite: a Text's pieces packed into one argument, a
@@ -1160,6 +1188,9 @@ public:
   // closure's element, and in args the arguments under which its call operator is emitted. Null where no evaluation typed it,
   // and where that expansion is itself in another one's pattern.
   LambdaExpr* elementLambda(const Ty* t, TemplateArgs& args);
+  // The lambdas in the patterns of expansions that the lambda of type t is in, the outermost first and itself the last, each
+  // with the element that t is for; none where it is in no such pattern, or has no environment of its own (lambdaInstance).
+  std::vector<ElementOfLambda> elementsAround(const Ty* t);
   // The declaration a variable template takes its value from for these arguments (the
   // primary's parameters bound, defaults included): the most specialised matching partial or
   // full specialisation, or the primary, that one's own parameters bound in sourceArgs, and those of the classes around it by
@@ -1368,7 +1399,8 @@ public:
   // typed in the environment the lambda was written in, once, and kept (body gets the copy; its
   // captures and closure are the lambda's). Returns the operator's type (parameters and result)
   // or null; fullArgs gets the enclosing instantiation's arguments plus the lambda's own, for
-  // declarations in the body. Thread-safe.
+  // declarations in the body, and in an expansion's pattern the lambda's element (elementPattern: the
+  // lambda). Thread-safe.
   const Ty* lambdaInstance(const Ty* lambdaTy, const TemplateArgs& own, TemplateArgs* fullArgs, LambdaExpr** body);
   // The template arguments of the generic lambda's call operator that a pointer to a function of type fn points to, once the
   // lambda is converted to one ([expr.prim.lambda.closure] 9); false where it does not convert.
@@ -1379,8 +1411,8 @@ public:
   // kept. Null when the lambda's environment is not known. withBody: false for its parameters alone (their default arguments).
   LambdaExpr* privateLambdaInstance(const Ty* lambdaTy, LambdaExpr* body, const TemplateArgs& args, bool withBody = true);
   // Where the lambda of type lambdaTy is written, one with default arguments, which are typed and emitted there whoever calls it:
-  // args gets the arguments of the template's instance that made the closure (one in an expansion's pattern: the packs bound to
-  // its element), classType the type of the class around it, or null. False when that is not known.
+  // args gets the arguments of the template's instance that made the closure (one in an expansion's pattern: with its element, as
+  // lambdaInstance's fullArgs), classType the type of the class around it, or null. False when that is not known.
   bool closurePlace(const Ty* lambdaTy, TemplateArgs& args, const Ty*& classType);
   // Retypes such a copy for args, as retypeFor retypes a function's (packElement and rewrites alike).
   void retypeLambdaFor(const Ty* lambdaTy, LambdaExpr* body, const TemplateArgs& args, bool packElement = false, Rewrites* rewrites = nullptr);

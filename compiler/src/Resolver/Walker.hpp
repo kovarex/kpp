@@ -1373,6 +1373,9 @@
     // walk's rule for operands of a class decides.
     const Ty* foldElements(FoldExpr* f, bool right);
     const Ty* foldType(FoldExpr* f, const Ty* elements, bool right, const Ty* initType);
+    // The packs that the innermost expansion around the walk expands: activeSubst binds each to its element, expansionWhole
+    // whole (forEachElement).
+    std::vector<Decl*> packsOfElement() const;
     // While a lambda in a pattern that the code generator types for one element is walked: its packs bound to that element,
     // as forEachElement's walk of the instance binds them, so that what the lambda declares is of the element's types too;
     // an expansion in it takes them whole. own: the lambda's call operator is being emitted (elementClosure), whose element
@@ -1392,6 +1395,15 @@
       const std::vector<Decl*>* packs;
       bool branches;
       std::optional<ElementClosure> closure; // (of the element walked)
+    };
+    // While w walks the body, the parameters or a copy of them of the lambda l apart from the code around it, in its
+    // environment env, whose arguments and l's own w.activeSubst binds: for the element that the closure is one for, as the
+    // walk of that code has a lambda in a pattern (ElementBinding, forEachElement).
+    struct LambdaElement
+    {
+      LambdaElement(Walker& w, const LambdaExpr* l, const LambdaEnv& env);
+      std::optional<ElementClosures> around;
+      std::optional<ElementBinding> binding;
     };
     // While the pattern of an expansion in such a lambda is typed for the one element: its packs whole again, of which
     // elementIndex says the element.
@@ -2917,12 +2929,13 @@
     sub.scope = env.scope;
     sub.thisType = env.thisType;
     sub.activeSubst = &full;
+    const Walker::LambdaElement element(sub, l, env);
     sub.lambdaCopy = l; // (its errors l's: until 2026-12-01 none was reported, `[](auto x) { Number n = x; }(1)` ran silently)
     sub.instantiationDepth = env.depth + 1;
     sub.constCopyCaptures = env.constCopies;
     std::vector<const Ty*> params;
     const Ty* result = nullptr;
-    const Ty* deduced = walkCallOperator(sub, l, full, params, result);
+    const Ty* deduced = walkCallOperator(sub, l, params, result);
     if (Decl* code = const_cast<Decl*>(sub.locals.code); code && (accessWarnings || accessErrors)) // (the code it is written in)
     {
       Decl* cls = enclosingClassDecl(sub.scope);
@@ -2963,16 +2976,16 @@
       }
   }
 
-  // Walks l, a generic lambda's call operator for the arguments full, in sub, a walk in the environment the lambda was written
+  // Walks l, a generic lambda's call operator for the arguments that sub binds, a walk in the environment the lambda was written
   // in: its parameters' types and its written result (null: none), and the type its returns deduce.
-  const Ty* walkCallOperator(Walker& sub, LambdaExpr* l, const Subst& full, std::vector<const Ty*>& params, const Ty*& result)
+  const Ty* walkCallOperator(Walker& sub, LambdaExpr* l, std::vector<const Ty*>& params, const Ty*& result)
   {
     size_t ownLocals = sub.locals.mark();
     sub.pushTemplateParams(l->templateParams);
     for (Decl* p : l->params)
     {
       sub.walkParam(static_cast<ParamDecl*>(p), true); // (its default argument's errors count where a call takes it)
-      const Ty* pt = declaredTypeOf(p, &full, 0);
+      const Ty* pt = declaredTypeOf(p, sub.activeSubst, 0);
       if (!(static_cast<ParamDecl*>(p)->isPack && spliceIfPack(pt, params)))
         params.push_back(pt);
     }
@@ -2992,7 +3005,7 @@
 
   // Types l, a copy of a lambda's parameters and body, or of its parameters alone (GlobalScope::privateLambdaInstance),
   // for full in the environment the lambda was written in, as runLambdaInstance types a generic one's instance's
-  // own copy; element: again, for one element of a pack bound (its elementPacks and index, the
+  // own copy (full: with the packs whole, LambdaEnv::subst); element: again, for one element of a pack bound (its elementPacks and index, the
   // `if constexpr` branches the whole instance took kept when keepBranches), as typeFunctionFor
   // retypes a function's copy (GlobalScope::retypeLambdaFor; rewrites alike).
   void typeLambdaCopy(LambdaExpr* l, const LambdaEnv& env, const Subst& full, const TemplateArgs* element, bool keepBranches, Rewrites* rewrites = nullptr)
@@ -3017,6 +3030,12 @@
     }
     sub.constCopyCaptures = env.constCopies;
     nameOwnCaptures(sub, l, env);
+    const Walker::LambdaElement own(sub, l, env);
+    if (element)
+    {
+      sub.keepConstexprBranches = keepBranches; // (its instance is one element's alone)
+      sub.elementClosure = elementClosures;     // (a lambda in an expansion of its body that is being emitted: walkForElement)
+    }
     sub.pushTemplateParams(l->templateParams);
     for (Decl* p : l->params)
       sub.walkParam(static_cast<ParamDecl*>(p));

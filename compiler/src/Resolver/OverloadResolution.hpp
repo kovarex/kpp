@@ -575,6 +575,10 @@
   // (InstanceCopier::keepClosures).
   const Ty* typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed = nullptr, const Ty* objectType = nullptr, bool substituting = false,
                                       NamingClasses* through = nullptr, bool ofDecltype = false, bool keepClosures = false);
+  // ctx's locals for typing e under ctx.subst, without the template parameters that have no argument there and that e does not
+  // name, such as the one whose default argument e is in and those after it: any of them in scope makes a walk a template's
+  // own, which decides nothing. None where there is no such parameter.
+  std::optional<LocalStack> localsThatDecide(Expr* e, const TypeContext& ctx);
   // The answer of e, a requires-expression or a noexcept operator, for ctx's arguments: 1 true, 0 false, -1 where it depends on a
   // parameter that has none.
   int8_t decidedFor(Expr* e, const TypeContext& ctx);

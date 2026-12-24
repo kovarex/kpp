@@ -679,6 +679,9 @@
   static bool sameInstance(const ElementClosure& c, const Subst& s);
   // Whether d is declared in the lambda l, by its tokens: a parameter, a capture's variable, a declaration of its body.
   static bool declaredIn(const LambdaExpr* l, const Decl* d);
+  // The lambdas of patterns that this thread is in (elementClosures) and l is in or is, the outermost first, for the
+  // arguments whole of the instance l is walked in, which bind the packs whole.
+  static std::vector<ElementOfLambda> elementsAround(const LambdaExpr* l, const Subst& whole);
   // What a declaration in a lambda of an expansion's pattern (elementClosures) is typed and evaluated under: subst with each
   // pack bound to the element the lambda's closure is one for, and with the packs whole, for an expansion in it.
   struct ElementSubsts

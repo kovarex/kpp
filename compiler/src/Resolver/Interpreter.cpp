@@ -1750,10 +1750,11 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
           d = s->type && s->type->kind == NodeKind::NamedType ? static_cast<NamedType*>(s->type)->resolved
             : s->operand && s->operand->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(s->operand)->resolved : nullptr;
         const Ty* pack = nullptr;
+        Subst whole;
         if (d && d->kind == NodeKind::TemplateParamDecl)
           pack = (ctx.wholePacks ? ctx.wholePacks : ctx.subst)->find(d); // (in a type's expansion, the pack whole)
         else if (d && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack)
-          pack = declaredTypeOf(d, ctx.subst, depth + 1);
+          pack = declaredTypeOf(d, withPacksWhole(ctx, whole), depth + 1); // (in a lambda of an expansion's pattern too)
         // (in the class template's own code its pack holds the parameter itself, no number of elements: until 2026-12-22 one, so
         // that `Num<sizeof...(Ts)>`, the result of a function which `using Alias = decltype(Holder::counted());` calls there, was
         // Num<1> in every instance, silently)
@@ -2659,7 +2660,14 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
   std::vector<std::pair<size_t, const Ty*>> capturedItems;
   if (retype)
   {
-    runLocals = constNames(ctx);
+    // (in a template parameter's default argument without that parameter: with it in scope the copy typed for an element was a
+    // template's own code, whose calls were typed again for the element's arguments alone, silently: `(([] { return sizeof(Ts) *
+    // Holder::count; }()) + ... + 0)` saw a class of one element)
+    const std::optional<LocalStack> deciding = localsThatDecide(pattern, ctx);
+    TypeContext naming = ctx;
+    if (deciding)
+      naming.locals = &*deciding;
+    runLocals = constNames(naming);
     for (size_t i : packs->values)
       if (const ConstBinding& b = (*ctx.env)[i]; initCaptured(b))
         for (size_t item = runLocals.items.size(); item-- > 0;)
@@ -3514,8 +3522,12 @@ auto GlobalScope::Impl::constOfInstance(Expr* e, const TypeContext& ctx) -> Expr
 
 auto GlobalScope::Impl::constTyped(Expr* e, const TypeContext& ctx) -> Expr*
 {
+  const std::optional<LocalStack> locals = localsThatDecide(e, ctx);
+  TypeContext here = ctx;
+  if (locals)
+    here.locals = &*locals;
   Expr* typed = nullptr;
-  const Ty* t = typeOfSignatureExpression(e, ctx, &typed, nullptr, true);
+  const Ty* t = typeOfSignatureExpression(e, here, &typed, nullptr, true);
   return t && t->isKnown() && !types.isDependent(t) && typed->kind == e->kind ? typed : nullptr;
 }
 
@@ -3652,6 +3664,16 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   {
     // `[&]() { ... }()`, `[](auto v) { ... }(2)`: its closure made here, a temporary, then called.
     auto* l = static_cast<LambdaExpr*>(called);
+    // One that no walk has typed, in a function template's default template argument (`template<i32 N = [] { return 7; }()>`) or
+    // a function's noexcept condition: as a walk of its own types it here.
+    if (!l->ty)
+    {
+      auto* typed = static_cast<CallExpr*>(constTyped(c, ctx));
+      Expr* callee = typed ? typed->callee : nullptr;
+      while (callee && callee->kind == NodeKind::ParenExpr)
+        callee = static_cast<ParenExpr*>(callee)->inner;
+      return callee && callee->kind == NodeKind::LambdaExpr && callee->ty ? constCall(typed, ctx, depth + 1, returnPlace) : std::nullopt;
+    }
     // (a temporary of the full expression, which destroys its captures by copy, and where a lambda inside captures them by reference)
     std::optional<ConstValue> closure = constClosure(l, called->ty, ctx, depth);
     std::optional<ConstPlace> made = closure && closure->parts && !closure->parts->empty() ? constMaterialize(*closure, closure->type) : std::nullopt;
@@ -8468,11 +8490,15 @@ auto GlobalScope::Impl::arrayOfValues(const Ty* array, Span<Expr*> values, const
       return x->ty;
     return typeOfSignatureExpression(x, ctx);
   };
-  const size_t count = elementsFromValues(array->inner, values, typeOf, ctx.subst, ctx.locals);
+  // (in the body of a lambda that stands for one element of an expansion an expansion has its packs whole: until 2026-12-24
+  // `[] { i32 all[] = {pick(Ts(1))...}; ... }()` in a fold over Ts was an array of no length)
+  Subst whole;
+  const Subst* counted = withPacksWhole(ctx, whole);
+  const size_t count = elementsFromValues(array->inner, values, typeOf, counted, ctx.locals);
   // (none known: every value an expansion of an empty pack, `T[0]`, as clang has it, whose size is 0)
   const bool none = count == 0 && !values.empty() && std::all_of(values.begin(), values.end(), [&](Expr* x) {
-    Decl* pack = constIsExpansion(x) && ctx.subst ? packNamedIn(static_cast<UnaryExpr*>(x)->operand, *ctx.subst, 0, ctx.locals) : nullptr;
-    const Ty* bound = pack ? ctx.subst->find(pack) : nullptr;
+    Decl* pack = constIsExpansion(x) && counted ? packNamedIn(static_cast<UnaryExpr*>(x)->operand, *counted, 0, ctx.locals) : nullptr;
+    const Ty* bound = pack ? counted->find(pack) : nullptr;
     return bound && bound->kind == TyKind::Pack && bound->args.empty();
   });
   return types.array(array->inner, uint32_t(count), none);
@@ -10874,7 +10900,7 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   // (wholePacks), and what the body declares is of the element's types.
   Subst ofElement;
   std::optional<ElementClosure> elementClosure;
-  if (run == l && !elementPacks.empty())
+  if (!elementPacks.empty())
   {
     ofElement = instance;
     for (Subst::Pair& p : ofElement.pairs)
@@ -17050,6 +17076,12 @@ GlobalScope::Impl::ConstLoopElement::ConstLoopElement(Impl& impl, const ForConst
 {
   auto* v = static_cast<TemplateParamDecl*>(f->var);
   bound.bind(v, element);
+  if (around.wholePacks)
+  {
+    boundWhole = *around.wholePacks;
+    boundWhole.bind(v, element);
+    ctx.wholePacks = &boundWhole;
+  }
   locals.push(v->name, v); // (`m.type`)
   hidden.hide(v->name);
   ctx.subst = &bound;
