@@ -78,17 +78,17 @@
   // generator types a lambda's body from its closure): a body's declarations belong to the function
   // around the lambda, whose statements do not reach into it.
   void collectLambdaBodyAliases(Decl* context, uint32_t at, LocalStack& out);
+  // What the token `at`, in the header or the body of the lambda l, sees of l's own head: the template parameters before it,
+  // and in the body the init-captures and parameters, all of them where variables are asked for, else those that hide something
+  // (pushNamesOf).
+  static void pushLambdaNames(const LambdaExpr* l, uint32_t at, LocalStack& out, bool variables = false);
 
   // Those visible at token `at` in the body of a lambda in f's constructor initializers (`Built() : value([] { struct Box
   // {...}; Box box; ... }()) {}`): the declarations before it there, which the body of f does not hold. Nothing for an `at`
   // anywhere else (false). variables: the lambda's own too, its parameters among them.
   bool collectInitializerLambdaAliases(FunctionDecl* f, uint32_t at, LocalStack& out, uint32_t element = 0, bool variables = false);
-  // That lambda; null for none.
-  static LambdaExpr* initializerLambda(FunctionDecl* f, uint32_t at);
-
-  // What the body of the lambda l sees of its own head: its template parameters, and its init-captures and parameters, all
-  // of them where variables are asked for, else those that hide something (pushNamesOf).
-  static void pushLambdaNames(LambdaExpr* l, LocalStack& out, bool variables);
+  // The outermost lambda in constructor f's initializers that the token `at` is in, or null.
+  static LambdaExpr* initializerLambdaAround(FunctionDecl* f, uint32_t at);
 
   // `using enum UndoActionDescription::Type;` in a block: the enumeration's enumerators, as locals
   // of the block (C++20's using-enum-declaration).

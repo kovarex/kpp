@@ -11961,6 +11961,7 @@ namespace
           if (c.decl)
             c.decl->parent = own;
         l->ownFunction = own;
+        own->ofLambda = l;
         currentParent = own;
         if (defaultArgumentOf)
           defaultArgumentFunctions.push_back({defaultArgumentOf, own}); // (its function its parent, finishFunction)
