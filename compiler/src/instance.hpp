@@ -151,6 +151,7 @@ private:
   // where two share a key).
   std::unordered_map<uint64_t, Decl*> copiedAt;
   bool copiedAtMade = false;
+  std::vector<const Decl*> lambdaFunctions; // LambdaExpr::ownFunction of the nodes copied, where their closures are kept
   std::unordered_map<const ParenExpr*, ParenExpr*> holders; // ParenExpr::holds -> its copy, for the copied HeldExprs
   const Decl* root = nullptr;             // the function being copied
   const Decl* bodiless = nullptr;         // it too, where its body is left out (declaration)
