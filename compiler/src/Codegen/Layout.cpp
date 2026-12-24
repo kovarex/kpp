@@ -548,6 +548,8 @@ auto codegen::Emitter::buildAndPublish(const Ty* key, const Ty* classTy, Node* a
     structsByType.emplace(classTy, published);
     if (first && !typeLine.empty())
       ++result.structs;
+    if (first && sh.rebuilding && sh.fullDebugInfo)
+      sh.laidOutNow.push_back(key);
     if (!first)
       droppedLayouts.push_back(std::move(inserted.node));
   }

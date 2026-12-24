@@ -4,6 +4,7 @@
 // (codegen.cpp split, stage 2), moved without a change.
 #include "Emitter.hpp"
 #include "../tests.hpp"
+#include <iterator>
 
 using codegen::append; // (functions outside namespace codegen)
 
@@ -790,10 +791,16 @@ auto codegen::Emitter::debugComposite(const Ty* ct, const StructInfo& info, uint
   // Its static data members (CodeView's LF_STMEMBER): their storage is a global of the program,
   // named Class::member (debugGlobal), where the debugger reads their values.
   std::vector<const Decl*> constantsRead; // (by their values: Shared::debugConstantReaders)
+  // (The layout holds nothing of them. In a compile server what their types and values read joins the record of what the layout read, so
+  // that an edit that changes one of them, an instance's `static inline typename T::Count shared;` once T has another Count, lays the
+  // class out and defines it again; spec kpp/server_class_instance_s_definition_follows_its_static_members_types.)
+  std::optional<GlobalScope::LayoutRecord> record;
   for (Decl* m : c->members)
   {
     if (m->kind != NodeKind::VariableDecl || !(m->flags & DF_Static) || (m->flags & (DF_Typedef | DF_Friend)) || m->builtin)
       continue;
+    if (!record && spelling && GlobalScope::recordsDependencies())
+      record.emplace(global, canonicalClass(ct, nullptr), true);
     auto* v = static_cast<VariableDecl*>(m);
     const Ty* st = v->name.empty() ? nullptr : global.typeOfDeclIn(m, args);
     if (!st || !st->isKnown() || types.isDependent(st))
@@ -803,6 +810,7 @@ auto codegen::Emitter::debugComposite(const Ty* ct, const StructInfo& info, uint
              ", baseType: ", debugType(st), flagsOf({"DIFlagStaticMember", access(m->access)}), staticConstant(v, st, args, constantsRead), ")\n");
     element(id);
   }
+  record.reset();
   if (!constantsRead.empty())
   {
     std::lock_guard lock(sh.debugConstantReadersMutex);
@@ -915,7 +923,10 @@ auto codegen::Emitter::homeDebugClasses() -> void
         sh.unassembled.resize(sh.moduleCount);
         sh.unassembled[key % sh.moduleCount] = true;
       }
+      const std::vector<uint64_t> before = sh.debugGeneration > 0 ? entry->definition.typeKeys() : std::vector<uint64_t>();
       entry->definition = std::move(made[i].definition);
+      std::set_difference(before.begin(), before.end(), entry->definition.typeKeys().begin(), entry->definition.typeKeys().end(),
+                          std::back_inserter(sh.debugTypesUnnamed));
       sh.defineDebugClass(key, !entry->definition.empty());
     }
   }

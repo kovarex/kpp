@@ -772,6 +772,7 @@ namespace codegen
     std::vector<size_t> barrierCounts; // per module: its definitions at level 0's barrier
     bool barrierTaken = false;
     bool rebuilding = false; // an edit's build is under way (rebuildModules)
+    std::vector<const Ty*> laidOutNow; // in one with --debug-info: the classes laid out since it began, under structsMutex
     // In one: a lambda's closure that found its name another type's of the same lambda (Emitter::irTypeName), one it had before the
     // edit, whose code should have gone: codegen in full. Under irTypeNamesMutex.
     std::string closureOfOther;
@@ -1069,6 +1070,9 @@ namespace codegen
         debugHomesChanged.erase(key);
       return true;
     }
+    // The types that a class's definition named before a compile server's build made it again and names no more (homeDebugClasses, a
+    // data member taken out): rebuildModules asks whether anything names them still.
+    std::vector<uint64_t> debugTypesUnnamed;
     // The classes whose definitions hold a static constant's value read from another constant
     // (Emitter::staticConstant), by that constant: an edit of it defines them again (rebuildModules).
     std::mutex debugConstantReadersMutex;
@@ -1076,8 +1080,8 @@ namespace codegen
     // --debug-info's globals (Emitter::debugGlobal), by their IR names' hash: the metadata of each,
     // which the module whose text defines it gets (appendDebugTypes).
     std::unordered_map<uint64_t, std::string> debugGlobals;
-    // The globals whose metadata a compile server's build made otherwise than it was (Emitter::debugGlobal), each with the one it
-    // had: their home modules are assembled again (rebuildModules), whose texts name the metadata by key alone.
+    // The globals whose metadata a compile server's build made otherwise than it was (Emitter::debugGlobal), or that it dropped, each
+    // with the one it had: their home modules are assembled again (rebuildModules), whose texts name the metadata by key alone.
     std::vector<std::pair<std::string, std::string>> debugGlobalsRemade;
     uint32_t debugGeneration = 0;
     std::vector<std::vector<uint64_t>> debugHomes; // per module, the classes it defines (their keys, in order)

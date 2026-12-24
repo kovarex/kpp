@@ -3602,6 +3602,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   Shared& sh = *session.shared;
   Restore<bool> rebuildingRestore(sh.rebuilding);
   sh.rebuilding = true;
+  sh.laidOutNow.clear();
   sh.closureOfOther.clear();
   sh.objectsOfOthers.clear();
   const std::map<std::string, Instantiation> takenOver = std::exchange(session.takenOver, {}); // (among unreached: dropped, and made of these)
@@ -5661,8 +5662,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     uint64_t key = 14695981039346656037ull;
     for (unsigned char c : e.irString(e.types.unqualified(t)))
       key = (key ^ c) * 1099511628211ull;
-    if (sh.defineDebugClass(key, false))
-      debugClassesDropped.push_back(key);
+    if (!sh.defineDebugClass(key, false))
+      return;
+    debugClassesDropped.push_back(key);
+    const std::vector<uint64_t>& names = sh.findDebugType(key)->definition.typeKeys(); // (which nothing else may name)
+    droppedDebugTypes.insert(droppedDebugTypes.end(), names.begin(), names.end());
   };
   // A closure of a function emitted again: its name goes to the closure the function's new walk makes
   // (the same lambda: irTypeName would give it `.2`), whose type line, when its layout is the same, is
@@ -5759,6 +5763,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (sh.variableObjects.erase(name))
         sh.declaredNames.release(name);
       globalsForgotten.insert(name);
+      if (const auto metadata = sh.debugGlobals.find(debugGlobalKey(name)); metadata != sh.debugGlobals.end())
+      {
+        const std::string& text = metadata->second;
+        for (size_t at = text.find("!T"); at != std::string::npos; at = text.find("!T", at + 2))
+          if (const std::optional<uint64_t> key = debugTypeKeyAt(text, at))
+            droppedDebugTypes.push_back(*key);
+        sh.debugGlobalsRemade.push_back({name, std::move(metadata->second)});
+        sh.debugGlobals.erase(metadata);
+      }
       // (a thread_local one's guard with it: Emitter::emitGlobalConstructor)
       if (const std::string guard = name.substr(0, name.size() - 1) + ".tlsguard\""; !keptGlobal(sh, guard).definition.empty())
       {
@@ -7311,6 +7324,67 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       key = (key ^ c) * 1099511628211ull;
     return key;
   };
+  // Which of these classes a definition's text or a global's metadata names, itself or through the types it names and the
+  // definitions of the classes among them: from the classes back, 64 at once.
+  auto debugNamed = [&](const std::vector<uint64_t>& asked)
+  {
+    std::vector<char> named(asked.size(), 0);
+    for (size_t first = 0; first < asked.size(); first += 64)
+    {
+      const size_t count = std::min<size_t>(64, asked.size() - first);
+      uint64_t open = count == 64 ? ~uint64_t(0) : (uint64_t(1) << count) - 1; // (the ones that nothing found names yet)
+      std::unordered_map<uint64_t, uint64_t> leads, step; // the types that lead to them, each with the ones it leads to; the last step's
+      for (size_t i = 0; i < count; ++i)
+        step[asked[first + i]] |= uint64_t(1) << i;
+      auto leadsTo = [&](const uint64_t* keys, size_t n)
+      {
+        uint64_t to = 0;
+        for (size_t i = 0; i < n; ++i)
+          if (auto it = step.find(keys[i]); it != step.end())
+            to |= it->second;
+        return to;
+      };
+      while (open && !step.empty())
+      {
+        for (const auto& [key, to] : step)
+          leads[key] |= to;
+        std::atomic<uint64_t> found{0};
+        onParts(sh.moduleCount, [&](size_t k)
+        {
+          uint64_t here = 0;
+          for (const Shared::Definition& d : sh.definitions[k])
+            here |= leadsTo(d.text.typeKeys(), d.text.typeKeyCount());
+          found |= here;
+        });
+        for (const auto& [global, text] : sh.debugGlobals)
+          for (size_t at = text.find("!T"); at != std::string::npos; at = text.find("!T", at + 2))
+            if (const std::optional<uint64_t> key = debugTypeKeyAt(text, at))
+              found |= leadsTo(&*key, 1);
+        open &= ~found.load();
+        std::vector<std::vector<std::pair<uint64_t, uint64_t>>> next(Shared::debugTypeShardCount);
+        onParts(next.size(), [&](size_t s)
+        {
+          for (const auto& [key, entry] : sh.debugTypeShards[s].types)
+          {
+            uint64_t to = leadsTo(entry.text.typeKeys().data(), entry.text.typeKeys().size());
+            if (entry.type && sh.debugClassesDefined.count(key))
+              to |= leadsTo(entry.definition.typeKeys().data(), entry.definition.typeKeys().size());
+            if (to &= open; to)
+              if (auto known = leads.find(key); known != leads.end())
+                to &= ~known->second;
+            if (to)
+              next[s].push_back({key, to});
+          }
+        });
+        step.clear();
+        for (const auto& part : next)
+          step.insert(part.begin(), part.end());
+      }
+      for (size_t i = 0; i < count; ++i)
+        named[first + i] = !(open >> i & 1);
+    }
+    return named;
+  };
   auto nameAgain = [&](const Ty* ct)
   {
     uint64_t key = debugClassKey(ct);
@@ -7505,10 +7579,31 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     // prepareModuleTexts below, or after the build's other changes). Until 2026-12-13 one that no function emitted again
     // named (`Root`, which only a pointer parameter of a function the edit left as it was names) kept the old layout's
     // definition (--verify-incremental: "what it wrote differs"; kpp/server_class_given_a_data_member_has_its_new_debug_definition).
+    // And until 2026-12-23 one kept its definition whose last text that named it went with the same edit, its destructor's: asked of
+    // the texts, and left to the dropped ones' types (droppedDebugTypes, below; spec
+    // kpp/server_class_whose_destructor_alone_named_it_has_no_debug_definition_without_it).
     if (sh.fullDebugInfo)
+    {
+      std::vector<const Ty*> unnamed; // (those that no emission of this build names)
+      std::vector<uint64_t> asked;
       for (const Ty* key : droppedKeys)
         if (const Ty* ct = e.types.unqualified(key); sh.structs.count(key) && sh.debugClassesDefined.count(debugClassKey(ct)))
-          nameAgain(ct);
+        {
+          if (const Shared::DebugTypeText* entry = sh.findDebugType(debugClassKey(ct)); !entry || entry->generation == sh.debugGeneration)
+          {
+            nameAgain(ct);
+            continue;
+          }
+          unnamed.push_back(ct);
+          asked.push_back(debugClassKey(ct));
+        }
+      const std::vector<char> named = debugNamed(asked);
+      for (size_t i = 0; i < asked.size(); ++i)
+        if (named[i])
+          nameAgain(unnamed[i]);
+        else
+          droppedDebugTypes.push_back(asked[i]);
+    }
     std::vector<std::string> remaining;
     for (std::string& entry : sh.decls.entries)
     {
@@ -7836,72 +7931,64 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // what it alone named; and a class whose layout went above and is laid out again is defined again where a text that stays names it, which
   // no emission of this build does. Until 2026-12-22 the first kept its definition and the second lost it (--verify-incremental
   // with --debug-info: "what it wrote differs"; spec kpp/server_class_only_measured_now_has_no_debug_definition,
-  // kpp/server_polymorphic_class_instance_no_longer_used).
-  if (sh.fullDebugInfo && !(droppedDebugTypes.empty() && debugClassesDropped.empty()))
+  // kpp/server_polymorphic_class_instance_no_longer_used). So is a class that had no layout and that this build's code lays out by its
+  // size alone, `sizeof(Foo)`, while a text that stays names it, a `Foo* p` of another class: until 2026-12-23 it stayed only declared to
+  // the debugger (spec kpp/server_class_that_an_edit_measures_first_is_defined_to_the_debugger).
+  // And what a class's definition named goes with it, or with the data member taken out of it, and what a global's metadata named with
+  // the global (until 2026-12-23 each stayed; spec
+  // kpp/server_class_whose_last_namer_to_the_debugger_goes_has_no_debug_definition).
+  auto dropUnnamedDebugTypes = [&](bool namedNow) // (namedNow: those that this build named are asked for too)
   {
-    // Which of these classes a definition's text or a global's metadata names, itself or through the types it names and the
-    // definitions of the classes among them: from the classes back, 64 at once.
-    auto debugNamed = [&](const std::vector<uint64_t>& asked)
+    std::unordered_set<uint64_t> through;
+    while (!droppedDebugTypes.empty())
     {
-      std::vector<char> named(asked.size(), 0);
-      for (size_t first = 0; first < asked.size(); first += 64)
+      std::vector<uint64_t> asked;
+      while (!droppedDebugTypes.empty())
       {
-        const size_t count = std::min<size_t>(64, asked.size() - first);
-        uint64_t open = count == 64 ? ~uint64_t(0) : (uint64_t(1) << count) - 1; // (the ones that nothing found names yet)
-        std::unordered_map<uint64_t, uint64_t> leads, step; // the types that lead to them, each with the ones it leads to; the last step's
-        for (size_t i = 0; i < count; ++i)
-          step[asked[first + i]] |= uint64_t(1) << i;
-        auto leadsTo = [&](const uint64_t* keys, size_t n)
-        {
-          uint64_t to = 0;
-          for (size_t i = 0; i < n; ++i)
-            if (auto it = step.find(keys[i]); it != step.end())
-              to |= it->second;
-          return to;
-        };
-        while (open && !step.empty())
-        {
-          for (const auto& [key, to] : step)
-            leads[key] |= to;
-          std::atomic<uint64_t> found{0};
-          onParts(sh.moduleCount, [&](size_t k)
-          {
-            uint64_t here = 0;
-            for (const Shared::Definition& d : sh.definitions[k])
-              here |= leadsTo(d.text.typeKeys(), d.text.typeKeyCount());
-            found |= here;
-          });
-          for (const auto& [global, text] : sh.debugGlobals)
-            for (size_t at = text.find("!T"); at != std::string::npos; at = text.find("!T", at + 2))
-              if (const std::optional<uint64_t> key = debugTypeKeyAt(text, at))
-                found |= leadsTo(&*key, 1);
-          open &= ~found.load();
-          std::vector<std::vector<std::pair<uint64_t, uint64_t>>> next(Shared::debugTypeShardCount);
-          onParts(next.size(), [&](size_t s)
-          {
-            for (const auto& [key, entry] : sh.debugTypeShards[s].types)
-            {
-              uint64_t to = leadsTo(entry.text.typeKeys().data(), entry.text.typeKeys().size());
-              if (entry.type && sh.debugClassesDefined.count(key))
-                to |= leadsTo(entry.definition.typeKeys().data(), entry.definition.typeKeys().size());
-              if (to &= open; to)
-                if (auto known = leads.find(key); known != leads.end())
-                  to &= ~known->second;
-              if (to)
-                next[s].push_back({key, to});
-            }
-          });
-          step.clear();
-          for (const auto& part : next)
-            step.insert(part.begin(), part.end());
-        }
-        for (size_t i = 0; i < count; ++i)
-          named[first + i] = !(open >> i & 1);
+        const uint64_t key = droppedDebugTypes.back();
+        droppedDebugTypes.pop_back();
+        const Shared::DebugTypeText* entry = through.insert(key).second ? sh.findDebugType(key) : nullptr;
+        if (entry && !entry->type)
+          droppedDebugTypes.insert(droppedDebugTypes.end(), entry->text.typeKeys().begin(), entry->text.typeKeys().end());
+        else if (entry && (namedNow || entry->generation != sh.debugGeneration) && sh.debugClassesDefined.count(key))
+          asked.push_back(key);
       }
-      return named;
+      const std::vector<char> named = debugNamed(asked);
+      for (size_t i = 0; i < asked.size(); ++i)
+        if (!named[i])
+          dropDebugClass(sh.findDebugType(asked[i])->type); // (what its definition names is asked next)
+    }
+  };
+  std::vector<uint64_t> debugClassesLaidOut;
+  for (const Ty* t : sh.laidOutNow)
+    if (const uint64_t key = debugClassKey(e.types.unqualified(t)); !sh.debugClassesDefined.count(key))
+      debugClassesLaidOut.push_back(key);
+  if (sh.fullDebugInfo && !(debugClassesDropped.empty() && debugClassesLaidOut.empty()))
+  {
+    debugClassesLaidOut.insert(debugClassesLaidOut.end(), debugClassesDropped.begin(), debugClassesDropped.end());
+    std::sort(debugClassesLaidOut.begin(), debugClassesLaidOut.end());
+    debugClassesLaidOut.erase(std::unique(debugClassesLaidOut.begin(), debugClassesLaidOut.end()), debugClassesLaidOut.end());
+    // (A class that the body of an `auto` function declares is two types of one name: that of the function's own code and that of its one
+    // instance, which its callers have. Where the layout that went is the one the entry was made of, the other takes its place. Until
+    // 2026-12-24 the class had no definition for the debugger once the last caller was edited away, though the function's own variable is of
+    // it; spec kpp/server_class_of_an_auto_function_without_callers_is_defined_to_the_debugger.)
+    auto className = [](const Ty* t) // (none of a type that is no class with a name)
+    {
+      const auto* c = t->decl && t->decl->kind == NodeKind::ClassDecl ? static_cast<const ClassDecl*>(t->decl) : nullptr;
+      return c && !c->name.empty() ? c->name.last().symbol : UINT32_MAX;
     };
-    std::vector<uint64_t> again; // (laid out again, not named by this build's emissions)
-    for (uint64_t key : debugClassesDropped)
+    std::unordered_map<uint32_t, std::vector<uint64_t>> ofGoneLayout; // by the class's name
+    for (uint64_t key : debugClassesLaidOut)
+      if (const Shared::DebugTypeText* entry = sh.findDebugType(key); entry && entry->type && !sh.debugClassesDefined.count(key) && !e.laidOutClass(entry->type))
+        if (const uint32_t name = className(entry->type); name != UINT32_MAX)
+          ofGoneLayout[name].push_back(key);
+    if (!ofGoneLayout.empty())
+      for (const auto& [t, info] : sh.structs)
+        if (auto it = ofGoneLayout.find(className(t)); it != ofGoneLayout.end())
+          if (const uint64_t key = debugClassKey(e.types.unqualified(t)); std::find(it->second.begin(), it->second.end(), key) != it->second.end() && e.laidOutClass(t))
+            sh.debugTypeShard(key).types.find(key)->second.type = e.types.unqualified(t);
+    std::vector<uint64_t> again; // (laid out now or again, not named by this build's emissions)
+    for (uint64_t key : debugClassesLaidOut)
       if (const Shared::DebugTypeText* entry = sh.findDebugType(key);
           entry && entry->type && entry->generation != sh.debugGeneration && !sh.debugClassesDefined.count(key) && e.laidOutClass(entry->type))
         again.push_back(key);
@@ -7913,30 +8000,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         shard.types.find(again[i])->second.generation = sh.debugGeneration; // (named now: homeDebugClasses defines it again)
         shard.classesNamed.push_back(again[i]);
       }
-    std::unordered_set<uint64_t> through;
-    for (std::vector<uint64_t> types = std::move(droppedDebugTypes); !types.empty();)
-    {
-      std::vector<uint64_t> asked;
-      while (!types.empty())
-      {
-        const uint64_t key = types.back();
-        types.pop_back();
-        const Shared::DebugTypeText* entry = through.insert(key).second ? sh.findDebugType(key) : nullptr;
-        if (entry && !entry->type)
-          types.insert(types.end(), entry->text.typeKeys().begin(), entry->text.typeKeys().end());
-        else if (entry && entry->generation != sh.debugGeneration && sh.debugClassesDefined.count(key))
-          asked.push_back(key);
-      }
-      const std::vector<char> named = debugNamed(asked);
-      for (size_t i = 0; i < asked.size(); ++i)
-        if (!named[i])
-        {
-          const Shared::DebugTypeText* entry = sh.findDebugType(asked[i]);
-          types.insert(types.end(), entry->definition.typeKeys().begin(), entry->definition.typeKeys().end());
-          dropDebugClass(entry->type);
-        }
-    }
   }
+  dropUnnamedDebugTypes(false);
   // The polymorphic class instances that the rebuild before this one found used by no text: their member functions went above, so
   // their layouts have to go too, or the instance used again would store a table whose functions nothing makes. One that something
   // else holds, a global's type or a constant that measured it: codegen in full.
@@ -8221,6 +8286,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   firstNamed = firstNamed || std::any_of(namedUndefined.begin(), namedUndefined.end(), [&](const Ty* t) { return e.laidOutClass(t) != nullptr; });
   if (((classesNamedAgain && !layoutsReplaced) || !debugClassesDropped.empty() || firstNamed) && !declarationsAgain)
     e.homeDebugClasses();
+  if (!sh.debugTypesUnnamed.empty()) // (what the definitions made again name no more, a class laid out again among it)
+  {
+    const size_t droppedBefore = debugClassesDropped.size();
+    droppedDebugTypes = std::exchange(sh.debugTypesUnnamed, {});
+    dropUnnamedDebugTypes(true);
+    if (debugClassesDropped.size() != droppedBefore)
+      e.homeDebugClasses(); // (their homes without them)
+  }
   // A class whose definition went and that no emission of this build named again: its home loses the definition.
   for (uint64_t key : debugClassesDropped)
     if (!sh.debugClassesDefined.count(key) && sh.moduleCount)
@@ -8426,6 +8499,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (home == sh.homedGlobals.end() || std::find(which.begin(), which.end(), home->second.home) != which.end())
         continue;
       auto now = sh.debugGlobals.find(debugGlobalKey(name));
+      if (now != sh.debugGlobals.end() && now->second == before)
+        continue; // (dropped above and made again as it was)
       which.push_back(home->second.home);
       linesOnly[home->second.home] = now != sh.debugGlobals.end() && withoutLines(before) == withoutLines(now->second);
     }

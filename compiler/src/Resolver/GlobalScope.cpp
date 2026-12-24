@@ -970,7 +970,7 @@ struct GlobalScope::LayoutRecord::Recording
   RecordReads record; // (its errors are codegen's, as they are in a build that records nothing)
 };
 
-GlobalScope::LayoutRecord::LayoutRecord(GlobalScope& scope, const Ty* key)
+GlobalScope::LayoutRecord::LayoutRecord(GlobalScope& scope, const Ty* key, bool further)
 {
   if (!recordingDependencies)
     return;
@@ -982,6 +982,7 @@ GlobalScope::LayoutRecord::LayoutRecord(GlobalScope& scope, const Ty* key)
       slot = std::make_unique<Dependencies>();
     deps = slot.get();
   }
+  if (!further)
   {
     std::lock_guard lock(deps->mutex);
     deps->list = {}; // (laid out again: what it read before is not what it reads now)

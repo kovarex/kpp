@@ -1,0 +1,250 @@
+// spec: With --debug-info the class that the body of an `auto` function declares stays defined to the debugger once the last call of that
+// spec: function is edited away: the function's own variable is still of it. Such a class is two types of one name to kpp, the one of the
+// spec: function's own code and the one that its callers have. Until 2026-12-24 a compile server's build took the definition out with the
+// spec: callers' type, and the debugger had only the class's name.
+// steps: incremental
+// kpp: --debug-info
+//--- step: the program, which calls two functions that return objects of a class of their own
+i32 use(i32 x)
+{
+  auto made = counted(x);
+  auto row = Table().row(x);
+  return i32(made.value) + made.count + row.first + row.second;
+}
+i32 main()
+{
+  std::println("", use(4));
+  return 0;
+}
+// expect: 20
+//--- file: made.kpp
+auto counted(i32 x)
+{
+  struct Counted
+  {
+    i64 value = 1;
+    i32 count = 4;
+  };
+  Counted made;
+  for (i32 i = 0; i < x; ++i)
+    made.value += i;
+  return made;
+}
+struct Table
+{
+  auto row(i32 x) const
+  {
+    class Row
+    {
+    public:
+      i32 first = 1;
+      i16 second = 2;
+    };
+    Row made;
+    for (i32 i = 0; i < x; ++i)
+      made.first += i;
+    return made;
+  }
+};
+//--- step: neither is called any more
+i32 use(i32 x)
+{
+  return x;
+}
+i32 main()
+{
+  std::println("", use(4));
+  return 0;
+}
+// expect: 4
+//--- file: made.kpp
+auto counted(i32 x)
+{
+  struct Counted
+  {
+    i64 value = 1;
+    i32 count = 4;
+  };
+  Counted made;
+  for (i32 i = 0; i < x; ++i)
+    made.value += i;
+  return made;
+}
+struct Table
+{
+  auto row(i32 x) const
+  {
+    class Row
+    {
+    public:
+      i32 first = 1;
+      i16 second = 2;
+    };
+    Row made;
+    for (i32 i = 0; i < x; ++i)
+      made.first += i;
+    return made;
+  }
+};
+//--- step: both are called again
+i32 use(i32 x)
+{
+  auto made = counted(x);
+  auto row = Table().row(x);
+  return i32(made.value) + made.count + row.first + row.second;
+}
+i32 main()
+{
+  std::println("", use(4));
+  return 0;
+}
+// expect: 20
+//--- file: made.kpp
+auto counted(i32 x)
+{
+  struct Counted
+  {
+    i64 value = 1;
+    i32 count = 4;
+  };
+  Counted made;
+  for (i32 i = 0; i < x; ++i)
+    made.value += i;
+  return made;
+}
+struct Table
+{
+  auto row(i32 x) const
+  {
+    class Row
+    {
+    public:
+      i32 first = 1;
+      i16 second = 2;
+    };
+    Row made;
+    for (i32 i = 0; i < x; ++i)
+      made.first += i;
+    return made;
+  }
+};
+//--- step: one of them alone
+i32 use(i32 x)
+{
+  return Table().row(x).second + x;
+}
+i32 main()
+{
+  std::println("", use(4));
+  return 0;
+}
+// expect: 6
+//--- file: made.kpp
+auto counted(i32 x)
+{
+  struct Counted
+  {
+    i64 value = 1;
+    i32 count = 4;
+  };
+  Counted made;
+  for (i32 i = 0; i < x; ++i)
+    made.value += i;
+  return made;
+}
+struct Table
+{
+  auto row(i32 x) const
+  {
+    class Row
+    {
+    public:
+      i32 first = 1;
+      i16 second = 2;
+    };
+    Row made;
+    for (i32 i = 0; i < x; ++i)
+      made.first += i;
+    return made;
+  }
+};
+//--- step: the other one alone
+i32 use(i32 x)
+{
+  return counted(x).count + x;
+}
+i32 main()
+{
+  std::println("", use(4));
+  return 0;
+}
+// expect: 8
+//--- file: made.kpp
+auto counted(i32 x)
+{
+  struct Counted
+  {
+    i64 value = 1;
+    i32 count = 4;
+  };
+  Counted made;
+  for (i32 i = 0; i < x; ++i)
+    made.value += i;
+  return made;
+}
+struct Table
+{
+  auto row(i32 x) const
+  {
+    class Row
+    {
+    public:
+      i32 first = 1;
+      i16 second = 2;
+    };
+    Row made;
+    for (i32 i = 0; i < x; ++i)
+      made.first += i;
+    return made;
+  }
+};
+//--- step: neither is called any more, once again
+i32 use(i32 x)
+{
+  return x;
+}
+i32 main()
+{
+  std::println("", use(4));
+  return 0;
+}
+// expect: 4
+//--- file: made.kpp
+auto counted(i32 x)
+{
+  struct Counted
+  {
+    i64 value = 1;
+    i32 count = 4;
+  };
+  Counted made;
+  for (i32 i = 0; i < x; ++i)
+    made.value += i;
+  return made;
+}
+struct Table
+{
+  auto row(i32 x) const
+  {
+    class Row
+    {
+    public:
+      i32 first = 1;
+      i16 second = 2;
+    };
+    Row made;
+    for (i32 i = 0; i < x; ++i)
+      made.first += i;
+    return made;
+  }
+};

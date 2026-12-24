@@ -1,0 +1,289 @@
+// spec: with --debug-info, a class that a compile server's build after an edit lays out by its size alone, `sizeof(Foo)`, while a pointer to it in another class stays named to the debugger, has its debug definition as in a build from scratch, each time an edit brings that size back (until 2026-12-23 only the first time)
+// steps: incremental
+//--- step: only pointers to them
+struct Foo
+{
+  i32 x = 3;
+};
+
+template<typename T>
+struct Cell
+{
+  T value = {};
+};
+
+struct Holder
+{
+  Foo* foo = nullptr;
+  Cell<i64>* cell = nullptr;
+};
+
+i32 keep(const Holder& h)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += h.foo == nullptr ? 1 : 2;
+  return all;
+}
+
+i32 use(const Holder& h)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += (h.cell == nullptr ? 0 : 1);
+  return all;
+}
+
+i32 main()
+{
+  Holder h;
+  std::println(keep(h), " ", use(h));
+  return 0;
+}
+// expect: 2 0
+//--- step: Foo's size
+struct Foo
+{
+  i32 x = 3;
+};
+
+template<typename T>
+struct Cell
+{
+  T value = {};
+};
+
+struct Holder
+{
+  Foo* foo = nullptr;
+  Cell<i64>* cell = nullptr;
+};
+
+i32 keep(const Holder& h)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += h.foo == nullptr ? 1 : 2;
+  return all;
+}
+
+i32 use(const Holder& h)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += i32(sizeof(Foo)) + (h.cell == nullptr ? 0 : 1);
+  return all;
+}
+
+i32 main()
+{
+  Holder h;
+  std::println(keep(h), " ", use(h));
+  return 0;
+}
+// expect: 2 8
+//--- step: only pointers again
+struct Foo
+{
+  i32 x = 3;
+};
+
+template<typename T>
+struct Cell
+{
+  T value = {};
+};
+
+struct Holder
+{
+  Foo* foo = nullptr;
+  Cell<i64>* cell = nullptr;
+};
+
+i32 keep(const Holder& h)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += h.foo == nullptr ? 1 : 2;
+  return all;
+}
+
+i32 use(const Holder& h)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += (h.cell == nullptr ? 0 : 1);
+  return all;
+}
+
+i32 main()
+{
+  Holder h;
+  std::println(keep(h), " ", use(h));
+  return 0;
+}
+// expect: 2 0
+//--- step: Foo's size again
+struct Foo
+{
+  i32 x = 3;
+};
+
+template<typename T>
+struct Cell
+{
+  T value = {};
+};
+
+struct Holder
+{
+  Foo* foo = nullptr;
+  Cell<i64>* cell = nullptr;
+};
+
+i32 keep(const Holder& h)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += h.foo == nullptr ? 1 : 2;
+  return all;
+}
+
+i32 use(const Holder& h)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += i32(sizeof(Foo)) + (h.cell == nullptr ? 0 : 1);
+  return all;
+}
+
+i32 main()
+{
+  Holder h;
+  std::println(keep(h), " ", use(h));
+  return 0;
+}
+// expect: 2 8
+//--- step: the class instance's size
+struct Foo
+{
+  i32 x = 3;
+};
+
+template<typename T>
+struct Cell
+{
+  T value = {};
+};
+
+struct Holder
+{
+  Foo* foo = nullptr;
+  Cell<i64>* cell = nullptr;
+};
+
+i32 keep(const Holder& h)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += h.foo == nullptr ? 1 : 2;
+  return all;
+}
+
+i32 use(const Holder& h)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += i32(sizeof(Cell<i64>)) + (h.cell == nullptr ? 0 : 1);
+  return all;
+}
+
+i32 main()
+{
+  Holder h;
+  std::println(keep(h), " ", use(h));
+  return 0;
+}
+// expect: 2 16
+//--- step: only pointers once more
+struct Foo
+{
+  i32 x = 3;
+};
+
+template<typename T>
+struct Cell
+{
+  T value = {};
+};
+
+struct Holder
+{
+  Foo* foo = nullptr;
+  Cell<i64>* cell = nullptr;
+};
+
+i32 keep(const Holder& h)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += h.foo == nullptr ? 1 : 2;
+  return all;
+}
+
+i32 use(const Holder& h)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += (h.cell == nullptr ? 0 : 1);
+  return all;
+}
+
+i32 main()
+{
+  Holder h;
+  std::println(keep(h), " ", use(h));
+  return 0;
+}
+// expect: 2 0
+//--- step: both sizes
+struct Foo
+{
+  i32 x = 3;
+};
+
+template<typename T>
+struct Cell
+{
+  T value = {};
+};
+
+struct Holder
+{
+  Foo* foo = nullptr;
+  Cell<i64>* cell = nullptr;
+};
+
+i32 keep(const Holder& h)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += h.foo == nullptr ? 1 : 2;
+  return all;
+}
+
+i32 use(const Holder& h)
+{
+  i32 all = 0;
+  for (i32 i = 0; i < 2; ++i)
+    all += i32(sizeof(Foo)) + i32(sizeof(Cell<i64>)) + (h.cell == nullptr ? 0 : 1);
+  return all;
+}
+
+i32 main()
+{
+  Holder h;
+  std::println(keep(h), " ", use(h));
+  return 0;
+}
+// expect: 2 24

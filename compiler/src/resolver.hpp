@@ -908,10 +908,11 @@ public:
   // While codegen lays class key out on this thread (buildStruct), in a compile server: what it reads is recorded as the layout's
   // (the names, the declared types and the member lists that its members' types, `when` conditions and alignments ask for, for a
   // class template's instance through its arguments: `typename T::Count n;`), so that an edit finds the layouts that are others now
-  // (invalidateReaders' layouts), which are no walk's. A layout made meanwhile has a record of its own.
+  // (invalidateReaders' layouts), which are no walk's. A layout made meanwhile has a record of its own. further: added to what the
+  // record holds (what the class's definition to the debugger reads beside: debugComposite).
   struct LayoutRecord
   {
-    LayoutRecord(GlobalScope& scope, const Ty* key);
+    LayoutRecord(GlobalScope& scope, const Ty* key, bool further = false);
     ~LayoutRecord();
     LayoutRecord(const LayoutRecord&) = delete;
     LayoutRecord& operator=(const LayoutRecord&) = delete;

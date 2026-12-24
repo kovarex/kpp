@@ -1,0 +1,293 @@
+// spec: with --debug-info, a class that an edit leaves without anything that names it to the debugger has no debug definition from then on, as in a build from scratch: the global of its type is taken out, the class that held it, or that class's data member or base. Until 2026-12-23 it kept one ("what it wrote differs")
+// steps: incremental
+//--- step: a global of the class and a pointer to it in another class
+// expect: size 4 total 10 shared 3
+struct Item
+{
+  i32 value = 3;
+};
+
+struct Box
+{
+  i32 own = 1;
+  Item* item = nullptr;
+
+  i32 total() const
+  {
+    i32 sum = 0;
+    for (i32 i = this.own; i < 5; ++i)
+      sum += i;
+    return sum;
+  }
+};
+
+Item shared;
+
+template<typename T>
+i32 measure(const T&) { return i32(sizeof(T)); }
+
+i32 main()
+{
+  std::println("size ", measure(Item()), " total ", Box().total(), " shared ", shared.value);
+  return 0;
+}
+//--- step: the global taken out
+// expect: size 4 total 10
+struct Item
+{
+  i32 value = 3;
+};
+
+struct Box
+{
+  i32 own = 1;
+  Item* item = nullptr;
+
+  i32 total() const
+  {
+    i32 sum = 0;
+    for (i32 i = this.own; i < 5; ++i)
+      sum += i;
+    return sum;
+  }
+};
+
+template<typename T>
+i32 measure(const T&) { return i32(sizeof(T)); }
+
+i32 main()
+{
+  std::println("size ", measure(Item()), " total ", Box().total());
+  return 0;
+}
+//--- step: the data member too: nothing names the class to the debugger
+// expect: size 4 total 10
+struct Item
+{
+  i32 value = 3;
+};
+
+struct Box
+{
+  i32 own = 1;
+
+  i32 total() const
+  {
+    i32 sum = 0;
+    for (i32 i = this.own; i < 5; ++i)
+      sum += i;
+    return sum;
+  }
+};
+
+template<typename T>
+i32 measure(const T&) { return i32(sizeof(T)); }
+
+i32 main()
+{
+  std::println("size ", measure(Item()), " total ", Box().total());
+  return 0;
+}
+//--- step: the global put in again
+// expect: size 4 total 10 shared 3
+struct Item
+{
+  i32 value = 3;
+};
+
+struct Box
+{
+  i32 own = 1;
+
+  i32 total() const
+  {
+    i32 sum = 0;
+    for (i32 i = this.own; i < 5; ++i)
+      sum += i;
+    return sum;
+  }
+};
+
+Item shared;
+
+template<typename T>
+i32 measure(const T&) { return i32(sizeof(T)); }
+
+i32 main()
+{
+  std::println("size ", measure(Item()), " total ", Box().total(), " shared ", shared.value);
+  return 0;
+}
+//--- step: and taken out
+// expect: size 4 total 10
+struct Item
+{
+  i32 value = 3;
+};
+
+struct Box
+{
+  i32 own = 1;
+
+  i32 total() const
+  {
+    i32 sum = 0;
+    for (i32 i = this.own; i < 5; ++i)
+      sum += i;
+    return sum;
+  }
+};
+
+template<typename T>
+i32 measure(const T&) { return i32(sizeof(T)); }
+
+i32 main()
+{
+  std::println("size ", measure(Item()), " total ", Box().total());
+  return 0;
+}
+//--- step: the data member put in again
+// expect: size 4 total 10
+struct Item
+{
+  i32 value = 3;
+};
+
+struct Box
+{
+  i32 own = 1;
+  Item* item = nullptr;
+
+  i32 total() const
+  {
+    i32 sum = 0;
+    for (i32 i = this.own; i < 5; ++i)
+      sum += i;
+    return sum;
+  }
+};
+
+template<typename T>
+i32 measure(const T&) { return i32(sizeof(T)); }
+
+i32 main()
+{
+  std::println("size ", measure(Item()), " total ", Box().total());
+  return 0;
+}
+//--- step: the class that has it taken out
+// expect: size 4
+struct Item
+{
+  i32 value = 3;
+};
+
+template<typename T>
+i32 measure(const T&) { return i32(sizeof(T)); }
+
+i32 main()
+{
+  std::println("size ", measure(Item()));
+  return 0;
+}
+//--- step: the class put in with the first as its base
+// expect: size 4 total 10
+struct Item
+{
+  i32 value = 3;
+};
+
+struct Box : public Item
+{
+  i32 own = 1;
+
+  i32 total() const
+  {
+    i32 sum = 0;
+    for (i32 i = this.own; i < 5; ++i)
+      sum += i;
+    return sum;
+  }
+};
+
+template<typename T>
+i32 measure(const T&) { return i32(sizeof(T)); }
+
+i32 main()
+{
+  std::println("size ", measure(Item()), " total ", Box().total());
+  return 0;
+}
+//--- step: the base taken out
+// expect: size 4 total 10
+struct Item
+{
+  i32 value = 3;
+};
+
+struct Box
+{
+  i32 own = 1;
+
+  i32 total() const
+  {
+    i32 sum = 0;
+    for (i32 i = this.own; i < 5; ++i)
+      sum += i;
+    return sum;
+  }
+};
+
+template<typename T>
+i32 measure(const T&) { return i32(sizeof(T)); }
+
+i32 main()
+{
+  std::println("size ", measure(Item()), " total ", Box().total());
+  return 0;
+}
+//--- step: the base and the global put in
+// expect: size 4 total 10 shared 3
+struct Item
+{
+  i32 value = 3;
+};
+
+struct Box : public Item
+{
+  i32 own = 1;
+
+  i32 total() const
+  {
+    i32 sum = 0;
+    for (i32 i = this.own; i < 5; ++i)
+      sum += i;
+    return sum;
+  }
+};
+
+Item shared;
+
+template<typename T>
+i32 measure(const T&) { return i32(sizeof(T)); }
+
+i32 main()
+{
+  std::println("size ", measure(Item()), " total ", Box().total(), " shared ", shared.value);
+  return 0;
+}
+//--- step: both classes' namers taken out in one edit
+// expect: size 4
+struct Item
+{
+  i32 value = 3;
+};
+
+template<typename T>
+i32 measure(const T&) { return i32(sizeof(T)); }
+
+i32 main()
+{
+  std::println("size ", measure(Item()));
+  return 0;
+}

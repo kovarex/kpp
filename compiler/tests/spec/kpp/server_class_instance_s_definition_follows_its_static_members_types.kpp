@@ -1,0 +1,92 @@
+// spec: with --debug-info, the definition of a class template's instance names its static members' types and values: an edit that makes one
+// another (`static inline typename T::Count shared`, T's Count another alias now) defines the class to the debugger anew. No layout holds a
+// static member, and nothing but the definition had read its type
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  Cell<Item> cell;
+  fill(cell);
+  std::println("", cell.m, " ", cell.size());
+  return 0;
+}
+// expect: 7 4
+//--- file: Item.kpp
+struct Root
+{
+  using Count = i32;
+};
+struct Item : public Root
+{
+  i32 value = 3;
+};
+//--- file: Cell.kpp
+template<typename T>
+struct Cell
+{
+  static inline typename T::Count shared = {};
+  static constexpr typename T::Count LIMIT = 3;
+  i32 m = 2;
+  i32 size() const { return i32(sizeof(This::shared)); }
+};
+//--- file: Fill.kpp
+void fill(Cell<Item>& cell) { cell.m += 5; }
+//--- step: Item has a Count of its own, another type than its base's
+i32 main()
+{
+  Cell<Item> cell;
+  fill(cell);
+  std::println("", cell.m, " ", cell.size());
+  return 0;
+}
+// expect: 7 8
+//--- file: Item.kpp
+struct Root
+{
+  using Count = i32;
+};
+struct Item : public Root
+{
+  using Count = i64;
+  i32 value = 3;
+};
+//--- file: Cell.kpp
+template<typename T>
+struct Cell
+{
+  static inline typename T::Count shared = {};
+  static constexpr typename T::Count LIMIT = 3;
+  i32 m = 2;
+  i32 size() const { return i32(sizeof(This::shared)); }
+};
+//--- file: Fill.kpp
+void fill(Cell<Item>& cell) { cell.m += 5; }
+//--- step: and it is gone
+i32 main()
+{
+  Cell<Item> cell;
+  fill(cell);
+  std::println("", cell.m, " ", cell.size());
+  return 0;
+}
+// expect: 7 4
+//--- file: Item.kpp
+struct Root
+{
+  using Count = i32;
+};
+struct Item : public Root
+{
+  i32 value = 3;
+};
+//--- file: Cell.kpp
+template<typename T>
+struct Cell
+{
+  static inline typename T::Count shared = {};
+  static constexpr typename T::Count LIMIT = 3;
+  i32 m = 2;
+  i32 size() const { return i32(sizeof(This::shared)); }
+};
+//--- file: Fill.kpp
+void fill(Cell<Item>& cell) { cell.m += 5; }

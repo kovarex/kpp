@@ -1,0 +1,144 @@
+// spec: with --debug-info, a class laid out again by an edit that takes out the last text that named it, its destructor or its only member function, has no debug definition, as in a build from scratch: until 2026-12-23 it kept one, though no function's text named the class ("what it wrote differs")
+// steps: incremental
+//--- step: the program
+// expect: size 4
+struct Item
+{
+  i32 value = 3;
+};
+
+template<typename T>
+i32 measure(const T&) { return i32(sizeof(T)); }
+
+i32 main()
+{
+  std::println("size ", measure(Item()));
+  return 0;
+}
+//--- step: a destructor put in
+// expect: size 4
+struct Item
+{
+  i32 value = 3;
+
+  ~Item() {}
+};
+
+template<typename T>
+i32 measure(const T&) { return i32(sizeof(T)); }
+
+i32 main()
+{
+  std::println("size ", measure(Item()));
+  return 0;
+}
+//--- step: taken out again
+// expect: size 4
+struct Item
+{
+  i32 value = 3;
+};
+
+template<typename T>
+i32 measure(const T&) { return i32(sizeof(T)); }
+
+i32 main()
+{
+  std::println("size ", measure(Item()));
+  return 0;
+}
+//--- step: a data member and a member function put in
+// expect: size 8
+struct Item
+{
+  i32 value = 3;
+  i32 more = 4;
+
+  i32 total() const
+  {
+    i32 sum = 0;
+    for (i32 i = this.value; i < this.more + 9; ++i)
+      sum += i;
+    return sum;
+  }
+};
+
+template<typename T>
+i32 measure(const T&) { return i32(sizeof(T)); }
+
+i32 main()
+{
+  std::println("size ", measure(Item()));
+  return 0;
+}
+//--- step: both taken out
+// expect: size 4
+struct Item
+{
+  i32 value = 3;
+};
+
+template<typename T>
+i32 measure(const T&) { return i32(sizeof(T)); }
+
+i32 main()
+{
+  std::println("size ", measure(Item()));
+  return 0;
+}
+//--- step: the destructor put in again
+// expect: size 4
+struct Item
+{
+  i32 value = 3;
+
+  ~Item() {}
+};
+
+template<typename T>
+i32 measure(const T&) { return i32(sizeof(T)); }
+
+i32 main()
+{
+  std::println("size ", measure(Item()));
+  return 0;
+}
+//--- step: and the others in its place
+// expect: size 8
+struct Item
+{
+  i32 value = 3;
+  i32 more = 4;
+
+  i32 total() const
+  {
+    i32 sum = 0;
+    for (i32 i = this.value; i < this.more + 9; ++i)
+      sum += i;
+    return sum;
+  }
+};
+
+template<typename T>
+i32 measure(const T&) { return i32(sizeof(T)); }
+
+i32 main()
+{
+  std::println("size ", measure(Item()));
+  return 0;
+}
+//--- step: and all gone
+// expect: size 4
+struct Item
+{
+  i32 value = 3;
+};
+
+template<typename T>
+i32 measure(const T&) { return i32(sizeof(T)); }
+
+i32 main()
+{
+  std::println("size ", measure(Item()));
+  return 0;
+}
