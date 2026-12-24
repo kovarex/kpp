@@ -2012,9 +2012,14 @@ auto codegen::Emitter::methodKey(FunctionDecl* f) -> std::string
   size_t pos = full.rfind("::");
   std::string k = pos == std::string::npos ? full : full.substr(pos + 2);
   const Ty* ft = declType(f);
+  // Its parameters' types, and the one a conversion operator converts to, by their whole names, as the walk's overrideKey has them.
+  // (Until 2026-12-23 by the ones messages print: `virtual void visit(const a::Node&)` and `virtual void visit(const b::Node&)` had one
+  // slot, and an override of one was called for both, silently; spec classes/virtual_functions_of_types_of_one_name_are_apart.)
+  if (!f->name.empty() && f->name.last().special == 3 && ft && ft->kind == TyKind::Function && ft->inner)
+    k = "operator " + irString(ft->inner);
   k += "(";
   for (size_t i = 0; ft && ft->kind == TyKind::Function && i < ft->args.size(); ++i)
-    append(k, (i ? ", " : ""), types.toString(ft->args[i], &symbols));
+    append(k, (i ? ", " : ""), irString(ft->args[i]));
   k += ")";
   if (f->flags & DF_Const)
     k += " const";

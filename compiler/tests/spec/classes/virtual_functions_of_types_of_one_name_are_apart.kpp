@@ -1,0 +1,60 @@
+// spec: design.md 23 (virtual functions): two virtual functions of a class whose parameters are two types of one name in two namespaces are
+// spec: two functions, each with a slot of its own, and so are two conversion operators to such types: an override takes the place of the one
+// spec: with its parameters' types.
+// Until 2026-12-23 the walk and code generation knew a virtual function by the names of its parameters' types as messages print them, without
+// the namespace: `visit(const a::Node&)` and `visit(const b::Node&)` had one slot, and an override of one was called for both, silently.
+namespace a { struct Node { i32 value = 1; }; }
+namespace b { struct Node { i32 value = 2; }; }
+
+class Visitor
+{
+public:
+  virtual ~Visitor() = default;
+  virtual i32 visit(const a::Node& node) const { return node.value; }
+  virtual i32 visit(const b::Node& node) const { return node.value + 10; }
+  virtual i32 visit(const a::Node* node, i32 more) const { return node->value + more; }
+  virtual i32 visit(const b::Node* node, i32 more) const { return node->value + more + 20; }
+  virtual operator a::Node() const { return a::Node{3}; }
+  virtual operator b::Node() const { return b::Node{4}; }
+};
+
+class OfA : public Visitor
+{
+public:
+  i32 visit(const a::Node& node) const override { return node.value + 100; }
+  i32 visit(const a::Node* node, i32 more) const override { return node->value + more + 200; }
+  operator a::Node() const override { return a::Node{30}; }
+};
+
+class OfB : public Visitor
+{
+public:
+  i32 visit(const b::Node& node) const override { return node.value + 1000; }
+  i32 visit(const b::Node* node, i32 more) const override { return node->value + more + 2000; }
+  operator b::Node() const override { return b::Node{40}; }
+};
+
+class OfBoth : public OfA
+{
+public:
+  i32 visit(const b::Node& node) const final { return node.value + 5000; }
+};
+
+void show(const Visitor& visitor)
+{
+  a::Node first;
+  b::Node second;
+  i32 (Visitor::*ofFirst)(const a::Node&) const = &Visitor::visit;
+  i32 (Visitor::*ofSecond)(const b::Node&) const = &Visitor::visit;
+  std::println("", visitor.visit(first), " ", visitor.visit(second), ", ", visitor.visit(&first, 5), " ", visitor.visit(&second, 5), ", ",
+               a::Node(visitor).value, " ", b::Node(visitor).value, ", ", (visitor.*ofFirst)(first), " ", (visitor.*ofSecond)(second));
+}
+
+i32 main()
+{
+  show(Visitor());
+  show(OfA());
+  show(OfB());
+  show(OfBoth());
+  return 0;
+}

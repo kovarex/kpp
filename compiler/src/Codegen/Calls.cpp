@@ -537,7 +537,7 @@ auto codegen::Emitter::enumNameFunctionName(EnumDecl* en, const Ty* e) -> std::s
 {
   // (An enumeration of a class template's: each instance has its values, and a function of its own. One in a specialisation:
   // the specialisation's arguments, `Box<T*>::Kind` beside Box's own, withSpecialisationArgs.)
-  return "@\"kpp.enumName." + symbolName(en) + (e->args.empty() ? "" : "." + types.toString(e, &symbols)) + "\"";
+  return "@\"kpp.enumName." + symbolName(en) + (e->args.empty() ? "" : "." + irString(e)) + "\"";
 }
 
 auto codegen::Emitter::enumNameFunction(EnumDecl* en, const Ty* e, Node* at) -> std::string

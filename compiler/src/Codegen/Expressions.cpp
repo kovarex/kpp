@@ -1956,7 +1956,7 @@ auto codegen::Emitter::templateParameterObject(Decl* d, Node* at) -> std::string
   std::optional<std::string> text = value ? constantText(*value, cls, at) : std::nullopt;
   if (!text)
     unsupported(at, "the object " + types.toString(bound, &symbols) + " given as a template argument");
-  std::string name = "@\"template.object." + types.toString(bound, &symbols) + "\"";
+  std::string name = "@\"template.object." + irString(bound) + "\""; // (its class by its whole name: `a::Pair{1, 2}` beside `b::Pair{1, 2}`)
   if (declaredNames.claim(name))
     append(decls, "$", name.substr(1), " = comdat any\n", name, " = linkonce_odr constant ", llType(cls, at), " ", *text, ", comdat\n");
   return name;

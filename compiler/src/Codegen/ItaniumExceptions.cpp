@@ -148,7 +148,10 @@ auto codegen::Emitter::typeinfoFor(const Ty* t, Node* at) -> std::string
   t = types.unqualified(types.stripRef(t));
   auto lock = sharedLock(); // the descriptors emitted, the library's Exception's
   std::string display = types.toString(t, &symbols), list;
-  std::string name = isClass(t) ? "@kpp.ti." + structFor(t, at).name.substr(8) : "@\"kpp.ti." + display + "\""; // one per scalar type, pointers by pointee
+  // One per scalar type, pointers by pointee: by the type's whole name. (Until 2026-12-23 by the one messages print: `a::Kind`, `b::Kind`
+  // and pointers to an a::Item and a b::Item had one, and `catch (const b::Kind&)` took a thrown a::Kind, silently; spec
+  // classes/types_of_one_name_are_apart_where_their_names_are_keys.)
+  std::string name = isClass(t) ? "@kpp.ti." + structFor(t, at).name.substr(8) : "@\"kpp.ti." + irString(t) + "\"";
   if (emittedShared[name])
     return name;
   size_t count = 0;
@@ -225,7 +228,7 @@ auto codegen::Emitter::handlerTypeinfo(const Ty* t, Node* at) -> std::string
     return typeinfoFor(t, at);
   bool exact = t->isReference() && !types.stripRef(t)->isConst;
   std::string real = typeinfoFor(pointer, at), display = types.toString(pointer, &symbols);
-  std::string name = "@\"kpp.ti." + std::string(exact ? "exact." : "convert.") + display + "\"";
+  std::string name = "@\"kpp.ti." + std::string(exact ? "exact." : "convert.") + irString(pointer) + "\"";
   auto lock = sharedLock();
   if (emittedShared[name])
     return name;
@@ -266,8 +269,8 @@ auto codegen::Emitter::destructorThunk(const Ty* t, Node* at) -> std::string
 {
   if (!needsDestruction(t, at))
     return "null";
-  // (an array's: `thread_local Tracked pair[2];` destroyed at its thread's exit)
-  std::string name = isClass(t) ? "@kpp.dtor." + structFor(t, at).name.substr(8) : "@\"kpp.dtor." + types.toString(t, &symbols) + "\"";
+  // (an array's: `thread_local Tracked pair[2];` destroyed at its thread's exit; by its elements' whole name, as typeinfoFor's)
+  std::string name = isClass(t) ? "@kpp.dtor." + structFor(t, at).name.substr(8) : "@\"kpp.dtor." + irString(t) + "\"";
   const Ty* element = t;
   while (element->kind == TyKind::Array)
     element = element->inner;

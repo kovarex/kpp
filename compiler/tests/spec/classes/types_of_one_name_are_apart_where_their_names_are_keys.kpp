@@ -1,0 +1,80 @@
+// spec: design.md 24 (a type's name): two types of one name in two namespaces are two types wherever the compiler makes a name or a key of
+// spec: them: the type information that a handler is searched by, of an enumeration, of an explicit type and of a pointer; the function that
+// spec: destroys an array of them; the names of an enumeration in two instances of a class template; and the object given as a template's argument.
+// Until 2026-12-23 those were made of the name that messages print, without the namespace: `catch (const b::Kind&)` took a thrown a::Kind,
+// a thread's array of a::Item was destroyed as one of b::Item, `Sized<b::Item>::Kind` printed the names of Sized<a::Item>'s values, and the
+// second of `Uses<a::Pair{3, 4}>` and `Uses<b::Pair{3, 4}>` read the first's bytes. All of it silently.
+namespace a
+{
+  enum class Kind : u8 { None, Some };
+  using Id = explicit u32;
+  struct Item { i32 value = 1; ~Item() { std::println("", "an a::Item goes, ", this.value); } };
+  struct Pair { u8 x; u8 y; };
+}
+namespace b
+{
+  enum class Kind : u16 { None, Some };
+  using Id = explicit u32;
+  struct Item { i64 value = 2; ~Item() { std::println("", "a b::Item goes, ", this.value); } };
+  struct Pair { u32 x; u32 y; };
+}
+
+template<typename First, typename Second>
+const char* caught(const auto& thrower)
+{
+  try
+  {
+    thrower();
+  }
+  catch (const Second&)
+  {
+    return "the second";
+  }
+  catch (const First&)
+  {
+    return "the first";
+  }
+  return "none";
+}
+
+template<typename T>
+struct Sized
+{
+  enum class Kind : u8 { Whole = sizeof(T), Rest = 12 - sizeof(T) };
+  Kind kind = Kind::Whole;
+};
+
+template<auto V>
+struct Uses
+{
+  const auto& get() const { return V; }
+};
+
+void ofA()
+{
+  thread_local a::Item pair[2];
+  pair[1].value += 10;
+}
+
+void ofB()
+{
+  thread_local b::Item pair[2];
+  pair[1].value += 20;
+}
+
+i32 main()
+{
+  a::Item item;
+  std::println("", caught<a::Kind, b::Kind>([&] { throw a::Kind::Some; }), ", ", caught<a::Kind, b::Kind>([&] { throw b::Kind::Some; }));
+  std::println("", caught<a::Id, b::Id>([&] { throw a::Id(1); }), ", ", caught<a::Id, b::Id>([&] { throw b::Id(1); }));
+  std::println("", caught<const a::Item*, const b::Item*>([&] { throw &item; }), ", ", caught<a::Kind*, b::Kind*>([&] { throw (b::Kind*)nullptr; }));
+  Sized<a::Item> one;
+  Sized<b::Item> two;
+  std::println("", one.kind, " ", i32(one.kind), ", ", two.kind, " ", i32(two.kind));
+  Uses<a::Pair{3, 4}> small;
+  Uses<b::Pair{3, 4}> large;
+  std::println("", small.get().x, " ", small.get().y, ", ", large.get().x, " ", large.get().y);
+  ofA();
+  ofB();
+  return 0;
+}

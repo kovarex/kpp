@@ -2169,12 +2169,14 @@ auto GlobalScope::Impl::overrideKey(FunctionDecl* f, const Ty* cls) -> std::stri
   const NamePart& n = f->name.last();
   Subst s = substFor(cls);
   const Ty* ft = declaredTypeOf(f, s.pairs.empty() ? nullptr : &s, 0);
+  // (types by their whole names: until 2026-12-23 by the ones messages print, and `void visit(const b::Node&) override` overrode a base's
+  // visit(const a::Node&); spec classes/virtual_functions_of_types_of_one_name_are_apart)
   k += "(";
   for (size_t i = 0; ft && ft->kind == TyKind::Function && i < ft->args.size(); ++i)
-    k += (i ? ", " : "") + types.toString(ft->args[i], &symbols);
+    k += (i ? ", " : "") + types.toString(ft->args[i], &symbols, true);
   k += ")";
   if (n.special == 3 && ft && ft->kind == TyKind::Function && ft->inner)
-    k += types.toString(ft->inner, &symbols);
+    k += types.toString(ft->inner, &symbols, true);
   if (f->flags & DF_Const)
     k += " const";
   if (f->flags & DF_Volatile)

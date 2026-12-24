@@ -1,0 +1,27 @@
+// spec: [class.virtual] 5, [over.load]: a function marked `override` that no base's virtual function of its parameters' types matches is an error: a
+// spec: base's `visit(const a::Node&)` is not overridden by `visit(const b::Node&) override`, whose parameter's type has the same name in another
+// spec: namespace. Until 2026-12-23 it took the base function's slot, silently, and was called with an a::Node.
+// error: visit says override and overrides no virtual function: remove `override`
+namespace a { struct Node { i32 value = 1; }; }
+namespace b { struct Node { i32 value = 2; }; }
+
+class Visitor
+{
+public:
+  virtual ~Visitor() = default;
+  virtual i32 visit(const a::Node& node) { return node.value; }
+};
+
+class Second : public Visitor
+{
+public:
+  virtual i32 visit(const b::Node& node) override { return node.value; }
+};
+
+i32 main()
+{
+  Second second;
+  Visitor& visitor = second;
+  std::println(visitor.visit(a::Node()));
+  return 0;
+}
