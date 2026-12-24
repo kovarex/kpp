@@ -5832,6 +5832,10 @@ void GlobalScope::forgetEnumerators(EnumDecl* e)
     std::lock_guard lock(impl->enumeratorTablesMutex);
     impl->enumeratorTables.erase(impl->types.enumType(e));
   }
+  {
+    std::lock_guard lock(impl->enumerationReadsMutex);
+    impl->enumerationReads.erase(e);
+  }
   impl->cacheOwner.store(Impl::nextCacheOwner(), std::memory_order_relaxed);
   // E::values, an array of count elements: its declared type made again (what read it is found as a changed declaration's type
   // is: invalidateReaders).
@@ -6357,6 +6361,23 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
       if (auto it = readersOf.find(owner); it != readersOf.end())
         pending.insert(pending.end(), it->second.begin(), it->second.end());
     }
+  }
+  // An enumeration's values and the type that holds them, kept as they were computed: those of one that the edit changes are
+  // forgotten (forgetEnumerators), any other that read a change is made from scratch.
+  {
+    std::vector<std::pair<const EnumDecl*, std::set<CollectedUse>>> kept; // (copied: a layout asked below may compute a type noted there)
+    {
+      std::lock_guard lock(impl->enumerationReadsMutex);
+      kept.assign(impl->enumerationReads.begin(), impl->enumerationReads.end());
+    }
+    const Impl::ByteLayoutScope scope;
+    for (const auto& [e, uses] : kept)
+      if (!lists.count(e))
+        for (const auto& [kind, what] : uses)
+          if ((kind == USE_ClassMembers && what != e && lists.count(what)) || (kind == USE_DeclaredType && types.count(what)) ||
+              (kind == USE_MeasuredLayout && !lists.empty() && impl->layoutHoldsAny(static_cast<const Ty*>(what), lists, 0)) ||
+              (kind == 0 && names.readsName(RecordedName(reinterpret_cast<uintptr_t>(what)))))
+            return fail("an enumeration's values read a changed class or declared type (they are kept as they were computed)");
   }
   {
     std::vector<std::vector<const void*>> reading(std::size(impl->instanceShards));

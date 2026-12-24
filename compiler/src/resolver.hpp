@@ -8,6 +8,7 @@
 #include "TypeTable.hpp"
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -823,6 +824,20 @@ public:
     ~LayoutReads();
     LayoutReads(const LayoutReads&) = delete;
     LayoutReads& operator=(const LayoutReads&) = delete;
+  };
+  // While the values of the enumeration e, or the type that holds them, are computed on this thread, to be kept: by the front end
+  // (keptEnumerators, declaredUnderlying) and by a server's emitters. What they read is noted as an enumeration's: the constants
+  // and the bodies the evaluator runs, the classes it measures or whose members it reads, the declared types. An edit of one of
+  // them is a build from scratch (invalidateReaders): who asks for a kept value reads none of it.
+  struct EnumeratorReads
+  {
+    EnumeratorReads(GlobalScope& global, const EnumDecl* e);
+    ~EnumeratorReads();
+    EnumeratorReads(const EnumeratorReads&) = delete;
+    EnumeratorReads& operator=(const EnumeratorReads&) = delete;
+
+    struct Noted;
+    std::unique_ptr<Noted> noted; // (null in a build that records nothing)
   };
   // While codegen lays a class out on this thread (buildStruct): the types whose layouts the evaluator measures for it (sizeof(T)
   // in a member's or a base's type, an alignas: its size, its alignment, a member's offset, a cached answer's measurements

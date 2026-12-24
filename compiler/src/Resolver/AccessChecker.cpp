@@ -2453,6 +2453,9 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       v->i += offset;
       return v;
     }
+    std::optional<EnumeratorReads> reads; // (of the values kept)
+    if (plain)
+      reads.emplace(*outer, e);
     EnumeratorValues found{e, enumType, {}, enumeratorValues};
     enumeratorValues = &found;
     struct Pop

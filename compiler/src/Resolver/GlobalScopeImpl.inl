@@ -1608,6 +1608,11 @@
   // bodies they ran (ranForKept): those values are kept for the GlobalScope's life (keptEnumerators, enumValueRange), so an edit
   // of one is built from scratch.
   std::unordered_set<const Decl*> readByEnumerations; // (under ranOutsideMutex)
+  // What else they read (GlobalScope::EnumeratorReads), by the enumeration: the classes measured (`Bytes = sizeof(Header)`) or
+  // whose members were read or looked up, the declared types. Until 2026-12-24 nothing noted it: a compile server kept such a value
+  // after an edit of Header, silently, in a switch, a template's argument, an array's bound.
+  std::mutex enumerationReadsMutex;
+  std::unordered_map<const EnumDecl*, std::set<CollectedUse>> enumerationReads; // (under enumerationReadsMutex)
   // The constants whose initializers a class's layout read (readInitializer under GlobalScope::LayoutReads), and the bodies it
   // ran (ranForKept): the layouts are kept, codegen's and the evaluator's, so an edit of one is built from scratch.
   std::unordered_set<const Decl*> readByLayouts; // (under ranOutsideMutex)

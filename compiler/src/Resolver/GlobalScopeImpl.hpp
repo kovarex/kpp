@@ -537,6 +537,7 @@ inline std::mutex membersOutsideMutex;
 // GlobalScope's own set (Impl::enumsReadByLayouts, under membersOutsideMutex). Layouts are kept, codegen's and the evaluator's,
 // so an edit of those enumerators is built from scratch.
 inline thread_local int layoutsUnderWay = 0;
+inline thread_local int enumeratorsUnderWay = 0; // (this thread's enumerations of the code generator: GlobalScope::EnumeratorReads)
 inline std::unordered_set<const void*>* enumsLaidOutSink = nullptr;
 
 template<typename C>

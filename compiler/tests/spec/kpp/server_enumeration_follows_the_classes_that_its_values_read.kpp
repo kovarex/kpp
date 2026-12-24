@@ -1,0 +1,1112 @@
+// spec: an edit of a class that an enumeration's values measure, or whose members they read, is followed by a compile server wherever a value is used, and so is one that changes the type that holds them
+// found by asking which reads of a function's enumeration a server's second edit forgets (kpp/server_enumeration_in_a_function_follows_what_its_values_read)
+// steps: any
+//--- step: the program
+i32 main()
+{
+  std::println(numbered<After>(), " ", place, " ", sizeof(Row), " ", inside(), " ", sizeof(Flags), " ", chosen(1), " ", inBox<i8>());
+  return 0;
+}
+// expect: 5 4 3 5 4 10 8
+//--- file: code.kpp
+// Each value is kept once it is computed: until 2026-12-24 nothing told what it was made of, so an edit of Header left After, a
+// template's argument, as it was, silently.
+enum Measured : i32
+{
+  Bytes = i32(sizeof(Header)),
+  After
+};
+
+template<i32 Value>
+i32 numbered()
+{
+  return Value;
+}
+
+enum class Placed : i32
+{
+  Second = i32(offsetof(Record, second))
+};
+
+i32 place = i32(Placed::Second);
+
+enum class Counted : i32
+{
+  Colours = i32(Colour::count),
+  After
+};
+
+struct Row
+{
+  i8 cells[i32(Counted::After)];
+};
+
+// (a function's own enumeration followed the first edit and not the next one)
+i32 inside()
+{
+  enum class Size : i32
+  {
+    Small = i32(sizeof(Part)),
+    Large
+  };
+  return i32(Size::Large);
+}
+
+enum class Flags : std::Conditional<sizeof(Word) == 4, u32, u64>
+{
+  None
+};
+
+enum Has : i32
+{
+  Name = i32(requires(Entry e) { e.name; }) * 2 - 1
+};
+
+i32 chosen(i32 value)
+{
+  switch (value)
+  {
+    case Name: return 10;
+    default: return 20;
+  }
+}
+
+template<typename T>
+struct Box
+{
+  enum : i32
+  {
+    Held = i32(sizeof(Pair<T>))
+  };
+};
+
+template<typename T>
+i32 inBox()
+{
+  return Box<T>::Held;
+}
+//--- file: make.kpp
+struct Header
+{
+  i32 first = 1;
+};
+
+struct Record
+{
+  i32 first = 1;
+  i32 second = 2;
+};
+
+enum class Colour : u8
+{
+  Red,
+  Green
+};
+
+struct Part
+{
+  i32 value = 1;
+};
+
+struct Word
+{
+  u32 bits = 0;
+};
+
+struct Entry
+{
+  i32 name = 0;
+};
+
+template<typename T>
+struct Pair
+{
+  T one{};
+  Part part;
+};
+//--- step: Header has another member
+i32 main()
+{
+  std::println(numbered<After>(), " ", place, " ", sizeof(Row), " ", inside(), " ", sizeof(Flags), " ", chosen(1), " ", inBox<i8>());
+  return 0;
+}
+// expect: 9 4 3 5 4 10 8
+//--- file: code.kpp
+// Each value is kept once it is computed: until 2026-12-24 nothing told what it was made of, so an edit of Header left After, a
+// template's argument, as it was, silently.
+enum Measured : i32
+{
+  Bytes = i32(sizeof(Header)),
+  After
+};
+
+template<i32 Value>
+i32 numbered()
+{
+  return Value;
+}
+
+enum class Placed : i32
+{
+  Second = i32(offsetof(Record, second))
+};
+
+i32 place = i32(Placed::Second);
+
+enum class Counted : i32
+{
+  Colours = i32(Colour::count),
+  After
+};
+
+struct Row
+{
+  i8 cells[i32(Counted::After)];
+};
+
+// (a function's own enumeration followed the first edit and not the next one)
+i32 inside()
+{
+  enum class Size : i32
+  {
+    Small = i32(sizeof(Part)),
+    Large
+  };
+  return i32(Size::Large);
+}
+
+enum class Flags : std::Conditional<sizeof(Word) == 4, u32, u64>
+{
+  None
+};
+
+enum Has : i32
+{
+  Name = i32(requires(Entry e) { e.name; }) * 2 - 1
+};
+
+i32 chosen(i32 value)
+{
+  switch (value)
+  {
+    case Name: return 10;
+    default: return 20;
+  }
+}
+
+template<typename T>
+struct Box
+{
+  enum : i32
+  {
+    Held = i32(sizeof(Pair<T>))
+  };
+};
+
+template<typename T>
+i32 inBox()
+{
+  return Box<T>::Held;
+}
+//--- file: make.kpp
+struct Header
+{
+  i32 first = 1;
+  i32 last = 2;
+};
+
+struct Record
+{
+  i32 first = 1;
+  i32 second = 2;
+};
+
+enum class Colour : u8
+{
+  Red,
+  Green
+};
+
+struct Part
+{
+  i32 value = 1;
+};
+
+struct Word
+{
+  u32 bits = 0;
+};
+
+struct Entry
+{
+  i32 name = 0;
+};
+
+template<typename T>
+struct Pair
+{
+  T one{};
+  Part part;
+};
+//--- step: Record's first member is wider
+i32 main()
+{
+  std::println(numbered<After>(), " ", place, " ", sizeof(Row), " ", inside(), " ", sizeof(Flags), " ", chosen(1), " ", inBox<i8>());
+  return 0;
+}
+// expect: 5 8 3 5 4 10 8
+//--- file: code.kpp
+// Each value is kept once it is computed: until 2026-12-24 nothing told what it was made of, so an edit of Header left After, a
+// template's argument, as it was, silently.
+enum Measured : i32
+{
+  Bytes = i32(sizeof(Header)),
+  After
+};
+
+template<i32 Value>
+i32 numbered()
+{
+  return Value;
+}
+
+enum class Placed : i32
+{
+  Second = i32(offsetof(Record, second))
+};
+
+i32 place = i32(Placed::Second);
+
+enum class Counted : i32
+{
+  Colours = i32(Colour::count),
+  After
+};
+
+struct Row
+{
+  i8 cells[i32(Counted::After)];
+};
+
+// (a function's own enumeration followed the first edit and not the next one)
+i32 inside()
+{
+  enum class Size : i32
+  {
+    Small = i32(sizeof(Part)),
+    Large
+  };
+  return i32(Size::Large);
+}
+
+enum class Flags : std::Conditional<sizeof(Word) == 4, u32, u64>
+{
+  None
+};
+
+enum Has : i32
+{
+  Name = i32(requires(Entry e) { e.name; }) * 2 - 1
+};
+
+i32 chosen(i32 value)
+{
+  switch (value)
+  {
+    case Name: return 10;
+    default: return 20;
+  }
+}
+
+template<typename T>
+struct Box
+{
+  enum : i32
+  {
+    Held = i32(sizeof(Pair<T>))
+  };
+};
+
+template<typename T>
+i32 inBox()
+{
+  return Box<T>::Held;
+}
+//--- file: make.kpp
+struct Header
+{
+  i32 first = 1;
+};
+
+struct Record
+{
+  i64 first = 1;
+  i32 second = 2;
+};
+
+enum class Colour : u8
+{
+  Red,
+  Green
+};
+
+struct Part
+{
+  i32 value = 1;
+};
+
+struct Word
+{
+  u32 bits = 0;
+};
+
+struct Entry
+{
+  i32 name = 0;
+};
+
+template<typename T>
+struct Pair
+{
+  T one{};
+  Part part;
+};
+//--- step: Colour has another enumerator
+i32 main()
+{
+  std::println(numbered<After>(), " ", place, " ", sizeof(Row), " ", inside(), " ", sizeof(Flags), " ", chosen(1), " ", inBox<i8>());
+  return 0;
+}
+// expect: 5 4 4 5 4 10 8
+//--- file: code.kpp
+// Each value is kept once it is computed: until 2026-12-24 nothing told what it was made of, so an edit of Header left After, a
+// template's argument, as it was, silently.
+enum Measured : i32
+{
+  Bytes = i32(sizeof(Header)),
+  After
+};
+
+template<i32 Value>
+i32 numbered()
+{
+  return Value;
+}
+
+enum class Placed : i32
+{
+  Second = i32(offsetof(Record, second))
+};
+
+i32 place = i32(Placed::Second);
+
+enum class Counted : i32
+{
+  Colours = i32(Colour::count),
+  After
+};
+
+struct Row
+{
+  i8 cells[i32(Counted::After)];
+};
+
+// (a function's own enumeration followed the first edit and not the next one)
+i32 inside()
+{
+  enum class Size : i32
+  {
+    Small = i32(sizeof(Part)),
+    Large
+  };
+  return i32(Size::Large);
+}
+
+enum class Flags : std::Conditional<sizeof(Word) == 4, u32, u64>
+{
+  None
+};
+
+enum Has : i32
+{
+  Name = i32(requires(Entry e) { e.name; }) * 2 - 1
+};
+
+i32 chosen(i32 value)
+{
+  switch (value)
+  {
+    case Name: return 10;
+    default: return 20;
+  }
+}
+
+template<typename T>
+struct Box
+{
+  enum : i32
+  {
+    Held = i32(sizeof(Pair<T>))
+  };
+};
+
+template<typename T>
+i32 inBox()
+{
+  return Box<T>::Held;
+}
+//--- file: make.kpp
+struct Header
+{
+  i32 first = 1;
+};
+
+struct Record
+{
+  i32 first = 1;
+  i32 second = 2;
+};
+
+enum class Colour : u8
+{
+  Red,
+  Green,
+  Blue
+};
+
+struct Part
+{
+  i32 value = 1;
+};
+
+struct Word
+{
+  u32 bits = 0;
+};
+
+struct Entry
+{
+  i32 name = 0;
+};
+
+template<typename T>
+struct Pair
+{
+  T one{};
+  Part part;
+};
+//--- step: Part's member is wider
+i32 main()
+{
+  std::println(numbered<After>(), " ", place, " ", sizeof(Row), " ", inside(), " ", sizeof(Flags), " ", chosen(1), " ", inBox<i8>());
+  return 0;
+}
+// expect: 5 4 3 9 4 10 16
+//--- file: code.kpp
+// Each value is kept once it is computed: until 2026-12-24 nothing told what it was made of, so an edit of Header left After, a
+// template's argument, as it was, silently.
+enum Measured : i32
+{
+  Bytes = i32(sizeof(Header)),
+  After
+};
+
+template<i32 Value>
+i32 numbered()
+{
+  return Value;
+}
+
+enum class Placed : i32
+{
+  Second = i32(offsetof(Record, second))
+};
+
+i32 place = i32(Placed::Second);
+
+enum class Counted : i32
+{
+  Colours = i32(Colour::count),
+  After
+};
+
+struct Row
+{
+  i8 cells[i32(Counted::After)];
+};
+
+// (a function's own enumeration followed the first edit and not the next one)
+i32 inside()
+{
+  enum class Size : i32
+  {
+    Small = i32(sizeof(Part)),
+    Large
+  };
+  return i32(Size::Large);
+}
+
+enum class Flags : std::Conditional<sizeof(Word) == 4, u32, u64>
+{
+  None
+};
+
+enum Has : i32
+{
+  Name = i32(requires(Entry e) { e.name; }) * 2 - 1
+};
+
+i32 chosen(i32 value)
+{
+  switch (value)
+  {
+    case Name: return 10;
+    default: return 20;
+  }
+}
+
+template<typename T>
+struct Box
+{
+  enum : i32
+  {
+    Held = i32(sizeof(Pair<T>))
+  };
+};
+
+template<typename T>
+i32 inBox()
+{
+  return Box<T>::Held;
+}
+//--- file: make.kpp
+struct Header
+{
+  i32 first = 1;
+};
+
+struct Record
+{
+  i32 first = 1;
+  i32 second = 2;
+};
+
+enum class Colour : u8
+{
+  Red,
+  Green
+};
+
+struct Part
+{
+  i64 value = 1;
+};
+
+struct Word
+{
+  u32 bits = 0;
+};
+
+struct Entry
+{
+  i32 name = 0;
+};
+
+template<typename T>
+struct Pair
+{
+  T one{};
+  Part part;
+};
+//--- step: and as it was
+i32 main()
+{
+  std::println(numbered<After>(), " ", place, " ", sizeof(Row), " ", inside(), " ", sizeof(Flags), " ", chosen(1), " ", inBox<i8>());
+  return 0;
+}
+// expect: 5 4 3 5 4 10 8
+//--- file: code.kpp
+// Each value is kept once it is computed: until 2026-12-24 nothing told what it was made of, so an edit of Header left After, a
+// template's argument, as it was, silently.
+enum Measured : i32
+{
+  Bytes = i32(sizeof(Header)),
+  After
+};
+
+template<i32 Value>
+i32 numbered()
+{
+  return Value;
+}
+
+enum class Placed : i32
+{
+  Second = i32(offsetof(Record, second))
+};
+
+i32 place = i32(Placed::Second);
+
+enum class Counted : i32
+{
+  Colours = i32(Colour::count),
+  After
+};
+
+struct Row
+{
+  i8 cells[i32(Counted::After)];
+};
+
+// (a function's own enumeration followed the first edit and not the next one)
+i32 inside()
+{
+  enum class Size : i32
+  {
+    Small = i32(sizeof(Part)),
+    Large
+  };
+  return i32(Size::Large);
+}
+
+enum class Flags : std::Conditional<sizeof(Word) == 4, u32, u64>
+{
+  None
+};
+
+enum Has : i32
+{
+  Name = i32(requires(Entry e) { e.name; }) * 2 - 1
+};
+
+i32 chosen(i32 value)
+{
+  switch (value)
+  {
+    case Name: return 10;
+    default: return 20;
+  }
+}
+
+template<typename T>
+struct Box
+{
+  enum : i32
+  {
+    Held = i32(sizeof(Pair<T>))
+  };
+};
+
+template<typename T>
+i32 inBox()
+{
+  return Box<T>::Held;
+}
+//--- file: make.kpp
+struct Header
+{
+  i32 first = 1;
+};
+
+struct Record
+{
+  i32 first = 1;
+  i32 second = 2;
+};
+
+enum class Colour : u8
+{
+  Red,
+  Green
+};
+
+struct Part
+{
+  i32 value = 1;
+};
+
+struct Word
+{
+  u32 bits = 0;
+};
+
+struct Entry
+{
+  i32 name = 0;
+};
+
+template<typename T>
+struct Pair
+{
+  T one{};
+  Part part;
+};
+//--- step: and wider again
+i32 main()
+{
+  std::println(numbered<After>(), " ", place, " ", sizeof(Row), " ", inside(), " ", sizeof(Flags), " ", chosen(1), " ", inBox<i8>());
+  return 0;
+}
+// expect: 5 4 3 9 4 10 16
+//--- file: code.kpp
+// Each value is kept once it is computed: until 2026-12-24 nothing told what it was made of, so an edit of Header left After, a
+// template's argument, as it was, silently.
+enum Measured : i32
+{
+  Bytes = i32(sizeof(Header)),
+  After
+};
+
+template<i32 Value>
+i32 numbered()
+{
+  return Value;
+}
+
+enum class Placed : i32
+{
+  Second = i32(offsetof(Record, second))
+};
+
+i32 place = i32(Placed::Second);
+
+enum class Counted : i32
+{
+  Colours = i32(Colour::count),
+  After
+};
+
+struct Row
+{
+  i8 cells[i32(Counted::After)];
+};
+
+// (a function's own enumeration followed the first edit and not the next one)
+i32 inside()
+{
+  enum class Size : i32
+  {
+    Small = i32(sizeof(Part)),
+    Large
+  };
+  return i32(Size::Large);
+}
+
+enum class Flags : std::Conditional<sizeof(Word) == 4, u32, u64>
+{
+  None
+};
+
+enum Has : i32
+{
+  Name = i32(requires(Entry e) { e.name; }) * 2 - 1
+};
+
+i32 chosen(i32 value)
+{
+  switch (value)
+  {
+    case Name: return 10;
+    default: return 20;
+  }
+}
+
+template<typename T>
+struct Box
+{
+  enum : i32
+  {
+    Held = i32(sizeof(Pair<T>))
+  };
+};
+
+template<typename T>
+i32 inBox()
+{
+  return Box<T>::Held;
+}
+//--- file: make.kpp
+struct Header
+{
+  i32 first = 1;
+};
+
+struct Record
+{
+  i32 first = 1;
+  i32 second = 2;
+};
+
+enum class Colour : u8
+{
+  Red,
+  Green
+};
+
+struct Part
+{
+  i64 value = 1;
+};
+
+struct Word
+{
+  u32 bits = 0;
+};
+
+struct Entry
+{
+  i32 name = 0;
+};
+
+template<typename T>
+struct Pair
+{
+  T one{};
+  Part part;
+};
+//--- step: Word's member is wider
+i32 main()
+{
+  std::println(numbered<After>(), " ", place, " ", sizeof(Row), " ", inside(), " ", sizeof(Flags), " ", chosen(1), " ", inBox<i8>());
+  return 0;
+}
+// expect: 5 4 3 5 8 10 8
+//--- file: code.kpp
+// Each value is kept once it is computed: until 2026-12-24 nothing told what it was made of, so an edit of Header left After, a
+// template's argument, as it was, silently.
+enum Measured : i32
+{
+  Bytes = i32(sizeof(Header)),
+  After
+};
+
+template<i32 Value>
+i32 numbered()
+{
+  return Value;
+}
+
+enum class Placed : i32
+{
+  Second = i32(offsetof(Record, second))
+};
+
+i32 place = i32(Placed::Second);
+
+enum class Counted : i32
+{
+  Colours = i32(Colour::count),
+  After
+};
+
+struct Row
+{
+  i8 cells[i32(Counted::After)];
+};
+
+// (a function's own enumeration followed the first edit and not the next one)
+i32 inside()
+{
+  enum class Size : i32
+  {
+    Small = i32(sizeof(Part)),
+    Large
+  };
+  return i32(Size::Large);
+}
+
+enum class Flags : std::Conditional<sizeof(Word) == 4, u32, u64>
+{
+  None
+};
+
+enum Has : i32
+{
+  Name = i32(requires(Entry e) { e.name; }) * 2 - 1
+};
+
+i32 chosen(i32 value)
+{
+  switch (value)
+  {
+    case Name: return 10;
+    default: return 20;
+  }
+}
+
+template<typename T>
+struct Box
+{
+  enum : i32
+  {
+    Held = i32(sizeof(Pair<T>))
+  };
+};
+
+template<typename T>
+i32 inBox()
+{
+  return Box<T>::Held;
+}
+//--- file: make.kpp
+struct Header
+{
+  i32 first = 1;
+};
+
+struct Record
+{
+  i32 first = 1;
+  i32 second = 2;
+};
+
+enum class Colour : u8
+{
+  Red,
+  Green
+};
+
+struct Part
+{
+  i32 value = 1;
+};
+
+struct Word
+{
+  u64 bits = 0;
+};
+
+struct Entry
+{
+  i32 name = 0;
+};
+
+template<typename T>
+struct Pair
+{
+  T one{};
+  Part part;
+};
+//--- step: Entry has no name
+i32 main()
+{
+  std::println(numbered<After>(), " ", place, " ", sizeof(Row), " ", inside(), " ", sizeof(Flags), " ", chosen(1), " ", inBox<i8>());
+  return 0;
+}
+// expect: 5 4 3 5 4 20 8
+//--- file: code.kpp
+// Each value is kept once it is computed: until 2026-12-24 nothing told what it was made of, so an edit of Header left After, a
+// template's argument, as it was, silently.
+enum Measured : i32
+{
+  Bytes = i32(sizeof(Header)),
+  After
+};
+
+template<i32 Value>
+i32 numbered()
+{
+  return Value;
+}
+
+enum class Placed : i32
+{
+  Second = i32(offsetof(Record, second))
+};
+
+i32 place = i32(Placed::Second);
+
+enum class Counted : i32
+{
+  Colours = i32(Colour::count),
+  After
+};
+
+struct Row
+{
+  i8 cells[i32(Counted::After)];
+};
+
+// (a function's own enumeration followed the first edit and not the next one)
+i32 inside()
+{
+  enum class Size : i32
+  {
+    Small = i32(sizeof(Part)),
+    Large
+  };
+  return i32(Size::Large);
+}
+
+enum class Flags : std::Conditional<sizeof(Word) == 4, u32, u64>
+{
+  None
+};
+
+enum Has : i32
+{
+  Name = i32(requires(Entry e) { e.name; }) * 2 - 1
+};
+
+i32 chosen(i32 value)
+{
+  switch (value)
+  {
+    case Name: return 10;
+    default: return 20;
+  }
+}
+
+template<typename T>
+struct Box
+{
+  enum : i32
+  {
+    Held = i32(sizeof(Pair<T>))
+  };
+};
+
+template<typename T>
+i32 inBox()
+{
+  return Box<T>::Held;
+}
+//--- file: make.kpp
+struct Header
+{
+  i32 first = 1;
+};
+
+struct Record
+{
+  i32 first = 1;
+  i32 second = 2;
+};
+
+enum class Colour : u8
+{
+  Red,
+  Green
+};
+
+struct Part
+{
+  i32 value = 1;
+};
+
+struct Word
+{
+  u32 bits = 0;
+};
+
+struct Entry
+{
+  i32 title = 0;
+};
+
+template<typename T>
+struct Pair
+{
+  T one{};
+  Part part;
+};
