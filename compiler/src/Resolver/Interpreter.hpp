@@ -928,6 +928,17 @@
   // gives where it stands.
   std::optional<ConstValue> constEmptyInPlace(const Ty* t, const ConstClassLayout& layout, bool zero, int depth, const ConstPlace* target, size_t made = SIZE_MAX,
                                               const std::function<std::optional<ConstValue>(const ConstPlace&)>* make = nullptr);
+  // What a part of type t that no initializer names holds after its turn: where its default-initialization (made) does nothing,
+  // what something before its turn wrote into it (held, `Early() : ready(this.setUp()) {}`), as at run time
+  // (codegen::Emitter::zeroUninitialized).
+  ConstValue constKeepWritten(const Ty* t, const ConstValue& made, const ConstValue* held, int depth);
+  // Whether default-initializing an object of type t does nothing: a scalar, a class without a default constructor written for
+  // it and without a default member initializer whose parts are all such, an array of one of them.
+  bool constLeftAlone(const Ty* t, int depth);
+  // Whether a default constructor of the class is written for it (one that `= default` makes is not).
+  static bool constWritesDefaultConstructor(const ConstClassLayout& layout);
+  // The value that stands at place; null where there is none yet.
+  static const ConstValue* constHeldAt(const ConstPlace& place);
 
   // The value an initializer gives an object of type t: a brace list (an aggregate's elements, a
   // constructor's arguments), an expression converted to t (a converting constructor for a

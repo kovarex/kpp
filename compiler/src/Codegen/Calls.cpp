@@ -1699,7 +1699,7 @@ auto codegen::Emitter::defaultedOperation(FunctionDecl* f, const Ty* t, const st
     if (src.empty())
     {
       storeZero(t, thisArg, at);
-      initializeMembers(thisArg, t, {}, at);
+      initializeMembers(thisArg, t, {}, at, false, true);
       return {"", types.voidType(), false};
     }
     memberwiseConstruct(thisArg, src, t, at, given);
