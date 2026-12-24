@@ -1,0 +1,143 @@
+// Explicit specializations, each what a call of its arguments runs, and what the library's containers run of the program's.
+i32 plainWork(i32 x) { return x + 1; }
+i32 gradeWork(i32 x) { return x + 2; }
+i32 barrelWork(i32 x) { return x + 3; }
+
+struct Grade
+{
+  i32 value = 0;
+};
+
+class Channel
+{
+  i32 raw = 5;
+
+public:
+  template<class T>
+  T valueAs() const
+  {
+    return T(plainWork(this.raw));
+  }
+
+  template<class T>
+  T through() const
+  {
+    return this.valueAs<T>();
+  }
+
+  Grade grade() const { return this.valueAs<Grade>(); }
+  i64 number() const { return this.valueAs<i64>(); }
+  Grade gradeThrough() const { return this.through<Grade>(); }
+};
+
+template<>
+Grade Channel::valueAs<Grade>() const
+{
+  return Grade(gradeWork(this.raw));
+}
+
+template<class T>
+i32 sizeIn(T value)
+{
+  return plainWork(i32(value));
+}
+
+template<>
+i32 sizeIn<Grade>(Grade value)
+{
+  return gradeWork(value.value);
+}
+
+i32 sizeOfGrade() { return sizeIn(Grade(3)); }
+i32 sizeOfNumber() { return sizeIn(3); }
+
+template<class T>
+class Strip
+{
+public:
+  T held = T();
+
+  i32 width() const { return plainWork(1); }
+  static i32 most() { return plainWork(2); }
+};
+
+template<>
+i32 Strip<Grade>::width() const
+{
+  return gradeWork(1);
+}
+
+template<>
+i32 Strip<Grade>::most()
+{
+  return gradeWork(2);
+}
+
+i32 widthOfGrade(const Strip<Grade>& strip) { return strip.width() + Strip<Grade>::most(); }
+i32 widthOfNumber(const Strip<i32>& strip) { return strip.width() + Strip<i32>::most(); }
+
+class WideStrip : public Strip<Grade>
+{
+};
+
+i32 widthOfWide(const WideStrip& strip) { return strip.width(); }
+
+i32 sizeByValue()
+{
+  i32 (*size)(Grade) = &sizeIn<Grade>;
+  return size(Grade(4));
+}
+
+class Barrel
+{
+public:
+  i32 weight = 0;
+
+  Barrel(i32 weight, i32 more) : weight(barrelWork(weight + more)) {}
+  ~Barrel() { barrelWork(this.weight); }
+
+  void appendTo(std::String& out) const { out << this.weight; }
+  bool operator<(const Barrel& other) const { return this.weight < other.weight; }
+};
+
+std::String describe(const Barrel& barrel) { return std::toString("barrel ", barrel); }
+
+class Yard
+{
+  std::List<Barrel> barrels;
+
+public:
+  void add(i32 weight)
+  {
+    this.barrels.emplace_front(weight, 1);
+  }
+
+  void clear() { this.barrels.clear(); }
+  void sort() { this.barrels.sort(); }
+};
+
+bool anyHeavy(const std::Vector<i32>& weights)
+{
+  return std::anyOf(weights.begin(), weights.end(), [](i32 weight) { return barrelWork(weight) > 10; });
+}
+
+// (making the function's value runs nothing of what it holds)
+std::Function<i32()> weigher(i32 weight)
+{
+  return [weight] { return barrelWork(weight); };
+}
+
+i32 useSpecialized()
+{
+  Channel channel;
+  Yard yard;
+  yard.add(3);
+  yard.sort();
+  yard.clear();
+  Strip<Grade> grades;
+  Strip<i32> numbers;
+  std::Vector<i32> weights{1, 2};
+  return channel.grade().value + i32(channel.number()) + channel.gradeThrough().value + sizeOfGrade() + sizeOfNumber() + widthOfGrade(grades) +
+         widthOfNumber(numbers) + widthOfWide(WideStrip()) + sizeByValue() + i32(anyHeavy(weights)) +
+         i32(describe(Barrel(1, 2)).size()) + weigher(2)();
+}

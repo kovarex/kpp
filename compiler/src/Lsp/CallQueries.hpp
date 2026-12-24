@@ -1011,8 +1011,9 @@ struct CallQueries
     return it->second;
   }
 
-  // from: the unit whose code has the call, when the records keep a template's instances apart.
-  void putCall(const Node& from, const CallGraph::Call& c, int64_t depth, const Unit* fromUnit = nullptr)
+  // from: the unit whose code has the call, when the records keep a template's instances apart. through: the library's
+  // function that makes the call, when from's code has the library's call that leads to it.
+  void putCall(const Node& from, const CallGraph::Call& c, int64_t depth, const Unit* fromUnit = nullptr, Decl* through = nullptr)
   {
     Json r = this->record("call");
     r.set("from", this->idOf(from)).set("to", this->idOf(nodeOf(c.unit))).set("how", CallGraph::howWord(c.how));
@@ -1033,6 +1034,8 @@ struct CallQueries
       r.set("object", c.object.text).set("root", CallGraph::rootWord(c.object.root));
     if (!c.goes.empty())
       r.set("goes", c.goes);
+    if (through)
+      r.set("through", this->idKept(through));
     this->put(r);
   }
 
@@ -1581,6 +1584,83 @@ struct CallQueries
     return out;
   }
 
+  // A call of the program's code that the library's makes, and the library's function whose code has it.
+  struct LibraryCall
+  {
+    CallGraph::Call call;
+    Decl* through = nullptr;
+  };
+
+  // What the library's functions run of the program's: a container the constructors of its elements, an algorithm what it
+  // is given.
+  struct LibraryRuns
+  {
+    std::unordered_map<Unit, std::vector<CallGraph::Call>, CallGraph::UnitHash> calls; // what each one's own code calls
+    std::unordered_map<Unit, std::vector<LibraryCall>, CallGraph::UnitHash> runs;      // what each one asked runs, through any others
+  };
+
+  static bool isLibrarys(const Decl* d) { return d->file && d->file->isLibrary; }
+
+  // Whether a call of the library's runs it there. A function's value (std::Function's own functions, by which it keeps what
+  // it is made of) runs when it is called, which is listed where the program calls it: followed from the library's code, it
+  // would lead to everything any value of its type holds.
+  static bool runsLibrary(const CallGraph::Call& c) { return isLibrarys(c.unit.function) && c.how != How::Stored && (c.how != How::Named || c.writes); }
+
+  static void followLibrary(CallGraph& graph, LibraryRuns& library, const std::vector<Unit>& asked)
+  {
+    std::vector<Unit> fresh;
+    for (const Unit& u : asked)
+      if (library.runs.try_emplace(u).second)
+        fresh.push_back(u);
+    std::vector<Unit> pending;
+    auto reach = [&](const Unit& u)
+    {
+      if (library.calls.try_emplace(u).second)
+        pending.push_back(u);
+    };
+    for (const Unit& u : fresh)
+      reach(u);
+    while (!pending.empty())
+    {
+      const std::vector<Unit> units = std::exchange(pending, {});
+      std::vector<std::vector<CallGraph::Call>> read(units.size());
+      graph.forEach(units.size(), [&](size_t i, CallGraph& g)
+      {
+        read[i] = g.read(units[i]).calls;
+        std::erase_if(read[i], [](const CallGraph::Call& c) { return isLibrarys(c.unit.function) && !runsLibrary(c); });
+      });
+      for (size_t i = 0; i < units.size(); ++i)
+      {
+        for (const CallGraph::Call& c : read[i])
+          if (isLibrarys(c.unit.function))
+            reach(c.unit);
+        library.calls[units[i]] = std::move(read[i]);
+      }
+    }
+    std::vector<std::vector<LibraryCall>> runs(fresh.size());
+    graph.forEach(fresh.size(), [&](size_t i, CallGraph&)
+    {
+      std::unordered_set<Unit, CallGraph::UnitHash> seen{fresh[i]};
+      std::deque<Unit> units{fresh[i]};
+      std::set<std::tuple<Decl*, uint32_t, How, Decl*, Decl*>> listed;
+      while (!units.empty())
+      {
+        const Unit unit = units.front();
+        units.pop_front();
+        for (const CallGraph::Call& c : library.calls.find(unit)->second)
+          if (!isLibrarys(c.unit.function))
+          {
+            if (listed.insert({c.unit.function, c.unit.lambda, c.how, c.overrides, c.deletes}).second)
+              runs[i].push_back({c, unit.function});
+          }
+          else if (seen.insert(c.unit).second)
+            units.push_back(c.unit);
+      }
+    });
+    for (size_t i = 0; i < fresh.size(); ++i)
+      library.runs[fresh[i]] = std::move(runs[i]);
+  }
+
   // A node's records: itself, its calls, its reads and writes, what it could not follow.
   void putFound(const Node& n, const CallGraph::Found& found)
   {
@@ -1630,8 +1710,11 @@ struct CallQueries
       Node node;
       std::string text;
       size_t calls = 0, accesses = 0;
+      std::vector<CallGraph::Call> library; // the calls of the library's functions, in the program's code
+      std::set<std::tuple<Decl*, uint32_t, const ParsedFile*, uint32_t, How>> direct; // and those of the program's, by what runs, its place and how
     };
     size_t calls = 0, accesses = 0;
+    LibraryRuns library;
     std::unordered_set<Node, NodeHash> done;
     std::string text;
     {
@@ -1671,11 +1754,19 @@ struct CallQueries
           Unit unit = pending.front();
           pending.pop_front();
           CallGraph::Found found = g.read(unit);
+          std::vector<CallGraph::Call> ofLibrary; // (each instance's: what they run differs)
+          if (!isLibrarys(unit.function))
+            for (const CallGraph::Call& c : found.calls)
+              if (runsLibrary(c))
+                ofLibrary.push_back(c);
           onceEach(found);
           for (const CallGraph::Call& c : found.calls)
             if (c.how == How::Lambda)
               pending.push_back({c.unit.function, c.unit.lambda});
-          Part part{nodeOf(unit), {}, found.calls.size(), found.accesses.size()};
+          Part part{nodeOf(unit), {}, found.calls.size(), found.accesses.size(), std::move(ofLibrary), {}};
+          if (!part.library.empty())
+            for (const CallGraph::Call& c : found.calls)
+              part.direct.insert({c.unit.function, c.unit.lambda, c.file, c.token, c.how});
           if (this->asked.records)
           {
             w->out.clear();
@@ -1685,11 +1776,36 @@ struct CallQueries
           parts[i].push_back(std::move(part));
         }
       });
+      std::vector<Unit> asked;
+      for (const std::vector<Part>& each : parts)
+        for (const Part& part : each)
+          for (const CallGraph::Call& c : part.library)
+            asked.push_back(c.unit);
+      followLibrary(graph, library, asked);
       for (std::vector<Part>& each : parts)
         for (Part& part : each)
         {
           if (!done.insert(part.node).second)
             continue;
+          std::set<std::tuple<Decl*, uint32_t, const ParsedFile*, uint32_t, How, Decl*, Decl*>> listed;
+          std::string own = std::exchange(this->out, std::string());
+          for (const CallGraph::Call& c : part.library)
+            for (const LibraryCall& runs : library.runs.find(c.unit)->second)
+              // (an owning pointer's object's destructor is a call of the code that destroys the pointer already)
+              if (!part.direct.count({runs.call.unit.function, runs.call.unit.lambda, c.file, c.token, runs.call.how}) &&
+                  listed.insert({runs.call.unit.function, runs.call.unit.lambda, c.file, c.token, runs.call.how, runs.call.overrides, runs.call.deletes})
+                    .second)
+              {
+                ++part.calls;
+                if (!this->asked.records)
+                  continue;
+                CallGraph::Call made = runs.call; // (at the program's place; its object is named by the library's code)
+                made.file = c.file;
+                made.token = c.token;
+                made.object = {};
+                this->putCall(part.node, made, -1, nullptr, runs.through);
+              }
+          part.text += std::exchange(this->out, std::move(own));
           calls += part.calls;
           accesses += part.accesses;
           if (this->asked.records)
@@ -2199,7 +2315,7 @@ struct CallQueries
   {
     this->server.knowReferences(this->program);
     for (Decl* d : found)
-      for (const auto& [f, token] : this->server.usesOf(this->program, d, false))
+      for (const auto& [f, token] : this->q.usesOf(d))
       {
         if (!f->tokens || f->path.empty() || f->path[0] == '<')
           continue;

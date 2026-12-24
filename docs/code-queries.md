@@ -24,8 +24,8 @@ files. `kpp query --help` lists the tools:
 | `find TEXT... [--limit N] [--rev REV]` | the declarations whose names match: exact first, then starting with it, holding it, and (only when none holds it) holding its letters in order, each at a word's start or later in the word of the one before (`boxgr` is `BoxGrows`; `roleOf` is not in `ErrorFileOffset`); after the exact ones, the program's and its libraries' names before imported C's and the built-in ones; each under its file: its line, kind and qualified name (`function`, `field` for a member function and a data member), a single one as `kind name  path:line`. `Box::` lists Box's names, `geometry::sq` looks in geometry; `--rev`: the names a revision's files declare ("Another revision") |
 | `declaration NAME... [--line N]` | each declaration of the name (several under their files) as written (a signature, an alias's type, a variable's type and initializer, a template's header), its comment, and its definition's place when that is elsewhere |
 | `members NAME... [--what all\|fields\|methods\|types] [--inherited] [--filter TEXT] [--rev REV]` | a class's, struct's or enum's members by group, each with its line, its access (in a class; with its label's audience, `private(package)`, `private(Belt::drop)`), its declaration and its comment's first line; its friend classes last (`friends:`); an enum's built-ins (`count`, `str()` ...) on one line; `--inherited` adds the bases' public and protected members, an overridden one once; a class whose members would take more than 4,000 characters is answered by their number of each kind, unless `--what` (`all` too) or `--filter` says which; a filter no member's name holds says so ("Templates and aliases" for a template's and an alias's); `--rev`: the members its file declares at a revision |
-| `references NAME... [--line N] [--limit N] [--access read\|write] [--as field]` | every use the compiler resolved, by file and line, each with the function it is in and the line's text (a virtual function's through what it overrides and its overrides, a constructor's constructions, a function's or class's name in an audience's list, `private(Belt::drop)`); a variable's, data member's or parameter's each marked `read` or `write` and the writes counted, or with `--access` one kind alone ("Reads and writes"); then the places where the name appears and nothing was resolved: code the cell does not compile (`if constexpr`, `when`: "not compiled in this cell") and templates no instance uses; with `--access` those are counted, not listed, as none is known to read or write; `--as field`: not a type's uses but what holds it ("What holds a type") |
-| `callers NAME... [--line N] [--limit N] [--access read\|write] [--runs]` | the functions with a use, each once, under its file with the line of its first use and the number of uses; of a variable or data member, `writes` on those that write it, or with `--access` only the functions that write it (or read it); an audience's list that names a function calls it not; `--runs`: every function that runs it, named there or not (a destructor, a constructor, a conversion, an override of what is called), as `callees` reads each ("Calls"), over the whole program and its libraries |
+| `references NAME... [--line N] [--limit N] [--access read\|write] [--as field]` | every use the compiler resolved, by file and line, each with the function it is in and the line's text (a virtual function's through what it overrides and its overrides, a constructor's constructions, a function's or class's name in an audience's list, `private(Belt::drop)`; a template's uses that run an explicit specialization are that one's too); a variable's, data member's or parameter's each marked `read` or `write` and the writes counted, or with `--access` one kind alone ("Reads and writes"); then the places where the name appears and nothing was resolved: code the cell does not compile (`if constexpr`, `when`: "not compiled in this cell") and templates no instance uses; with `--access` those are counted, not listed, as none is known to read or write; `--as field`: not a type's uses but what holds it ("What holds a type") |
+| `callers NAME... [--line N] [--limit N] [--access read\|write] [--runs]` | the functions with a use, each once, under its file with the line of its first use and the number of uses; of a variable or data member, `writes` on those that write it, or with `--access` only the functions that write it (or read it); an audience's list that names a function calls it not; an explicit specialization's are those whose call it runs, and its template's the others; `--runs`: every function that runs it, named there or not (a destructor, a constructor, a conversion, an override of what is called), as `callees` reads each ("Calls"), over the whole program and its libraries |
 | `body NAME... [--line N] [--limit N] [--full] [--match REGEX [--context N]] [--lines FIRST-LAST] [--rev REV] [--diff REV]` | the text and the comment above it, its first line and every tenth numbered: a function's definition (an out-of-line member's, with its in-class comment), a variable's declaration, a test, a class or enum; one of more than 60 lines as an overview ("A class's overview"), `--full` its whole text; `--match` and `--lines`: only some lines of its whole text ("Part of a declaration"); `--rev`: its text at a revision, `--diff`: what changed in it since one ("Another revision") |
 | `implementations NAME... [--line N]` | a class's derived classes at every depth, or a virtual function's overrides |
 | `tests NAME... [--line N] [--limit N]`, `tests --changed REV [--limit N]` | the tests that reach it and the test runner's arguments that run them ("Which tests run it"); `--changed`: those that reach the functions the files change against a revision ("The tests of a change") |
@@ -37,7 +37,7 @@ files. `kpp query --help` lists the tools:
 | `callees NAME... [--line N] [--limit N] [--depth N] [--sites] [RULES]` | the functions a function calls, each once with its first call's place, by depth; `--sites`: every call, with its object ("Calls") |
 | `path FROM TO [RULES]` | one shortest chain of calls from a function to another, or that there is none ("Calls") |
 | `reach NAME... [--line N] [--limit N] [--depth N] [--effects] [--reads] [RULES]` | every function that some functions can run, as one walk from all of them, each once with the call that reaches it first ("What can run") |
-| `graph [--under PATH] [--limit N] [--lambdas] --format jsonl` | the calls, reads and writes of every function of the program's own files (the standard library's with `--under` its folder), or of the files under a path ("Records") |
+| `graph [--under PATH] [--limit N] [--lambdas] --format jsonl` | the calls, reads and writes of every function of the program's own files, what the library's code runs for them among the calls (the standard library's with `--under` its folder), or of the files under a path ("Records") |
 | `owners NAME... [--line N] [--limit N]` | the data members and globals that hold a class by value or by an owning pointer, then what holds theirs, up to what nothing owns ("What owns a class") |
 | `changed --since REV\|FILE [--stamp FILE] [--limit N]` | the functions and classes changed against a revision or a stamp ("What changed") |
 | `type FILE:LINE [EXPRESSION]` | the types of the `auto` locals declared on the line and of the calls made there, each call with the overload it resolved to; with an expression, its type ("Types and layouts") |
@@ -306,7 +306,9 @@ base written by an alias too, and through a base that is a template's parameter 
 derives from the class. A call
 written with its class (`super::update()`, `Base::update()`) and one of a function that is not virtual run that function
 alone. A lambda's code is part of the function's it is written in, unless `--lambdas`. A template's code is that of its
-instances: of the one a call's arguments and object say, else of all of them. The body of a `for constexpr` and the
+instances: of the one a call's arguments and object say, else of all of them. An explicit specialization
+(`template<> Filter Signal::value<Filter>() const`, a class template's member's too) is a function of its own, which a call of
+its arguments runs in the template's place; where the arguments are not known, both are listed. The body of a `for constexpr` and the
 pattern of a pack's expansion or of a fold are read for each element. A class written in a function has functions of its
 own, which a virtual call can run too; written in a template, it is one in each instance.
 
@@ -379,6 +381,7 @@ a declaration's stable id, `file`, `line` and `column` a place:
   instances are one function: a chain of `from` may join two of them; the `call` records keep them apart
 - `call` (`callees`, `graph`): `from`, `to`, its place, `how` (`call`, `operator`, `construction`, `conversion`,
   `destruction`, `lambda`, `stored`, `named` for a function named without a call), `overrides`, `deletes`,
+  `through` (a graph's: the library's function that makes the call),
   `receiverClass` (the object's static class), `object` (its path) and `root` (`this`, `parameter`, `local`, `global`,
   `thread_local`, `result`, `other`), `goes` (a lambda's); in a walk's, `fromInstance` (the instance of `from` whose code
   has the call) and `instance` (the one of `to` it runs), each absent for every instance
@@ -390,6 +393,12 @@ a declaration's stable id, `file`, `line` and `column` a place:
   `override` (`implementations`), `owner`, `unowned` (`owners`), `changed`
 - `note`, `error` (of one name of several), `end` with the counts after a walk, and `next` with the `cursor` of a cut
   answer's rest
+
+`graph` over the program's files has no records of the library's functions, so what their code runs of the program's (a
+container's elements' constructors, destructors and operators, a lambda given to an algorithm, with `--lambdas`) is a `call`
+of the program's function whose code calls the library, at that place, `through` the library's function that makes it, by the
+instances the place says. What a `std::Function` holds is not followed from the library's code: its call is `stored` where the
+program makes it.
 
 ### Types and layouts
 

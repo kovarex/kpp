@@ -764,6 +764,10 @@
   // char* kind(bool)`) whose signature is f's with them; null when there is none. args: with those of its class's
   // instance, for a member template.
   FunctionDecl* functionSpecializationFor(FunctionDecl* f, const Subst& args);
+  // Every one written for f, whatever its arguments.
+  std::vector<FunctionDecl*> functionSpecializationsOf(FunctionDecl* f);
+  // The specialisations of f's name in its scope or class, those of its overloads among them.
+  std::vector<FunctionDecl*> specializationCandidates(FunctionDecl* f);
   // Whether an explicit template argument is of its parameter's kind: a type for a type parameter, a constant for a
   // constant one. One not known yet, or dependent on the enclosing template in a way that does not tell, fits.
   static bool argumentKindFits(const Ty* t, const TemplateParamDecl* p);

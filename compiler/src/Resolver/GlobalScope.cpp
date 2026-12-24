@@ -2401,6 +2401,56 @@ Decl* GlobalScope::definitionOf(Decl* d, const TemplateArgs& classArgs)
   return definitionOf(d);
 }
 
+std::vector<FunctionDecl*> GlobalScope::specializationsOf(FunctionDecl* f, const TemplateArgs& known, bool& decided)
+{
+  decided = true;
+  if (Impl::isFunctionSpecialization(f) || Impl::isMemberSpecialization(f))
+    return {}; // (it is one)
+  Decl* cls = owningClass(f);
+  const bool ofTemplate = cls && !Impl::effectiveParams(cls).empty();
+  auto isKnown = [&](Decl* p)
+  {
+    for (auto& [param, type] : known.pairs)
+      if (param == p)
+        return type && type->isKnown() && !impl->types.isDependent(type);
+    return false;
+  };
+  for (Decl* p : f->templateParams)
+    decided = decided && isKnown(p);
+  if (ofTemplate)
+    for (Decl* p : Impl::effectiveParams(cls))
+      decided = decided && isKnown(p);
+  if (f->templateParams.empty() && !ofTemplate)
+    return {};
+  if (decided)
+  {
+    Decl* d = definitionOf(f, known);
+    auto* found = d && d != f && d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
+    if (found && (Impl::isFunctionSpecialization(found) || Impl::isMemberSpecialization(found)))
+      return {found};
+    return {};
+  }
+  if (!f->templateParams.empty())
+    return impl->functionSpecializationsOf(f);
+  std::vector<FunctionDecl*> out;
+  const uint32_t symbol = impl->functionSymbol(f->name);
+  if (cls->ownScope)
+    for (FunctionDecl* candidate : cls->ownScope->outOfLineMembers)
+    {
+      if (!candidate->body || !Impl::isMemberSpecialization(candidate) || impl->functionSymbol(candidate->name) != symbol)
+        continue;
+      Impl::TokenScope tokenScope(candidate->file ? candidate->file->tokens : nullptr, candidate->file ? candidate->file->text : std::string_view());
+      const Ty* written = impl->specializedClassOf(candidate);
+      if (!written)
+        continue;
+      Subst of = impl->substFor(written);
+      const Ty* type = impl->substitute(impl->declaredTypeOf(f, nullptr, 0), of);
+      if (impl->declaredTypeOf(candidate, &of, 0) == type || impl->declaredTypeOf(candidate, nullptr, 0) == type)
+        out.push_back(candidate);
+    }
+  return out;
+}
+
 Decl* GlobalScope::throughUsing(Decl* d)
 {
   return impl->throughUsing(d, 0);
