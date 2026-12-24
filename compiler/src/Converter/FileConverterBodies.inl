@@ -2254,6 +2254,7 @@
           auto* l = static_cast<LambdaExpr*>(e);
           for (const LambdaCapture& c : l->captures)
             walkExpr(c.init, owner);
+          walkExpr(l->requiresClause, owner);
           walkStmt(l->body, owner);
           break;
         }

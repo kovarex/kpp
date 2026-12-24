@@ -1,0 +1,58 @@
+// cppinput: a local that the head of an `if`, a loop or a `switch` declares, or that a block inside the function does, is one
+// to the end of that statement or block, after which a name of std's that a `using namespace std;` finds is std's again.
+// Until 2026-12-23 each was one to the function's end, and `pair<int, int> made(1, 2);` after `if (auto pair = list.head)`
+// stayed bare: "'pair' is not declared".
+
+struct Node { Node *next; i32 v; };
+struct List { Node *head; };
+
+private i32 sum(const List &list)
+{
+  i32 s = 0;
+  if (auto pair = list.head) {
+    s += pair->v;
+  }
+  else
+    s += 7;
+  std::Pair<i32, i32> made(1, 2);
+  for (auto tuple = list.head; tuple; tuple = tuple->next)
+    s += tuple->v * 10;
+  std::Tuple<i32, i32> both(3, 4);
+  while (i32 max = 5 - s % 5) {
+    s += max;
+    if (max == 5)
+      break;
+  }
+  s = std::max(s, 1);
+  switch (i32 min = s % 2) {
+    case 0:
+      s += 100 + min;
+    default:
+      s += 200 + min;
+  }
+  s = std::min(s, 5000);
+  {
+    i32 less = 4;
+    s += less;
+  }
+  s += std::Less<i32>()(s, 5) ? 1 : 2;
+  for (i32 swap : {1, 2})
+    s += swap;
+  i32 other = 6;
+  std::swap(s, other);
+  if (other > 2) {
+    i32 get = other;
+    s += get;
+  }
+  else
+    s += std::get<1>(both);
+  return s * 1000 + made.first + made.second + std::get<0>(both);
+}
+
+i32 main()
+{
+  Node b{nullptr, 5}, a{&b, 2};
+  List list{&a}, none{nullptr};
+  std::print(sum(list), " ", sum(none), "\n");
+  return 0;
+}

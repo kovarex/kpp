@@ -1987,6 +1987,101 @@
       }
       return out;
     }
+    // The words of a macro's text, where each starts and ends: not those in its comments and literals, nor in the arguments
+    // put in (between \x04 and \x05).
+    static std::vector<std::pair<size_t, size_t>> wordsOfText(const std::string& s)
+    {
+      std::vector<std::pair<size_t, size_t>> words;
+      int depth = 0;
+      for (size_t i = 0; i < s.size();)
+      {
+        char c = s[i];
+        if (c == '\x04' || c == '\x05')
+        {
+          depth += c == '\x04' ? 1 : -1;
+          ++i;
+          continue;
+        }
+        if (size_t end = literalOrCommentEnd(s, i); end != std::string::npos)
+        {
+          i = end;
+          continue;
+        }
+        if (!(isalpha((unsigned char)c) || c == '_') || (i > 0 && isIdentChar(s[i - 1])))
+        {
+          ++i;
+          continue;
+        }
+        size_t j = i;
+        while (j < s.size() && isIdentChar(s[j]))
+          ++j;
+        if (depth == 0)
+          words.push_back({i, j});
+        i = j;
+      }
+      return words;
+    }
+    // Where the comment or the literal that starts at s[i] ends, npos where none does. (A comment the expansion keeps: its
+    // words are no names, and a quote in it opens no literal, which took the code after it for a literal and a literal for
+    // code: abseil's ANY_INVOCABLE_IMPL_, whose `/*The implementation of a conversion-constructor from "f*/` made its
+    // "AnyInvocable use-after-move" `use-after-std::move` until 2026-12-20.)
+    static size_t literalOrCommentEnd(const std::string& s, size_t i)
+    {
+      if (size_t end = commentEnd(s, i); end != std::string::npos)
+        return end;
+      if (s[i] != '"' && (s[i] != '\'' || isDigitSeparator(s, i)))
+        return std::string::npos;
+      size_t j = i + 1;
+      while (j < s.size() && s[j] != s[i])
+        j += s[j] == '\\' ? 2 : 1;
+      return std::min(j + 1, s.size());
+    }
+    // The text around a place of a macro's text, past spaces, line ends and the arguments' marks: where what is before it
+    // ends, where what is after it starts, and the word that ends before it.
+    static size_t textBefore(const std::string& s, size_t at)
+    {
+      while (at > 0 && (isspace((unsigned char)s[at - 1]) || s[at - 1] == '\\' || s[at - 1] == '\x04' || s[at - 1] == '\x05'))
+        --at;
+      return at;
+    }
+    static size_t textAfter(const std::string& s, size_t at)
+    {
+      while (at < s.size() && (isspace((unsigned char)s[at]) || s[at] == '\\' || s[at] == '\x04' || s[at] == '\x05'))
+        ++at;
+      return at;
+    }
+    static std::string wordBefore(const std::string& s, size_t at)
+    {
+      size_t end = textBefore(s, at), start = end;
+      while (start > 0 && isIdentChar(s[start - 1]))
+        --start;
+      return s.substr(start, end - start);
+    }
+    // Whether a macro's text declares the word from start to end: after a class-key where a block, a `;` or a base list
+    // follows, after `using` or `namespace`, or after a type, a pointer or a reference and before what follows a declarator
+    // or at the text's end, where the use's `;` follows (ThorVG's tvgInlist.h `#define INLIST_ITEM(T) T* prev; T* next`,
+    // whose next was written std::next in each list item's class).
+    static bool declaredInText(const std::string& s, size_t start, size_t end)
+    {
+      static const std::set<std::string> classKeys = {"class", "struct", "union", "enum"};
+      static const std::set<std::string> notTypes = {
+          "return", "new", "delete", "throw", "case", "sizeof", "alignof", "typeid", "decltype", "co_return", "co_await",
+          "co_yield", "else", "do", "not", "and", "or", "xor", "bitand", "bitor", "compl", "operator", "goto", "this",
+          "using", "namespace", "typename", "template", "public", "private", "protected", "const", "volatile"};
+      std::string previous = wordBefore(s, start);
+      size_t b = textBefore(s, start), a = textAfter(s, end);
+      char next = a < s.size() ? s[a] : '\0';
+      bool colons = next == ':' && a + 1 < s.size() && s[a + 1] == ':';
+      if (classKeys.count(previous))
+        return next == '{' || next == ';' || (next == ':' && !colons);
+      if (previous == "using" || previous == "namespace")
+        return true;
+      if ((previous.empty() || notTypes.count(previous) || isdigit((unsigned char)previous[0])) &&
+          !(b > 0 && (s[b - 1] == '>' || s[b - 1] == '*' || s[b - 1] == '&')))
+        return false;
+      return next == '(' || next == ';' || next == '=' || next == '{' || next == '[' || next == ',' || next == ')' ||
+             (next == ':' && !colons) || next == '\0';
+    }
     // The names a removed using-directive finds (directiveRanges), qualified in a macro's text written out at offset as
     // convertTokens qualifies them in code: the directive goes, and its names would be found nowhere, or as another
     // declaration of the name. Blender's gpu_shader_dependency.cc says `using namespace blender::gpu;` in namespace
@@ -2007,70 +2102,9 @@
       bool namespaces = nestedNamespaces && visibleNamespaces && s.find("::") != std::string::npos;
       if ((directiveRanges.empty() && stdDirectiveRanges.empty() && !headerStdNames && stdUsingNames.empty() && !namespaces) || offset == UINT32_MAX)
         return s;
-      // (the words outside the arguments and literals: their starts and ends)
-      std::vector<std::pair<size_t, size_t>> words;
-      int depth = 0;
-      for (size_t i = 0; i < s.size();)
-      {
-        char c = s[i];
-        if (c == '\x04' || c == '\x05')
-        {
-          depth += c == '\x04' ? 1 : -1;
-          ++i;
-          continue;
-        }
-        // (a comment the expansion keeps: its words are no names, and a quote in it opens no literal, which took the code
-        // after it for a literal and a literal for code: abseil's ANY_INVOCABLE_IMPL_, whose `/*The implementation of a
-        // conversion-constructor from "f*/` made its "AnyInvocable use-after-move" `use-after-std::move` until 2026-12-20)
-        if (size_t end = commentEnd(s, i); end != std::string::npos)
-        {
-          i = end;
-          continue;
-        }
-        if (c == '"' || (c == '\'' && !isDigitSeparator(s, i)))
-        {
-          size_t j = i + 1;
-          while (j < s.size() && s[j] != c)
-            j += s[j] == '\\' ? 2 : 1;
-          i = std::min(j + 1, s.size());
-          continue;
-        }
-        if (!(isalpha((unsigned char)c) || c == '_') || (i > 0 && isIdentChar(s[i - 1])))
-        {
-          ++i;
-          continue;
-        }
-        size_t j = i;
-        while (j < s.size() && isIdentChar(s[j]))
-          ++j;
-        if (depth == 0)
-          words.push_back({i, j});
-        i = j;
-      }
+      const std::vector<std::pair<size_t, size_t>> words = wordsOfText(s);
       if (words.empty())
         return s;
-      // (the text around a word, past spaces and the arguments' marks: the character before it, and the one after)
-      auto before = [&](size_t at) -> size_t
-      {
-        size_t p = at;
-        while (p > 0 && (s[p - 1] == ' ' || s[p - 1] == '\t' || s[p - 1] == '\n' || s[p - 1] == '\x04' || s[p - 1] == '\x05'))
-          --p;
-        return p;
-      };
-      auto after = [&](size_t at) -> size_t
-      {
-        size_t p = at;
-        while (p < s.size() && (s[p] == ' ' || s[p] == '\t' || s[p] == '\n' || s[p] == '\x04' || s[p] == '\x05'))
-          ++p;
-        return p;
-      };
-      auto wordBefore = [&](size_t at) -> std::string
-      {
-        size_t end = before(at), start = end;
-        while (start > 0 && isIdentChar(s[start - 1]))
-          --start;
-        return s.substr(start, end - start);
-      };
       // (the end of NAME in a qualified name `ns::NAME`, `a::ns::NAME`, whose first name starts at start, where
       // stdQualifierFinds says C++ finds the library's NAME, as stdFoundQualified says of code: Imath's IMATH_ENABLE_IF,
       // `IMATH_INTERNAL_NAMESPACE::enable_if_t<(__VA_ARGS__), int> = 0` with ImathTypeTraits.h's `using
@@ -2089,10 +2123,10 @@
           if (first.empty())
             first = name;
           end = e;
-          size_t c = after(e);
+          size_t c = textAfter(s, e);
           if (c + 1 >= text.size() || text[c] != ':' || text[c + 1] != ':')
             break;
-          size_t next = after(c + 2);
+          size_t next = textAfter(s, c + 2);
           if (next >= text.size() || !(isalpha((unsigned char)text[next]) || text[next] == '_'))
             return size_t(0); // (`a::~b`, `a::operator`, `a::*`: not a name)
           qualifier += name + "::";
@@ -2102,44 +2136,20 @@
           return size_t(0); // (nor one with an argument put in: its text is the argument's)
         return end;
       };
-      static const std::set<std::string> classKeys = {"class", "struct", "union", "enum"};
-      static const std::set<std::string> notTypes = {
-          "return", "new", "delete", "throw", "case", "sizeof", "alignof", "typeid", "decltype", "co_return", "co_await",
-          "co_yield", "else", "do", "not", "and", "or", "xor", "bitand", "bitor", "compl", "operator", "goto", "this",
-          "using", "namespace", "typename", "template", "public", "private", "protected", "const", "volatile"};
-      // (a name the text declares: after a class-key where a block, a `;` or a base list follows, after `using` or
-      // `namespace`, or after a type, a pointer or a reference and before what follows a declarator or at the text's end,
-      // where the use's `;` follows: ThorVG's tvgInlist.h `#define INLIST_ITEM(T) T* prev; T* next`, whose next was
-      // written std::next in each list item's class)
-      std::set<std::string> declared;
+      std::set<std::string> declared; // (names of the text's own, wherever it names them)
       for (auto [start, end] : words)
-      {
-        std::string previous = wordBefore(start);
-        size_t b = before(start), a = after(end);
-        char next = a < s.size() ? s[a] : '\0';
-        bool colons = next == ':' && a + 1 < s.size() && s[a + 1] == ':';
-        bool declares = false;
-        if (classKeys.count(previous))
-          declares = next == '{' || next == ';' || (next == ':' && !colons);
-        else if (previous == "using" || previous == "namespace")
-          declares = true;
-        else if ((!previous.empty() && !notTypes.count(previous) && !isdigit((unsigned char)previous[0])) ||
-                 (b > 0 && (s[b - 1] == '>' || s[b - 1] == '*' || s[b - 1] == '&')))
-          declares = next == '(' || next == ';' || next == '=' || next == '{' || next == '[' || next == ',' || next == ')' ||
-                     (next == ':' && !colons) || next == '\0';
-        if (declares)
+        if (declaredInText(s, start, end))
           declared.insert(s.substr(start, end - start));
-      }
       std::string out;
       size_t written = 0;
       bool qualified = false;
       for (auto [start, end] : words)
       {
         std::string name = s.substr(start, end - start);
-        size_t b = before(start), a = after(end);
+        size_t b = textBefore(s, start), a = textAfter(s, end);
         bool reached = b > 0 && (s[b - 1] == '.' || (b > 1 && s[b - 1] == '>' && s[b - 2] == '-') || (b > 1 && s[b - 1] == ':' && s[b - 2] == ':'));
         bool destructor = b > 0 && s[b - 1] == '~';
-        if (start < written || reached || destructor || declared.count(name) || wordBefore(start) == "goto")
+        if (start < written || reached || destructor || declared.count(name) || wordBefore(s, start) == "goto")
           continue;
         bool beforeColons = a + 1 < s.size() && s[a] == ':' && s[a + 1] == ':';
         if (std::string found = beforeColons && namespaces ? namespaceTheUnitFinds(name, offset) : std::string(); !found.empty())
@@ -2197,6 +2207,209 @@
         return s;
       out.append(s, written, std::string::npos);
       return out;
+    }
+    // The arguments of a macro's use whose `(` is at token open, token ranges between top-level commas; the token of its `)`,
+    // 0 for none.
+    uint32_t macroArguments(uint32_t open, std::vector<std::pair<uint32_t, uint32_t>>& args) const
+    {
+      uint32_t j = open + 1, argStart = j;
+      for (int depth = 0; j < toks.size(); ++j)
+      {
+        const Token& tj = toks[j];
+        if (tj.is(P::LParen) || tj.is(P::LBracket) || tj.is(P::LBrace))
+          ++depth;
+        else if (tj.is(P::RParen) || tj.is(P::RBracket) || tj.is(P::RBrace))
+        {
+          if (depth-- > 0)
+            continue;
+          if (!tj.is(P::RParen))
+            return 0;
+          if (j > argStart || !args.empty())
+            args.push_back({argStart, j});
+          return j;
+        }
+        else if (tj.is(P::Comma) && depth == 0)
+        {
+          args.push_back({argStart, j});
+          argStart = j + 1;
+        }
+        else if (tj.getKind() == TokenKind::End)
+          return 0; // (an argument may hold statements: lvm.c's `vmcase(OP_MOVE, setobjs2s(L, ra, RB(i));)`)
+      }
+      return 0;
+    }
+    // A variable that a macro declares by its parameter (param, its index), as `#define EACH(list, cur) for (auto cur =
+    // list.head; cur; cur = cur->next)` declares cur, and that is in scope after the macro's text: to the end of the
+    // statement after the use where the text ends with the head of one (statement), else to the `}` of its block, with as
+    // many blocks in it still open at the text's end as braces says.
+    struct MacroLocal
+    {
+      size_t param;
+      bool statement;
+      int braces;
+    };
+    // Those of a macro, read at offset (the macros its text uses are those there).
+    const std::vector<MacroLocal>& macroLocalsOf(const LocalMacro& m, uint32_t offset)
+    {
+      auto [known, added] = macroLocals.try_emplace(&m);
+      if (!added) // (or being read: a macro that names itself is no use of it)
+        return known->second;
+      const std::string& body = m.body;
+      std::vector<MacroLocal> locals;
+      // The scope of a variable declared at at: to the text's end, or no further than it.
+      auto follow = [&](size_t param, size_t at, bool statement, int braces)
+      {
+        int parens = 0;
+        for (size_t p = at; p < body.size();)
+        {
+          if (size_t end = literalOrCommentEnd(body, p); end != std::string::npos)
+          {
+            p = end;
+            continue;
+          }
+          char c = body[p++];
+          if (c == '(' || c == '[')
+            ++parens;
+          else if ((c == ')' || c == ']') && --parens < 0)
+          {
+            statement = true; // (`for (auto cur = ...; ...)`: the statement after its head)
+            parens = 0;
+          }
+          else if (c == '{')
+            ++braces;
+          else if (c == '}' && (--braces < 0 || (braces == 0 && parens == 0 && statement)))
+            return;
+          else if (c == ';' && braces == 0 && parens == 0 && statement)
+            return;
+        }
+        locals.push_back({param, statement && braces == 0, braces});
+      };
+      auto parameter = [&](const std::string& word) { return size_t(std::find(m.params.begin(), m.params.end(), word) - m.params.begin()); };
+      for (auto [start, end] : wordsOfText(body))
+      {
+        const std::string word = body.substr(start, end - start);
+        if (size_t param = parameter(word); param < m.params.size())
+        {
+          if (declaredInText(body, start, end))
+            follow(param, end, false, 0);
+        }
+        else if (size_t open = textAfter(body, end); open < body.size() && body[open] == '(')
+          if (const LocalMacro* inner = localMacroAt(word, offset))
+          {
+            // (declared by a macro that the text uses, given the parameter: `#define EACH_NODE(cur) EACH(nodes, cur)`)
+            std::vector<std::string> given{""};
+            size_t close = open + 1;
+            for (int depth = 0; close < body.size(); ++close)
+            {
+              char c = body[close];
+              if (c == ')' && depth == 0)
+                break;
+              depth += c == '(' || c == '[' || c == '{' ? 1 : c == ')' || c == ']' || c == '}' ? -1 : 0;
+              if (c == ',' && depth == 0)
+                given.push_back("");
+              else if (!isspace((unsigned char)c) && c != '\\')
+                given.back() += c;
+            }
+            for (const MacroLocal& local : std::vector<MacroLocal>(macroLocalsOf(*inner, offset)))
+              if (size_t param = local.param < given.size() ? parameter(given[local.param]) : m.params.size(); param < m.params.size() && close < body.size())
+                follow(param, close + 1, local.statement, local.braces);
+          }
+      }
+      return macroLocals[&m] = std::move(locals);
+    }
+    // The variables that the macros used in the functions' bodies declare by an argument, which the parse sees as a call's: a
+    // local from there on (localNames), and the name of a declaration there (declaredNameAt). ThorVG's `INLIST_FOREACH(nodes,
+    // pair) {...}`, whose text is `for (auto pair = nodes.head; ...)`, was written `for (auto std::Pair = ...)` until
+    // 2026-12-23 where a header says `using namespace std;`, with the loop's body.
+    void collectMacroLocals()
+    {
+      for (uint32_t i = 0; i + 2 < toks.size() && !localMacros.empty(); ++i)
+      {
+        if (toks[i].getKind() != TokenKind::Identifier || !toks[i + 1].is(P::LParen))
+          continue;
+        const uint32_t offset = toks[i].offset;
+        const LocalMacro* m = localMacroAt(std::string(spelling(i)), offset);
+        if (!m)
+          m = aliasedFunctionMacroAt(i);
+        const std::vector<MacroLocal>* locals = m ? &macroLocalsOf(*m, offset) : nullptr;
+        if (!locals || locals->empty() ||
+            std::none_of(functionRanges.begin(), functionRanges.end(), [&](const FunctionRange& f) { return f.body <= offset && offset < f.end; }))
+          continue;
+        std::vector<std::pair<uint32_t, uint32_t>> args;
+        const uint32_t close = macroArguments(i + 1, args);
+        for (const MacroLocal& local : *locals)
+          if (close != 0 && local.param < args.size() && args[local.param].second == args[local.param].first + 1 &&
+              toks[args[local.param].first].getKind() == TokenKind::Identifier)
+          {
+            const uint32_t name = args[local.param].first;
+            const uint32_t end = local.statement ? afterStatement(close + 1) : blockEnd(close + 1, local.braces);
+            localNames[std::string(spelling(name))].push_back({toks[name].offset, end < toks.size() ? toks[end].offset : uint32_t(text.size())});
+            macroDeclaredTokens.insert(name);
+          }
+      }
+    }
+    // The braces that a macro's use at token k opens and closes in its text (`#define LOOP_END }`), net.
+    int macroBraces(uint32_t k)
+    {
+      if (toks[k].getKind() != TokenKind::Identifier)
+        return 0;
+      const std::string name(spelling(k));
+      const LocalMacro* m = localMacroAt(name, toks[k].offset);
+      const std::string* body = m && k + 1 < toks.size() && toks[k + 1].is(P::LParen) ? &m->body : objectMacroUseAt(name, toks[k].offset);
+      int braces = 0;
+      for (size_t p = 0; body && p < body->size();)
+      {
+        size_t end = literalOrCommentEnd(*body, p);
+        braces += end != std::string::npos ? 0 : (*body)[p] == '{' ? 1 : (*body)[p] == '}' ? -1 : 0;
+        p = end != std::string::npos ? end : p + 1;
+      }
+      return braces;
+    }
+    // The token of the `}`, or of the macro's use that writes it, which closes the block around token k with open more
+    // blocks open at it.
+    uint32_t blockEnd(uint32_t k, int open)
+    {
+      for (; k < toks.size(); ++k)
+        if ((open += toks[k].is(P::LBrace) ? 1 : toks[k].is(P::RBrace) ? -1 : macroBraces(k)) < 0)
+          break;
+      return k;
+    }
+    // The token after the statement that starts at token k: a block, a statement after its head (`for (...)`, `if (...)`
+    // with its `else`, a macro's use that is one), or up to its `;`.
+    uint32_t afterStatement(uint32_t k)
+    {
+      std::vector<std::pair<uint32_t, uint32_t>> args;
+      if (k >= toks.size())
+        return k;
+      if (toks[k].is(P::LBrace))
+        return blockEnd(k + 1, 0) + 1;
+      const bool isIf = toks[k].is(Kw::if_);
+      if (isIf || toks[k].is(Kw::for_) || toks[k].is(Kw::while_) || toks[k].is(Kw::switch_))
+      {
+        const uint32_t open = isIf && k + 1 < toks.size() && toks[k + 1].is(Kw::constexpr_) ? k + 2 : k + 1;
+        const uint32_t close = open < toks.size() && toks[open].is(P::LParen) ? macroArguments(open, args) : 0;
+        const uint32_t after = close != 0 ? afterStatement(close + 1) : k + 1;
+        return isIf && after < toks.size() && toks[after].is(Kw::else_) ? afterStatement(after + 1) : after;
+      }
+      if (toks[k].is(Kw::do_))
+        k = afterStatement(k + 1);
+      else if (toks[k].getKind() == TokenKind::Identifier && k + 1 < toks.size() && toks[k + 1].is(P::LParen) &&
+               localMacroAt(std::string(spelling(k)), toks[k].offset))
+        if (uint32_t close = macroArguments(k + 1, args); close != 0 && close + 1 < toks.size() &&
+                                                         (toks[close + 1].is(P::LBrace) || toks[close + 1].getKind() == TokenKind::Identifier ||
+                                                          toks[close + 1].getKind() == TokenKind::Keyword))
+          return afterStatement(close + 1);
+      for (int depth = 0; k < toks.size(); ++k)
+        if (toks[k].is(P::LParen) || toks[k].is(P::LBracket) || toks[k].is(P::LBrace))
+          ++depth;
+        else if (toks[k].is(P::RParen) || toks[k].is(P::RBracket) || toks[k].is(P::RBrace))
+        {
+          if (depth-- == 0)
+            return k; // (the block's end: a macro wrote the `;`)
+        }
+        else if (depth == 0 && toks[k].is(P::Semi))
+          return k + 1;
+      return k;
     }
     // A macro's expansion with the game's classes renamed in the text that came from its body, not in
     // the arguments put in with their rewrites (between \x04 and \x05, which go): their names had the
@@ -2302,6 +2515,8 @@
 
     bool declaredNameAt(uint32_t i) const
     {
+      if (macroDeclaredTokens.count(i))
+        return true;
       if (i == 0 || nameExprTokens.count(i) || directiveNameAt(i) || (toks[i - 1].is(Kw::using_) && i + 1 < toks.size() && toks[i + 1].is(P::ColonColon)))
         return false;
       const Token& before = toks[i - 1];
@@ -5980,37 +6195,9 @@
             lm = aliasedFunctionMacroAt(i);
           if (lm)
           {
-            // The arguments: token ranges between top-level commas, up to the matching ')'.
             std::vector<std::pair<uint32_t, uint32_t>> args;
-            uint32_t j = i + 2, argStart = j;
-            int depth = 0;
-            bool closed = false;
-            for (; j < toks.size(); ++j)
+            if (uint32_t j = macroArguments(i + 1, args); j != 0)
             {
-              const Token& tj = toks[j];
-              if (tj.is(P::LParen) || tj.is(P::LBracket) || tj.is(P::LBrace))
-                ++depth;
-              else if (tj.is(P::RParen) || tj.is(P::RBracket) || tj.is(P::RBrace))
-              {
-                if (depth == 0)
-                {
-                  closed = tj.is(P::RParen);
-                  break;
-                }
-                --depth;
-              }
-              else if (tj.is(P::Comma) && depth == 0)
-              {
-                args.push_back({argStart, j});
-                argStart = j + 1;
-              }
-              else if (tj.getKind() == TokenKind::End)
-                break; // (an argument may hold statements: lvm.c's `vmcase(OP_MOVE, setobjs2s(L, ra, RB(i));)`)
-            }
-            if (closed)
-            {
-              if (j > argStart || !args.empty())
-                args.push_back({argStart, j});
               if (argumentsFit(*lm, args.size()))
               {
                 std::vector<std::string> argText;
@@ -6131,7 +6318,6 @@
                 else if (toks[end].is(P::RBrace) && depth-- == 0)
                   break;
               chronoUsingEnd = std::max(chronoUsingEnd, end);
-              chronoLocals.clear();
             }
             i = j;
             continue;
@@ -6205,15 +6391,15 @@
             !foundInWrittenScope(i))
           if (auto c = chronoNames().find(spelling(i)); c != chronoNames().end())
           {
-            // A name `using namespace std::chrono;` finds: std::chrono's, unless the block declares one of its own
-            // (`int hours = 2;`, found first, from there on). floor, ceil and round are chrono's with a template
-            // argument (`floor<seconds>(d)`; `floor(x)` is the C library's, as C++ finds it), and abs is left as it
-            // is written: chrono's takes a duration, which the call's argument says, not the name.
+            // A name `using namespace std::chrono;` finds, as the global namespace's: std::chrono's, unless something closer
+            // has the name, a local (`int hours = 2;`, from there on), a member or a parameter (Blender's timeit.cc,
+            // `static void format_duration(Nanoseconds duration)`, whose uses of it in a body that starts with the directive
+            // were std::Duration until 2026-12-23). floor, ceil and round are chrono's with a template argument
+            // (`floor<seconds>(d)`; `floor(x)` is the C library's, as C++ finds it), and abs is left as it is written:
+            // chrono's takes a duration, which the call's argument says, not the name.
             std::string name(spelling(i));
-            if (declaredNameAt(i))
-              chronoLocals.insert(name);
-            else if (!chronoLocals.contains(name) && name != "abs" &&
-                     (!(name == "floor" || name == "ceil" || name == "round") || toks[i + 1].is(P::Less)))
+            if (!declaredNameAt(i) && !shadowedAt(name, t.offset, true) && name != "abs" &&
+                (!(name == "floor" || name == "ceil" || name == "round") || toks[i + 1].is(P::Less)))
             {
               replace(t.offset, t.length, "std::" + c->second);
               counts.add("std::chrono names after using namespace std::chrono renamed");

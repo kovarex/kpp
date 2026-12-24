@@ -1,0 +1,62 @@
+// cppinput: a variable that a macro's text declares by its argument is a local from there on, as C++ sees it: to the end of
+// the statement that the text's `for` or `if` controls, or of the block it is in, which another macro may close. A name of
+// std's that a `using namespace std;` or a `using std::NAME;` finds is none there: not in the declaration, nor in the loop's
+// body, nor through a macro that uses the first; after it, the name is std's again. ThorVG's `INLIST_FOREACH(nodes, pair)
+// {...}`, beside its header's `using namespace std;`, was written `for (auto std::Pair = nodes.head; std::Pair; ...)`, an
+// "address of Pair" in kpp's check of Blender.
+
+// macro written out at its uses: WALK_END
+
+struct Node { Node *next; i32 v; };
+struct List { Node *head; };
+
+private i32 walk(const List &first, const List &second)
+{
+  i32 sum = 0;
+  for (auto pair = (first).head; pair; pair = pair->next) {
+    sum += pair->v;
+  }
+  for (auto tuple = (first).head; tuple; tuple = tuple->next)
+    for (auto pair = (second).head; pair; pair = pair->next)
+      if (tuple->v == pair->v)
+        sum += 100 * pair->v;
+  else
+    sum += tuple->v;
+  /* the first's */ for (auto pair = (first).head; pair; pair = pair->next)
+    sum += pair->v * 1000;
+  std::Pair<i32, i32> made(1, 2);
+  if (auto pair = (first).head->next) {
+    sum += pair->v;
+  }
+  else
+    sum += 7;
+  std::Tuple<i32, i32> both(3, 4);
+  { auto pair = (second).head;
+    sum += pair->v;
+  }
+  std::Pair<i32, i32> after(5, 6);
+  i32 swap = 0;
+  swap += made.first + after.second;
+  return sum * 10 + swap + std::get<0>(both);
+}
+
+namespace one_name {
+private i32 walk(const List &list)
+{
+  i32 sum = 0;
+  for (auto pair = (list).head; pair; pair = pair->next)
+    sum += pair->v;
+  std::Pair<i32, i32> made(sum, 1);
+  return made.first + made.second;
+}
+}
+
+i32 main()
+{
+  Node c{nullptr, 3}, b{nullptr, 5}, a{&b, 2};
+  List first{&a}, second{&c};
+  i32 x = 1, y = 2;
+  std::swap(x, y);
+  std::print(walk(first, second), " ", one_name::walk(first), " ", x, " ", y, "\n");
+  return 0;
+}
