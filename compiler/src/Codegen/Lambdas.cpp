@@ -1075,10 +1075,13 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
   if (l->closure && l->closure->parent && l->closure->parent->kind == NodeKind::FunctionDecl)
   {
     currentFunction = static_cast<FunctionDecl*>(l->closure->parent);
-    // Written in an instantiation emitted from a private copy (emitFunction: one retyped per
-    // element), the lambda is the copy's and its closure the instantiation's, whose own copy other
-    // threads read: what a pack expansion or a for constexpr in the body retypes is the copy.
-    if (currentFunction == checkerChecked && emitting && emitting != currentFunction)
+    // Its closure is the one of every copy of that function that keeps the closures, and its parent the copy made last: an
+    // instantiation's own, which other threads read, the private one it is emitted from (emitFunction: one retyped per
+    // element), or, of a function that is no template, the one typed for its `auto` return or for the constants that run it
+    // (Impl::copyInstance). What a pack expansion or a for constexpr in the body retypes is the copy whose nodes these are,
+    // the one being emitted. Until 2026-12-24 it was the copy made last: `auto f() { ... [&] { for constexpr (typename X :
+    // types<i8, i32, i64>) s += pick(X(1)); }(); ... }` called the last type's pick for each, silently.
+    if (emitting && (currentFunction == checkerChecked || (!args && copiesOfOne(emitting, currentFunction))))
       currentFunction = emitting;
   }
   if (args)
@@ -1266,6 +1269,11 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
   // element emitted around the lambda is typed for again (elementTyping).
   if (wholeRetypes != retypesBefore && elementTyping.args)
     retypeForElement(*elementTyping.args, elementTyping.packElement, elementTyping.path);
+}
+
+auto codegen::Emitter::copiesOfOne(const Decl* a, const Decl* b) -> bool
+{
+  return a && b && a->kind == NodeKind::FunctionDecl && b->kind == NodeKind::FunctionDecl && a->token == b->token && a->file == b->file;
 }
 
 auto codegen::Emitter::lambdaWriter(LambdaExpr* l) -> FunctionDecl*
@@ -1511,7 +1519,7 @@ auto codegen::Emitter::emitCallOperatorWrittenHere(const Ty* t) -> bool
   t = types.unqualified(t);
   LambdaExpr* l = lambdaOf(t);
   Decl* writer = l && l->templateParams.empty() && l->closure ? l->closure->parent : nullptr;
-  if (!writer || (writer != currentFunction && writer != checkerChecked))
+  if (!writer || !currentFunction || (writer != currentFunction && writer != checkerChecked && !(lambdaWriter(l) && copiesOfOne(writer, currentFunction))))
     return false;
   ClosureInfo info = closureFor(t, l);
   {

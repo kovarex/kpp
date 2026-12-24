@@ -158,6 +158,8 @@
     // a member of a class template), in a member of a local class (inside a function that may be one),
     // or outside any function (a default member initializer's, a default argument's).
     FunctionDecl* lambdaWriter(LambdaExpr* l);
+    // Whether a and b are copies of one function, as written or for one instantiation (which of them only the caller knows).
+    static bool copiesOfOne(const Decl* a, const Decl* b);
 
     // Where lambda l's call operator goes (named name; not a generic lambda's instance, which is one by
     // name): beside its plain writer, in its file's module, so that a lambda stays with the function it

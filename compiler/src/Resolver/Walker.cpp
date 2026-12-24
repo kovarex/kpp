@@ -137,12 +137,7 @@ auto GlobalScope::Impl::copyElementBodies(ForConstexprStmt* f, const std::vector
     uint32_t mark = (((f->elementMark ^ 2166136261u) * 16777619u) ^ uint32_t(i + 1)) * 16777619u;
     mark = mark ? mark : 1;
     Subst own = around ? *around : Subst{};
-    bool bound = false;
-    for (Subst::Pair& p : own.pairs)
-      if (p.param == f->var)
-        p.type = elements[i], bound = true;
-    if (!bound)
-      own.pairs.push_back({f->var, elements[i]});
+    own.bind(f->var, elements[i]);
     forEachNode(copy, [&](Node* n)
     {
       if (n->kind == NodeKind::ClassDecl || n->kind == NodeKind::EnumDecl || n->kind == NodeKind::VariableDecl)
@@ -24088,7 +24083,10 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
       // only the unbound body there gave a lambda around the loop no return type, void, in place, and the next codegen of
       // the kept front end called `[&]() { ...; return visitor(this.data[]); }()` a void (2026-11-25, the game's
       // ZoomSpecification::getZoom after an edit through the compile server).)
-      bool open = (activeSubst || retypingElements) && !returnFrames.empty() && !returnFrames.back() && returnFrames.size() != declaredReturnFrames;
+      // (Nor does one ask what a function's own returns give, only what a lambda's around the loop do, for its type. Until
+      // 2026-12-24 the retype for each element of a loop in an `auto` function walked every element again.)
+      bool asked = !retypingElements || (!lambdaReturns.empty() && lambdaReturns.back().frames == returnFrames.size());
+      bool open = (activeSubst || retypingElements) && asked && !returnFrames.empty() && !returnFrames.back() && returnFrames.size() != declaredReturnFrames;
       bool checked = !generic && !retypingElements && !probing;
       // (Codegen's retype of one element lists none unless the return type is open: the walk it retypes made the loop's
       // copies of its body, and codegen lists the elements itself.)
@@ -24112,7 +24110,6 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
         if (ofElement && elementRewrites)
           elementRewrites->putBack(rewritesBefore); // (the body as it is written for the others, and for this one again)
         Subst bound = activeSubst ? *activeSubst : Subst{};
-        bound.pairs.push_back({v, nullptr});
         const Subst* saved = activeSubst;
         plainElementWalks += !saved;
         // What the elements decide is gathered from here, the outermost loop, over each element's walk (a branch some
@@ -24127,7 +24124,7 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
         std::vector<std::vector<std::string>> failures(everyAlternative ? elements.size() : 0);
         for (size_t i = 0; i < elements.size(); ++i)
         {
-          bound.pairs.back().type = elements[i];
+          bound.bind(v, elements[i]);
           size_t inner = locals.mark();
           size_t errorsBefore = 0;
           if (everyAlternative)
@@ -24175,6 +24172,12 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
         --elementWalks;
         activeSubst = saved;
         plainElementWalks -= !saved;
+        // What is emitted next is this element's: its nodes, the types of its closures. Until 2026-12-24 the variable had
+        // two arguments in the others' walks, this one's and theirs, and the last of them left the nodes: `apply([](auto k)
+        // { return sizeof(X); }, X(1))` in an `auto` function named every element's closure after two, and called the wrong
+        // one's.
+        if (ofElement)
+          names.body(f->body);
         if (everyAlternative)
           reportEveryAlternative(f, elements, failures);
       }
