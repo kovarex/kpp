@@ -50,22 +50,15 @@ compiler-rt sources and Go's master branch.
   needed.
 - LLVM's files for POSIX were missing a dozen functions, in `compiler/tsan/windows.cpp`. An optimized build also asks for
   the pass's functions kpp never calls (`volatile_`, `read_write`): they stop the program.
-- `__tsan_init` runs through flags, allocator, platform and interceptor set-up, debug and release, and stops at the shadow
-  memory. Nothing past that has run: no access, thread start, report or `__tsan_memcpy`.
 - Not written, each stopping the program with a message unless said otherwise:
 
 | Function in windows.cpp | Step |
 |---|---|
-| `InitializeShadowMemory` | 3 |
 | `ImitateTlsWrite` (asked for only when a thread's start gives a TLS range) | 4 |
 | The background thread (`memory_limit_mb`, `flush_memory_ms`): LLVM's `internal_start_thread` does nothing on Windows | 4 |
 | `JavaHeapBlock`: a report's heap block; prints a note and goes on, so that step 4's reports work | 5 |
 | `WriteMemoryProfile`, `called_from_lib` suppressions, `ignore_noninstrumented_modules` | 7 |
 
-- For step 3: the layout in use is still Linux's `Mapping48AddressSpace`. TSan's own allocator (`tsan_mman.cpp`, unchanged,
-  with no block of the program in it) takes its fixed addresses from `kHeapMemBeg` there: keep them out of the shadow.
-  `ReleaseMemoryPagesToOS` tries `VirtualFree(MEM_RELEASE)` first, so a range that starts where a reservation does gives
-  back the whole reservation (read, not run).
 - For step 4: the entry points take `cur_thread()`, which is null in a thread the runtime was not told of, so its first
   instrumented access crashes (read, not run). `__tsan_memcpy`, `memmove` and `memset` only copy there.
 - For step 5: `OnUserAlloc` and `OnUserFree` (`tsan_mman.cpp`) record a block in any heap, and `JavaHeapBlock` is where a
@@ -75,9 +68,50 @@ compiler-rt sources and Go's master branch.
 
 ## Where a Windows process has its memory
 
-Six runs (three per toolchain): globals at `7ff6...` to `7ff7...`, heap at `014a...` to `02c6...` (twelve digits),
-stacks at `001f...` to `00e6...`. The layout drafted in step 3 held every address of 40 more runs, and its regions do not
-overlap. System DLL addresses were not printed: the address taken was the program's import thunk.
+Measured on Windows 10 (19045) with a C program that walks its whole address space (`VirtualQuery`) in a TLS callback and
+again after starting 64 threads and allocating up to 8 GB: 1,000 starts plain, 200 with 13 system DLLs loaded, 60 with a
+Direct3D 11 device, 100 of each other kind. Smallest and largest address seen (twelve digits):
+
+| | plain, DLLs, Direct3D | no high-entropy ASLR | no ASLR |
+|---|---|---|---|
+| Stacks, TEBs, PEB | `0010'0030'0000` to `00ff'b88f'faff` | below 1 GB | below 1 GB |
+| Heap, `VirtualAlloc` | `0104'6dfc'd650` to `02f6'b5a8'2110` | below 1 GB | below 1 GB |
+| The executable | `7ff6'cf6b'1460` to `7ff7'e8bc'1460` | `7ff7...` | `0001'4000'1460` |
+| ntdll | `7ffd'93b9'0000` (one boot) | same | same |
+| `VirtualAlloc(MEM_TOP_DOWN)` | `7ff3'fddc'0000` to `7ff4'fd25'0000` | same | same |
+
+- **With Control Flow Guard (`-mguard=cf`) top-down allocations are at `7df4...`**, below the drafted layout's `7ff0'0000'0000`,
+  so the high range starts at `7d00'0000'0000`.
+- No run had anything at all, at the TLS callback or later, in a 1 TB block outside `0000...` to `02ff...`, `7d00...` to
+  `7dff...` and `7f00...` to `7fff...`, but the shadow itself. Reserving both shadow ranges in the callback succeeded in every run.
+- Not measured: Windows 11, other machines, injected DLLs (antivirus, overlays), a program at a fixed address of its own choice.
+
+## The shadow memory (step 3)
+
+- `compiler/tsan/shadow.cpp`; the layout is `MappingWindows` in tsan_platform.h. `python compiler/tsan/test.py` tests it: the layout,
+  resets while 8 threads touch the shadow, a reset on request and by worn-out clocks (every 4.2 million releases), an address
+  outside, a taken address, and 100 starts of a kpp program, debug and release.
+- `commitShadowOf(address, size)` (shadow.h) is for steps 4 and 5: a thread's stack, a large heap block. It only spares
+  exceptions; the executable and the main thread's stack go through it.
+- The record of committed ranges is Windows' own: walking the 16 TB with `VirtualQuery` takes about 20 ms with 2,000 ranges.
+- A reset decommits and commits again. For 1 GB in use, decommitting took 68 to 146 ms and a `memset` 104 to 568 ms (64 KB to
+  1 MB committed per exception), as the `memset` also touches pages the program never did.
+- An exception per 64 KB costs 15% more than one per 4 MB while touching 1 GB (148 and 130 ms); 256 KB is used.
+- Release builds, peak of the process (commit is the count against the machine's limit):
+
+| Program | Plain: time, working set, commit | With the detector |
+|---|---|---|
+| empty | 2 ms, 3 MB, 0 MB | 7 ms, 17 MB, 88 MB |
+| `tests/single_thread.kpp` | 12 ms, 12 MB, 14 MB | 0.1 s, 61 MB, 133 MB |
+| fills and reads 256 MB 10 times | 0.2 s, 258 MB, 257 MB | 1.5 s, 786 MB, 858 MB |
+
+- The check for an address outside the layout costs about 10% of a loop of nothing but reads (1.52 and 1.38 s, 15 runs each)
+  and 5% to 10% of `single_thread.kpp`.
+- **An instrumented TLS callback of the program that runs before the runtime's crashes, and the loader swallows it** with the callbacks
+  after it. The runtime then stops the program, saying that the callbacks did not run. kpp's own programs have none.
+- `Die` before the options are read exits with 0; code that runs that early calls `internal__exit(66)`.
+- Trap for step 9: `MetaMap::ResetRange` (LLVM's code for an unmapped range, called by nothing yet) reserves the meta shadow
+  again, which fails on Windows, so it would stop the program (read, not run).
 
 ## kpp makes it easier than C++
 
@@ -96,8 +130,7 @@ overlap. System DLL addresses were not printed: the address taken was the progra
 
 ## Not checked
 
-- Whether anything outside kpp's control takes the shadow's addresses before the runtime reserves them.
-- Speed and memory of a real program.
+- Speed and memory of a real program (step 3 has three small ones).
 
 ## Sources
 

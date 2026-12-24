@@ -5,6 +5,7 @@
 #include "sanitizer_common/sanitizer_libc.h"
 #include "sanitizer_common/sanitizer_libignore.h"
 #include "sanitizer_common/sanitizer_stacktrace.h"
+#include "shadow.h"
 #include "tsan_flags.h"
 #include "tsan_interface.h"
 #include "tsan_mman.h"
@@ -28,8 +29,6 @@ void InitializePlatform()
     notWritten("the background thread (TSAN_OPTIONS=memory_limit_mb, flush_memory_ms)");
 }
 
-void InitializeShadowMemory() { notWritten("the shadow memory (InitializeShadowMemory)"); }
-
 void WriteMemoryProfile(char*, uptr, u64) { notWritten("the memory profile (TSAN_OPTIONS=profile_memory)"); }
 
 // The program keeps the system's heap.
@@ -37,6 +36,7 @@ void ReplaceSystemMalloc() {}
 
 static void finalize()
 {
+  printShadowSummary();
   if (Finalize(cur_thread()))
     Die();
 }

@@ -1,0 +1,32 @@
+// One thread: globals, stack, heap, strings and atomics, all of them through the shadow memory.
+struct Item
+{
+  i32 id = 0;
+  std::String name;
+};
+
+std::HashMap<i32, Item> items;
+std::Atomic<i64> total;
+
+i64 depth(i64 left)
+{
+  i64 local[64];
+  for (i64& value : local)
+    value = left;
+  return left == 0 ? 0 : local[63] / left + depth(left - 1);
+}
+
+int main()
+{
+  for (i32 i = 0; i < 20'000; ++i)
+  {
+    items[i] = Item(i, std::toString("item ", i));
+    total.fetchAdd(i);
+  }
+  std::Vector<u64> large;
+  for (u64 i = 0; i < 1'000'000; ++i)
+    large.push_back(i * i);
+  std::sort(large.begin(), large.end(), [](u64 a, u64 b) { return a > b; });
+  std::println(items.size(), " ", items[777].name, " ", total.load(), " ", large[0], " ", depth(1000));
+  return 7;
+}

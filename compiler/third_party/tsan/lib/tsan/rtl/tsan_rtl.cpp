@@ -209,8 +209,11 @@ static void DoResetImpl(uptr epoch) {
 #endif
 
 #if SANITIZER_WINDOWS
-  auto resetFailed =
-      !ZeroMmapFixedRegion(shadow_begin, shadow_end - shadow_begin);
+  // kpp: was ZeroMmapFixedRegion, a memset of the whole 16TB.
+  (void)shadow_begin;
+  (void)shadow_end;
+  ResetShadowMemory();
+  const bool resetFailed = false;
 #else
   auto resetFailed =
       !MmapFixedSuperNoReserve(shadow_begin, shadow_end-shadow_begin, "shadow");

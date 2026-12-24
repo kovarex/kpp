@@ -502,6 +502,38 @@ struct MappingGo48 {
   static const uptr kShadowAdd = 0x200000000000ull;
 };
 
+/* kpp: C/C++ on windows/x86_64 (where a process has its memory was measured:
+   stacks, heaps and images without ASLR are low, images and top-down
+   allocations high)
+0000 0000 1000 - 0400 0000 0000: stacks, heaps, low images (4TB)
+0400 0000 0000 - 1000 0000 0000: -
+1000 0000 0000 - 2000 0000 0000: shadow (16TB)
+2000 0000 0000 - 3000 0000 0000: -
+3000 0000 0000 - 3400 0000 0000: metainfo (memory blocks and sync objects; 4TB)
+3400 0000 0000 - 7400 0000 0000: -
+7400 0000 0000 - 7500 0000 0000: the runtime's own allocator (1TB)
+7500 0000 0000 - 7d00 0000 0000: -
+7d00 0000 0000 - 8000 0000 0000: executables, DLLs, top-down allocations (3TB)
+*/
+struct MappingWindows {
+  static const uptr kMetaShadowBeg = 0x300000000000ull;
+  static const uptr kMetaShadowEnd = 0x340000000000ull;
+  static const uptr kShadowBeg = 0x100000000000ull;
+  static const uptr kShadowEnd = 0x200000000000ull;
+  static const uptr kHeapMemBeg = 0x740000000000ull;
+  static const uptr kHeapMemEnd = 0x750000000000ull;
+  static const uptr kLoAppMemBeg = 0x000000001000ull;
+  static const uptr kLoAppMemEnd = 0x040000000000ull;
+  static const uptr kMidAppMemBeg = 0;
+  static const uptr kMidAppMemEnd = 0;
+  static const uptr kHiAppMemBeg = 0x7d0000000000ull;
+  static const uptr kHiAppMemEnd = 0x800000000000ull;
+  static const uptr kShadowMsk = 0x780000000000ull;
+  static const uptr kShadowXor = 0x000000000000ull;
+  static const uptr kShadowAdd = 0x100000000000ull;
+  static const uptr kVdsoBeg = 0xf000000000000000ull;
+};
+
 /* Go on windows
 0000 0000 1000 - 0000 1000 0000: executable
 0000 1000 0000 - 00f8 0000 0000: -
@@ -736,6 +768,8 @@ ALWAYS_INLINE auto SelectMapping(Arg arg) {
 #else  // SANITIZER_GO
 #  if SANITIZER_IOS && !SANITIZER_IOSSIM
   return Func::template Apply<MappingAppleAarch64>(arg);
+#  elif SANITIZER_WINDOWS64  // kpp
+  return Func::template Apply<MappingWindows>(arg);
 #  elif defined(__x86_64__) || SANITIZER_APPLE
   return Func::template Apply<Mapping48AddressSpace>(arg);
 #  elif defined(__aarch64__)
@@ -779,6 +813,7 @@ ALWAYS_INLINE auto SelectMapping(Arg arg) {
 template <typename Func>
 void ForEachMapping() {
   Func::template Apply<Mapping48AddressSpace>();
+  Func::template Apply<MappingWindows>();  // kpp
   Func::template Apply<MappingMips64_40>();
   Func::template Apply<MappingAppleAarch64>();
   Func::template Apply<MappingAarch64_39>();
@@ -897,6 +932,19 @@ struct IsAppMemImpl {
 
 ALWAYS_INLINE
 bool IsAppMem(uptr mem) { return SelectMapping<IsAppMemImpl>(mem); }
+
+#if SANITIZER_WINDOWS
+// kpp: !IsAppMem in one comparison, as every access of the program asks. An
+// address no program can have (null, above 47 bits) may count as inside: the
+// access stops the program anyway.
+ALWAYS_INLINE
+bool IsOutsideLayout(uptr mem) {
+  static_assert(MappingWindows::kLoAppMemEnd == 4ull << 40 &&
+                MappingWindows::kHiAppMemBeg == 0x7dull << 40 &&
+                MappingWindows::kHiAppMemEnd == 0x80ull << 40, "");
+  return (((mem >> 40) + 3) & ~0x80ull) >= 7;
+}
+#endif
 
 struct IsShadowMemImpl {
   template <typename Mapping>
@@ -1026,6 +1074,11 @@ void InitializePlatform();
 void InitializePlatformEarly();
 bool CheckAndProtect(bool protect, bool ignore_heap, bool print_warnings);
 void InitializeShadowMemoryPlatform();
+#if SANITIZER_WINDOWS
+// kpp: defined in compiler/tsan/shadow.cpp.
+void ResetShadowMemory();
+void CountAccessOutsideLayout(uptr addr);
+#endif
 void WriteMemoryProfile(char *buf, uptr buf_size, u64 uptime_ns);
 int ExtractResolvFDs(void *state, int *fds, int nfd);
 int ExtractRecvmsgFDs(void *msg, int *fds, int nfd);
