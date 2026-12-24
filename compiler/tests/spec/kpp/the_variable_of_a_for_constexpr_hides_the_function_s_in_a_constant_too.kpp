@@ -38,6 +38,17 @@ constexpr i32 nested(i32 k)
   }
   return n * 10 + k;
 }
+constexpr i32 ofSwitch(i32 k)
+{
+  i32 n = 0;
+  switch (k)
+  {
+    for constexpr (i32 k : {1, 2, 3})
+      case k: n = k * 10;
+    default: n = 9;
+  }
+  return n + k;
+}
 constexpr i32 ofMembers()
 {
   i32 m = 3;
@@ -76,12 +87,12 @@ template<typename T, i32 N> constexpr i32 inTemplate(T k)
 
 i32 main()
 {
-  constexpr i32 a = parameter(5), b = local(), c = list(), d = nested(8);
+  constexpr i32 a = parameter(5), b = local(), c = list(), d = nested(8), e = ofSwitch(2);
   constexpr i32 f = ofMembers(), g = ofType(3), h = inLambda(), i = inTemplate<i8, 1>(i8(4));
-  std::println("constant ", a, " ", b, " ", c, " ", d, " ", f, " ", g, " ", h, " ", i);
-  i32 five = 5, eight = 8, three = 3;
+  std::println("constant ", a, " ", b, " ", c, " ", d, " ", e, " ", f, " ", g, " ", h, " ", i);
+  i32 five = 5, eight = 8, two = 2, three = 3;
   i8 four = 4;
-  std::println("run      ", parameter(five), " ", local(), " ", list(), " ", nested(eight), " ", ofMembers(), " ", ofType(three), " ", inLambda(),
+  std::println("run      ", parameter(five), " ", local(), " ", list(), " ", nested(eight), " ", ofSwitch(two), " ", ofMembers(), " ", ofType(three), " ", inLambda(),
                " ", inTemplate<i8, 1>(four));
   return 0;
 }

@@ -1,0 +1,31 @@
+// spec: design.md 8.4: a switch on a kpp enum without a `default` names every enumerator, and a value that is none of them stops the program; a constant that comes to one is no constant
+// found 2026-12-24 beside the switches of a constant whose cases a loop writes: the constant went on behind the switch, `Num<named(made(7))>::value` was 5, where the program stops with "invalid value in switch on Dir"
+// error: a_value_that_is_no_enumerator_in_a_constant_s_switch_is_error.kpp:28: error: the argument for N of Num is a constant the compiler could not evaluate (an invalid value in a switch on Dir)
+// error: a_value_that_is_no_enumerator_in_a_constant_s_switch_is_error.kpp:29: error: the argument for N of Num is a constant the compiler could not evaluate (an invalid value in a switch on Dir)
+template<i32 N> struct Num { static constexpr i32 value = N; };
+enum class Dir : u8 { { North, East, South } };
+constexpr Dir made(u8 n) { return Dir(n); }
+constexpr i32 named(Dir d)
+{
+  i32 result = 5;
+  switch (d)
+  {
+    case Dir::North: result = 1;
+    case Dir::East: result = 2;
+    case Dir::South: result = 3;
+  }
+  return result;
+}
+constexpr i32 listed(Dir d)
+{
+  i32 result = 5;
+  switch (d) { for constexpr (auto e : enumerators(Dir)) case e.value: result = i32(e.value) + 1; }
+  return result;
+}
+i32 main()
+{
+  std::println(Num<named(Dir::East)>::value, " ", Num<listed(Dir::South)>::value);
+  std::println(Num<named(made(7))>::value);
+  std::println(Num<listed(made(7))>::value);
+  return 0;
+}
