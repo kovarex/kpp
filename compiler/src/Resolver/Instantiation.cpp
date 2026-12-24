@@ -1388,6 +1388,32 @@ auto GlobalScope::Impl::staticMemberInstance(const Lookup& l, const QualifiedNam
   return instance && instance->kind == TyKind::Class && !types.isDependent(instance) && !mentionsUnknown(instance) ? instance : types.unknown();
 }
 
+auto GlobalScope::Impl::appendOwnDefaults(TemplateParamDecl* p, std::vector<const Ty*>& args, const Subst* around, int depth) -> void
+{
+  if (args.size() >= p->innerParams.size() || !p->of || std::any_of(args.begin(), args.end(), standsForAny))
+    return;
+  LocalStack names(p->of);
+  for (Decl* d : p->of->templateParams)
+    if (d != p)
+      names.push(static_cast<TemplateParamDecl*>(d)->name, d);
+  Subst s = around ? *around : Subst{};
+  for (size_t i = 0; i < p->innerParams.size(); ++i)
+  {
+    auto* own = static_cast<TemplateParamDecl*>(p->innerParams[i]);
+    if (own->isPack)
+      return;
+    if (i == args.size())
+    {
+      const Ty* t = own->defaultArg ? templateArgument(own->defaultArg, own, contextOf(p->of, names, &s), depth + 1) : nullptr;
+      if (!t || !t->isKnown())
+        return;
+      args.push_back(t);
+    }
+    names.push(own->name, own);
+    s.pairs.push_back({own, args[i]});
+  }
+}
+
 auto GlobalScope::Impl::applyAliasTemplate(const Ty* bound, const std::vector<const Ty*>& written, int depth, AliasUse* use) -> const Ty*
 {
   // An alias template bound to a template template parameter (templateArgument): its type with these arguments, the
@@ -2905,8 +2931,8 @@ auto GlobalScope::Impl::appliedTemplate(Decl* cls, std::vector<const Ty*> args, 
   const Span<Decl*> params = !cls->templateParams.empty() ? cls->templateParams : effectiveParams(cls);
   if (args.size() > params.size() && !params.empty() && !static_cast<TemplateParamDecl*>(params[params.size() - 1])->isPack)
     args.resize(params.size());
-  if (!types.isDependent(types.classType(cls, Span<const Ty*>{args.data(), uint32_t(args.size())})))
-    appendDefaultPatterns(cls, args, depth + 1);
+  if (!types.isDependent(types.classType(cls, Span<const Ty*>{args.data(), uint32_t(args.size())})) && !completeArguments(cls, 0, args, depth))
+    return types.unknown();
   return resolveSpecialization(types.classType(cls, Span<const Ty*>{args.data(), uint32_t(args.size())}), depth + 1, true);
 }
 
@@ -2915,6 +2941,7 @@ auto GlobalScope::Impl::appliedParameter(Decl* param, const NamePart& part, cons
   std::vector<const Ty*> args;
   for (Node* a : part.templateArgs)
     args.push_back(templateArgument(a, nullptr, ctx, depth + 1));
+  appendOwnDefaults(static_cast<TemplateParamDecl*>(param), args, ctx.subst, depth);
   const Ty* sub = ctx.subst ? ctx.subst->find(param) : nullptr;
   if (!sub || sub->kind != TyKind::Class || !sub->decl)
     return types.param(param, Span<const Ty*>{args.data(), uint32_t(args.size())});
@@ -2929,6 +2956,7 @@ auto GlobalScope::Impl::appliedParameter(Decl* param, const NamePart& part, cons
   for (const Ty* a : args)
     if (!spliceIfPack(a, spliced))
       spliced.push_back(a);
+  appendOwnDefaults(static_cast<TemplateParamDecl*>(param), spliced, ctx.subst, depth);
   return appliedTemplate(sub->decl, std::move(spliced), depth);
 }
 
@@ -7639,6 +7667,7 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
           for (const Ty* a : t->args)
             if (const Ty* sub = substitute(a, s, depth); !spliceIfPack(sub, args))
               args.push_back(sub);
+          appendOwnDefaults(static_cast<TemplateParamDecl*>(t->decl), args, &s, depth);
           return types.qualified(appliedTemplate(r->decl, std::move(args), depth), t->isConst, t->isVolatile);
         }
         if (!t->args.empty() && r->kind == TyKind::Param && r->decl && r->args.empty())

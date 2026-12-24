@@ -182,9 +182,9 @@
   Formed aliasForms(NamedType* named, size_t part, UsingAliasDecl* u, const TypeContext& ctx, int depth, FormingNote* note);
   // The template whose parameters the arguments of t's last part meet, found being what t names (an alias's own name in its
   // type is what is around the alias; a class template's parameters are its primary's, an enclosing class template's first,
-  // first of them, which the name does not write; a variable template's its primary's): null where t names no class, alias or
-  // variable template.
-  Decl* argumentsTemplate(NamedType* t, const Lookup& found, const LocalStack* locals, Span<Decl*>& params, size_t& first);
+  // first of them, which the name does not write; a variable template's its primary's; a template template parameter's are those
+  // of the template that subst binds it to): null where t names no class, alias or variable template.
+  Decl* argumentsTemplate(NamedType* t, const Lookup& found, const LocalStack* locals, const Subst* subst, Span<Decl*>& params, size_t& first);
   // How many arguments the class, alias or variable template def, whose parameters are params with those of the template around it
   // first, takes at least: the last of its own without a default, on any declaration of it.
   size_t requiredArguments(Decl* def, Span<Decl*> params, size_t enclosing);
