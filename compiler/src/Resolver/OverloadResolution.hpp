@@ -14,6 +14,12 @@
   // (overrideKey) is key: what a member function marked `override` must override (C++
   // [class.virtual]). Null when a base is not known.
   std::optional<bool> overridesVirtual(const Ty* t, const std::string& key, int depth = 0);
+  // Whether member function f is virtual in class t: by its own words (saysVirtual), or, where `override(condition)` is all that
+  // it says, by overriding a virtual function there.
+  bool virtualIn(FunctionDecl* f, const Ty* t);
+  // An error where the condition of f's `override(condition)` is no constant in class t, or says otherwise than overrides, which
+  // tells whether f overrides a virtual function there; instance names a class template's instance.
+  void checkOverrideCondition(FunctionDecl* f, const Ty* t, bool overrides, const std::string& instance = {});
   // Every virtual function of a base of class t (directly or deeper) whose override key is key, into out, each base's member
   // list read as it is (no unit's read: a compile server's edit asks, outside any walk); false when a base is not known.
   bool collectOverridden(const Ty* t, const std::string& key, std::vector<FunctionDecl*>& out, int depth = 0);

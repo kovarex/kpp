@@ -645,7 +645,15 @@ auto GlobalScope::Impl::Walker::prettyFunctionText(const NameofExpr* n, std::str
     return failed(clang.why);
 
   // `static ` and `virtual ` (an override's, and a destructor's in a class whose base's is virtual, are virtual too)
-  bool isVirtual = (f->flags & (DF_Virtual | DF_Override | DF_Final)) || (declaration && (declaration->flags & (DF_Virtual | DF_Override | DF_Final)));
+  // (`override(condition)` alone: where the function overrides)
+  auto virtualHere = [&](FunctionDecl* d)
+  {
+    if (!d->overrideCondition || saysVirtual(d) || !cls)
+      return (d->flags & (DF_Virtual | DF_Override | DF_Final)) != 0;
+    const Ty* self = activeSubst ? impl.substitute(impl.selfType(cls), *activeSubst) : impl.selfType(cls);
+    return (d->flags & DF_Final) || (self && impl.virtualIn(d, self));
+  };
+  bool isVirtual = virtualHere(f) || (declaration && virtualHere(declaration));
   if (cls && !isVirtual && (f->flags & DF_Destructor))
   {
     const Ty* self = activeSubst ? impl.substitute(impl.selfType(cls), *activeSubst) : impl.selfType(cls);

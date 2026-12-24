@@ -2069,7 +2069,7 @@ auto GlobalScope::Impl::polymorphicClass(const Ty* t, int depth) -> std::optiona
   if (!def)
     return std::nullopt;
   for (Decl* m : membersRead(def))
-    if (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override | DF_Pure)))
+    if (m->kind == NodeKind::FunctionDecl && (saysVirtual(m) || (m->flags & DF_Pure)))
       return true;
   std::vector<const Ty*> bases;
   if (!directBases(t, def, bases))

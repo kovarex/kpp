@@ -1085,7 +1085,7 @@ bool plainFunctionTemplate(const DeclaredFunction& d, const std::vector<Token>& 
 bool plainOverride(const DeclaredFunction& d, const std::vector<Token>& tokens)
 {
   const FunctionDecl* f = d.f;
-  if (f->flags & (DF_Pure | DF_Final | DF_Destructor | DF_Static))
+  if (f->overrideCondition || (f->flags & (DF_Pure | DF_Final | DF_Destructor | DF_Static)))
     return false;
   // A definition outside its class (`i32 Mid::value() const { ... }`) has its declaration's `virtual` once attached (an added
   // one has none yet: it is a plain function): one taken out goes as a plain function's does, and as an override taken out
@@ -2707,8 +2707,8 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   };
   auto resolvedForCallers = [&](FunctionDecl* f)
   {
-    if (f->requiresClause || f->condition || f->explicitCondition || f->noexceptCondition || !f->objectArgs.empty() || !f->templateParams.empty() ||
-        global.isTemplateContext(f))
+    if (f->requiresClause || f->condition || f->explicitCondition || f->noexceptCondition || f->overrideCondition || !f->objectArgs.empty() ||
+        !f->templateParams.empty() || global.isTemplateContext(f))
       return true;
     for (const Decl* p : f->params)
       if (p->kind == NodeKind::ParamDecl && static_cast<const ParamDecl*>(p)->defaultValue && !literalDefault(static_cast<const ParamDecl*>(p)) &&

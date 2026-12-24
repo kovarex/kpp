@@ -1,5 +1,5 @@
 // spec: `override` of nothing in a class template is an error at the instance, when no call names the member too: C++ checks it as the class is instantiated ([class.virtual] 5)
-// error: override_of_nothing_in_an_instance_is_error.kpp:12: error: value says override and overrides no virtual function in Over<Base>: remove `override`
+// error: override_of_nothing_in_an_instance_is_error.kpp:12: error: value says override and overrides no virtual function in Over<Base> (one that overrides in some instances alone says `override(condition)`): remove `override`
 class Base
 {
 public:

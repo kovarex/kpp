@@ -21,10 +21,11 @@ auto GlobalScope::Impl::overridesVirtual(const Ty* t, const std::string& key, in
     }
     if (key == "~" && hasVirtualDestructor(b))
       return true; // (a base's destructor, virtual by kpp's rule too: design.md 23b)
-    // A virtual function of the base itself, or (not marked: an override of its own) of a base of it. Only one of the
-    // key's name can have the key: the others' keys are not made (each a declared type under the base's arguments).
+    // A virtual function of the base itself, or (not marked, or `override(condition)`: an override of its own) of a base of
+    // it. Only one of the key's name can have the key: the others' keys are not made (each a declared type under the base's
+    // arguments).
     for (Decl* m : membersRead(bd))
-      if (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override | DF_Pure)) && !(m->flags & (DF_Static | DF_Constructor)) &&
+      if (m->kind == NodeKind::FunctionDecl && (saysVirtual(m) || (m->flags & DF_Pure)) && !(m->flags & (DF_Static | DF_Constructor)) &&
           m->templateParams.empty() && keyNamed(key, overrideName(static_cast<FunctionDecl*>(m))) &&
           overrideKey(static_cast<FunctionDecl*>(m), b) == key)
         return true;
@@ -34,6 +35,54 @@ auto GlobalScope::Impl::overridesVirtual(const Ty* t, const std::string& key, in
     unknown = unknown || !deeper;
   }
   return unknown ? std::nullopt : std::optional<bool>(false);
+}
+
+auto GlobalScope::Impl::virtualIn(FunctionDecl* f, const Ty* t) -> bool
+{
+  return saysVirtual(f) || (f->overrideCondition && overridesVirtual(t, overrideKey(f, t)) == std::optional<bool>(true));
+}
+
+auto GlobalScope::Impl::checkOverrideCondition(FunctionDecl* f, const Ty* t, bool overrides, const std::string& instance) -> void
+{
+  Subst s = substFor(t);
+  if (std::any_of(s.pairs.begin(), s.pairs.end(), [](const Subst::Pair& p) { return !p.type || mentionsUnknown(p.type); }))
+    return; // (an instance whose arguments the checker does not know decides nothing)
+  DeclContext dc;
+  declContextFor(f, dc);
+  ParsedFile* file = f->file;
+  TypeContext ctx{dc.scope, &dc.params, s.pairs.empty() ? nullptr : &s, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
+  ctx.variableTemplate = f; // (whose instance the requirements in the condition are asked for)
+  TokenScope tokenScope(ctx.tokens, ctx.text);
+  OrdinaryLayout ordinary;
+  constWhy().clear();
+  std::optional<bool> value = constCondition(f->overrideCondition, ctx, 0);
+  if (value && *value == overrides)
+    return;
+  uint32_t at = UINT32_MAX;
+  declaratorEnd(file, f->token, &at);
+  // The condition as written, where it is one line's.
+  std::string written;
+  if (at != UINT32_MAX)
+  {
+    uint32_t end = at + 1;
+    for (int depth = 0; end < file->tokens->size(); ++end)
+      if ((*file->tokens)[end].is(P::LParen))
+        ++depth;
+      else if ((*file->tokens)[end].is(P::RParen) && --depth == 0)
+        break;
+    written = spelledTokens(file, at, end);
+  }
+  if (written.empty() || written.size() > 100 || written.find('\n') != std::string::npos)
+    written = "override(...)";
+  const NamePart& n = f->name.last();
+  std::string name = n.special ? std::string("this operator") : debugName(n.symbol);
+  std::string text = "`" + written + "` is ";
+  if (value)
+    text += (*value ? "true" : "false") + (instance.empty() ? ", and " : " in " + instance + ", where ") + name + " overrides " +
+            (overrides ? "a virtual function" : "no virtual function");
+  else
+    text += "no constant" + (instance.empty() ? std::string() : " in " + instance) + (constWhy().empty() ? " that the compiler can evaluate" : ": " + constWhy());
+  reportCheckerError(file, at != UINT32_MAX ? at : f->token, text);
 }
 
 auto GlobalScope::Impl::collectOverridden(const Ty* t, const std::string& key, std::vector<FunctionDecl*>& out, int depth) -> bool
@@ -52,7 +101,7 @@ auto GlobalScope::Impl::collectOverridden(const Ty* t, const std::string& key, s
     for (Decl* m : bd->members)
       if (m && m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override | DF_Pure)) && !(m->flags & (DF_Static | DF_Constructor)) &&
           m->templateParams.empty() && keyNamed(key, overrideName(static_cast<FunctionDecl*>(m))) &&
-          overrideKey(static_cast<FunctionDecl*>(m), b) == key)
+          overrideKey(static_cast<FunctionDecl*>(m), b) == key && ((m->flags & DF_Pure) || virtualIn(static_cast<FunctionDecl*>(m), b)))
         out.push_back(static_cast<FunctionDecl*>(m));
     if (!collectOverridden(b, key, out, depth + 1))
       return false;
@@ -115,7 +164,8 @@ auto GlobalScope::Impl::overriddenFunctions(const Ty* t, const std::string& key,
     for (Decl* m : membersRead(bd))
       if (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override | DF_Pure | DF_Final)) &&
           !(m->flags & (DF_Static | DF_Constructor | DF_Destructor)) && m->templateParams.empty() &&
-          keyNamed(key, overrideName(static_cast<FunctionDecl*>(m))) && overrideKey(static_cast<FunctionDecl*>(m), b) == key)
+          keyNamed(key, overrideName(static_cast<FunctionDecl*>(m))) && overrideKey(static_cast<FunctionDecl*>(m), b) == key &&
+          ((m->flags & (DF_Pure | DF_Final)) || virtualIn(static_cast<FunctionDecl*>(m), b)))
       {
         found = static_cast<FunctionDecl*>(m);
         break;
@@ -2108,7 +2158,7 @@ auto GlobalScope::Impl::overriddenNoexcept(const Ty* t, FunctionDecl* f, const T
         continue;
       if (key.empty())
         key = overrideKey(f, self);
-      if (overrideKey(g, b) != key)
+      if (overrideKey(g, b) != key || !((g->flags & DF_Pure) || virtualIn(g, b)))
         continue;
       Subst s = substFor(b);
       if (isNoexcept(g, s.pairs.empty() ? nullptr : &s) == std::optional<bool>(true))

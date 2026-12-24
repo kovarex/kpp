@@ -1483,7 +1483,7 @@ auto GlobalScope::Impl::checkAccessIn(Decl* d, const NamingClasses& through, con
 auto GlobalScope::Impl::declaresVirtual(ClassDecl* c, bool record) -> bool
 {
   for (Decl* m : record ? membersRead(c) : c->members)
-    if (m && m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override | DF_Final | DF_Pure)))
+    if (m && m->kind == NodeKind::FunctionDecl && (saysVirtual(m) || (m->flags & (DF_Final | DF_Pure))))
       return true;
   return false;
 }
@@ -2395,8 +2395,7 @@ auto GlobalScope::Impl::classDeclaredPolymorphic(const Ty* cls, int depth) -> bo
   if (!def)
     return false;
   for (Decl* m : membersRead(def))
-    if (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override)) && !(m->flags & (DF_Static | DF_Constructor)) &&
-        m->templateParams.empty())
+    if (m->kind == NodeKind::FunctionDecl && saysVirtual(m) && !(m->flags & (DF_Static | DF_Constructor)) && m->templateParams.empty())
       return true;
   for (const Ty* b : bases)
     if (classDeclaredPolymorphic(b, depth + 1))

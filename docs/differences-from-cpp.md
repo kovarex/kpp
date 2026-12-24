@@ -613,10 +613,24 @@ Pinned make() { Pinned p; return p; }   // compiles: an error in C++
 
 - **C++:** `override` is optional.
 - **kpp:** every function that overrides a virtual one says so, `override` or `final`, but a destructor
-  (below), checked in each instance of a class template whose base is its parameter.
+  (below), checked in each instance of a class template whose base is its parameter. One that overrides in some
+  instances alone says in which, `override(condition)`, as `noexcept(condition)` does: where the constant is false it
+  is a new virtual function if it says `virtual`, else a plain one, and a condition that tells otherwise than the
+  function does is an error.
 - **Status:** an error ([design 23b](design.md)).
 - **Why:** a change in a base cannot silently unhook an override.
-- **See:** [design 6][d6]; the [readme](../readme.md#safer-by-default).
+- **See:** [design 6][d6]; the [readme](../readme.md#safer-by-default); specs
+  `classes/override_with_a_condition_is_asked_for_each_instance`,
+  `classes/override_with_a_condition_that_tells_otherwise_is_error`.
+
+```cpp
+template<typename T>
+class List : public T
+{
+public:
+  virtual i32 collect() const override(std::isBaseOf<Collector, T>) { return 2; }   // overrides where T has a collect
+};
+```
 
 ### `super` names the first base (built)
 

@@ -3174,11 +3174,43 @@ say `override`). A class template is read per instance, each instance the progra
 call reaches a member no walk does. Exempt: destructors (below). `final` alone says `override` too. The check is per
 instance: in a class template whose base is its parameter, a mixin over polymorphic or plain bases, each instance
 overrides or not by its argument, and the error is at the instance that overrides without saying so or says
-`override` of nothing, naming it: "g says override and overrides no virtual function in Mixin<Bare>: remove
-`override`". An unmarked one is "g overrides a virtual function: write `i32 g() const override`, not `i32 g() const`"
-(", in Over<Base>" for an instance's). `virtual` beside `override` stays allowed. An instance's errors come from the
+`override` of nothing, naming it: "g says override and overrides no virtual function in Mixin<Bare> (one that
+overrides in some instances alone says `override(condition)`): remove `override`". An unmarked one is "g overrides a
+virtual function: write `i32 g() const override`, not `i32 g() const`" (", in Over<Base>" for an instance's).
+`virtual` beside `override` stays allowed. An instance's errors come from the
 loop over the class instances the program names (the one that checks their static_asserts), reported outside any
 walk, so a compile server walks a file with one again from scratch rather than keep it after its fix.
+
+**`override(condition)`** is for a function that overrides in some instances alone, as `noexcept(condition)` is for
+one that throws in some: `override` in an instance where the constant is true, and nothing said where it is false.
+
+```kpp
+template<typename T>
+class List : public T
+{
+public:
+  virtual i32 collect(i32 n) const override(std::isBaseOf<Collector, T>) { return n + 1; }
+};
+```
+
+- Where it is false the function is what it is without the word: with `virtual` a new virtual function, else a plain
+  member function, which gives its class no vtable and which a derived class's function of its name hides.
+- The condition says what the bases do and decides nothing. In each instance the program names, and in a class of no
+  template, it is a constant that is true exactly where the function overrides a virtual one, else an error:
+  "`override(std::isBaseOf<Collector, T>)` is false in List<Other>, where collect overrides a virtual function". So
+  whatever asks whether a function is virtual asks the bases: saysVirtual(d) is what its own words say of every
+  instance, Impl::virtualIn(f, t) what holds in class t, and the check alone evaluates the condition
+  (Impl::checkOverrideCondition).
+- It is any constant, naming the class's parameters, `This` and the class's constants: a trait, a concept, a
+  requires-expression.
+- It goes on a member function where its class declares it. On any other function, a constructor, a destructor
+  (virtual with its class, below), a member function template or a definition outside the class it is a parse error,
+  as a second `override` is.
+- The conversion writes it, as C++ says nothing of such a function (FileConverter::overrideOfInstances). Where a base
+  is a template's parameter or chosen by one, the instances the program names tell whether the function overrides: in
+  each of them, `override`; in some alone, `override(std::isBaseOf<Collector, This>)` with the classes that declare
+  the function, if an instance derives from one exactly where the function overrides. Otherwise nothing is written,
+  and the compiler's error names the instance.
 
 `final` closes as in C++. A function overriding one a base says `final` is an error, whatever it says itself, a class
 template's at its instance ([class.virtual] 4): "f overrides Base's, which is final (line 9): rename it, or remove

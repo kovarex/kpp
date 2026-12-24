@@ -1032,6 +1032,12 @@ size_t GlobalScope::checkClassInstances(size_t from)
           if (says && !(m->flags & DF_Override))
             continue; // (`final` alone may end a new virtual function)
           std::optional<bool> overrides = impl->overridesVirtual(cls, key, 0);
+          if (static_cast<FunctionDecl*>(m)->overrideCondition)
+          {
+            if (overrides)
+              impl->checkOverrideCondition(static_cast<FunctionDecl*>(m), cls, *overrides, impl->types.toString(cls, &impl->symbols));
+            continue;
+          }
           if (!overrides || *overrides == says)
             continue;
           const NamePart& n = static_cast<FunctionDecl*>(m)->name.last();
@@ -1042,7 +1048,8 @@ size_t GlobalScope::checkClassInstances(size_t from)
           std::string instance = impl->types.toString(cls, &impl->symbols);
           if (says)
             impl->reportCheckerError(c->file, overrideToken != UINT32_MAX ? overrideToken : m->token,
-                                     name + " says override and overrides no virtual function in " + instance + ": remove `override`");
+                                     name + " says override and overrides no virtual function in " + instance +
+                                       " (one that overrides in some instances alone says `override(condition)`): remove `override`");
           else
             impl->reportCheckerError(c->file, m->token, name + " overrides a virtual function in " + instance + ": write `" + old + " override`, not `" + old + "`");
         }
@@ -5819,6 +5826,41 @@ bool GlobalScope::indexClasses(const std::vector<ClassDecl*>& added)
   return whole;
 }
 
+GlobalScope::Overrides GlobalScope::overridesInInstances(FunctionDecl* f, const std::vector<const Ty*>& instances, std::vector<ClassDecl*>& introducedBy)
+{
+  introducedBy.clear();
+  Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
+  std::vector<std::pair<const Ty*, bool>> asked; // (each instance, as checkInstanceStaticAsserts takes them, and whether f overrides in it)
+  bool named = true;
+  for (const Ty* t : instances)
+  {
+    if (t->isConst || t->isVolatile || !t->isKnown() || impl->types.isDependent(t) || Impl::mentionsUnknown(t) || impl->resolveSpecialization(t, 0) != t)
+      continue;
+    const std::string key = impl->overrideKey(f, t);
+    std::optional<bool> overrides = impl->overridesVirtual(t, key);
+    if (!overrides)
+      return Overrides::No;
+    asked.push_back({t, *overrides});
+    std::vector<std::pair<FunctionDecl*, const Ty*>> functions;
+    if (*overrides)
+      impl->overriddenFunctions(t, key, functions);
+    for (const auto& [function, base] : functions)
+      if (ClassDecl* c = impl->classDefinition(base); c && base == impl->selfType(c) && !isTemplateContext(c))
+      {
+        if (std::find(introducedBy.begin(), introducedBy.end(), c) == introducedBy.end())
+          introducedBy.push_back(c);
+      }
+      else
+        named = false;
+  }
+  const size_t overriding = std::count_if(asked.begin(), asked.end(), [](const auto& a) { return a.second; });
+  for (const auto& [t, overrides] : asked)
+    named = named && overrides == std::any_of(introducedBy.begin(), introducedBy.end(), [&](ClassDecl* c) { return impl->isBaseClass(impl->selfType(c), t); });
+  if (!named || overriding == asked.size())
+    introducedBy.clear();
+  return !overriding ? Overrides::No : overriding == asked.size() ? Overrides::Yes : Overrides::Some;
+}
+
 bool GlobalScope::overriddenFunctions(FunctionDecl* f, ClassDecl*& owner, std::vector<FunctionDecl*>& out, std::string& why)
 {
   out.clear();
@@ -5861,7 +5903,7 @@ bool GlobalScope::virtualIntroduced(FunctionDecl* f, const std::unordered_set<co
   if (impl->polymorphicBaseOf(owner, 0, false))
     return true;
   for (Decl* m : owner->members)
-    if (m && m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override | DF_Final | DF_Pure)) && !edited.count(m))
+    if (m && m->kind == NodeKind::FunctionDecl && (saysVirtual(m) || (m->flags & (DF_Final | DF_Pure))) && !edited.count(m))
       return true;
   return why = "a class's first virtual function or its last (whether the class is polymorphic changes)", false;
 }
@@ -6277,7 +6319,7 @@ namespace
       {
         auto* f = static_cast<const FunctionDecl*>(d);
         typeNodes.insert(typeNodes.end(),
-                         {f->returnType, f->trailingReturn, f->requiresClause, f->condition, f->explicitCondition, f->noexceptCondition});
+                         {f->returnType, f->trailingReturn, f->requiresClause, f->condition, f->explicitCondition, f->noexceptCondition, f->overrideCondition});
         for (Decl* p : f->params)
           if (p && p->kind == NodeKind::ParamDecl)
           {

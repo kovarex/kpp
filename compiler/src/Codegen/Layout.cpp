@@ -865,8 +865,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
   bool ownVptr = false;
   if (primary < 0)
     for (Decl* m : c->members)
-      if (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override)) && !(m->flags & (DF_Static | DF_Constructor)) &&
-          m->templateParams.empty())
+      if (m->kind == NodeKind::FunctionDecl && saysVirtual(m) && !(m->flags & (DF_Static | DF_Constructor)) && m->templateParams.empty())
         ownVptr = true;
   info.polymorphic = primary >= 0 || ownVptr;
   info.primaryBase = primary >= 0 ? baseKeys[primary] : nullptr;
@@ -1460,7 +1459,7 @@ auto codegen::Emitter::collectVtables(const Ty* key, ClassDecl* c, const Templat
             s = own;
             s.result = callersExpect;
           }
-      if (overrides || (f->flags & (DF_Virtual | DF_Override)) || ((f->flags & DF_Destructor) && virtualByRule))
+      if (overrides || saysVirtual(f) || ((f->flags & DF_Destructor) && virtualByRule))
       {
         if (!own.key)
           own.key = internSlotKey(ownKey);

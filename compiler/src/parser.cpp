@@ -28,6 +28,8 @@ namespace
     uint32_t flags = 0;
     FunctionDecl::RefQualifier refQualifier = FunctionDecl::RefQualifier::None; // `f() &`, `f() &&`
     Expr* noexceptCondition = nullptr; // noexcept(expr)
+    Expr* overrideCondition = nullptr; // override(expr), at overrideToken
+    uint32_t overrideToken = UINT32_MAX;
     uint32_t asmLabel = UINT32_MAX;    // a C header's `__asm("_freopen")` after the parameters (FunctionDecl::asmLabel)
     Type* trailingReturn = nullptr;
     Expr* bitfield = nullptr;
@@ -143,6 +145,9 @@ namespace
         parseDeclaration(Scope::Namespace);
       }
       everyAlternative.clear(); // (one outside any statement, a default argument's, is the checker's error, Walker's IndexExpr)
+      for (uint32_t token : overrideConditions)
+        out.diagnostics.push_back({token, "override(condition) goes on a member function, where its class declares it, and on no function template, "
+                                          "static function, constructor or destructor"});
       // A --tests build's main is the test runner's (compiler/src/tests.cpp): the program's is renamed.
       if (testsEnabled() && out.path != testRunnerPath)
         for (size_t i = mark; i < scratch.size(); ++i)
@@ -5272,12 +5277,22 @@ namespace
         {
           // (each once, as C++'s virt-specifier-seq has them, [class.mem] 5: until 2026-12-14 `i32 f() override override`
           // passed, as the converter wrote it beside a macro of `override` that it wrote out)
-          bool isOverride = spelling() == "override";
+          bool isOverride = spelling() == "override", conditional = isOverride && isKpp() && at(P::LParen, 1);
           uint32_t flag = isOverride ? DF_Override : DF_Final;
           if (d.flags & flag)
-            out.diagnostics.push_back(
-                {pos, isOverride ? "override is written twice: remove `override`" : "final is written twice: remove `final`"});
-          advance();
+            out.diagnostics.push_back({pos, conditional || d.overrideCondition ? "override is written twice: keep one of the two"
+                                            : isOverride ? "override is written twice: remove `override`" : "final is written twice: remove `final`"});
+          if (conditional)
+          {
+            // `override(std::isBaseOf<Collector, T>)`: overrides only where the constant is true (FunctionDecl::overrideCondition).
+            overrideConditions.push_back(d.overrideToken = pos);
+            advance();
+            advance();
+            d.overrideCondition = parseExpression();
+            expect(P::RParen, "expected ')' after the override condition");
+          }
+          else
+            advance();
           d.flags |= flag;
         }
         else if (at(P::Arrow))
@@ -5505,7 +5520,17 @@ namespace
       else if (last.special == 2) f->flags |= DF_Operator;
       else if (last.special == 3) f->flags |= member ? DF_Conversion : 0;
       else if (!returnType && member) f->flags |= DF_Constructor;
-      (void)scope;
+      if (d.overrideCondition)
+      {
+        if (scope == Scope::Class && f->name.parts.size() == 1 && !f->isTemplate &&
+            !(f->flags & (DF_Static | DF_Friend | DF_Constructor | DF_Destructor)))
+        {
+          f->overrideCondition = d.overrideCondition;
+          std::erase(overrideConditions, d.overrideToken);
+        }
+        else
+          f->flags &= ~uint32_t(DF_Override); // (an error at its `override`, said once)
+      }
       bool functionTry = accept(Kw::try_);
       // Constructor initializers.
       if (at(P::Colon))
@@ -12097,6 +12122,7 @@ namespace
     bool pendingGnuReturnsTwice = false; // GCC's returns_twice attribute in the declaration (finishFunction)
     bool pendingGnuConstructor = false; // GCC's constructor attribute in the declaration (finishFunction)
     Expr* pendingCondition = nullptr; // conditional(expr) seen in the current specifiers.
+    std::vector<uint32_t> overrideConditions; // the `override` of each `override(expr)` that is no member function's yet (finishFunction)
     Expr* pendingExplicitCondition = nullptr; // explicit(expr) seen in the current specifiers.
     uint32_t pendingConversionMark = UINT32_MAX; // the token of the `explicit` or `implicit` seen in them
   private:
