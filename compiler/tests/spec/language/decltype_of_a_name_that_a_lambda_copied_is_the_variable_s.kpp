@@ -1,0 +1,83 @@
+// spec: C++26 [dcl.type.decltype] 1.3, [expr.prim.id.unqual] 3: `decltype(x)` of a variable that a lambda copied is the variable's declared type, without the const of the copy and with a reference the variable is; `decltype((x))` is an lvalue of the copy, const unless the lambda is mutable; so is `decltype(auto)` of the one and of the other, at run time and in a constant
+// found 2026-12-24 beside the names of a constant's run: both were the copy's, `const i32` for the i32 and for the `i32&` that a lambda without `mutable` copied, so that `decltype(n) sum = 0;` in `[n] {...}` could not be changed; the standard's own example was refused ("assignment to a const value (const float)")
+template<typename T> struct Told { static constexpr i32 value = 1; };
+template<typename T> struct Told<const T> { static constexpr i32 value = 2; };
+template<typename T> struct Told<T&> { static constexpr i32 value = 3; };
+template<typename T> struct Told<const T&> { static constexpr i32 value = 4; };
+template<typename T> struct Told<T&&> { static constexpr i32 value = 5; };
+template<i32 N> struct Num { static constexpr i32 value = N; };
+constexpr i32 digits(i32 a, i32 b) { return a * 10 + b; }
+
+// The standard's own example ([expr.prim.id.unqual] 3).
+f32 standard()
+{
+  f32 x = 1, &r = x;
+  return [=]() -> decltype((x))
+  {
+    decltype(x) y1 = 2;
+    decltype((x)) y2 = y1;
+    decltype(r) r1 = y1;
+    decltype((r)) r2 = y2;
+    r1 = 3;
+    std::println("standard ", Told<decltype(y1)>::value, Told<decltype(y2)>::value, Told<decltype(r1)>::value, Told<decltype(r2)>::value, " ", y1, " ", r2 + r + x);
+    return x;
+  }();
+}
+
+// A local of the variable's own type, which the lambda changes.
+template<typename T> constexpr T total(T n)
+{
+  return [n] {
+    decltype(n) sum = 0;
+    for (T i = 1; i <= n; ++i)
+      sum += i;
+    return sum;
+  }();
+}
+
+// The name, and the name in parentheses, an lvalue of the copy.
+constexpr i32 value(i32 x) { return [x] { return digits(Told<decltype(x)>::value, Told<decltype((x))>::value) + 0 * x; }(); }
+constexpr i32 constant(const i32 x) { return [x] { return digits(Told<decltype(x)>::value, Told<decltype((x))>::value) + 0 * x; }(); }
+constexpr i32 reference(i32& x) { return [x] { return digits(Told<decltype(x)>::value, Told<decltype((x))>::value) + 0 * x; }(); }
+constexpr i32 constReference(const i32& x) { return [=] { return digits(Told<decltype(x)>::value, Told<decltype((x))>::value) + 0 * x; }(); }
+constexpr i32 rvalue(i32&& x) { return [x] { return digits(Told<decltype(x)>::value, Told<decltype((x))>::value) + 0 * x; }(); }
+constexpr i32 changing(i32& x) { return [x]() mutable { ++x; return digits(Told<decltype(x)>::value, Told<decltype((x))>::value) + 0 * x; }(); }
+constexpr i32 byReference(i32& x) { return [&x] { return digits(Told<decltype(x)>::value, Told<decltype((x))>::value) + 0 * x; }(); }
+constexpr i32 made(i32& x) { return [y = x] { return digits(Told<decltype(y)>::value, Told<decltype((y))>::value) + 0 * y; }(); }
+constexpr i32 madeReference(i32& x) { return [&y = x] { return digits(Told<decltype(y)>::value, Told<decltype((y))>::value) + 0 * y; }(); }
+constexpr i32 nested(i32& x) { return [x] { return [x] { return digits(Told<decltype(x)>::value, Told<decltype((x))>::value) + 0 * x; }(); }(); }
+constexpr i32 nestedReference(i32& x) { return [x] { return [&] { return digits(Told<decltype(x)>::value, Told<decltype((x))>::value) + 0 * x; }(); }(); }
+constexpr i32 loop()
+{
+  i32 all[] = {1, 2}, sum = 0;
+  for (auto& x : all)
+    sum = sum * 100 + [x] { return digits(Told<decltype(x)>::value, Told<decltype((x))>::value) + 0 * x; }();
+  return sum;
+}
+template<typename T> constexpr i32 generic(T& x) { return [x](auto k) { return digits(Told<decltype(x)>::value, Told<decltype((x))>::value) + 0 * x * k; }(1); }
+template<typename... Ts> constexpr i32 packed(Ts&... x) { return digits([x] { return digits(Told<decltype(x)>::value, Told<decltype((x))>::value) + 0 * x; }()...); }
+template<typename... Ts> constexpr i32 packs(Ts&... x) { return [x...] { return digits((digits(Told<decltype(x)>::value, Told<decltype((x))>::value) + 0 * x)...); }(); }
+
+// `decltype(auto)`: of the name alone the same, of what stands in parentheses a reference to the copy.
+constexpr i32 local(i32 x) { return [x] { decltype(auto) y = x; ++y; decltype(auto) z = (x); return digits(Told<decltype(y)>::value, Told<decltype(z)>::value) * 10 + y + 0 * z; }(); }
+constexpr i32 returned(i32 x) { auto f = [x]() -> decltype(auto) { return x; }; auto g = [x]() -> decltype(auto) { return (x); }; return digits(Told<decltype(f())>::value, Told<decltype(g())>::value) + 0 * f() * g(); }
+
+// An alias, a class of the lambda and a cast.
+constexpr i32 alias(i32& x) { return [x] { using Own = decltype(x); i32 y = 1; Own z = y; z = 5; return Told<Own>::value * 10 + y + 0 * x; }(); }
+constexpr i32 member(i32& x) { return [x] { struct Own { decltype(x) y; }; i32 z = 1; Own own{z}; own.y = 6; return Told<decltype(Own::y)>::value * 10 + z + 0 * x; }(); }
+constexpr i32 cast(i32 x) { return [x] { auto&& y = static_cast<decltype(x)>(x); ++y; return Told<decltype(y)>::value * 10 + y; }(); }
+
+i32 main()
+{
+  i32 x = 3;
+  const i32 c = 4;
+  standard();
+  std::println("total ", total(4), " ", total(i64(5)), " ", Num<total(6)>::value);
+  std::println("value ", value(1), " ", Num<value(1)>::value, " constant ", constant(1), " ", Num<constant(1)>::value);
+  std::println("reference ", reference(x), " ", constReference(x), " ", Num<constReference(1)>::value, " rvalue ", rvalue(1), " ", Num<rvalue(1)>::value);
+  std::println("changing ", changing(x), " byReference ", byReference(x), " made ", made(x), " ", madeReference(x));
+  std::println("nested ", nested(x), " ", nestedReference(x), " loop ", loop(), " ", Num<loop()>::value);
+  std::println("generic ", generic(x), " ", generic(c), " packed ", packed(x, c), " ", packs(x, c));
+  std::println("local ", local(1), " ", Num<local(1)>::value, " returned ", returned(1), " ", Num<returned(1)>::value);
+  std::println("alias ", alias(x), " member ", member(x), " cast ", cast(1), " ", Num<cast(1)>::value, " ", x);
+}

@@ -688,7 +688,7 @@
   // substituting: typed under a substitution deduction made, where what does not form is a substitution failure (Walker::formedOnly).
   // through: set to the classes the typed copy's names name members through and to what it uses unnamed, for their access
   // (Walker::asksAccess, namesOnlyAccessible). operandOf: what e is the operand of, whose parts must all have types
-  // (Walker::checkUnevaluated).
+  // (Walker::checkUnevaluated); the type of a decltype's operand that is a name alone is Walker::declaredTypeOfName's.
   const Ty* typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed = nullptr, const Ty* objectType = nullptr, bool substituting = false,
                                       NamingClasses* through = nullptr, OperandOf operandOf = OperandOf::None);
   // The walk of the two above: written, an expression or a type, copied and walked under ctx; copy is the copy (null where nested too
