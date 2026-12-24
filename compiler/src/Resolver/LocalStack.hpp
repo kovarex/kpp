@@ -21,6 +21,8 @@ struct LocalStack
     const Ty* type = nullptr;
     // A parameter pack's: its elements are the copies that a lambda holds which is not mutable, const in its body (Walker::pushCopy).
     bool constCopies = false;
+    // The copy of the variable that a lambda holds which is not mutable: that lambda, by its token (QualifiedName::copiedBy).
+    uint32_t copiedBy = UINT32_MAX;
   };
   // A class or an enumeration declared in a function body (enter): the items below floor are the
   // locals of the functions around it, which a name in it finds only after its scope, its members
@@ -116,9 +118,14 @@ struct LocalStack
   }
   Decl* find(uint32_t symbol) const
   {
+    const Item* item = innermost(symbol);
+    return item ? item->decl : nullptr;
+  }
+  const Item* innermost(uint32_t symbol) const
+  {
     for (size_t i = items.size(); i-- > 0;)
       if (items[i].symbol == symbol)
-        return items[i].decl;
+        return &items[i];
     return nullptr;
   }
   // name: of an object that structured bindings name, as that one sees it (a lambda may hold a copy of one of them alone).

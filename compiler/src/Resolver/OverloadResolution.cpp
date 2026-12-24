@@ -5113,8 +5113,15 @@ auto GlobalScope::Impl::walkInSignature(Node* written, const TypeContext& ctx, N
   // and that of e's own copy tells it: `auto n = pick(v);` of a generic lambda `[](auto v) { ... }`, whose body each call's
   // arguments have a copy of.) Until 2026-12-01 looked up past them, so
   // `decltype(proj(std::declval<const T&>()))` of a parameter proj was no type, or a global proj's, silently.
-  std::vector<std::pair<uint32_t, Decl*>> named;
+  struct Named
+  {
+    uint32_t symbol;
+    Decl* decl;
+    uint32_t copiedBy; // (QualifiedName's)
+  };
+  std::vector<Named> named;
   std::vector<const Node*> own; // (what a lambda in e declares, whose copy has its own: the first `v` of `[](auto v) { return v; }(v)`)
+  std::vector<uint32_t> lambdas; // (those lambdas, by their tokens)
   const auto told = [&](const Decl* d)
   {
     const auto known = [&](const Ty* t) { return t && t->isKnown() && !types.isDependent(t) && !containsAuto(t); };
@@ -5124,6 +5131,8 @@ auto GlobalScope::Impl::walkInSignature(Node* written, const TypeContext& ctx, N
   forEachNode(written, [&](Node* n) {
     if (n->kind == NodeKind::ParamDecl || n->kind == NodeKind::VariableDecl)
       own.push_back(n);
+    if (n->kind == NodeKind::LambdaExpr)
+      lambdas.push_back(n->token);
     const bool operand = n->kind == NodeKind::NamedType && static_cast<NamedType*>(n)->sizeofOperand; // (`sizeof(proj)`, read as a type)
     if (n->kind != NodeKind::NameExpr && !operand)
       return;
@@ -5133,21 +5142,46 @@ auto GlobalScope::Impl::walkInSignature(Node* written, const TypeContext& ctx, N
       return;
     bool local = r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef) && r->parent && r->parent->kind == NodeKind::FunctionDecl;
     if (r->kind == NodeKind::ParamDecl || local)
-      named.push_back({name.parts[0].symbol, r});
+      named.push_back({name.parts[0].symbol, r, name.copiedBy});
   });
-  for (const auto& [symbol, d] : named)
+  for (const auto& [symbol, d, copiedBy] : named)
   {
     if (std::find(own.begin(), own.end(), d) != own.end())
       continue;
-    if (Decl* held = probe.locals.find(symbol);
-        !held || (held != d && (held->token != d->token || held->file != d->file || (told(d) && !told(held)))))
+    const LocalStack::Item* held = probe.locals.innermost(symbol);
+    if (!held || (held->decl != d && (held->decl->token != d->token || held->decl->file != d->file || (told(d) && !told(held->decl)))))
+    {
       probe.locals.push(symbol, d);
+      held = &probe.locals.items.back();
+    }
+    // (an `auto` variable's type is the one that the walk of the code gave it: the names around a lambda, namesAround, are
+    // those of the body as it is written, which has none, also under the copy that a constant's run binds with its type,
+    // constNames; an init-capture may be among them twice, declContextFor's and collectLambdaBodyAliases')
+    if (containsAuto(declaredTypeOf(d, ctx.subst, 0)))
+      for (LocalStack::Item& item : probe.locals.items)
+        if (item.decl == held->decl && item.symbol == symbol && !item.type)
+        {
+          const Ty* walked = walkedTypeOf(d);
+          item.type = walked->isKnown() || !held->type ? walked : held->type;
+        }
+    // Over it the copy that a lambda around e holds, const where the lambda is not mutable. Until 2026-12-24 the variable
+    // alone: in a template `decltype((x))` and `decltype(pick(x))` were another type for the code generator and for a constant
+    // than for the walk, silently.
+    if (copiedBy == UINT32_MAX || held->copiedBy == copiedBy || std::find(lambdas.begin(), lambdas.end(), copiedBy) != lambdas.end())
+      continue;
+    if (!probe.pushCopy(size_t(held - probe.locals.items.data()), false, copiedBy))
+    {
+      probe.locals.push(symbol, d);
+      probe.locals.items.back().type = types.unknown();
+    }
   }
   const Ty* t = typed ? probe.walkExpr(typed) : nullptr;
   if (!typed)
     probe.walkTemplateArgument(copy);
   else if (substituting && operandOf != OperandOf::None)
     probe.checkUnevaluated(typed, operandOf == OperandOf::Constant);
+  if (ofDecltype && typed)
+    t = probe.declaredTypeOfName(typed, t);
   // A name of several functions of which nothing in e chooses one, `decltype(f(over))` of an `f(...)`, is no valid expression either.
   // (Where e is the name itself, or a list, the target is the asker's: a template argument's parameter, a constant's type.)
   if (Expr* address = nullptr; substituting && typed && typed->kind != NodeKind::BraceInitExpr && (ofDecltype || !functionNamed(typed, address)))
