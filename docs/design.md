@@ -2079,9 +2079,10 @@ format), each conversion its argument as the piece that writes it:
   trio the ` ` and `#` flags, a precision of an integer or a literal one of text, a `*` one of a number, `%0*d`, `%lc`
   and `+` of an unsigned conversion stay calls of ssprintf, whose text is trio's. `::` goes before a library name that a
   member, local or parameter hides.
-- std::to_string is chosen by the overload C++ calls for its argument: an integer's is `toString(x)`, a floating
-  value's `toString(fixed(x, 6))` (std::to_string writes C's `%f`), and a value whose type the converter does not know
-  a template of the program's that picks among those by the type the compiler knows.
+- std::to_string, written so or found by a using-declaration or using-directive, is chosen by the overload C++ calls
+  for its argument: an integer's is `toString(x)`, a floating value's `toString(fixed(x, 6))` (std::to_string writes C's
+  `%f`), and a value whose type the converter does not know a template of the program's that picks among those by the
+  type the compiler knows.
 - A program's own format functions (C-variadic, their last named parameter `format`, giving it to vsnprintf) take
   `Text text`, their bodies `toString(text)` where they called vsnprintf, so the text is still written only where the
   C++ wrote it; their calls, in macro expansions too, are pieces (a text-level rewrite of the expansion, each value

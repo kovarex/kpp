@@ -1,0 +1,41 @@
+// cppinput: a `to_string(x)` without `std::` is the library's where a using-declaration (`using std::toString;`) or a
+// using-directive brings the name, and is converted by its argument's type as `std::toString(x)` is: C++ writes a
+// floating value as C's %f does, six decimals, so it is `std::toString(std::fixed(x, 6))`, and an integer's digits are
+// `std::toString(x)`. A `to_string` of the program is its own. Blender's Mantaflow says `using std::toString;` and
+// writes the numbers of its solver's script by it: until 2026-12-24 they were kpp's shortest texts (0.104166664 where
+// C++ writes 0.104167), and each smoke simulation differed in its last digits.
+
+struct Settings
+{
+  f32 dt;
+  f64 scale;
+  i32 count;
+  f32 resolution[3];
+};
+
+namespace names
+{
+struct Id
+{
+  i32 value;
+};
+std::String to_string(const Id& id) { return "#" + std::toString(id.value); }
+}
+
+std::String script(const Settings& s, const Settings* p)
+{
+  f64 doubled = s.dt * 2;
+  return std::toString(std::fixed(s.dt, 6)) + " " + std::toString(std::fixed(p->scale, 6)) + " " + std::toString(s.count) + " " + std::toString(std::fixed(p->resolution[1], 6)) + " " +
+         std::toString(std::fixed(doubled, 6)) + " " + std::toString(std::fixed(s.dt, 6));
+}
+
+std::String within(f32 value, u32 count) { return std::toString(std::fixed(value, 6)) + " " + std::toString(count); }
+
+i32 main()
+{
+  Settings s{0.1041666f, 1e-3, 7, {1, 2.5f, 1e9f}};
+  puts(script(s, &s).c_str());
+  puts(within(1.0f / 3, 7).c_str());
+  puts(to_string(names::Id{4}).c_str());
+  return 0;
+}
