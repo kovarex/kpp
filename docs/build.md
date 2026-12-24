@@ -379,6 +379,9 @@ compiler/src/Project/ and projectlib/Project.kpp; tests/project.ps1 in run_tests
   `build\kpp\settings.kpp` (the `--set` values and the project's name), through the compile server. The interpreter
   (GlobalScope::runBuild) default-constructs a Project, runs build(project) and then projectlib's
   `String describe(const Project&)` (which runs configure() for every cell), and kpp reads the text it returns.
+  Several kpp at once in one project, each with its own `--set` values, each have the description of their own: one at a
+  time writes settings.kpp and runs build.kpp (it holds `build\kpp\describe.lock` meanwhile), and the first line of
+  `build\kpp\describe.txt` is the key of what the description was made from (tests/projects_at_once.py).
   The description is made in parts at once, as many as kpp's threads and at most 8: each part is an evaluation on a
   thread of its own that runs build(project) and then `kppDescribe(project, part, parts)`, the part of describe()'s
   text with its share of the cells, in their order (the lines before the cells in the first part, those after them

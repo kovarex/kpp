@@ -1341,7 +1341,7 @@ if (Run 'paths')
     Add-Content 'build\kpp\describe.txt' 'frobnicate 1'
     $output = (Kpp @('--debug', '--no-server')) -join "`n"
     if ($code -eq 0 -or $output -notmatch 'describe\.txt line \d+: `frobnicate` is no key kpp knows') { Fail "an unknown key in describe.txt: exit $code`n$output" }
-    Remove-Item 'build\kpp\describe.key'
+    Remove-Item 'build\kpp\describe.txt'
   }
   finally { Pop-Location }
 }

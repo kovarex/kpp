@@ -197,7 +197,7 @@ namespace projects
       pos = end + 1;
       if (!line.empty() && line.back() == '\r')
         line.pop_back();
-      if (line.empty())
+      if (line.empty() || (number == 1 && line.starts_with("key "))) // (what it was made from, freshDescription)
         continue;
       size_t space = line.find(' ');
       std::string key = line.substr(0, space), value = space == std::string::npos ? "" : line.substr(space + 1);
