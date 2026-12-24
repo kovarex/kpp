@@ -1,0 +1,321 @@
+// spec: an edit that makes a function short enough to be placed into its callers (docs/compile-speed.md, "Inlining trivial functions") places it with a compile server too where the caller is an instance of a template: a function template's, a class template's member function with a lambda, a generic lambda's. Until 2026-12-24 those kept their calls of it: the program the same, its code not a build from scratch's (--verify-incremental: "what it wrote differs")
+// found by random programs, each edit of which changes one to three of their parts
+// steps: incremental
+//--- step: the program
+struct Board
+{
+  i32 size = 4;
+
+  i32 level() const
+  {
+    i32 n = this.size;
+    return n + 1;
+  }
+};
+
+i32 doubled(i32 n)
+{
+  i32 twice = n * 2;
+  return twice;
+}
+
+i32 width(const Board& board)
+{
+  i32 n = board.size;
+  return n;
+}
+
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level() + doubled(i);
+  return sum;
+}
+
+template<typename T>
+class Box
+{
+public:
+  i32 sum() const
+  {
+    auto add = [&this](i32 n)
+    {
+      i32 sum = n;
+      for (i32 i = 0; i < 2; ++i)
+        sum += this.item.level();
+      return sum;
+    };
+    return add(1) + add(2);
+  }
+
+  T item;
+};
+
+inline constexpr auto told = [](const auto& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += width(t) + i;
+  return sum;
+};
+
+i32 main()
+{
+  Board board;
+  Box<Board> box;
+  std::println(total(board), " ", box.sum(), " ", told(board));
+  return 0;
+}
+// expect: 21 23 9
+//--- step: the member function is one statement now
+struct Board
+{
+  i32 size = 4;
+
+  i32 level() const { return this.size + 1; }
+};
+
+i32 doubled(i32 n)
+{
+  i32 twice = n * 2;
+  return twice;
+}
+
+i32 width(const Board& board)
+{
+  i32 n = board.size;
+  return n;
+}
+
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level() + doubled(i);
+  return sum;
+}
+
+template<typename T>
+class Box
+{
+public:
+  i32 sum() const
+  {
+    auto add = [&this](i32 n)
+    {
+      i32 sum = n;
+      for (i32 i = 0; i < 2; ++i)
+        sum += this.item.level();
+      return sum;
+    };
+    return add(1) + add(2);
+  }
+
+  T item;
+};
+
+inline constexpr auto told = [](const auto& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += width(t) + i;
+  return sum;
+};
+
+i32 main()
+{
+  Board board;
+  Box<Board> box;
+  std::println(total(board), " ", box.sum(), " ", told(board));
+  return 0;
+}
+// expect: 21 23 9
+//--- step: the others too
+struct Board
+{
+  i32 size = 4;
+
+  i32 level() const { return this.size + 1; }
+};
+
+i32 doubled(i32 n) { return n * 2; }
+
+i32 width(const Board& board)
+{
+  return board.size;
+}
+
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level() + doubled(i);
+  return sum;
+}
+
+template<typename T>
+class Box
+{
+public:
+  i32 sum() const
+  {
+    auto add = [&this](i32 n)
+    {
+      i32 sum = n;
+      for (i32 i = 0; i < 2; ++i)
+        sum += this.item.level();
+      return sum;
+    };
+    return add(1) + add(2);
+  }
+
+  T item;
+};
+
+inline constexpr auto told = [](const auto& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += width(t) + i;
+  return sum;
+};
+
+i32 main()
+{
+  Board board;
+  Box<Board> box;
+  std::println(total(board), " ", box.sum(), " ", told(board));
+  return 0;
+}
+// expect: 21 23 9
+//--- step: the member function and one other changed
+struct Board
+{
+  i32 size = 4;
+
+  i32 level() const { return this.size * 2; }
+};
+
+i32 doubled(i32 n) { return n * 2; }
+
+i32 width(const Board& board)
+{
+  return board.size - 1;
+}
+
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level() + doubled(i);
+  return sum;
+}
+
+template<typename T>
+class Box
+{
+public:
+  i32 sum() const
+  {
+    auto add = [&this](i32 n)
+    {
+      i32 sum = n;
+      for (i32 i = 0; i < 2; ++i)
+        sum += this.item.level();
+      return sum;
+    };
+    return add(1) + add(2);
+  }
+
+  T item;
+};
+
+inline constexpr auto told = [](const auto& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += width(t) + i;
+  return sum;
+};
+
+i32 main()
+{
+  Board board;
+  Box<Board> box;
+  std::println(total(board), " ", box.sum(), " ", told(board));
+  return 0;
+}
+// expect: 30 35 7
+//--- step: all as they were
+struct Board
+{
+  i32 size = 4;
+
+  i32 level() const
+  {
+    i32 n = this.size;
+    return n + 1;
+  }
+};
+
+i32 doubled(i32 n)
+{
+  i32 twice = n * 2;
+  return twice;
+}
+
+i32 width(const Board& board)
+{
+  i32 n = board.size;
+  return n;
+}
+
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level() + doubled(i);
+  return sum;
+}
+
+template<typename T>
+class Box
+{
+public:
+  i32 sum() const
+  {
+    auto add = [&this](i32 n)
+    {
+      i32 sum = n;
+      for (i32 i = 0; i < 2; ++i)
+        sum += this.item.level();
+      return sum;
+    };
+    return add(1) + add(2);
+  }
+
+  T item;
+};
+
+inline constexpr auto told = [](const auto& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += width(t) + i;
+  return sum;
+};
+
+i32 main()
+{
+  Board board;
+  Box<Board> box;
+  std::println(total(board), " ", box.sum(), " ", told(board));
+  return 0;
+}
+// expect: 21 23 9

@@ -155,6 +155,8 @@ auto codegen::Emitter::alignmentValue(Expr* alignment, Decl* owner, const Templa
     {
       if (types.isDependent(type))
         unsupported(at, "the alignment of " + what + ", alignas of a type not known here");
+      if (globalLayouts) // (a global's, `alignas(Item) u8 room[64];`: its definition holds it)
+        globalLayouts->push_back(types.stripRef(type));
       return alignOf(type, at);
     }
   }
@@ -173,7 +175,11 @@ auto codegen::Emitter::alignmentValue(Expr* alignment, Decl* owner, const Templa
     const Ty* type = ofType && !withArguments && declaredInFunction(d) ? global.typeOfDeclIn(d, args)
                                                                        : global.typeOfAstIn(&written, owner ? owner : typingContext(), args);
     if (known(type))
+    {
+      if (globalLayouts) // (as above)
+        globalLayouts->push_back(types.stripRef(type));
       return alignOf(type, at);
+    }
     if (ofType && !withArguments)
       unsupported(at, "the alignment of " + what + ", alignas of a type not known here");
   }

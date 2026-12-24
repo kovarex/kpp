@@ -4292,6 +4292,19 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // (dropDestructorHelper, below) and the functions emitted again, or the class's vtables made again, write it again, homed
   // where a build from scratch homes it (by its name). One that kept code names and nothing wrote again: codegen in full.
   std::vector<std::string> droppedHelpers = std::exchange(session.helpersOfFailed, {});
+  const size_t helpersBefore = droppedHelpers.size(); // (the last build's, which it took out)
+  auto forgetHelper = [&](const std::string& helper) // (its name can be claimed again)
+  {
+    sh.declareLines.erase(helper);
+    sh.emittedShared.erase(helper);
+    sh.describedDestructors.erase(helper);
+    sh.slotThunks.erase(helper);
+  };
+  // The shared definitions' entries that a build keeps, before any of this one's (a dropped helper made again for a class that is
+  // laid out before the functions are emitted, for a constant that measured it, is one of this build's). (Those of the shared
+  // declarations are all taken below, also a type line that a step after the last build's check laid out again: homeDebugClasses, for
+  // a class's debug definition.)
+  const size_t sharedEntriesBefore = sh.shared.entries.size();
   std::unordered_map<const Ty*, const StructInfo*> layoutOf; // a noted type -> its layout (memo)
   auto laidOutType = [&](const Ty* t) // (what a reference is to, what an array has elements of)
   {
@@ -4986,9 +4999,62 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   std::unordered_set<const void*> editedCode(edited.begin(), edited.end());
   editedCode.insert(rechecked.begin(), rechecked.end());
   const uint64_t editedBits = Shared::listBits(editedCode);
+  // The edited functions that a build from scratch places into their callers now (trivialDefinition), by their names: what calls
+  // one, itself or in a lambda it writes, is emitted again, to hold its body (placedIn). (The server passes the program functions
+  // that read an edited function's name. Until 2026-12-24 an instance of a template, a constant's call operator and a global's
+  // constructor kept their calls: the program the same, its code not a build from scratch's; spec
+  // kpp/server_function_made_trivial_is_placed_into_the_instances_that_call_it. Constructors and conversion functions, whose
+  // readers name them nowhere: madeTrivial, below.)
+  std::vector<std::string> placedNow;
+  for (const std::vector<FunctionDecl*>* list : {&replaced, &changedBodies})
+    for (FunctionDecl* f : *list)
+    {
+      if ((f->flags & (DF_Constructor | DF_Destructor)) || f->name.empty() || f->name.last().special == 3 || !e.isProgramFunction(f))
+        continue;
+      try
+      {
+        // (one that takes and gives scalars alone, which asks for no class's layout: those that changed go only below)
+        const Ty* type = e.declType(f);
+        Decl* cls = e.global.owningClass(f);
+        if (type && type->kind == TyKind::Function && type->inner && (type->inner->kind == TyKind::Void || e.inlineScalar(type->inner)) &&
+            std::all_of(type->args.begin(), type->args.end(), [&](const Ty* t) { return e.inlineScalar(t); }) &&
+            e.trivialDefinition(f, {}, cls && cls->kind == NodeKind::ClassDecl ? e.canonicalClass(e.types.classType(cls, {}), f) : nullptr))
+          placedNow.push_back(e.functionName(f, {}, nullptr));
+      }
+      catch (Emitter::Unsupported&)
+      {
+        // (an error of its own, which its emission reports)
+      }
+    }
+  auto definitionsNaming = [&](const std::vector<std::string>& functions) // (their places by module)
+  {
+    NameViewKeySet names;
+    uint64_t lengths = 0; // (a bit for each one's length, modulo 64: few of the names a definition holds are looked for)
+    for (const std::string& name : functions)
+    {
+      names.insert(name);
+      lengths |= uint64_t(1) << (name.size() & 63);
+    }
+    return definitionsWhere([&](const Shared::Definition& d)
+    {
+      return std::any_of(d.names.begin(), d.names.end(), [&](const std::pair<uint32_t, uint32_t>& name)
+      {
+        return (lengths >> (name.second & 63) & 1) != 0 && names.count(std::string_view(d.text).substr(name.first, name.second)) != 0;
+      });
+    });
+  };
+  HashedNames placedIn;
+  if (!placedNow.empty())
+  {
+    const std::vector<std::vector<uint32_t>> calling = definitionsNaming(placedNow);
+    for (unsigned k = 0; k < sh.moduleCount; ++k)
+      for (uint32_t i : calling[k])
+        placedIn.insert(sh.definitions[k][i].owner);
+  }
   auto holdsEdited = [&](const Shared::Definition& d)
   {
-    return (d.inlinedBits & editedBits) != 0 && std::any_of(d.inlined.begin(), d.inlined.end(), [&](const void* body) { return editedCode.count(body) != 0; });
+    return placedIn.holdsOwnerOf(d) ||
+           ((d.inlinedBits & editedBits) != 0 && std::any_of(d.inlined.begin(), d.inlined.end(), [&](const void* body) { return editedCode.count(body) != 0; }));
   };
   // The places by module of the definitions, none of an owner's, that the pass may emit again or drop whatever owners it adds
   // (asked), and of those made of a lambda's closure (ofLambdas), which it asks about from where a writer of lambdas is among the
@@ -5019,39 +5085,41 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     auto it = std::lower_bound(places.begin(), places.end(), from);
     return it == places.end() ? SIZE_MAX : size_t(*it);
   };
+  // A call operator a constant made (Emitter::emitOwnCallOperator) and a global's constructor (Shared::globalInits, the
+  // owner of the lambdas its initializer writes), each its own owner with no record of an emission: emitted again on its
+  // own (the operator as the definitions go below, the constructor with the globals emitted again, its lambdas' closures the
+  // types they were).
+  auto alone = [&](const Shared::Definition& d)
+  {
+    if (d.closure && sh.ownCallOperators.count(d.closure))
+    {
+      owners.insert(d.owner);
+      if (!newClosures.count(d.owner))
+        sameClosures.insert(d.owner);
+      else
+        oldWriters = aged = true;
+    }
+    else if (auto g = sh.globalInits.find(d.name); g != sh.globalInits.end() && d.owner == d.name)
+    {
+      owners.insert(d.name);
+      globalsAgain.push_back(g->second);
+      if (sameInitializer(g->second) && !newClosures.count(d.name))
+        sameClosures.insert(d.name);
+      else if (writesLambdas(d.name))
+        oldWriters = aged = true;
+    }
+  };
   for (unsigned k = 0; k < sh.moduleCount; ++k)
     for (size_t i = 0; (i = std::min(firstFrom(asked[k], i), oldWriters ? firstFrom(ofLambdas[k], i) : SIZE_MAX)) != SIZE_MAX; ++i)
     {
       const Shared::Definition& d = sh.definitions[k][i];
       if (!d.emitted)
       {
-        // (a call operator that a constant made goes with its lambda)
+        // (when a layout it used changed or a body it inlined was edited; a call operator that a constant made goes with its lambda)
         if (goneLambda(d.closure) && sh.ownCallOperators.count(d.closure))
           owners.insert(d.owner);
-        // A call operator a constant made (Emitter::emitOwnCallOperator) and a global's constructor (Shared::globalInits, the
-        // owner of the lambdas its initializer writes), each its own owner with no record of an emission: emitted again on its
-        // own when a layout it used changed or a body it inlined was edited (the operator as the definitions go below, the
-        // constructor with the globals emitted again, its lambdas' closures the types they were).
         else if (!owners.holdsOwnerOf(d) && ((!droppedLayouts.empty() && usesDropped(d)) || holdsEdited(d)))
-        {
-          if (d.closure && sh.ownCallOperators.count(d.closure))
-          {
-            owners.insert(d.owner);
-            if (!newClosures.count(d.owner))
-              sameClosures.insert(d.owner);
-            else
-              oldWriters = aged = true;
-          }
-          else if (auto g = sh.globalInits.find(d.name); g != sh.globalInits.end() && d.owner == d.name)
-          {
-            owners.insert(d.name);
-            globalsAgain.push_back(g->second);
-            if (sameInitializer(g->second) && !newClosures.count(d.name))
-              sameClosures.insert(d.name);
-            else if (writesLambdas(d.name))
-              oldWriters = aged = true;
-          }
-        }
+          alone(d);
         continue;
       }
       if (owners.holdsOwnerOf(d))
@@ -5103,22 +5171,26 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // again with the owners the pass ended with, and those made for an old closure go as the pass's own do, until no such
   // writer is added: the same verdict for each instance, whatever the order of the definitions. (Only an instance made of a
   // lambda's closure can be one: madeOfLocals, taken by the pass.)
-  while (aged)
+  auto ofAgedWriters = [&]
   {
-    aged = false;
-    oldClosureIn.clear();
-    for (unsigned k = 0; k < sh.moduleCount; ++k)
-      for (const Shared::Definition& d : sh.definitions[k])
-      {
-        if (!d.emitted || d.asked.madeOfLocals <= 0 || !d.asked.hasLambda || owners.holdsOwnerOf(d) || !forOldClosure(*d.emitted))
-          continue;
-        if (owners.insert(d.owner).second && writesLambdas(d.owner))
-          aged = true;
-        releaseName(d.name);
-        if (const StructInfo* info = d.emitted->classTy ? layoutFor(d.emitted->classTy) : nullptr; info && info->polymorphic && mayBeSlot(d.emitted->f))
-          polymorphicDropped.push_back({e.types.unqualified(d.emitted->classTy), d.name});
-      }
-  }
+    while (aged)
+    {
+      aged = false;
+      oldClosureIn.clear();
+      for (unsigned k = 0; k < sh.moduleCount; ++k)
+        for (const Shared::Definition& d : sh.definitions[k])
+        {
+          if (!d.emitted || d.asked.madeOfLocals <= 0 || !d.asked.hasLambda || owners.holdsOwnerOf(d) || !forOldClosure(*d.emitted))
+            continue;
+          if (owners.insert(d.owner).second && writesLambdas(d.owner))
+            aged = true;
+          releaseName(d.name);
+          if (const StructInfo* info = d.emitted->classTy ? layoutFor(d.emitted->classTy) : nullptr; info && info->polymorphic && mayBeSlot(d.emitted->f))
+            polymorphicDropped.push_back({e.types.unqualified(d.emitted->classTy), d.name});
+        }
+    }
+  };
+  ofAgedWriters();
   std::set<std::string> madeForLayouts; // (the constant globals made again with the new layouts)
   if (!droppedLayouts.empty())
   {
@@ -5158,6 +5230,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       sh.typeLinesGone.insert(info.name); // (till its new line takes the old one's place, below or in the build that corrects an error)
       sh.structs.erase(key);
     }
+    // Their helpers are made again for who asks from here on: a class laid out for a global below or for trivialNow asks for the
+    // destructor its table names. The old texts go with the definitions (dropDestructorHelper). (Until 2026-12-23 the names were
+    // released there, so that such a class got none: "which nothing made again", codegen in full.)
+    for (size_t i = helpersBefore; i < droppedHelpers.size(); ++i)
+      if (sh.definedIn.count(droppedHelpers[i]))
+        forgetHelper(droppedHelpers[i]);
     onEachEmitter([](Emitter& em) { em.forgetLayoutAnswers(); });
     sh.finalLayouts.clear();
     sh.finalSizes.clear();
@@ -5191,17 +5269,22 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     }
     // The other globals of their types are built at startup: the constructor used the layout and is emitted again, and the
     // definition, zeros until it runs, stays when the class has the zeros and the alignment it had. (One that is constant data
-    // now is codegen in full where the constructor is emitted: constantNow.)
+    // now is codegen in full where the constructor is emitted: constantNow.) So does that of one whose own alignment, written
+    // `alignas(sizeof(Item))`, may have measured one of them; a static member of an instance is made anew then.
     for (const auto& [function, g] : sh.globalInits)
-      if (auto naming = globalsNaming.find(g.name);
-          naming != globalsNaming.end() && !sh.constantGlobals.count(g.name) && !g.classTy && !globalsGoing.count(g.name))
+      if (g.classTy && ((g.v && g.v->alignment) || (g.definition && g.definition->alignment)))
+        memberGoes(g.name, g.v, g.classTy);
+      else if (auto naming = globalsNaming.find(g.name);
+          (naming != globalsNaming.end() || (g.v && g.v->alignment) || (g.definition && g.definition->alignment)) &&
+          !sh.constantGlobals.count(g.name) && !g.classTy && !globalsGoing.count(g.name))
       {
         bool stands = false;
         try
         {
-          for (const Ty* key : naming->second)
-            if (!sh.structs.count(key))
-              e.structFor(key, key->decl);
+          if (naming != globalsNaming.end())
+            for (const Ty* key : naming->second)
+              if (!sh.structs.count(key))
+                e.structFor(key, key->decl);
           const Ty* st = e.types.stripRef(g.t);
           VariableDecl* def = g.definition ? g.definition : e.variableDefinition(g.v);
           const std::string line = g.name + " = linkonce_odr " + (g.perThread ? "thread_local " : "") + "global " + e.llType(st, g.at) + " " +
@@ -5257,11 +5340,20 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         return false;
       }
     };
-    for (FunctionDecl* f : replaced)
-      if ((f->flags & DF_Constructor) && e.isProgramFunction(f))
-        if (Decl* cls = e.global.owningClass(f); cls && cls->kind == NodeKind::ClassDecl && cls->templateParams.empty())
-          if (const Ty* classTy = e.canonicalClass(e.types.classType(cls, {}), f); trivialNow(f, {}, classTy))
-            madeTrivial.push_back({e.functionName(f, {}, nullptr), nullptr});
+    // (the ones whose walk read a change too, and conversion functions, which no name calls either. Until 2026-12-23 only edited
+    // constructors: a call stayed where a build from scratch has the body, once a conversion function's was short, or the error of a
+    // name that a constructor reads was corrected.)
+    std::vector<FunctionDecl*> calledByNoName;
+    for (const std::vector<FunctionDecl*>* list : {&replaced, &changedBodies})
+      for (FunctionDecl* f : *list)
+        if (((f->flags & DF_Constructor) || (!f->name.empty() && f->name.last().special == 3)) && e.isProgramFunction(f))
+          calledByNoName.push_back(f);
+    std::sort(calledByNoName.begin(), calledByNoName.end());
+    calledByNoName.erase(std::unique(calledByNoName.begin(), calledByNoName.end()), calledByNoName.end());
+    for (FunctionDecl* f : calledByNoName)
+      if (Decl* cls = e.global.owningClass(f); cls && cls->kind == NodeKind::ClassDecl && cls->templateParams.empty())
+        if (const Ty* classTy = e.canonicalClass(e.types.classType(cls, {}), f); trivialNow(f, {}, classTy))
+          madeTrivial.push_back({e.functionName(f, {}, nullptr), nullptr});
     // The instances whose emission raised the last build's errors (an error typed into a template's body, kovarex 2026-11-20:
     // the game's LuaHelper::pushContainer): no definition of theirs is kept to emit again, so each is emitted from how it was
     // emitted then, at its depth. One whose template was removed (or declared in a replaced body), or that is trivial now (a build from scratch
@@ -5313,33 +5405,51 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     if (!madeTrivial.empty())
     {
       NameViewKeyMap<size_t> byName;
+      std::vector<std::string> names;
       for (size_t i = 0; i < madeTrivial.size(); ++i)
-        byName.emplace(madeTrivial[i].name, i);
-      const std::vector<std::vector<uint32_t>> naming = definitionsWhere([&](const Shared::Definition& d)
       {
-        for (auto [at, length] : d.names)
-          if (byName.count(std::string_view(d.text).substr(at, length)))
-            return !owners.holdsOwnerOf(d);
-        return false;
-      });
+        byName.emplace(madeTrivial[i].name, i);
+        names.push_back(madeTrivial[i].name);
+      }
+      const std::vector<std::vector<uint32_t>> naming = definitionsNaming(names);
+      HashedNames callers;
       for (unsigned k = 0; k < sh.moduleCount; ++k)
         for (uint32_t i : naming[k])
-        {
-          const Shared::Definition& d = sh.definitions[k][i];
-          if (owners.holdsOwnerOf(d))
-            continue;
-          for (auto [at, length] : d.names)
-            if (auto it = byName.find(std::string_view(d.text).substr(at, length)); it != byName.end())
+          if (const Shared::Definition& d = sh.definitions[k][i]; !owners.holdsOwnerOf(d))
+            callers.insert(d.owner);
+      // What calls one, itself or in a lambda it writes, is emitted again whole with the body it had, its lambdas' closures the types
+      // they were, as in the definitions' pass. Until 2026-12-24 the closures counted as an old lambda's: what was made for one went,
+      // and a kept text that named it was refused ("use of undefined value"); and a call in a lambda, in a constant's call operator or
+      // in a global's constructor stayed: the program the same, its code not a build from scratch's. Spec
+      // kpp/server_constructor_or_conversion_made_trivial_is_placed_into_lambdas_too.
+      const std::vector<std::vector<uint32_t>> calling =
+        definitionsWhere([&](const Shared::Definition& d) { return callers.holdsOwnerOf(d) && (d.emitted || d.closure || d.owner == d.name); });
+      for (const bool own : {true, false}) // (the function's own definition says how it was emitted; without a record, its lambda's)
+        for (unsigned k = 0; k < sh.moduleCount; ++k)
+          for (uint32_t i : calling[k])
+          {
+            const Shared::Definition& d = sh.definitions[k][i];
+            if ((d.owner == d.name) != own || owners.holdsOwnerOf(d))
+              continue;
+            if (!d.emitted)
             {
-              if (d.emitted)
-              {
-                owners.insert(d.owner);
-                holding[d.emitted->depth].push_back(*d.emitted);
-                break;
-              }
-              madeTrivial[it->second].kept = true;
+              alone(d);
+              continue;
             }
-        }
+            owners.insert(d.owner);
+            if (!newClosures.count(d.owner))
+              sameClosures.insert(d.owner);
+            else if (writesLambdas(d.owner))
+              oldWriters = aged = true;
+            holding[d.emitted->depth].push_back(*d.emitted);
+          }
+      ofAgedWriters();
+      for (unsigned k = 0; k < sh.moduleCount; ++k)
+        for (uint32_t i : naming[k])
+          if (const Shared::Definition& d = sh.definitions[k][i]; !owners.holdsOwnerOf(d))
+            for (auto [at, length] : d.names)
+              if (auto it = byName.find(std::string_view(d.text).substr(at, length)); it != byName.end())
+                madeTrivial[it->second].kept = true;
       // (a text that is no function's names it otherwise than in a declaration: a vtable, a static local's or a global's
       // initializer)
       auto namedIn = [](std::string_view text, std::string_view name)
@@ -5679,8 +5789,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // has none, and a later use writes it again (Shared::emittedShared). Its home module is assembled again without it. False when
   // it is in every module's shared definitions (a build of one module: codegen in full). So does a pointer to a virtual member
   // function's thunk whose slot's table is laid out again (Shared::slotThunks), and an edited enumeration's generated function
-  // (changedEnums, below; its text dropped goes to droppedText).
-  auto dropDestructorHelper = [&](const std::string& helper, std::string* droppedText = nullptr)
+  // (changedEnums, below; its text dropped goes to droppedText). (forgotten: its name was released before, and may be taken again.)
+  auto dropDestructorHelper = [&](const std::string& helper, std::string* droppedText = nullptr, bool forgotten = false)
   {
     auto home = sh.definedIn.find(helper);
     if (home == sh.definedIn.end())
@@ -5709,16 +5819,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       break;
     }
     sh.definedIn.erase(home);
-    sh.declareLines.erase(helper);
-    sh.emittedShared.erase(helper);
-    sh.describedDestructors.erase(helper);
-    sh.slotThunks.erase(helper);
+    if (!forgotten)
+      forgetHelper(helper);
     return true;
   };
-  for (const std::string& helper : droppedHelpers)
-    if (!dropDestructorHelper(helper))
+  for (size_t i = helpersBefore; i < droppedHelpers.size(); ++i)
+    if (!dropDestructorHelper(droppedHelpers[i], nullptr, true))
     {
-      out.declined = "a changed layout's helper " + helper + ", which is in every module's shared definitions";
+      out.declined = "a changed layout's helper " + droppedHelpers[i] + ", which is in every module's shared definitions";
       return out;
     }
   // A global constant of the shared declarations made on demand goes (Shared::globalsGone): one made for a type that is no more,
@@ -6259,10 +6367,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     erase_if(sh.lambdaInstances, [&](const std::string& name) { return !sh.definedIn.count(name); });
   }
   sh.functions -= std::min<size_t>(sh.functions, droppedFunctions);
-  // The shared definitions' entries that a build keeps, before this build's emission. (Those of the shared declarations are all
-  // taken below, also a type line that a step after the last build's check laid out again: homeDebugClasses, for a class's
-  // debug definition.)
-  const size_t sharedEntriesBefore = sh.shared.entries.size();
   // (the exception runtime is written once, after a build from scratch emitted every function
   // (finishExceptionRuntime): a first throw, or on Windows a first noexcept function whose catchpad
   // names kpp.eh.filter.noexcept, needs it written again, which a rebuild does not do)
@@ -7498,7 +7602,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // each made again with its value computed again, now with the code generator's hooks (a layout dropped above is laid out
   // again as the value measures it, its type line taking the old one's place below): one whose definition is another now takes
   // the kept one's place, as a constant's whose value changed (constantLines), and one that cannot be made again, or names
-  // other globals or types now, is codegen in full. (One whose own type's layout changed names it: declined above.)
+  // other globals or types now, is codegen in full. (One whose own type's layout changed names it: declined above.) So does one
+  // whose written alignment, `alignas(sizeof(T))`, is another with the layouts as they are now.
   if (!sh.variableObjects.empty())
   {
     std::string_view text = sh.decls.text;
@@ -7511,12 +7616,32 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       names.erase(std::unique(names.begin(), names.end()), names.end());
       return names;
     };
-    for (const auto& [name, o] : sh.variableObjects)
+    for (auto& [name, o] : sh.variableObjects)
     {
       if (!o.valueType)
         continue; // (zero, or built at startup or by each thread: globalInits)
       auto taken = valuesChanged.find(o.key);
-      if (!o.key.empty() && taken == valuesChanged.end())
+      const std::string afterBefore = o.after;
+      if (layoutsChange && !o.key.empty())
+      {
+        auto value = taken != valuesChanged.end() ? taken : sh.variableValues.find(o.key);
+        if (value != sh.variableValues.end() && value->second.source->alignment)
+        {
+          TemplateArgs args;
+          args.pairs = value->second.args;
+          Emitter::ArgsScope scope(e, &args);
+          try
+          {
+            o.after = ", comdat" + e.alignSuffix(o.type, e.variableAlignment(value->second.source, o.type, value->second.source, o.v), o.v) + "\n";
+          }
+          catch (Emitter::Unsupported&)
+          {
+            out.declined = "the variable template's object " + name + ", whose alignment cannot be worked out again";
+            return out;
+          }
+        }
+      }
+      if (!o.key.empty() && taken == valuesChanged.end() && o.after == afterBefore)
         continue;
       std::string_view kept;
       std::string head = name + " = linkonce_odr ";
@@ -7529,6 +7654,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       {
         out.declined = "the variable template's object " + name + ", whose value is not kept";
         return out;
+      }
+      if (taken == valuesChanged.end())
+      {
+        constantLines[std::string(kept)] = std::string(kept.substr(0, kept.size() - afterBefore.size())) + o.after;
+        continue;
       }
       VariableDecl* source = taken->second.source;
       std::vector<std::pair<Decl*, const Ty*>> args = taken->second.args;

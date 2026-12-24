@@ -1588,6 +1588,10 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     constructed = true;
     init = "zeroinitializer";
   }
+  // (evaluated before what the global's evaluation read is kept, as it reads too: until 2026-12-23 a global declared
+  // `alignas(sizeof(Item))` kept the alignment it had after an edit of Item, silently: spec
+  // kpp/server_alignment_of_a_global_that_measures_a_class_follows_an_edit)
+  const std::string aligned = alignSuffix(st, variableAlignment(def, st, def, at), at);
   // Constant data: what its evaluation ran and the layouts it measured are kept with it, for a server's build that changes one
   // of those bodies or layouts (Shared::constantGlobals).
   if (!constructed && globalRan)
@@ -1613,8 +1617,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
   bool destroyed = !threadLocal && needsDestruction(st, at);
   decls += name + " = linkonce_odr " + (threadLocal ? "thread_local " : "") +
            (t->isConst && !constructed && !destroyed && !hasMutableMember(st, at) ? "constant " : "global ") + llType(st, at) + " " +
-           (init == "zeroinitializer" ? zeroImage(st, at) : init) + ", comdat" +
-           alignSuffix(st, variableAlignment(def, st, def, at), at) + debugGlobal(name, def, t) + "\n";
+           (init == "zeroinitializer" ? zeroImage(st, at) : init) + ", comdat" + aligned + debugGlobal(name, def, t) + "\n";
   if (constructed)
   {
     Restore<std::optional<Shared::Startup>> startupRestore(startupAt);

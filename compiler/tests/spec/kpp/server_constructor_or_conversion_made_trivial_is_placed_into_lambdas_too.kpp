@@ -1,0 +1,211 @@
+// spec: a constructor or a conversion function that an edit makes short enough to be placed into its callers is placed into the lambdas, a constant's call operator and a global's constructor that call it too, and what was made for a lambda of such a caller stays. Until 2026-12-24 a compile server's build of such an edit was refused by the code generator (`use of undefined value`) where kept code named what was made for the lambda, and the calls in lambdas stayed
+//--- step: each has work of its own
+struct Part
+{
+  Part(i32 first) : number(first) { this.number += 1; }
+  Part(const Part& other) : number(other.number + 1) { this.number += 1; }
+  implicit operator i32() const
+  {
+    i32 made = this.number * 2;
+    return made;
+  }
+  i32 number = 0;
+};
+
+constexpr auto doubled = [](const Part& part) { return part + part; };
+
+Part FIRST = Part(2);
+i32 GLOBAL = [](const Part& part) { return part + 100; }(FIRST);
+
+template<typename T>
+i32 total(const T& value)
+{
+  auto add = [&value](i32 more) { return value + more; };
+  return add(1) + add(2);
+}
+
+i32 main()
+{
+  Part part = Part(4);
+  auto held = [part] { return part.number; };
+  std::Vector<decltype(held)> list;
+  list.reserve(2);
+  list.push_back(held);
+  auto shown = [&part] { return part + 10; };
+  std::println(list[0](), " ", shown(), " ", doubled(part), " ", total(part), " ", GLOBAL);
+  return 0;
+}
+// expect: 9 20 20 23 106
+//--- step: the copy constructor's body is empty
+struct Part
+{
+  Part(i32 first) : number(first) { this.number += 1; }
+  Part(const Part& other) : number(other.number + 1) {}
+  implicit operator i32() const
+  {
+    i32 made = this.number * 2;
+    return made;
+  }
+  i32 number = 0;
+};
+
+constexpr auto doubled = [](const Part& part) { return part + part; };
+
+Part FIRST = Part(2);
+i32 GLOBAL = [](const Part& part) { return part + 100; }(FIRST);
+
+template<typename T>
+i32 total(const T& value)
+{
+  auto add = [&value](i32 more) { return value + more; };
+  return add(1) + add(2);
+}
+
+i32 main()
+{
+  Part part = Part(4);
+  auto held = [part] { return part.number; };
+  std::Vector<decltype(held)> list;
+  list.reserve(2);
+  list.push_back(held);
+  auto shown = [&part] { return part + 10; };
+  std::println(list[0](), " ", shown(), " ", doubled(part), " ", total(part), " ", GLOBAL);
+  return 0;
+}
+// expect: 7 20 20 23 106
+//--- step: the conversion function is one return
+struct Part
+{
+  Part(i32 first) : number(first) { this.number += 1; }
+  Part(const Part& other) : number(other.number + 1) {}
+  implicit operator i32() const { return this.number * 2; }
+  i32 number = 0;
+};
+
+constexpr auto doubled = [](const Part& part) { return part + part; };
+
+Part FIRST = Part(2);
+i32 GLOBAL = [](const Part& part) { return part + 100; }(FIRST);
+
+template<typename T>
+i32 total(const T& value)
+{
+  auto add = [&value](i32 more) { return value + more; };
+  return add(1) + add(2);
+}
+
+i32 main()
+{
+  Part part = Part(4);
+  auto held = [part] { return part.number; };
+  std::Vector<decltype(held)> list;
+  list.reserve(2);
+  list.push_back(held);
+  auto shown = [&part] { return part + 10; };
+  std::println(list[0](), " ", shown(), " ", doubled(part), " ", total(part), " ", GLOBAL);
+  return 0;
+}
+// expect: 7 20 20 23 106
+//--- step: each has work again
+struct Part
+{
+  Part(i32 first) : number(first) { this.number += 1; }
+  Part(const Part& other) : number(other.number + 1) { this.number += 1; }
+  implicit operator i32() const
+  {
+    i32 made = this.number * 2;
+    return made;
+  }
+  i32 number = 0;
+};
+
+constexpr auto doubled = [](const Part& part) { return part + part; };
+
+Part FIRST = Part(2);
+i32 GLOBAL = [](const Part& part) { return part + 100; }(FIRST);
+
+template<typename T>
+i32 total(const T& value)
+{
+  auto add = [&value](i32 more) { return value + more; };
+  return add(1) + add(2);
+}
+
+i32 main()
+{
+  Part part = Part(4);
+  auto held = [part] { return part.number; };
+  std::Vector<decltype(held)> list;
+  list.reserve(2);
+  list.push_back(held);
+  auto shown = [&part] { return part + 10; };
+  std::println(list[0](), " ", shown(), " ", doubled(part), " ", total(part), " ", GLOBAL);
+  return 0;
+}
+// expect: 9 20 20 23 106
+//--- step: all are short at once, with other values
+struct Part
+{
+  Part(i32 first) : number(first) {}
+  Part(const Part& other) : number(other.number + 5) {}
+  implicit operator i32() const { return this.number * 3; }
+  i32 number = 0;
+};
+
+constexpr auto doubled = [](const Part& part) { return part + part; };
+
+Part FIRST = Part(2);
+i32 GLOBAL = [](const Part& part) { return part + 100; }(FIRST);
+
+template<typename T>
+i32 total(const T& value)
+{
+  auto add = [&value](i32 more) { return value + more; };
+  return add(1) + add(2);
+}
+
+i32 main()
+{
+  Part part = Part(4);
+  auto held = [part] { return part.number; };
+  std::Vector<decltype(held)> list;
+  list.reserve(2);
+  list.push_back(held);
+  auto shown = [&part] { return part + 10; };
+  std::println(list[0](), " ", shown(), " ", doubled(part), " ", total(part), " ", GLOBAL);
+  return 0;
+}
+// expect: 14 22 24 27 106
+//--- step: other values
+struct Part
+{
+  Part(i32 first) : number(first) {}
+  Part(const Part& other) : number(other.number + 6) {}
+  implicit operator i32() const { return this.number * 4; }
+  i32 number = 0;
+};
+
+constexpr auto doubled = [](const Part& part) { return part + part; };
+
+Part FIRST = Part(2);
+i32 GLOBAL = [](const Part& part) { return part + 100; }(FIRST);
+
+template<typename T>
+i32 total(const T& value)
+{
+  auto add = [&value](i32 more) { return value + more; };
+  return add(1) + add(2);
+}
+
+i32 main()
+{
+  Part part = Part(4);
+  auto held = [part] { return part.number; };
+  std::Vector<decltype(held)> list;
+  list.reserve(2);
+  list.push_back(held);
+  auto shown = [&part] { return part + 10; };
+  std::println(list[0](), " ", shown(), " ", doubled(part), " ", total(part), " ", GLOBAL);
+  return 0;
+}
+// expect: 16 26 32 35 108

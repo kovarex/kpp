@@ -1,0 +1,371 @@
+// spec: a global whose `alignas` measures a class, alignas(i32(sizeof(Item))), has the alignment that an edit of the class gives it in a compile
+// spec: server's builds: a number, an array, a class's static member, one of a class template's instance, a variable template's object, a
+// spec: thread_local variable and one that a constructor builds at the program's start
+//--- step: the program
+i32 main()
+{
+  Item item;
+  std::println("", sizeof(item), " ", aligned(&value), aligned(&values), aligned(&nested), typeAligned(&ofType), aligned(&perThread));
+  std::println("", aligned(&Rooms::room), aligned(&Many<i32>::room), aligned(&Many<i32>::built), aligned(&(roomFor<Item>)));
+  std::println("", value, " ", values[0], " ", nested, " ", ofType, " ", perThread);
+  std::println("", Rooms::room, " ", Many<i32>::room, " ", Many<i32>::built.t, " ", (roomFor<Item>));
+  std::println("", builtAligned(&built), builtAligned(&Rooms::built), " ", built.t, " ", Rooms::built.t);
+  return 0;
+}
+// expect: 4 truetruetruetruetrue
+// expect: truetruetruetrue
+// expect: 3 4 5 6 12
+// expect: 8 10 11 13
+// expect: truetrue 7 9
+//--- file: item.kpp
+struct Item { i32 a = 1; };
+struct Other { i32 a = 1; };
+//--- file: rooms.kpp
+struct Holder { u8 first = 0; Item item; };
+struct Thing { i32 t; Thing(i32 n) : t(n) { ++made; } ~Thing() { --made; } };
+i32 made = 0;
+alignas(i32(sizeof(Item))) i32 value = 3;
+alignas(i32(sizeof(Item))) i32 values[3] = {4};
+alignas(i32(alignof(Holder)) * 2) i32 nested = 5;
+alignas(Item) u8 ofType = 6;
+alignas(i32(sizeof(Other))) Thing built = Thing(7);
+struct Rooms
+{
+  alignas(i32(sizeof(Item))) static i32 room = 8;
+  alignas(i32(sizeof(Other))) static Thing built = Thing(9);
+};
+template<typename T>
+struct Many
+{
+  alignas(i32(sizeof(Item))) static T room = T(10);
+  alignas(i32(sizeof(Item))) static Thing built = Thing(11);
+};
+alignas(i32(sizeof(Item))) thread_local i32 perThread = 12;
+template<typename T>
+alignas(i32(sizeof(T))) i32 roomFor = 13;
+template<typename T>
+bool aligned(const T* at) { return reinterpret_cast<u64>(at) % sizeof(Item) == 0; }
+bool typeAligned(const u8* at) { return reinterpret_cast<u64>(at) % alignof(Item) == 0; }
+bool builtAligned(const Thing* at) { return reinterpret_cast<u64>(at) % sizeof(Other) == 0; }
+//--- step: a larger member
+i32 main()
+{
+  Item item;
+  std::println("", sizeof(item), " ", aligned(&value), aligned(&values), aligned(&nested), typeAligned(&ofType), aligned(&perThread));
+  std::println("", aligned(&Rooms::room), aligned(&Many<i32>::room), aligned(&Many<i32>::built), aligned(&(roomFor<Item>)));
+  std::println("", value, " ", values[0], " ", nested, " ", ofType, " ", perThread);
+  std::println("", Rooms::room, " ", Many<i32>::room, " ", Many<i32>::built.t, " ", (roomFor<Item>));
+  std::println("", builtAligned(&built), builtAligned(&Rooms::built), " ", built.t, " ", Rooms::built.t);
+  return 0;
+}
+// expect: 8 truetruetruetruetrue
+// expect: truetruetruetrue
+// expect: 3 4 5 6 12
+// expect: 8 10 11 13
+// expect: truetrue 7 9
+//--- file: item.kpp
+struct Item { i64 a = 1; };
+struct Other { i32 a = 1; };
+//--- file: rooms.kpp
+struct Holder { u8 first = 0; Item item; };
+struct Thing { i32 t; Thing(i32 n) : t(n) { ++made; } ~Thing() { --made; } };
+i32 made = 0;
+alignas(i32(sizeof(Item))) i32 value = 3;
+alignas(i32(sizeof(Item))) i32 values[3] = {4};
+alignas(i32(alignof(Holder)) * 2) i32 nested = 5;
+alignas(Item) u8 ofType = 6;
+alignas(i32(sizeof(Other))) Thing built = Thing(7);
+struct Rooms
+{
+  alignas(i32(sizeof(Item))) static i32 room = 8;
+  alignas(i32(sizeof(Other))) static Thing built = Thing(9);
+};
+template<typename T>
+struct Many
+{
+  alignas(i32(sizeof(Item))) static T room = T(10);
+  alignas(i32(sizeof(Item))) static Thing built = Thing(11);
+};
+alignas(i32(sizeof(Item))) thread_local i32 perThread = 12;
+template<typename T>
+alignas(i32(sizeof(T))) i32 roomFor = 13;
+template<typename T>
+bool aligned(const T* at) { return reinterpret_cast<u64>(at) % sizeof(Item) == 0; }
+bool typeAligned(const u8* at) { return reinterpret_cast<u64>(at) % alignof(Item) == 0; }
+bool builtAligned(const Thing* at) { return reinterpret_cast<u64>(at) % sizeof(Other) == 0; }
+//--- step: the class as it was
+i32 main()
+{
+  Item item;
+  std::println("", sizeof(item), " ", aligned(&value), aligned(&values), aligned(&nested), typeAligned(&ofType), aligned(&perThread));
+  std::println("", aligned(&Rooms::room), aligned(&Many<i32>::room), aligned(&Many<i32>::built), aligned(&(roomFor<Item>)));
+  std::println("", value, " ", values[0], " ", nested, " ", ofType, " ", perThread);
+  std::println("", Rooms::room, " ", Many<i32>::room, " ", Many<i32>::built.t, " ", (roomFor<Item>));
+  std::println("", builtAligned(&built), builtAligned(&Rooms::built), " ", built.t, " ", Rooms::built.t);
+  return 0;
+}
+// expect: 4 truetruetruetruetrue
+// expect: truetruetruetrue
+// expect: 3 4 5 6 12
+// expect: 8 10 11 13
+// expect: truetrue 7 9
+//--- file: item.kpp
+struct Item { i32 a = 1; };
+struct Other { i32 a = 1; };
+//--- file: rooms.kpp
+struct Holder { u8 first = 0; Item item; };
+struct Thing { i32 t; Thing(i32 n) : t(n) { ++made; } ~Thing() { --made; } };
+i32 made = 0;
+alignas(i32(sizeof(Item))) i32 value = 3;
+alignas(i32(sizeof(Item))) i32 values[3] = {4};
+alignas(i32(alignof(Holder)) * 2) i32 nested = 5;
+alignas(Item) u8 ofType = 6;
+alignas(i32(sizeof(Other))) Thing built = Thing(7);
+struct Rooms
+{
+  alignas(i32(sizeof(Item))) static i32 room = 8;
+  alignas(i32(sizeof(Other))) static Thing built = Thing(9);
+};
+template<typename T>
+struct Many
+{
+  alignas(i32(sizeof(Item))) static T room = T(10);
+  alignas(i32(sizeof(Item))) static Thing built = Thing(11);
+};
+alignas(i32(sizeof(Item))) thread_local i32 perThread = 12;
+template<typename T>
+alignas(i32(sizeof(T))) i32 roomFor = 13;
+template<typename T>
+bool aligned(const T* at) { return reinterpret_cast<u64>(at) % sizeof(Item) == 0; }
+bool typeAligned(const u8* at) { return reinterpret_cast<u64>(at) % alignof(Item) == 0; }
+bool builtAligned(const Thing* at) { return reinterpret_cast<u64>(at) % sizeof(Other) == 0; }
+//--- step: a second member
+i32 main()
+{
+  Item item;
+  std::println("", sizeof(item), " ", aligned(&value), aligned(&values), aligned(&nested), typeAligned(&ofType), aligned(&perThread));
+  std::println("", aligned(&Rooms::room), aligned(&Many<i32>::room), aligned(&Many<i32>::built), aligned(&(roomFor<Item>)));
+  std::println("", value, " ", values[0], " ", nested, " ", ofType, " ", perThread);
+  std::println("", Rooms::room, " ", Many<i32>::room, " ", Many<i32>::built.t, " ", (roomFor<Item>));
+  std::println("", builtAligned(&built), builtAligned(&Rooms::built), " ", built.t, " ", Rooms::built.t);
+  return 0;
+}
+// expect: 16 truetruetruetruetrue
+// expect: truetruetruetrue
+// expect: 3 4 5 6 12
+// expect: 8 10 11 13
+// expect: truetrue 7 9
+//--- file: item.kpp
+struct Item { i64 a = 1; i64 b = 2; };
+struct Other { i32 a = 1; };
+//--- file: rooms.kpp
+struct Holder { u8 first = 0; Item item; };
+struct Thing { i32 t; Thing(i32 n) : t(n) { ++made; } ~Thing() { --made; } };
+i32 made = 0;
+alignas(i32(sizeof(Item))) i32 value = 3;
+alignas(i32(sizeof(Item))) i32 values[3] = {4};
+alignas(i32(alignof(Holder)) * 2) i32 nested = 5;
+alignas(Item) u8 ofType = 6;
+alignas(i32(sizeof(Other))) Thing built = Thing(7);
+struct Rooms
+{
+  alignas(i32(sizeof(Item))) static i32 room = 8;
+  alignas(i32(sizeof(Other))) static Thing built = Thing(9);
+};
+template<typename T>
+struct Many
+{
+  alignas(i32(sizeof(Item))) static T room = T(10);
+  alignas(i32(sizeof(Item))) static Thing built = Thing(11);
+};
+alignas(i32(sizeof(Item))) thread_local i32 perThread = 12;
+template<typename T>
+alignas(i32(sizeof(T))) i32 roomFor = 13;
+template<typename T>
+bool aligned(const T* at) { return reinterpret_cast<u64>(at) % sizeof(Item) == 0; }
+bool typeAligned(const u8* at) { return reinterpret_cast<u64>(at) % alignof(Item) == 0; }
+bool builtAligned(const Thing* at) { return reinterpret_cast<u64>(at) % sizeof(Other) == 0; }
+//--- step: the class as it was at first
+i32 main()
+{
+  Item item;
+  std::println("", sizeof(item), " ", aligned(&value), aligned(&values), aligned(&nested), typeAligned(&ofType), aligned(&perThread));
+  std::println("", aligned(&Rooms::room), aligned(&Many<i32>::room), aligned(&Many<i32>::built), aligned(&(roomFor<Item>)));
+  std::println("", value, " ", values[0], " ", nested, " ", ofType, " ", perThread);
+  std::println("", Rooms::room, " ", Many<i32>::room, " ", Many<i32>::built.t, " ", (roomFor<Item>));
+  std::println("", builtAligned(&built), builtAligned(&Rooms::built), " ", built.t, " ", Rooms::built.t);
+  return 0;
+}
+// expect: 4 truetruetruetruetrue
+// expect: truetruetruetrue
+// expect: 3 4 5 6 12
+// expect: 8 10 11 13
+// expect: truetrue 7 9
+//--- file: item.kpp
+struct Item { i32 a = 1; };
+struct Other { i32 a = 1; };
+//--- file: rooms.kpp
+struct Holder { u8 first = 0; Item item; };
+struct Thing { i32 t; Thing(i32 n) : t(n) { ++made; } ~Thing() { --made; } };
+i32 made = 0;
+alignas(i32(sizeof(Item))) i32 value = 3;
+alignas(i32(sizeof(Item))) i32 values[3] = {4};
+alignas(i32(alignof(Holder)) * 2) i32 nested = 5;
+alignas(Item) u8 ofType = 6;
+alignas(i32(sizeof(Other))) Thing built = Thing(7);
+struct Rooms
+{
+  alignas(i32(sizeof(Item))) static i32 room = 8;
+  alignas(i32(sizeof(Other))) static Thing built = Thing(9);
+};
+template<typename T>
+struct Many
+{
+  alignas(i32(sizeof(Item))) static T room = T(10);
+  alignas(i32(sizeof(Item))) static Thing built = Thing(11);
+};
+alignas(i32(sizeof(Item))) thread_local i32 perThread = 12;
+template<typename T>
+alignas(i32(sizeof(T))) i32 roomFor = 13;
+template<typename T>
+bool aligned(const T* at) { return reinterpret_cast<u64>(at) % sizeof(Item) == 0; }
+bool typeAligned(const u8* at) { return reinterpret_cast<u64>(at) % alignof(Item) == 0; }
+bool builtAligned(const Thing* at) { return reinterpret_cast<u64>(at) % sizeof(Other) == 0; }
+//--- step: the other class with a larger member
+i32 main()
+{
+  Item item;
+  std::println("", sizeof(item), " ", aligned(&value), aligned(&values), aligned(&nested), typeAligned(&ofType), aligned(&perThread));
+  std::println("", aligned(&Rooms::room), aligned(&Many<i32>::room), aligned(&Many<i32>::built), aligned(&(roomFor<Item>)));
+  std::println("", value, " ", values[0], " ", nested, " ", ofType, " ", perThread);
+  std::println("", Rooms::room, " ", Many<i32>::room, " ", Many<i32>::built.t, " ", (roomFor<Item>));
+  std::println("", builtAligned(&built), builtAligned(&Rooms::built), " ", built.t, " ", Rooms::built.t);
+  return 0;
+}
+// expect: 4 truetruetruetruetrue
+// expect: truetruetruetrue
+// expect: 3 4 5 6 12
+// expect: 8 10 11 13
+// expect: truetrue 7 9
+//--- file: item.kpp
+struct Item { i32 a = 1; };
+struct Other { i64 a = 1; };
+//--- file: rooms.kpp
+struct Holder { u8 first = 0; Item item; };
+struct Thing { i32 t; Thing(i32 n) : t(n) { ++made; } ~Thing() { --made; } };
+i32 made = 0;
+alignas(i32(sizeof(Item))) i32 value = 3;
+alignas(i32(sizeof(Item))) i32 values[3] = {4};
+alignas(i32(alignof(Holder)) * 2) i32 nested = 5;
+alignas(Item) u8 ofType = 6;
+alignas(i32(sizeof(Other))) Thing built = Thing(7);
+struct Rooms
+{
+  alignas(i32(sizeof(Item))) static i32 room = 8;
+  alignas(i32(sizeof(Other))) static Thing built = Thing(9);
+};
+template<typename T>
+struct Many
+{
+  alignas(i32(sizeof(Item))) static T room = T(10);
+  alignas(i32(sizeof(Item))) static Thing built = Thing(11);
+};
+alignas(i32(sizeof(Item))) thread_local i32 perThread = 12;
+template<typename T>
+alignas(i32(sizeof(T))) i32 roomFor = 13;
+template<typename T>
+bool aligned(const T* at) { return reinterpret_cast<u64>(at) % sizeof(Item) == 0; }
+bool typeAligned(const u8* at) { return reinterpret_cast<u64>(at) % alignof(Item) == 0; }
+bool builtAligned(const Thing* at) { return reinterpret_cast<u64>(at) % sizeof(Other) == 0; }
+//--- step: the other class as it was
+i32 main()
+{
+  Item item;
+  std::println("", sizeof(item), " ", aligned(&value), aligned(&values), aligned(&nested), typeAligned(&ofType), aligned(&perThread));
+  std::println("", aligned(&Rooms::room), aligned(&Many<i32>::room), aligned(&Many<i32>::built), aligned(&(roomFor<Item>)));
+  std::println("", value, " ", values[0], " ", nested, " ", ofType, " ", perThread);
+  std::println("", Rooms::room, " ", Many<i32>::room, " ", Many<i32>::built.t, " ", (roomFor<Item>));
+  std::println("", builtAligned(&built), builtAligned(&Rooms::built), " ", built.t, " ", Rooms::built.t);
+  return 0;
+}
+// expect: 4 truetruetruetruetrue
+// expect: truetruetruetrue
+// expect: 3 4 5 6 12
+// expect: 8 10 11 13
+// expect: truetrue 7 9
+//--- file: item.kpp
+struct Item { i32 a = 1; };
+struct Other { i32 a = 1; };
+//--- file: rooms.kpp
+struct Holder { u8 first = 0; Item item; };
+struct Thing { i32 t; Thing(i32 n) : t(n) { ++made; } ~Thing() { --made; } };
+i32 made = 0;
+alignas(i32(sizeof(Item))) i32 value = 3;
+alignas(i32(sizeof(Item))) i32 values[3] = {4};
+alignas(i32(alignof(Holder)) * 2) i32 nested = 5;
+alignas(Item) u8 ofType = 6;
+alignas(i32(sizeof(Other))) Thing built = Thing(7);
+struct Rooms
+{
+  alignas(i32(sizeof(Item))) static i32 room = 8;
+  alignas(i32(sizeof(Other))) static Thing built = Thing(9);
+};
+template<typename T>
+struct Many
+{
+  alignas(i32(sizeof(Item))) static T room = T(10);
+  alignas(i32(sizeof(Item))) static Thing built = Thing(11);
+};
+alignas(i32(sizeof(Item))) thread_local i32 perThread = 12;
+template<typename T>
+alignas(i32(sizeof(T))) i32 roomFor = 13;
+template<typename T>
+bool aligned(const T* at) { return reinterpret_cast<u64>(at) % sizeof(Item) == 0; }
+bool typeAligned(const u8* at) { return reinterpret_cast<u64>(at) % alignof(Item) == 0; }
+bool builtAligned(const Thing* at) { return reinterpret_cast<u64>(at) % sizeof(Other) == 0; }
+//--- step: the larger member again
+i32 main()
+{
+  Item item;
+  std::println("", sizeof(item), " ", aligned(&value), aligned(&values), aligned(&nested), typeAligned(&ofType), aligned(&perThread));
+  std::println("", aligned(&Rooms::room), aligned(&Many<i32>::room), aligned(&Many<i32>::built), aligned(&(roomFor<Item>)));
+  std::println("", value, " ", values[0], " ", nested, " ", ofType, " ", perThread);
+  std::println("", Rooms::room, " ", Many<i32>::room, " ", Many<i32>::built.t, " ", (roomFor<Item>));
+  std::println("", builtAligned(&built), builtAligned(&Rooms::built), " ", built.t, " ", Rooms::built.t);
+  return 0;
+}
+// expect: 8 truetruetruetruetrue
+// expect: truetruetruetrue
+// expect: 3 4 5 6 12
+// expect: 8 10 11 13
+// expect: truetrue 7 9
+//--- file: item.kpp
+struct Item { i64 a = 1; };
+struct Other { i32 a = 1; };
+//--- file: rooms.kpp
+struct Holder { u8 first = 0; Item item; };
+struct Thing { i32 t; Thing(i32 n) : t(n) { ++made; } ~Thing() { --made; } };
+i32 made = 0;
+alignas(i32(sizeof(Item))) i32 value = 3;
+alignas(i32(sizeof(Item))) i32 values[3] = {4};
+alignas(i32(alignof(Holder)) * 2) i32 nested = 5;
+alignas(Item) u8 ofType = 6;
+alignas(i32(sizeof(Other))) Thing built = Thing(7);
+struct Rooms
+{
+  alignas(i32(sizeof(Item))) static i32 room = 8;
+  alignas(i32(sizeof(Other))) static Thing built = Thing(9);
+};
+template<typename T>
+struct Many
+{
+  alignas(i32(sizeof(Item))) static T room = T(10);
+  alignas(i32(sizeof(Item))) static Thing built = Thing(11);
+};
+alignas(i32(sizeof(Item))) thread_local i32 perThread = 12;
+template<typename T>
+alignas(i32(sizeof(T))) i32 roomFor = 13;
+template<typename T>
+bool aligned(const T* at) { return reinterpret_cast<u64>(at) % sizeof(Item) == 0; }
+bool typeAligned(const u8* at) { return reinterpret_cast<u64>(at) % alignof(Item) == 0; }
+bool builtAligned(const Thing* at) { return reinterpret_cast<u64>(at) % sizeof(Other) == 0; }
