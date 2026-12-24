@@ -420,6 +420,11 @@ inline void recordMember(uint32_t scopeId, uint32_t symbol)
   takeName(memberName(scopeId, symbol));
 }
 
+// What methods(T) read, the list of a class's member functions: recorded as a name in the class's scope that no lookup asks for,
+// so that a function put into the class or taken out of it, or made private, finds what read the list
+// (GlobalScope::changedMethodsOf).
+constexpr uint32_t METHOD_LIST_SYMBOL = UINT32_MAX - 1;
+
 // Uses repeat less in a row than names (a walk asks for the types of the declarations it meets in
 // turn): the last 4096 the current unit recorded are remembered, by address and kind (a function's
 // declared type and its body run are two uses of one address).

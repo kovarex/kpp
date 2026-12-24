@@ -4622,6 +4622,20 @@ GlobalScope::ChangedName GlobalScope::changedNameOf(const VariableDecl* v)
   return out;
 }
 
+GlobalScope::ChangedName GlobalScope::changedMethodsOf(const Decl* c)
+{
+  return ChangedName{METHOD_LIST_SYMBOL, c->ownScope ? static_cast<const void*>(c->ownScope) : ChangedName::anyClass, true};
+}
+
+GlobalScope::ChangedName GlobalScope::changedNameOf(const UsingAliasDecl* a)
+{
+  ChangedName out{a->name, nullptr};
+  if (a->parent && a->parent->kind == NodeKind::ClassDecl)
+    out.classScope = a->parent->ownScope ? static_cast<const void*>(a->parent->ownScope) : ChangedName::anyClass;
+  out.memberOnly = out.classScope != nullptr;
+  return out;
+}
+
 GlobalScope::ChangedName GlobalScope::changedNameOf(const ClassDecl* c)
 {
   return ChangedName{c->name.empty() ? UINT32_MAX : c->name.last().symbol, nullptr};
@@ -5864,6 +5878,32 @@ void GlobalScope::unindexFunction(FunctionDecl* f)
   impl->forgetMergedOverloads();
 }
 
+void GlobalScope::Impl::takeOutEntry(const Decl* d, uint32_t symbol)
+{
+  Scope* scope = containerScope(d->parent, root);
+  Scope::Shard& shard = scope->shardFor(symbol);
+  std::lock_guard lock(shard.mutex);
+  auto it = shard.map.find(symbol);
+  if (it == shard.map.end())
+    return;
+  size_t before = it->second.size();
+  it->second.erase(std::remove_if(it->second.begin(), it->second.end(), [&](const Entry& e) { return e.decl == d; }), it->second.end());
+  entries -= before - it->second.size();
+  if (it->second.empty())
+    shard.map.erase(it);
+}
+
+void GlobalScope::Impl::forgetTyping(const Decl* d)
+{
+  if (Dependencies* type = d->typeDependencies.load(std::memory_order_acquire))
+  {
+    std::lock_guard l(type->mutex);
+    type->putBackRewrites();
+    type->list = DependencyList{};
+    type->tidied = true;
+  }
+}
+
 void GlobalScope::unindexMember(VariableDecl* v)
 {
   ++impl->indexVersion;
@@ -5875,22 +5915,42 @@ void GlobalScope::unindexMember(VariableDecl* v)
   }
   impl->specializationMembers.erase(v);
   if (v->name.parts.size() == 1)
-  {
-    uint32_t symbol = v->name.parts[0].symbol;
-    Scope* scope = containerScope(v->parent, impl->root);
-    Scope::Shard& shard = scope->shardFor(symbol);
-    std::lock_guard lock(shard.mutex);
-    if (auto it = shard.map.find(symbol); it != shard.map.end())
-    {
-      size_t before = it->second.size();
-      it->second.erase(std::remove_if(it->second.begin(), it->second.end(), [&](const Entry& e) { return e.decl == v; }), it->second.end());
-      impl->entries -= before - it->second.size();
-      if (it->second.empty())
-        shard.map.erase(it);
-    }
-  }
+    impl->takeOutEntry(v, v->name.parts[0].symbol);
   impl->forgetUnitsOf(v); // (its initializer's walk)
+  impl->forgetTyping(v); // (taken out with the alias its type names: unindexClass)
 }
+
+void GlobalScope::unindexAside(Decl* d)
+{
+  if (d->kind == NodeKind::UsingAliasDecl)
+  {
+    ++impl->indexVersion;
+    ++impl->aliasesVersion;
+    impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
+    impl->takeOutEntry(d, static_cast<UsingAliasDecl*>(d)->name);
+  }
+  impl->forgetUnitsOf(d);
+  impl->forgetTyping(d);
+}
+
+void GlobalScope::indexAside(const std::vector<Decl*>& added)
+{
+  if (std::none_of(added.begin(), added.end(), [](const Decl* d) { return d->kind == NodeKind::UsingAliasDecl; }))
+    return;
+  ++impl->indexVersion;
+  ++impl->aliasesVersion;
+  impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
+  std::vector<std::pair<Scope*, uint32_t>> names;
+  NotedEntries noting(&names);
+  for (Decl* d : added)
+    impl->indexDecl(d, containerScope(d->parent, impl->root));
+  for (Decl* d : added)
+    impl->classifyLambdasIn(d);
+  impl->sortAdded(names, {});
+  impl->forgetMergedOverloads();
+}
+
+void GlobalScope::forgetAliasNames() { ++impl->aliasesVersion; }
 
 void GlobalScope::unindexEnumerator(EnumDecl* e, EnumeratorDecl* en)
 {
@@ -6044,23 +6104,13 @@ void GlobalScope::unindexClass(ClassDecl* c)
   // declared type is no one's now, and one that read a name changed with it, its own class's in a pointer to it, would make the
   // edit a build from scratch, invalidateReaders' "the declared type of a data member ... read a changed function". What they
   // asked for was taken first: GlobalScope::instancesUsedBy.)
-  auto forgetTyping = [&](const Decl* d)
-  {
-    if (Dependencies* type = d->typeDependencies.load(std::memory_order_acquire))
-    {
-      std::lock_guard l(type->mutex);
-      type->putBackRewrites();
-      type->list = DependencyList{};
-      type->tidied = true;
-    }
-  };
   impl->forgetUnitsOf(c);
-  forgetTyping(c);
+  impl->forgetTyping(c);
   for (Decl* m : c->members)
     if (m)
     {
       impl->forgetUnitsOf(m);
-      forgetTyping(m);
+      impl->forgetTyping(m);
     }
   impl->forgetMergedOverloads();
 }

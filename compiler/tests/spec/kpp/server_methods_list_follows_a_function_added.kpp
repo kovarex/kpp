@@ -1,0 +1,325 @@
+// spec: a function put into a class, or made private, changes what `for constexpr (auto method : methods(T))` goes through in a function and in a template's instance of another file (until 2026-12-22 a compile server kept the list without the function added, silently, until the function that goes through it was edited too)
+// steps: incremental
+//--- step: two functions
+class Shape
+{
+public:
+  i32 first() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.x; return all; }
+  i32 second(i32 by) const { i32 all = 0; for (i32 i = 0; i < by; ++i) all += this.x; return all; }
+
+  i32 x = 1;
+};
+// expect: first() second(by) 2
+// expect: first second 2
+//--- file: list.kpp
+template<typename T>
+i32 countOf()
+{
+  i32 count = 0;
+  for constexpr (auto method : methods(T))
+  {
+    std::print(method.name, " ");
+    ++count;
+  }
+  return count;
+}
+
+i32 listed()
+{
+  i32 count = 0;
+  for constexpr (auto method : methods(Shape))
+  {
+    std::print(method.name, "(");
+    for (i32 i = 0; method.parameterNames[i] != nullptr; ++i)
+      std::print(method.parameterNames[i]);
+    std::print(") ");
+    ++count;
+  }
+  return count;
+}
+//--- file: start.kpp
+i32 main()
+{
+  std::println(listed());
+  std::println(countOf<Shape>());
+  return 0;
+}
+//--- step: one added
+class Shape
+{
+public:
+  i32 first() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.x; return all; }
+  i32 second(i32 by) const { i32 all = 0; for (i32 i = 0; i < by; ++i) all += this.x; return all; }
+
+  i32 third() const { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += this.x; return all; }
+
+  i32 x = 1;
+};
+// expect: first() second(by) third() 3
+// expect: first second third 3
+//--- file: list.kpp
+template<typename T>
+i32 countOf()
+{
+  i32 count = 0;
+  for constexpr (auto method : methods(T))
+  {
+    std::print(method.name, " ");
+    ++count;
+  }
+  return count;
+}
+
+i32 listed()
+{
+  i32 count = 0;
+  for constexpr (auto method : methods(Shape))
+  {
+    std::print(method.name, "(");
+    for (i32 i = 0; method.parameterNames[i] != nullptr; ++i)
+      std::print(method.parameterNames[i]);
+    std::print(") ");
+    ++count;
+  }
+  return count;
+}
+//--- file: start.kpp
+i32 main()
+{
+  std::println(listed());
+  std::println(countOf<Shape>());
+  return 0;
+}
+//--- step: a parameter renamed
+class Shape
+{
+public:
+  i32 first() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.x; return all; }
+  i32 second(i32 count) const { i32 all = 0; for (i32 i = 0; i < count; ++i) all += this.x; return all; }
+
+  i32 third() const { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += this.x; return all; }
+
+  i32 x = 1;
+};
+// expect: first() second(count) third() 3
+// expect: first second third 3
+//--- file: list.kpp
+template<typename T>
+i32 countOf()
+{
+  i32 count = 0;
+  for constexpr (auto method : methods(T))
+  {
+    std::print(method.name, " ");
+    ++count;
+  }
+  return count;
+}
+
+i32 listed()
+{
+  i32 count = 0;
+  for constexpr (auto method : methods(Shape))
+  {
+    std::print(method.name, "(");
+    for (i32 i = 0; method.parameterNames[i] != nullptr; ++i)
+      std::print(method.parameterNames[i]);
+    std::print(") ");
+    ++count;
+  }
+  return count;
+}
+//--- file: start.kpp
+i32 main()
+{
+  std::println(listed());
+  std::println(countOf<Shape>());
+  return 0;
+}
+//--- step: one made private
+class Shape
+{
+public:
+  i32 first() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.x; return all; }
+  i32 second(i32 count) const { i32 all = 0; for (i32 i = 0; i < count; ++i) all += this.x; return all; }
+
+private:
+  i32 third() const { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += this.x; return all; }
+
+public:
+  i32 x = 1;
+};
+// expect: first() second(count) 2
+// expect: first second 2
+//--- file: list.kpp
+template<typename T>
+i32 countOf()
+{
+  i32 count = 0;
+  for constexpr (auto method : methods(T))
+  {
+    std::print(method.name, " ");
+    ++count;
+  }
+  return count;
+}
+
+i32 listed()
+{
+  i32 count = 0;
+  for constexpr (auto method : methods(Shape))
+  {
+    std::print(method.name, "(");
+    for (i32 i = 0; method.parameterNames[i] != nullptr; ++i)
+      std::print(method.parameterNames[i]);
+    std::print(") ");
+    ++count;
+  }
+  return count;
+}
+//--- file: start.kpp
+i32 main()
+{
+  std::println(listed());
+  std::println(countOf<Shape>());
+  return 0;
+}
+//--- step: it is public again, another private
+class Shape
+{
+public:
+private:
+  i32 first() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.x; return all; }
+public:
+  i32 second(i32 count) const { i32 all = 0; for (i32 i = 0; i < count; ++i) all += this.x; return all; }
+
+  i32 third() const { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += this.x; return all; }
+
+  i32 x = 1;
+};
+// expect: second(count) third() 2
+// expect: second third 2
+//--- file: list.kpp
+template<typename T>
+i32 countOf()
+{
+  i32 count = 0;
+  for constexpr (auto method : methods(T))
+  {
+    std::print(method.name, " ");
+    ++count;
+  }
+  return count;
+}
+
+i32 listed()
+{
+  i32 count = 0;
+  for constexpr (auto method : methods(Shape))
+  {
+    std::print(method.name, "(");
+    for (i32 i = 0; method.parameterNames[i] != nullptr; ++i)
+      std::print(method.parameterNames[i]);
+    std::print(") ");
+    ++count;
+  }
+  return count;
+}
+//--- file: start.kpp
+i32 main()
+{
+  std::println(listed());
+  std::println(countOf<Shape>());
+  return 0;
+}
+//--- step: the private one taken out, with its label
+class Shape
+{
+public:
+  i32 second(i32 count) const { i32 all = 0; for (i32 i = 0; i < count; ++i) all += this.x; return all; }
+
+  i32 third() const { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += this.x; return all; }
+
+  i32 x = 1;
+};
+// expect: second(count) third() 2
+// expect: second third 2
+//--- file: list.kpp
+template<typename T>
+i32 countOf()
+{
+  i32 count = 0;
+  for constexpr (auto method : methods(T))
+  {
+    std::print(method.name, " ");
+    ++count;
+  }
+  return count;
+}
+
+i32 listed()
+{
+  i32 count = 0;
+  for constexpr (auto method : methods(Shape))
+  {
+    std::print(method.name, "(");
+    for (i32 i = 0; method.parameterNames[i] != nullptr; ++i)
+      std::print(method.parameterNames[i]);
+    std::print(") ");
+    ++count;
+  }
+  return count;
+}
+//--- file: start.kpp
+i32 main()
+{
+  std::println(listed());
+  std::println(countOf<Shape>());
+  return 0;
+}
+//--- step: one added before the others
+class Shape
+{
+public:
+  i32 zeroth(i32 of, i32 by) const { i32 all = of; for (i32 i = 0; i < by; ++i) all += this.x; return all; }
+  i32 second(i32 count) const { i32 all = 0; for (i32 i = 0; i < count; ++i) all += this.x; return all; }
+
+  i32 third() const { i32 all = 0; for (i32 i = 0; i < 3; ++i) all += this.x; return all; }
+
+  i32 x = 1;
+};
+// expect: zeroth(ofby) second(count) third() 3
+// expect: zeroth second third 3
+//--- file: list.kpp
+template<typename T>
+i32 countOf()
+{
+  i32 count = 0;
+  for constexpr (auto method : methods(T))
+  {
+    std::print(method.name, " ");
+    ++count;
+  }
+  return count;
+}
+
+i32 listed()
+{
+  i32 count = 0;
+  for constexpr (auto method : methods(Shape))
+  {
+    std::print(method.name, "(");
+    for (i32 i = 0; method.parameterNames[i] != nullptr; ++i)
+      std::print(method.parameterNames[i]);
+    std::print(") ");
+    ++count;
+  }
+  return count;
+}
+//--- file: start.kpp
+i32 main()
+{
+  std::println(listed());
+  std::println(countOf<Shape>());
+  return 0;
+}

@@ -784,4 +784,8 @@
   // reported with them. Its walk is never run again to take them back, as a changed body's is, so a
   // removed function's error stayed in every later build until the server ended (E, 2026-11-04).
   void forgetUnitsOf(const Decl* d);
+  // Forgets what typing a declaration taken out read: a changed name in its type is no one's declared type now.
+  void forgetTyping(const Decl* d);
+  // Takes d's entry of that name out of the scope it is in.
+  void takeOutEntry(const Decl* d, uint32_t symbol);
 

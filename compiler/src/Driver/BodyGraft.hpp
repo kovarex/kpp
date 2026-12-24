@@ -69,6 +69,25 @@
                         std::vector<Decl*>& containers, std::vector<DeclaredMember>* members = nullptr);
 
 
+  // An alias, a static_assert or a `;` alone a file declares in a namespace (its top level: no container) or a class, with
+  // whether a template encloses it. Not `super`, which the parser declares.
+  struct DeclaredAside
+  {
+    Decl* d;
+    Decl* container;
+    bool templated;
+  };
+
+
+  void collectAside(Span<Decl*> decls, Decl* container, bool inTemplate, std::vector<DeclaredAside>& out);
+
+
+  // Whether one can come or go with what reads its name found (an alias's), or with nothing but its own walk (a static_assert,
+  // a `;`): of a namespace or a class that is no template's, under no `when`; an alias that is no template's, for the whole
+  // program and not deprecated; a static_assert with no lambda in it (a lambda is numbered in its file).
+  bool plainAside(const DeclaredAside& d);
+
+
   // Points every node of a kept file at its new tokens: its declarations' nodes, and the copies
   // instances made of them (they index the file's tokens too); skip: nodes dropped with the old
   // version, staleSources: the declarations whose instances are copied anew (their old copies
@@ -119,6 +138,12 @@
       std::vector<EnumeratorDecl*> added;   // the new parse's
     };
     std::vector<EnumEdit> enumEdits;
+    // Aliases, static_asserts and a `;` alone, taken out and put in, each with its kept namespace or class (null: the top level).
+    std::vector<std::pair<Decl*, Decl*>> removedAside, addedAside;
+    // Where the edit put in, moved or took out an access label (`private:`), the classes it keeps, with the new parse's: a member's
+    // access is its label's. The kept members that have another one now (graftFunctions), with their class.
+    std::vector<std::pair<ClassDecl*, ClassDecl*>> classes;
+    std::vector<std::pair<Decl*, ClassDecl*>> accessChanged;
   };
 
 

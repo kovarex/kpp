@@ -16941,6 +16941,8 @@ auto GlobalScope::Impl::reflectedElementsOf(const Ty* cls, ReflectionList list, 
     if (!def)
       return false;
     Subst s = substFor(cls);
+    if (def->ownScope)
+      recordMember(def->ownScope->id, METHOD_LIST_SYMBOL);
     for (Decl* d : membersRead(def))
     {
       if (d->kind != NodeKind::FunctionDecl || !d->templateParams.empty() ||

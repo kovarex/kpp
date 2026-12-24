@@ -683,6 +683,12 @@ public:
   // list was read outside any recorded unit (an edit of it is then a build from scratch).
   void unindexMember(VariableDecl* v);
   void indexMembers(const std::vector<VariableDecl*>& added);
+  // The same for an alias of a namespace or a class; a static_assert or a `;` alone, which the index does not hold: what its walk
+  // read and reported is forgotten.
+  void unindexAside(Decl* d);
+  void indexAside(const std::vector<Decl*>& added);
+  // aliasNameOf's table is made again: an alias's access is another now.
+  void forgetAliasNames();
   bool membersReadOutsideUnits(const Decl* cls);
   bool indexFunctions(const std::vector<FunctionDecl*>& added);
   // A class taken out or put in whole (step 4: a plain class of a namespace added, removed or renamed, BodyGraft's plainClass;
@@ -781,6 +787,8 @@ public:
   uint32_t functionSymbolOf(const FunctionDecl* f);
   ChangedName changedNameOf(const FunctionDecl* f);
   ChangedName changedNameOf(const VariableDecl* v);
+  ChangedName changedNameOf(const UsingAliasDecl* a);
+  ChangedName changedMethodsOf(const Decl* c); // (a class's list of member functions, methods(T): one added, taken out or made private)
   ChangedName changedNameOf(const ClassDecl* c); // (a namespace's class: its name, read by every lookup of it)
   // The declarations whose walks read one of the names (nothing forgotten): the callers of an edited
   // function, whose code may hold its body (codegen inlines trivial functions).
