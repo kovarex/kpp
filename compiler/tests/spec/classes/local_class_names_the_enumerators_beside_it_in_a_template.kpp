@@ -1,0 +1,119 @@
+// spec: the enumerators of a plain enumeration that a function template's body declares, with a name or without, are what the body's later code names, before the program's constants of their names: in the member functions of a class beside it, its members' initializers, its constructor's, a default argument, a nested class, a lambda in a member function, a case, another enumeration's value, a constant evaluated at compile time
+// factorio: none; until 2026-12-24 the program's constant was taken, silently, in every kpp so far, and without one the name was "not declared"
+constexpr i32 First = 200;
+constexpr i32 Count = 100;
+template<i32 N>
+struct Fixed
+{
+  static constexpr i32 value = N;
+};
+
+template<typename T>
+i32 ofTemplate(T by)
+{
+  enum
+  {
+    First = 3,
+    Count = i32(sizeof(T)) + 3
+  };
+  enum class Next : i32
+  {
+    A = i32(Count) + 1
+  };
+  struct Own
+  {
+    struct Inner
+    {
+      i32 get() const { return i32(Count) * 10 + i32(First); }
+    };
+    i32 list[Count] = {};
+    i32 held = i32(Count);
+    i32 made;
+    constexpr Own()
+    : made(Count)
+    {
+    }
+    i32 get() const { return i32(Count); }
+    i32 called(i32 n = Count) const { return n; }
+    i32 inLambda() const
+    {
+      return [] { return i32(Count); }();
+    }
+    i32 chosen(i32 n) const
+    {
+      switch (n)
+      {
+        case First: return 1;
+        case Count: return 2;
+        default: return 3;
+      }
+    }
+    constexpr i32 early() const
+    {
+      i32 row[Count] = {};
+      return i32(sizeof(row)) / i32(sizeof(row[0]));
+    }
+  };
+  Own own;
+  std::println(own.held, " ", own.made, " ", own.get(), " ", own.called(), " ", own.inLambda(), " ", own.chosen(3), own.chosen(7), own.chosen(11), " ",
+               sizeof(own.list) / sizeof(i32), " ", typename Own::Inner().get(), " ", i32(Next::A), " ", Fixed<Own().early()>::value);
+  return i32(by);
+}
+
+template<typename T>
+struct Host
+{
+  T own = 1;
+  i32 run() const
+  {
+    enum Kind : u8
+    {
+      First = 5,
+      Count = u8(sizeof(T)) + 5
+    };
+    struct Row
+    {
+      Kind kind = Count;
+      i32 get() const { return i32(this.kind) * 100 + i32(First) * 10 + i32(this.kind == Count); }
+    };
+    return Row().get() + i32(this.own);
+  }
+};
+
+i32 ofLoop()
+{
+  i32 all = 0;
+  for constexpr (typename T : types<i32, i64>)
+  {
+    enum
+    {
+      Count = i32(sizeof(T))
+    };
+    struct Row
+    {
+      i32 get() const { return i32(Count) + 1; }
+    };
+    all = all * 100 + Row().get();
+  }
+  return all;
+}
+
+i32 main()
+{
+  i32 sum = ofTemplate(i32(1)) + ofTemplate(i64(2));
+  auto generic = [](auto by)
+  {
+    enum Kind
+    {
+      First = 2,
+      Count = i32(sizeof(by)) + 2
+    };
+    struct Row
+    {
+      i32 get() const { return i32(Count) * 10 + i32(First); }
+    };
+    return Row().get();
+  };
+  std::println(sum, " ", generic(i32(1)), " ", generic(i64(1)), " ", Host<i32>().run(), " ", Host<i64>().run(), " ", ofLoop(), " ", i32(Count) + i32(First));
+  return 0;
+}

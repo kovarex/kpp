@@ -86,8 +86,8 @@
   // That lambda; null for none.
   static LambdaExpr* initializerLambda(FunctionDecl* f, uint32_t at);
 
-  // What the body of the lambda l sees of its own head: its template parameters, and its init-captures and parameters too
-  // where variables are asked for.
+  // What the body of the lambda l sees of its own head: its template parameters, and its init-captures and parameters, all
+  // of them where variables are asked for, else those that hide something (pushNamesOf).
   static void pushLambdaNames(LambdaExpr* l, LocalStack& out, bool variables);
 
   // `using enum UndoActionDescription::Type;` in a block: the enumeration's enumerators, as locals
@@ -99,7 +99,10 @@
   // item that lookups try (LocalStack::usingDirective), as the walk has it: until 2026-12-02 code generation typed
   // `Vst::Ptr<i32, true>::made` after it without it, an instance's static member as one object shared by every instance,
   // silently (spec language/using_directive_in_a_body_names_a_class_template_qualifier).
-  // variables: the variables a block declares before `at` too (pushEnclosingLocals).
+  // variables: the variables a block or a statement's head declares before `at` too (pushEnclosingLocals). Without them, those
+  // that hide what a block around them declares: `enum { Count = 9 }; if (large) { constexpr i32 Count = 7; ... }` has the
+  // constant there. (Until 2026-12-24 a head's were not among them: `if (constexpr i32 Count = 7) { struct Own { i32 get() const {
+  // return Count; } }; ... }` read the program's Count, silently.)
   void collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalStack& out, int depth = 0, uint32_t element = 0, bool variables = false);
   // The locals that a walk of d on its own sees, d a declaration in a function's body (a member of a class or an enumeration
   // declared there, at any depth: a member function's body, a data member's default initializer, an enumerator's value), as
@@ -122,12 +125,18 @@
   // function template's `struct Inner { typedef Dest Own; ... };` was no constant, Dest being the function's parameter.
   LocalStack namesAround(Decl* d);
   // What block-scope declaration d names for the statements after it, as the walk has it (Walker::declareLocal): an alias
-  // or typedef, a local class or enumeration, a `using enum`'s enumerators, the declaration a using-declaration names (but
-  // a function's), a using-directive. Nothing for any other declaration: a variable is a local of the walk or the
-  // evaluation itself.
+  // or typedef, a local class or enumeration, the enumerators of a plain enumeration and of a `using enum`, the declaration a
+  // using-declaration names (but a function's), a using-directive. Nothing for any other declaration: a variable is a local of
+  // the walk or the evaluation itself. (Until 2026-12-24 a plain enumeration's were not: in a function template with `enum {
+  // Count = 7 };`, a member function of a class beside it read the program's Count, silently, or was refused where there is none;
+  // spec classes/local_class_names_the_enumerators_beside_it_in_a_template.)
   void pushVisibleLocalAlias(Decl* d, LocalStack& out);
-  // The mark of the element's copy of a `for constexpr` body that d is in (Decl::elementMark of d or the classes and
-  // enums around it), 0 for none.
+  // The names of d, a variable or a parameter: all of them where variables are asked for, else those that hide what out has
+  // under them of the blocks around it, for whoever asks for the types and constants of a body without its variables
+  // (collectVisibleLocalAliases), which finds that otherwise.
+  static void pushNamesOf(Decl* d, LocalStack& out, bool variables);
+  // The mark of the element's copy of a `for constexpr` body that d is in (Decl::elementMark of d or the declarations
+  // around it, a member function of a class declared there too), 0 for none.
   static uint32_t elementMarkAround(const Decl* d);
 
   void indexLocalTypes(Stmt* s, Scope* scope, FunctionDecl* f, std::unordered_map<uint32_t, std::vector<ClassDecl*>>* forward = nullptr);

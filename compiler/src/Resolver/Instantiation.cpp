@@ -4377,6 +4377,9 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out, uint32_t at) -
       const bool given = at != UINT32_MAX && (i == 0 || at > d->token) && (!f->endToken || at < f->endToken);
       // (around a generic lambda's: up to its body, whose declarations are those of the lambda's copy, LambdaExpr::bodyFunction)
       const uint32_t place = i > 0 && chain[i - 1]->kind == NodeKind::FunctionDecl ? chain[i - 1]->token : given ? at : d->token;
+      for (Decl* p : inBody ? f->params : Span<Decl*>{}) // (`i32 get(i32 Count)` of a class beside `enum { Count = 9 };`)
+        if (p && p->token < place)
+          pushNamesOf(p, out.params, false);
       inBody = inBody || i > 0;
       if (f->body && f->body->token < place)
         collectVisibleLocalAliases(f->body, place, out.params, 0, element);
