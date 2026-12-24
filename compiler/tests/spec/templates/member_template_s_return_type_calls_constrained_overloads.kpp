@@ -1,0 +1,70 @@
+// spec: a member template of a class template may name, in its trailing return type, a call that a constant parameter's type, a default or a requires clause decides ([temp.deduct] 5): it is decided for each call, by that call's arguments
+// found by Abseil's hash tables: "this constant in the type of key cannot be evaluated for ? = 0, so whether the call may take it is not known"
+// factorio: none; until 2026-12-24 a call of such a member was that error in every class template, unless a type parameter's default or a requires clause tells the overloads apart
+template<bool C>
+struct Pick {};
+
+template<>
+struct Pick<true> { using Type = i32; };
+
+template<typename P>
+struct Outer
+{
+  struct Reader
+  {
+    template<typename Key, std::EnableIf<std::isLvalueReference<Key>, i32> = 0>
+    static i64 key(Key&& k, i32) { return i64(k); }
+    template<typename Key>
+    static i16 key(Key&& k, char) { return i16(100 + k); }
+
+    template<typename Key, typename... Rest>
+    auto operator()(Key&& k, const Rest&...) const -> decltype(This::key(std::forward<Key>(k), 0)) { return This::key(std::forward<Key>(k), 0); }
+  };
+
+  template<typename Q>
+  struct Deep
+  {
+    template<typename Key, Pick<std::isSame<Key, Q>>::Type = 0>
+    static i64 key(Key k) { return i64(k) + i64(sizeof(P)); }
+    template<typename Key, Pick<!std::isSame<Key, Q>>::Type = 0>
+    static i16 key(Key k) { return i16(100 + k); }
+
+    template<typename Key>
+    static auto call(Key k) -> decltype(This::key(k)) { return This::key(k); }
+    template<typename Key>
+    auto method(Key k) const -> decltype(This::key(k) + 1) { return This::key(k) + 1; }
+    static auto lambda()
+    {
+      return []<typename Key>(Key k) -> decltype(This::key(k)) { return This::key(k); };
+    }
+  };
+
+  template<typename T, typename = std::EnableIf<(sizeof(T) > sizeof(P))>>
+  static i64 wide(T x) { return i64(x); }
+  template<typename T> requires (sizeof(T) <= sizeof(P))
+  static i16 wide(T x) { return i16(200 + x); }
+  template<typename T>
+  static auto width(T x) -> decltype(Outer::wide(x)) { return Outer::wide(x); }
+
+  // (as many as the call gives)
+  template<typename... Ts, std::EnableIf<(sizeof...(Ts) > 1), i32> = 0>
+  static i64 count(const Ts&... all) { return (i64(all) + ...); }
+  template<typename T>
+  static i16 count(const T& one) { return i16(300 + one); }
+  template<typename... Ts>
+  static auto counted(const Ts&... all) -> decltype(Outer::count(all...)) { return Outer::count(all...); }
+};
+
+i32 main()
+{
+  i32 number = 5;
+  Outer<i32>::Reader reader;
+  std::println(reader(3), " ", reader(number), " ", reader(number, 1.5), " ", sizeof(reader(3)), " ", sizeof(reader(number)));
+  using Deep = Outer<i32>::Deep<i32>;
+  Deep deep;
+  std::println(Deep::call(3), " ", Deep::call(i16(3)), " ", sizeof(Deep::call(3)), " ", sizeof(Deep::call(i16(3))), " ", deep.method(3), " ", deep.method(i16(3)));
+  std::println(Deep::lambda()(3), " ", Deep::lambda()(i16(3)));
+  std::println(Outer<i32>::width(i64(3)), " ", Outer<i32>::width(3), " ", Outer<i64>::width(i64(3)));
+  std::println(Outer<i32>::counted(1, 2, 3), " ", Outer<i32>::counted(4), " ", sizeof(Outer<i32>::counted(4)));
+  return 0;
+}
