@@ -1014,12 +1014,14 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
       // of its own, which the body has as kpp's pointer to a copy (a `byval` copy on the stack is
       // that pointer already); a result in registers is built in a slot of its own, returned from
       // there (emitReturnVoid); one in memory takes C's result slot, `sret`.
+      const Signature own = cDefinitionSignature(s, currentReturn, f); // (its header, which noteRequestDeclaration declares)
+      returnType = own.returnType;
       CRegisters left;
-      unsigned next = 0;
-      auto parameter = [&](const std::string& type)
+      size_t next = 0;
+      auto parameter = [&] // the next of the header's
       {
-        std::string pn = "%p" + std::to_string(next++);
-        append(params, (params.empty() ? "" : ", "), type, " ", pn);
+        std::string pn = "%p" + std::to_string(next);
+        append(params, (params.empty() ? "" : ", "), own.paramTypes[next++], " ", pn);
         return pn;
       };
       for (size_t i = 0; i < s.paramTypes.size(); ++i)
@@ -1032,10 +1034,9 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
           if (r.inMemory)
           {
             left.ints -= 1;
-            paramNames.push_back(parameter("ptr sret(" + llType(ret, f) + ")"));
+            paramNames.push_back(parameter());
             continue;
           }
-          returnType = cReturnType(r);
           cReturnParts = r.parts;
           cReturnOffsets = r.offsets;
           cReturnSize = r.size;
@@ -1045,20 +1046,20 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
         if (!pt || !isAggregate(pt))
         {
           cScalarArgument(pt, left);
-          paramNames.push_back(parameter(s.paramTypes[i]));
+          paramNames.push_back(parameter());
           continue;
         }
         CPassing p;
-        std::vector<std::string> passed = cArgumentTypes(pt, left, p, f);
+        cArgumentTypes(pt, left, p, f);
         if (p.inMemory)
         {
-          paramNames.push_back(parameter(passed[0])); // (`ptr byval(...)`, or Windows' pointer to a copy)
+          paramNames.push_back(parameter()); // (`ptr byval(...)`, or Windows' pointer to a copy)
           continue;
         }
         std::string copy = newObjectSlot(pt, f);
         for (size_t k = 0; k < p.parts.size(); ++k)
         {
-          std::string pn = parameter(passed[k]); // (with its attributes: Linux arm64's alignstack)
+          std::string pn = parameter(); // (with its attributes: Linux arm64's alignstack)
           storeCPart(copy, p.offsets[k], p.parts[k], pn, p.size - p.offsets[k]);
         }
         paramNames.push_back(copy);

@@ -106,6 +106,10 @@
     // MS x64's of 1, 2, 4 or 8 bytes. Its definition is then lowered as cDeclaration says.
     bool cStructsByValue(const Signature& s, const Ty* ret, Node* at);
 
+    // The signature that such a function's definition has: its result and parameters as its target's C passes them, a struct
+    // in registers by its parts. (Its paramTys are empty: a part is no parameter.)
+    Signature cDefinitionSignature(const Signature& s, const Ty* ret, Node* at);
+
     // The `ret` of a function whose result is void or in a slot: `ret void`, or for a C-callable
     // function's struct result in registers (cReturnParts) its parts loaded from the slot, returned.
     void emitReturnVoid();
