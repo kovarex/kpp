@@ -10,6 +10,7 @@
 #include "Parallel.hpp"
 #include "LineStarts.hpp"
 #include <array>
+#include <bit>
 #include <cctype>
 #include <climits>
 #include <set>
@@ -22,6 +23,7 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -34,6 +36,8 @@
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
 #if defined(_WIN32)
 extern "C" __declspec(dllimport) void __stdcall GetCurrentThreadStackLimits(unsigned long long* lowLimit, unsigned long long* highLimit);
@@ -191,19 +195,7 @@ inline RecordedName memberName(uint32_t scopeId, uint32_t symbol) { return (Reco
 inline uint32_t recordedSymbol(RecordedName n) { return uint32_t(n); }
 inline bool isMemberName(RecordedName n) { return (n >> 32) != 0; }
 
-struct DependencyList
-{
-  void tidy()
-  {
-    std::sort(names.begin(), names.end());
-    names.erase(std::unique(names.begin(), names.end()), names.end());
-    std::sort(uses.begin(), uses.end());
-    uses.erase(std::unique(uses.begin(), uses.end()), uses.end());
-  }
-
-  std::vector<RecordedName> names;
-  std::vector<std::pair<uint8_t, const void*>> uses;
-};
+#include "PackedReads.hpp"
 
 // A field of a parsed file's node as it was before a walk rewrote it (Walker::noteRewrite): its address and its bytes.
 struct Rewrite
@@ -221,7 +213,7 @@ void noteAskers(uint8_t program, Dependencies* unit, const DependencyList& part)
 // at once): each records into a list of its own, merged when its part of the work ends.
 struct Dependencies
 {
-  // A spin lock: a std::mutex is 80 bytes, in each of 400 k instance records, and the merges are short.
+  // A spin lock, of one byte: a std::mutex is 80, in each of 400 k instance records, and the merges are short.
   struct Lock
   {
     void lock() { while (held.exchange(true, std::memory_order_acquire)) std::this_thread::yield(); }
@@ -229,7 +221,6 @@ struct Dependencies
 
     std::atomic<bool> held{false};
   } mutex;
-  bool tidied = true; // (beside the lock: the record stays 64 bytes)
   // The program whose index of instances' askers this unit's requests go into (InstanceAskers: 0, none), and whether the unit
   // is a root of the instances' reach (a walk or a declared type: GlobalScope::dropUnusedInstances).
   uint8_t program = 0;
@@ -249,37 +240,45 @@ struct Dependencies
   bool mayHold(uint32_t any) const { return (bits.load(std::memory_order_relaxed) & any) != 0; }
   void add(DependencyList& part)
   {
-    if (part.names.empty() && part.uses.empty())
+    if (part.empty())
       return;
+    part.tidy();
     uint32_t added = 0;
     for (RecordedName n : part.names)
       added |= bitOf(n);
-    for (const auto& [kind, what] : part.uses)
+    for (uint64_t u : part.uses)
+    {
+      const auto [kind, what] = unpackedUse(u);
       added |= bitOf(kind, what);
+    }
     if (added & ~bits.load(std::memory_order_relaxed))
       bits.fetch_or(added, std::memory_order_relaxed);
     {
       std::lock_guard lock(mutex);
-      list.names.insert(list.names.end(), part.names.begin(), part.names.end());
-      list.uses.insert(list.uses.end(), part.uses.begin(), part.uses.end());
-      tidied = false; // tidied when read (a declared type nobody caches is computed, and merged, again and again)
+      if (list.empty())
+        list = PackedReads(part.names, part.uses);
+      else if (DependencyList now = list.unpacked(); !now.takesIn(part)) // (a declared type nobody caches is computed again and again)
+        list = PackedReads(now.names, now.uses);
     }
     if (program && !part.uses.empty())
       noteAskers(program, this, part);
   }
-  DependencyList& read()
-  {
-    if (!tidied)
-      list.tidy();
-    tidied = true;
-    return list;
-  }
   // Whether the unit asks for instance (kind: USE_Instance or USE_ClassInstance) as its list is now.
   bool asksFor(uint8_t kind, const void* instance)
   {
+    const uint64_t asked = packedUse(kind, instance);
     std::lock_guard lock(mutex);
-    const DependencyList& now = read();
-    return std::binary_search(now.uses.begin(), now.uses.end(), std::pair<uint8_t, const void*>{kind, instance});
+    for (auto use = list.uses().begin(); use != std::default_sentinel; ++use)
+      if (use.value >= asked)
+        return use.value == asked; // (they are sorted)
+    return false;
+  }
+  // Takes one use out of the list (under its mutex).
+  void forgetUse(uint8_t kind, const void* what)
+  {
+    DependencyList now = list.unpacked();
+    std::erase(now.uses, packedUse(kind, what));
+    list = PackedReads(now.names, now.uses);
   }
   void noteRewrite(void* at, size_t size)
   {
@@ -302,7 +301,8 @@ struct Dependencies
     rewrites.reset();
   }
 
-  DependencyList list;
+  // What it read, each name and use once, sorted.
+  PackedReads list;
   // What its walks rewrote of the nodes they own, in order (Walker::noteRewrite: a Text's pieces packed into one argument,
   // a call's arguments arranged by type, ...), in a compile server's build; null: nothing.
   std::unique_ptr<std::vector<Rewrite>> rewrites;
@@ -585,7 +585,7 @@ inline void recordUse(uint8_t kind, const void* what)
     return;
   recentUses->what[slot] = key;
   recentUses->unit[slot] = recordingUnit;
-  r->uses.push_back({kind, what});
+  r->uses.push_back(packedUse(kind, what));
 }
 
 #include "RecordInto.hpp"

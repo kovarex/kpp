@@ -14,8 +14,8 @@ void noteAskers(uint8_t program, Dependencies* unit, const DependencyList& part)
   InstanceAskers* index = instanceAskers[program].load(std::memory_order_acquire);
   if (!index)
     return;
-  for (const auto& [kind, what] : part.uses)
-    if (kind == USE_Instance || kind == USE_ClassInstance)
+  for (uint64_t u : part.uses)
+    if (const auto [kind, what] = unpackedUse(u); kind == USE_Instance || kind == USE_ClassInstance)
       index->note(unit, kind, what);
 }
 
@@ -1029,7 +1029,6 @@ GlobalScope::LayoutRecord::LayoutRecord(GlobalScope& scope, const Ty* key, bool 
   {
     std::lock_guard lock(deps->mutex);
     deps->list = {}; // (laid out again: what it read before is not what it reads now)
-    deps->tidied = true;
   }
   recording = std::make_unique<Recording>(deps);
 }
@@ -2076,7 +2075,7 @@ void GlobalScope::checkDeclarationConditions(const std::vector<std::unique_ptr<P
   {
     std::lock_guard lock(impl.conditionUnit.mutex);
     impl.conditionUnit.putBackRewrites();
-    impl.conditionUnit.list = DependencyList{};
+    impl.conditionUnit.list = {};
   }
   std::vector<ParsedFile*> with;
   for (const std::unique_ptr<ParsedFile>& f : files)
@@ -2755,8 +2754,7 @@ void GlobalScope::forgetTypesFromWalks(const std::vector<const Decl*>& decls)
       {
         std::lock_guard lock(deps->mutex);
         deps->putBackRewrites();
-        deps->list = DependencyList{};
-        deps->tidied = true;
+        deps->list = {};
       }
       impl->forgetErrorsOf({deps});
     }
@@ -4924,7 +4922,7 @@ void GlobalScope::reportUnusedFields(const std::vector<std::unique_ptr<ParsedFil
   {
     std::lock_guard lock(impl.fieldCheckUnit.mutex);
     impl.fieldCheckUnit.putBackRewrites();
-    impl.fieldCheckUnit.list = DependencyList{};
+    impl.fieldCheckUnit.list = {};
   }
   impl.fieldNamesChanged = false; // (read below: unusedFieldsStand)
   impl.fieldErrorsReported = 0;
@@ -5169,7 +5167,7 @@ bool GlobalScope::Impl::checkLateAsked(std::string& why, std::vector<const Decl*
       if ((a.record && typedUnchecked(*a.record)) || !lookedThrough.insert(&deps).second)
         continue;
       std::lock_guard lock(deps.mutex);
-      for (auto& [kind, what] : deps.list.uses)
+      for (auto [kind, what] : deps.list.uses())
       {
         LateAsked b{nullptr, nullptr, a.requestFile, a.requestToken, a.rootFile, a.rootToken};
         if (kind == USE_Instance)
@@ -5199,7 +5197,7 @@ bool GlobalScope::Impl::checkLateAsked(std::string& why, std::vector<const Decl*
     {
       {
         std::lock_guard lock(deps->mutex);
-        std::erase(deps->list.uses, std::pair<uint8_t, const void*>(USE_ClassInstance, b.instance));
+        deps->forgetUse(USE_ClassInstance, b.instance);
       }
       bool producer;
       Instantiation* made;
@@ -5244,8 +5242,7 @@ bool GlobalScope::Impl::checkLateAsked(std::string& why, std::vector<const Decl*
       {
         std::lock_guard lock(r.deps.mutex);
         r.deps.putBackRewrites();
-        r.deps.list = DependencyList{};
-        r.deps.tidied = true;
+        r.deps.list = {};
       }
       forgetErrorsOf({&r.deps});
       {
@@ -5308,7 +5305,7 @@ bool GlobalScope::Impl::takeLateAsked(std::string& why)
     Dependencies& deps = a.record ? a.record->deps : a.instance->deps;
     units.insert(&deps);
     std::lock_guard lock(deps.mutex);
-    for (auto& [kind, what] : deps.list.uses)
+    for (auto [kind, what] : deps.list.uses())
       if (kind == USE_Instance || kind == USE_ClassInstance)
       {
         LateAsked b;
@@ -5440,8 +5437,7 @@ void GlobalScope::forgetWalks(const ParsedFile& file)
         std::unique_ptr<Dependencies>& deps = it->second;
         std::lock_guard l(deps->mutex);
         deps->putBackRewrites(); // (the file's walks find it as written: Walker::noteRewrite)
-        deps->list = DependencyList{};
-        deps->tidied = true;
+        deps->list = {};
         units.insert(deps.get());
         walkedDecls.push_back(walkUnitDecl(key));
       }
@@ -5492,8 +5488,7 @@ void GlobalScope::forgetWalk(const FunctionDecl* f)
       std::unique_ptr<Dependencies>& deps = it->second;
       std::lock_guard l(deps->mutex);
       deps->putBackRewrites(); // (its walk finds it as written: Walker::noteRewrite)
-      deps->list = DependencyList{};
-      deps->tidied = true;
+      deps->list = {};
       units.insert(deps.get());
     }
   }
@@ -5534,7 +5529,7 @@ std::vector<const void*> GlobalScope::instancesWalkUses(const FunctionDecl* f)
   if (auto it = shard.map.find(key); it != shard.map.end())
   {
     std::lock_guard l(it->second->mutex);
-    for (auto& [kind, what] : it->second->list.uses)
+    for (auto [kind, what] : it->second->list.uses())
       if (kind == USE_Instance || kind == USE_ClassInstance)
         out.push_back(what);
   }
@@ -5573,7 +5568,7 @@ std::vector<const void*> GlobalScope::instancesWalksUse(const ParsedFile& file)
       {
         std::unique_ptr<Dependencies>& deps = it->second;
         std::lock_guard l(deps->mutex);
-        for (auto& [kind, what] : deps->list.uses)
+        for (auto [kind, what] : deps->list.uses())
           if (kind == USE_Instance || kind == USE_ClassInstance)
             out.push_back(what);
       }
@@ -5653,11 +5648,11 @@ namespace
   // lookups there reach the base), or in any class for a member whose class is not known.
   struct NameReaders
   {
-    bool reads(const DependencyList& l) const
+    bool reads(const PackedReads& l) const
     {
       if (!any())
         return false; // (no name changed: a body edit's; a list of millions is not walked for nothing)
-      for (RecordedName n : l.names)
+      for (RecordedName n : l.names())
         if (readsName(n))
           return true;
       return false;
@@ -6432,7 +6427,7 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       {
         drop.insert(record);
         std::lock_guard l(record->deps.mutex);
-        for (auto& [kind, what] : record->deps.list.uses)
+        for (auto [kind, what] : record->deps.list.uses())
           if (kind == USE_Instance || kind == USE_ClassInstance)
             askedByRemoved.push_back(what);
         continue;
@@ -6543,7 +6538,7 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
     oldCopyTypes(r);
     {
       std::lock_guard lock(r->deps.mutex);
-      for (auto& [kind, what] : r->deps.list.uses)
+      for (auto [kind, what] : r->deps.list.uses())
         if (kind == USE_Instance || kind == USE_ClassInstance)
           requestedBefore.insert(what);
     }
@@ -6551,8 +6546,7 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       // (what it reads is recorded anew)
       std::lock_guard lock(r->deps.mutex);
       r->deps.putBackRewrites();
-      r->deps.list = DependencyList{};
-      r->deps.tidied = true;
+      r->deps.list = {};
     }
     // Its errors go too: the check again reports what it still finds (in the new copy's body).
     impl->forgetErrorsOf({&r->deps});
@@ -6646,7 +6640,7 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
     for (Impl::InstanceRecord* r : stale)
     {
       std::lock_guard lock(r->deps.mutex);
-      for (auto& [kind, what] : r->deps.list.uses)
+      for (auto [kind, what] : r->deps.list.uses())
         requestedBefore.erase(what);
       if (requestedBefore.empty())
         break;
@@ -6996,7 +6990,10 @@ void GlobalScope::beginEdit()
   if (impl->placeReads.empty())
     impl->placeReads.swap(impl->recentPlaceReads); // (the first edit since the index was made)
   for (auto& [scope, reads] : impl->recentPlaceReads)
-    impl->placeReads[scope].add(reads.list);
+  {
+    DependencyList part = reads.list.unpacked();
+    impl->placeReads[scope].add(part);
+  }
   impl->recentPlaceReads.clear();
   impl->namesEdited.clear();
   impl->aliasesBefore = impl->aliasesVersion;
@@ -7150,8 +7147,7 @@ void GlobalScope::Impl::forgetTyping(const Decl* d)
   {
     std::lock_guard l(type->mutex);
     type->putBackRewrites();
-    type->list = DependencyList{};
-    type->tidied = true;
+    type->list = {};
   }
 }
 
@@ -7303,7 +7299,7 @@ void GlobalScope::forgetEnumerators(EnumDecl* e)
         {
           std::lock_guard l(deps->mutex);
           deps->putBackRewrites();
-          deps->list = DependencyList{};
+          deps->list = {};
         }
         impl->forgetErrorsOf({deps});
       }
@@ -7412,7 +7408,7 @@ std::vector<const void*> GlobalScope::instancesUsedBy(const std::vector<const De
   auto take = [&](Dependencies& deps)
   {
     std::lock_guard l(deps.mutex);
-    for (auto& [kind, what] : deps.list.uses)
+    for (auto [kind, what] : deps.list.uses())
       if (kind == USE_Instance || kind == USE_ClassInstance)
         out.push_back(what);
   };
@@ -7983,7 +7979,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
     std::lock_guard lock(d.mutex);
     if (names.reads(d.list))
       return true;
-    for (auto& [kind, what] : d.list.uses)
+    for (auto [kind, what] : d.list.uses())
       if ((kind == USE_DeclaredType && types.count(what)) || (kind == USE_RanBody && (ran.count(what) || (ofUnit && ranNow.count(what)))) ||
           (kind == USE_ClassMembers && lists.count(what)) || (kind == USE_Instance && deduced.count(what)))
         return true;
@@ -8034,7 +8030,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
             continue;
           std::lock_guard l(deps->mutex);
           bool reads = names.reads(deps->list);
-          for (auto& [kind, what] : deps->list.uses)
+          for (auto [kind, what] : deps->list.uses())
             if (kind == USE_DeclaredType)
               reads = reads || types.count(what);
             else if (kind == USE_Instance)
@@ -8082,7 +8078,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
       for (auto& [owner, deps] : impl->typeDependencyOwners)
       {
         std::lock_guard l(deps->mutex);
-        for (auto& [kind, what] : deps->list.uses)
+        for (auto [kind, what] : deps->list.uses())
           if (kind == USE_DeclaredType)
             readersOf[what].push_back({owner, deps});
       }
@@ -8110,7 +8106,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
         {
           std::lock_guard l(deps->mutex);
           deps->putBackRewrites();
-          deps->list = DependencyList{};
+          deps->list = {};
         }
         impl->forgetErrorsOf({deps});
       }
@@ -8219,10 +8215,11 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
       if ((!reading.empty() || deps->mayHold(wanted)) && key->decl && !lists.count(key->decl)) // (a class whose member list changed is laid out again as it is)
       {
         std::lock_guard l(deps->mutex);
-        const DependencyList& list = deps->read();
-        if (names.reads(list) || std::any_of(list.uses.begin(), list.uses.end(), [&](const auto& u)
-                                             { return (u.first == USE_DeclaredType && types.count(u.second)) || (u.first == USE_ClassMembers && lists.count(u.second)) ||
-                                                      (u.first == USE_Instance && reading.count(u.second)); }))
+        bool reads = names.reads(deps->list);
+        for (auto [kind, what] : deps->list.uses())
+          reads = reads || (kind == USE_DeclaredType && types.count(what)) || (kind == USE_ClassMembers && lists.count(what)) ||
+                  (kind == USE_Instance && reading.count(what));
+        if (reads)
         {
           if (!layouts)
             return fail("a class's layout read a changed name");
@@ -8245,7 +8242,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
       return placedAnew(scope);
   // (one that this edit put in found the edit's names, but may have read the type that an alias of a changed one had until now)
   for (auto& [scope, by] : impl->recentPlaceReads)
-    for (const auto& [kind, what] : by.list.uses)
+    for (auto [kind, what] : by.list.uses())
       if (kind == USE_DeclaredType && types.count(what))
         return placedAnew(scope);
   // Until 2026-12-29 a parameter told a type while nothing declared Mode, `template<Mode M> i32 count() { return i32(M); }`, stayed one
@@ -9001,7 +8998,7 @@ void GlobalScope::Impl::toldStand(DecidedAnew& anew)
   eachRecord([&](Dependencies& d)
   {
     std::lock_guard lock(d.mutex);
-    for (auto& [kind, what] : d.list.uses)
+    for (auto [kind, what] : d.list.uses())
       if (auto it = kind == USE_ClassMembers ? stale.find(what) : stale.end(); it != stale.end())
       {
         std::lock_guard l(foundMutex);
@@ -9210,7 +9207,7 @@ bool GlobalScope::decisionsStand(const Decisions& before, DecidedAnew& anew, std
     if (!d.mayHold(wanted))
       return;
     std::lock_guard lock(d.mutex);
-    for (auto& [kind, what] : d.list.uses)
+    for (auto [kind, what] : d.list.uses())
     {
       auto it = kind == USE_RanBody || kind == USE_DeclaredType ? ran.find(what) : ran.end();
       const Decl* walk = nullptr;
@@ -9455,7 +9452,7 @@ void GlobalScope::Impl::indexAskers()
     {
       Dependencies* unit = units[n];
       std::lock_guard l(unit->mutex);
-      for (auto& [kind, what] : unit->list.uses)
+      for (auto [kind, what] : unit->list.uses())
         if (kind == USE_Instance || kind == USE_ClassInstance)
           mine[&index->shardOf(what) - index->shards].push_back(Request{what, unit, kind});
     }
@@ -9662,12 +9659,11 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
           if (auto& [owner, deps] = impl->typeDependencyOwners[place]; !current.count(owner))
           {
             std::lock_guard l(deps->mutex);
-            for (auto& [kind, what] : deps->list.uses)
+            for (auto [kind, what] : deps->list.uses())
               if (isInstance(kind))
                 staleUses.push_back(what); // (a removed local's: `Boxed extra(2.5)`'s Boxed<double>)
             deps->putBackRewrites();
-            deps->list = DependencyList{}; // (taken now: its declaration is gone, a later edit has nothing to find in it)
-            deps->tidied = true;
+            deps->list = {}; // (taken now: its declaration is gone, a later edit has nothing to find in it)
           }
   }
   // (The instances of a closure the edit took out are looked for below also when no old request is gone: codegen alone made
@@ -9695,7 +9691,7 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
         continue; // (one taken out of the tables asks for nothing)
       Dependencies& d = *it->second.deps;
       std::lock_guard l(d.mutex);
-      for (auto& [kind, what] : d.list.uses)
+      for (auto [kind, what] : d.list.uses())
         if (isInstance(kind) && candidates.insert(what).second)
           pending.push_back(what);
     }
@@ -9986,7 +9982,7 @@ std::vector<GlobalScope::Impl::InstanceRecord*> GlobalScope::Impl::keptForCodege
     {
       InstanceRecord* const r = from[n];
       std::lock_guard lock(r->deps.mutex);
-      for (auto& [kind, what] : r->deps.list.uses)
+      for (auto [kind, what] : r->deps.list.uses())
         if (auto* asked = static_cast<InstanceRecord*>(const_cast<void*>(what)); kind == USE_Instance && going.count(asked))
         {
           if (noteAskers)
@@ -10064,7 +10060,7 @@ void GlobalScope::dropTypedInstances(const std::vector<TypedInstance>& instances
       }
       {
         std::lock_guard lock(r->deps.mutex);
-        for (auto& [kind, what] : r->deps.list.uses)
+        for (auto [kind, what] : r->deps.list.uses())
           if (kind == USE_Instance)
             if (auto* asked = static_cast<Impl::InstanceRecord*>(const_cast<void*>(what));
                 asked != r && asked->key && asked->left && !asked->generated.load(std::memory_order_relaxed))
@@ -10096,12 +10092,11 @@ GlobalScope::DependencyStats GlobalScope::dependencyStats()
   auto count = [&](Dependencies& d, size_t& units)
   {
     std::lock_guard lock(d.mutex);
-    DependencyList& list = d.list; // as recorded: tidying all of it would cost a second of resolve
-    if (list.names.empty() && list.uses.empty())
+    if (d.list.empty())
       return;
     ++units;
-    out.names += list.names.size();
-    out.uses += list.uses.size();
+    out.names += d.list.names().size();
+    out.uses += d.list.uses().size();
   };
   for (Impl::DeclDependencyShard& shard : impl->declDependencies)
   {
