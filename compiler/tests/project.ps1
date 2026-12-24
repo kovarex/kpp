@@ -1101,11 +1101,12 @@ if (Run 'outside')
 # named before it, is a one-file program, run as outside a project (it ran the project with the file
 # as an argument: the same command, another program, 2026-11-06), and one that is not there is an
 # error. Every other argument goes to the project's program: a file or directory of another kind, a
-# .kpp after the first argument, and any .kpp once a name has chosen the cell.
+# .kpp after the first argument, and any .kpp once a name has chosen the cell. `kpp release` is the project's
+# release build where a directory release stands there too (it built that directory, 2026-12-24), and .\release the directory.
 if (Run 'runfile')
 {
   $project = Join-Path $work 'runfile'
-  New-Item -ItemType Directory -Force "$project\src", "$project\sub", "$project\data" | Out-Null
+  New-Item -ItemType Directory -Force "$project\src", "$project\sub", "$project\data", "$project\release" | Out-Null
   Push-Location $project
   try
   {
@@ -1113,6 +1114,7 @@ if (Run 'runfile')
     Set-Content 'build.kpp' "void build(Project& project)`n{`n  project.executable(`"app`", {`"src`"});`n}"
     Set-Content 'src\main.kpp' ('int main' + $body.Replace('NAME', 'project').Replace('CODE', '0'))
     Set-Content 'hello.kpp' ('int main' + $body.Replace('NAME', 'file').Replace('CODE', '7'))
+    Set-Content 'release\other.kpp' ('int main' + $body.Replace('NAME', 'directory').Replace('CODE', '5'))
     Set-Content 'input.txt' 'data'
     foreach ($case in @(@('.', @('--run', 'hello.kpp', 'a', 'b'), 'file a b', 7),
                         @('.', @('--release', '--run', 'hello.kpp', 'a'), 'file a', 7),
@@ -1123,6 +1125,7 @@ if (Run 'runfile')
                         @('.', @('--run', 'a', 'hello.kpp'), 'project a hello.kpp', 0),
                         @('.', @('app', '--run', 'hello.kpp', 'a'), 'project hello.kpp a', 0),
                         @('.', @('debug', '--run', 'hello.kpp'), 'project hello.kpp', 0),
+                        @('.', @('release', '--run', 'a'), 'project a', 0),
                         @('.', @('--run'), 'project', 0)))
     {
       Push-Location $case[0]
@@ -1133,6 +1136,9 @@ if (Run 'runfile')
     # (through a compile server, as a command line without --no-server builds; StopTestServers ends it)
     $output = @(Kpp @('--run', 'hello.kpp', 'a', 'b'))
     if ($code -ne 7 -or $output[-1] -ne 'file a b') { Fail "kpp --run hello.kpp a b through a compile server: exit $code`n$($output -join "`n")" }
+    $output = @(Kpp @('.\release', '--exe', 'other.exe'))
+    if ($code -eq 0) { $output += @(& '.\other.exe' 'a'); $code = $LASTEXITCODE }
+    if ($code -ne 5 -or $output[-1] -ne 'directory a') { Fail "kpp .\release, a directory of sources: exit $code`n$($output -join "`n")" }
     $output = (Kpp @('--no-server', '--run', 'missing.kpp', 'a')) -join "`n"
     if ($code -ne 2 -or $output -notmatch 'missing\.kpp not found') { Fail "kpp --run missing.kpp in a project: exit $code`n$output" }
   }

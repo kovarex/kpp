@@ -311,7 +311,8 @@ void build(Project& project)
   ```
 
   debug is the default and may be written out (`--debug` and `--release` say the same). A file or directory given on
-  the command line still means a plain build of those sources, with no build.kpp.
+  the command line still means a plain build of those sources, with no build.kpp; but `kpp release` is the project's
+  release build where a directory `release` stands beside build.kpp too, and `kpp ./release` a build of that directory.
 - **Targets.** `project.executable(name, roots)` is one program. It gets the project's settings and libraries, plus
   its own. Each target is a whole program: two executables from one `src/` share the front end through the server,
   but each generates its own code. `exclude` leaves files out, so each program has exactly one `main`.
@@ -372,7 +373,8 @@ compiler/src/Project/ and projectlib/Project.kpp; tests/project.ps1 in run_tests
     `kpp new --help` prints its usage; any other argument that starts with `-`, and a second directory, is an error
     that writes nothing.
 
-  An argument that is an existing file or directory makes it a plain build of those sources.
+  An argument that is an existing file or directory makes it a plain build of those sources, unless it is `debug` or
+  `release`: these are configurations.
 - **How build.kpp runs.** kpp runs `kpp --run-build matrix` on build.kpp, projectlib and a generated
   `build\kpp\settings.kpp` (the `--set` values and the project's name), through the compile server. The interpreter
   (GlobalScope::runBuild) default-constructs a Project, runs build(project) and then projectlib's
@@ -1344,8 +1346,8 @@ void configure(Cell& cell)
   No target: every target; no configuration: debug. Several names build every cell they make;
   `--debug` and `--release` still mean `debug` and `release`. `kpp --test [names]` runs the tests
   of those targets and libraries in those configurations. A name that is also an existing file or
-  directory is still a plain build of those sources, so a target is best not named like a
-  directory (`tests`).
+  directory is still a plain build of those sources, but for `debug` and `release`, so a target is best not
+  named like a directory (`tests`).
 - **Outputs** go to `build/<configuration>/<target>.exe` (`build/<configuration>/<target>` for Linux and
   FreeBSD, whose programs have no extension), with kpp's object cache beside it. A cell's
   kpp arguments differ from every other cell's (its configuration's options and constants, its

@@ -97,7 +97,8 @@ int runProject(int argc, char** argv, CompileFunction compile)
   if (root.empty())
     return notAProject;
   // A project's command line names targets and configurations, never sources: an argument that is
-  // an existing file or directory makes it a plain build of those sources. So does a .kpp file right
+  // an existing file or directory makes it a plain build of those sources (but not debug and release, the
+  // configurations of every project: `kpp ./release` names a directory release). So does a .kpp file right
   // after --run while no target or configuration is named: `kpp --run hello.kpp a b` runs the file, as
   // outside a project (or says it is not there), and only `kpp app --run hello.kpp` gives it to app.
   Request request;
@@ -185,7 +186,7 @@ int runProject(int argc, char** argv, CompileFunction compile)
       for (int v = 0; v < values; ++v)
         request.passed.push_back(argv[++i]);
     }
-    else if (fs::exists(arg, ec))
+    else if (arg != "debug" && arg != "release" && fs::exists(arg, ec))
       return notAProject;
     else
       request.names.push_back(arg);
