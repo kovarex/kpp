@@ -107,6 +107,22 @@ struct ElementRewrites : Rewrites
   ElementRewrites& operator=(const ElementRewrites&) = delete;
 };
 
+// While code generation emits the nodes of lambda, one of the copies that have its closure: a name in them that is looked up
+// with the closure as its context (GlobalScope::evaluate, typeOfAstIn) finds what these nodes declare, not what the ones
+// that the closure names (ClassDecl::lambda) do. In a `for constexpr` they are two: the loop emitted has the body of the
+// element's own in place, the other one the body as it is written, whose `enum class Own : X` has no underlying type.
+struct EmittedLambda
+{
+  explicit EmittedLambda(const LambdaExpr* l) : lambda(l), around(innermost) { innermost = this; }
+  ~EmittedLambda() { innermost = around; }
+  EmittedLambda(const EmittedLambda&) = delete;
+  EmittedLambda& operator=(const EmittedLambda&) = delete;
+
+  const LambdaExpr* const lambda;
+  const EmittedLambda* const around;
+  static inline thread_local const EmittedLambda* innermost = nullptr;
+};
+
 // Whether an expression names an object that outlives the expression (an lvalue): a variable or
 // parameter (a named rvalue reference included), a field, an element of an array or pointer, a
 // dereference, and the built-in operators C++ makes lvalues of a scalar: a prefix increment or

@@ -1088,6 +1088,7 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
     }
   }
   bodyNow = l->body;
+  EmittedLambda nodes(l);
   static const TemplateArgs noArgs;
   FunctionDecl* callOperator = l->isNoexcept ? global.closureCallOperator(types.unqualified(t)) : nullptr;
   noexceptLambdaBody = callOperator && global.isNoexcept(callOperator, args ? *args : noArgs) ? l->body : nullptr;

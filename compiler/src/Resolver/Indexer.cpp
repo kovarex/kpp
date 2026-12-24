@@ -823,7 +823,13 @@ auto GlobalScope::Impl::collectLambdaBodyAliases(Decl* context, uint32_t at, Loc
 {
   if (!context || context->kind != NodeKind::ClassDecl || !static_cast<ClassDecl*>(context)->isClosure)
     return;
-  LambdaExpr* l = static_cast<ClassDecl*>(context)->lambda;
+  const LambdaExpr* l = static_cast<ClassDecl*>(context)->lambda;
+  for (const EmittedLambda* e = EmittedLambda::innermost; e; e = e->around)
+    if (e->lambda->closure == context)
+    {
+      l = e->lambda;
+      break;
+    }
   if (!l)
     return;
   pushLambdaNames(l, at, out);
