@@ -16832,7 +16832,7 @@ auto GlobalScope::Impl::reflectedElementsOf(const Ty* cls, ReflectionList list, 
     ClassDecl* def = classDefinition(cls);
     if (!def)
       return false;
-    Subst s = cls->args.empty() ? Subst{} : substFor(cls);
+    Subst s = substFor(cls);
     for (Decl* d : membersRead(def))
     {
       if (d->kind != NodeKind::FunctionDecl || !d->templateParams.empty() ||
@@ -16857,7 +16857,7 @@ auto GlobalScope::Impl::reflectedElementsOf(const Ty* cls, ReflectionList list, 
     ClassDecl* u = Walker::typedUnionOf(cls);
     if (!u)
       return false;
-    Subst s = cls->args.empty() ? Subst{} : substFor(cls);
+    Subst s = substFor(cls);
     for (Decl* alt : u->alternatives)
     {
       bool isVoid = alt->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(alt)->voidAlternative;
@@ -16878,7 +16878,7 @@ auto GlobalScope::Impl::reflectedElementsOf(const Ty* cls, ReflectionList list, 
         return false;
     }
   }
-  Subst s = cls->args.empty() ? Subst{} : substFor(cls);
+  Subst s = substFor(cls);
   for (Decl* d : membersRead(def))
     if (d->kind == NodeKind::VariableDecl && !(d->flags & (DF_Static | DF_Typedef)) && !static_cast<VariableDecl*>(d)->name.empty())
       out.push_back(types.member(declaredTypeOf(d, s.pairs.empty() ? nullptr : &s, 0), d, cls));

@@ -11064,7 +11064,7 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
     std::optional<int64_t> v = impl.constEval(first, ctx());
     if (!v || *v < 0 || size_t(*v) >= def->alternatives.size() || static_cast<VariableDecl*>(def->alternatives[size_t(*v)])->voidAlternative)
       return;
-    Subst s = c->args.empty() ? Subst{} : impl.substFor(c);
+    Subst s = impl.substFor(c);
     const Ty* alternative = impl.declaredTypeOf(def->alternatives[size_t(*v)], s.pairs.empty() ? nullptr : &s, 0);
     checkConstruction(alternative, Span<Expr*>{args.data + 1, uint32_t(args.size() - 1)}, at);
     return;
@@ -24433,7 +24433,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
             // `operator<<(Out&, void)`; `u[Stop] = void()` sets it (typeOfBinaryOperator).
             return record(e, types.voidType());
           }
-          Subst s = b->args.empty() ? Subst{} : impl.substFor(b);
+          Subst s = impl.substFor(b);
           const Ty* alt = impl.declaredTypeOf(u->alternatives[size_t(*v)], s.pairs.empty() ? nullptr : &s, 0);
           if (!alt || !alt->isKnown())
             return record(e, types.unknown());

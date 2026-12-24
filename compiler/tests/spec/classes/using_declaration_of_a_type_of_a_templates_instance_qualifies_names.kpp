@@ -1,0 +1,31 @@
+// spec: a using-declaration in a class of an enumeration, a class or an alias that a class template or a template parameter has (`using typename Base::Kind;`, `using typename T::Kind;`) names it as a type and before `::`, in each instance the one that the arguments give
+// found by a test of the names of a function's classes for the conversion of Eigen ("'Kind::two' is not declared", "the member kind has an unknown type")
+struct Same { enum class Kind { one = 1, two = 2 }; enum Open { oa = 4, ob = 5 }; struct Part { i32 u = 9; static constexpr i32 k = 6; enum { size = 7 }; static i32 made() { return 30; } }; using Num = i64; };
+template<typename T> struct Kept { T kept; using Item = T; enum class Kind { one = 1, two = 2 }; enum Open { oa = 4, ob = 5 }; struct Part { T t; i32 u; static constexpr i32 k = 6; enum { size = 7 }; }; };
+template<> struct Kept<i8> { enum class Kind { one = 10, two = 20 }; enum Open { oa = 40, ob = 50 }; struct Part { static constexpr i32 k = 60; enum { size = 70 }; }; };
+struct Plain : Kept<i32> { using Kept<i32>::Kind; using Base = Kept<i32>; using Base::Open; using Base::Part; i32 all() const { return i32(Kind::two) + i32(Open::ob) * 10 + Part::k * 100 + i32(Part::size) * 1000 + i32(sizeof(Part)) * 10000; } };
+struct Special : Kept<i8> { using Kept<i8>::Kind; using Base = Kept<i8>; using Base::Open; using Base::Part; i32 all() const { return i32(Kind::two) + i32(Open::ob) * 10 + Part::k * 100 + i32(Part::size) * 1000; } };
+template<typename D> struct Of : Kept<D> { using Base = Kept<D>; using typename Base::Kind; using typename Kept<D>::Open; using typename Base::Part; Kind kind = Kind::two; i32 all() const { return i32(this.kind) + i32(Kind::one) * 10 + i32(Open::ob) * 100 + Part::k * 10000 + i32(Part::size) * 1000000; } };
+template<typename D> struct Further : Of<D> { using typename Of<D>::Kind; using typename Of<D>::Part; i32 more() const { return i32(Kind::two) + Part::k * 100 + i32(Further::Kind::one) * 10000; } };
+template<typename D> i32 named() { return i32(Of<D>::Kind::two) + i32(Further<D>::Kind::two) * 100 + Further<D>::Part::k * 10000; }
+// A member of the class that a parameter is.
+template<typename T> struct Mixed : T
+{
+  using typename T::Kind; using typename T::Part; using typename T::Num;
+  Kind kind = Kind::two; Part part; Num num = 5;
+  i32 all() const { return i32(this.kind) + i32(Kind::one) * 10 + Part::k * 100 + i32(Part::size) * 1000 + Part::made() * 10000 + i32(sizeof(Num)) * 1000000 + i32(this.num) * 10000000 + this.part.u * 100000000; }
+  Kind other() const;
+};
+template<typename T> auto Mixed<T>::other() const -> Kind { return Kind::one; }
+template<typename T> i32 local()
+{
+  using Mine = T;
+  struct Inner : Mine { using Base = Mine; using typename Base::Kind; using typename Mine::Part; Kind kind = Kind::one; i32 all() const { return i32(this.kind) + i32(Kind::two) * 10 + i32(sizeof(Part)) * 100 + Part::k * 10000 + i32(Part::size) * 100000; } };
+  return Inner().all();
+}
+i32 main()
+{
+  std::println(Plain().all(), " ", Special().all(), " ", Of<i32>().all(), " ", Of<i8>().all());
+  std::println(Further<i32>().more(), " ", Further<i8>().more(), " ", named<i32>(), " ", named<i8>());
+  std::println(Mixed<Same>().all(), " ", i32(Mixed<Same>().other()), " ", i32(Mixed<Same>::Kind::two), " ", local<Same>());
+}

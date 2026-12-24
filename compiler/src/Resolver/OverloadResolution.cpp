@@ -285,8 +285,13 @@ auto GlobalScope::Impl::isBaseClass(const Ty* base, const Ty* derived) -> bool
     return derived->kind == TyKind::Class && !types.isDependent(derived) && derivesFrom(derived, base);
   Scope* in = classScopeOf(base), *cls = classScopeOf(derived);
   // The scopes link a class template by the bases of its primary, whatever specialization of it a base is (`struct Far :
-  // Impl<i32, bool>` beside `Impl<A, bool>`): with one on the way the bases as types say it (where the arguments are known).
-  auto told = [&](const Ty* t) { return !types.isDependent(t) && t->decl && (!t->args.empty() || (t->decl->templateParams.empty() && outsideTemplates(t->decl))); };
+  // Impl<i32, bool>` beside `Impl<A, bool>`): with one on the way the bases as types say it (where the arguments are known, a
+  // class's of a function's instance as that instance's).
+  auto told = [&](const Ty* t)
+  {
+    return !types.isDependent(t) && t->decl &&
+           (!t->args.empty() || (t->decl->templateParams.empty() && (outsideTemplates(t->decl) || instanceSubstOf(t->decl))));
+  };
   const bool linked = isBaseScope(in, cls);
   if (linked && !(told(base) && told(derived) && (replaceableBySpecialisation(in->owner) || replaceableBefore(cls, in, 0))))
   {
