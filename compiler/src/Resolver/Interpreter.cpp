@@ -3947,7 +3947,10 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     friendOf(argTypes);
     callersStay();
   }
-  LocalStack params(f);
+  // (with what the functions around f declare, where a function's body declares f's class: until 2026-12-23 `Table::count` in a
+  // member function run at compile time was the program's Table's, beside the function's own `using Table = ...;`, silently;
+  // so in the calls below, a constructor and a lambda. spec templates/body_run_at_compile_time_names_the_types_of_the_function_around_it)
+  LocalStack params = namesAround(f);
   for (const Subst::Pair& p : bound.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
   if (!constBindTemplate(f, given, c, values, ctx, depth, bound, params, &categories, &elementTypes))
@@ -4214,7 +4217,7 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
     return std::nullopt;
   if (place)
     held = constRead(*place);
-  LocalStack params(f);
+  LocalStack params = namesAround(f);
   for (const Subst::Pair& p : bound.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
   for (Decl* p : effectiveParams(f->parent && f->parent->kind == NodeKind::ClassDecl ? f->parent : nullptr))
@@ -4527,7 +4530,7 @@ auto GlobalScope::Impl::constCallPlace(FunctionDecl* f, const Subst& subst, cons
   // where it is, its reference result kept as a place.
   if (!constDefinition(f) || depth > 512)
     return std::nullopt;
-  LocalStack params(f);
+  LocalStack params = namesAround(f);
   for (const Subst::Pair& p : subst.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
   TypeContext fctx = contextOf(f, params, subst.empty() ? nullptr : &subst);
@@ -4677,7 +4680,7 @@ auto GlobalScope::Impl::constCallOn(FunctionDecl* f, const Subst& subst, const s
 {
   if (!constDefinition(f))
     return std::nullopt;
-  LocalStack params(f);
+  LocalStack params = namesAround(f);
   for (const Subst::Pair& p : subst.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
   TypeContext fctx = contextOf(f, params, subst.empty() ? nullptr : &subst);
@@ -10552,7 +10555,7 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   const Ty* instanceTy = nullptr;
   Subst instance;
   // (where the lambda is written, its names and its file's private ones, whoever calls it; none of the caller's locals)
-  LocalStack instanceParams = l->closure ? LocalStack(l->closure) : localsOf(ctx).withoutLocals();
+  LocalStack instanceParams = l->closure ? namesAround(l->closure) : localsOf(ctx).withoutLocals();
   if (!l->templateParams.empty())
   {
     // (Its own parameters the closure type's lambda's, as codegen keys the instance: lambdaOf.)
@@ -10839,7 +10842,7 @@ auto GlobalScope::Impl::constCallThrough(const ConstValue& fn, CallExpr* c, cons
   std::vector<const Ty*> elementTypes;
   if (!constArguments(c->args, ctx, depth, values, &places, &categories, &elementTypes, &parameters))
     return std::nullopt;
-  LocalStack params(f);
+  LocalStack params = namesAround(f);
   for (const Subst::Pair& p : bound.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
   pushLocalAliases(f->body ? f->body : (constDefinition(f) ? constDefinition(f)->body : nullptr), params);
@@ -10917,7 +10920,7 @@ auto GlobalScope::Impl::constEnumConstruct(const Ty* t, const std::vector<ConstV
   if (!def || !def->body || def->params.size() != ctor->params.size() || !ctor->templateParams.empty())
     return none("its body is not where the constant evaluation sees it");
   depth = 0; // as a function's body (constRun): the call guard bounds the chain
-  LocalStack params(ctor), declaredParams(ctor);
+  LocalStack params = namesAround(ctor), declaredParams = params;
   TypeContext fctx = contextOf(ctor, params, nullptr, def);
   TypeContext declared = contextOf(ctor, declaredParams, nullptr); // (the default arguments written in the enum)
   std::vector<ConstBinding> env;
@@ -11029,7 +11032,7 @@ auto GlobalScope::Impl::constEnumMethod(FunctionDecl* f, ConstValue& self, const
     ranOwnBodies.insert(def);
   }
   depth = 0; // as a function's body (constRun): the call guard bounds the chain
-  LocalStack params(f), declaredParams(f);
+  LocalStack params = namesAround(f), declaredParams = params;
   TypeContext fctx = contextOf(f, params, nullptr, def);
   TypeContext declared = contextOf(f, declaredParams, nullptr); // (the default arguments written in the enum)
   std::vector<ConstBinding> env;
@@ -11122,7 +11125,7 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
     return std::nullopt;
   }
   const Subst& subst = own ? *own : layout->subst;
-  LocalStack params(declared ? declared : ctor);
+  LocalStack params = namesAround(declared ? declared : ctor);
   for (const Subst::Pair& p : subst.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
   pushLocalAliases(ctor->body, params);
