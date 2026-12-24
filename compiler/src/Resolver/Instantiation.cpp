@@ -1003,10 +1003,10 @@ auto GlobalScope::Impl::qualifierSubst(const QualifiedName& name, const TypeCont
   // The qualifier as a type: `Vector<int>::`, or `VT::` with `using VT = Vector<int>`.
   QualifiedName prefix = name;
   prefix.parts.count -= 1;
-  // `std::Conditional<C, A<T>, B<T>>::make(x)`, a member of the class the trait gives (`::Type` is the trait's own):
-  // under that class's arguments (until 2026-12-21 none: no constant).
-  if (auto* of = foundIn && foundIn->owner && foundIn->owner->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(foundIn->owner) : nullptr;
-      of && !(of->file && of->file->isLibrary && !of->name.empty() && of->name.last().symbol == prefix.last().symbol) &&
+  // `std::Conditional<C, A<T>, B<T>>::make(x)`, a member of the class or the enumeration the trait gives (`::Type` is the
+  // trait's own): under that class's arguments (until 2026-12-21 none: no constant).
+  auto* of = foundIn && foundIn->owner && foundIn->owner->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(foundIn->owner) : nullptr;
+  if (foundIn && !(of && of->file && of->file->isLibrary && !of->name.empty() && of->name.last().symbol == prefix.last().symbol) &&
       typeTraitPart(prefix, ctx.scope, ctx.locals, depth + 1))
   {
     NamedType written{};
@@ -1014,11 +1014,11 @@ auto GlobalScope::Impl::qualifierSubst(const QualifiedName& name, const TypeCont
     written.name = prefix;
     const Ty* q = convertType(&written, ctx, depth + 1);
     q = q ? types.unqualified(types.stripRef(q)) : nullptr;
-    if (q && q->kind == TyKind::Class && !types.isDependent(q))
+    if (q && (q->kind == TyKind::Class || q->kind == TyKind::Enum) && !types.isDependent(q))
     {
       if (qualifierOut)
         *qualifierOut = q;
-      return memberSubst(q, foundIn, depth);
+      return q->kind == TyKind::Enum ? substFor(q) : memberSubst(q, foundIn, depth);
     }
   }
   Lookup l = lookupQualified(prefix, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
@@ -3140,12 +3140,29 @@ auto GlobalScope::Impl::sizeofOperandDecl(NamedType* n, const TypeContext& ctx, 
       *of = memberSubst(named, member.foundIn, depth + 1);
     return member.decl;
   };
+  // (a member that n names through its class, `sizeof(Held<T>::value)`: of that class's instance; and one of the class around
+  // the code, in an expansion's pattern: of the instance with its packs whole)
+  auto declared = [&](Decl* r) -> Decl*
+  {
+    if (!of || !r || (r->kind != NodeKind::VariableDecl && r->kind != NodeKind::EnumeratorDecl) || (r->flags & DF_Typedef))
+      return r;
+    if (n->name.qualified())
+      *of = qualifierSubst(n->name, ctx, depth + 1, lexicalScopeOf(r->kind == NodeKind::EnumeratorDecl ? r->parent : r));
+    else
+    {
+      const Span<Decl*> own = classParamsOf(r);
+      Subst whole;
+      if (withPacksWhole(ctx, whole, &own) == &whole)
+        *of = whole;
+    }
+    return r;
+  };
   if (Decl* r = n->resolved; r && !qualifiedUnder && !(r->kind == NodeKind::UsingNameDecl && r->parent && r->parent->kind == NodeKind::ClassDecl))
   {
     if (under && (r->kind == NodeKind::EnumeratorDecl || (r->kind == NodeKind::VariableDecl && r->parent && r->parent->kind == NodeKind::ClassDecl)))
       if (Decl* member = declaredByUsing(lookupTypeName(n, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex)))
         return member;
-    return throughUsing(r, 0);
+    return declared(throughUsing(r, 0));
   }
   if (n->name.empty())
     return nullptr;
@@ -3158,7 +3175,7 @@ auto GlobalScope::Impl::sizeofOperandDecl(NamedType* n, const TypeContext& ctx, 
   }
   Lookup l = lookupTypeName(n, ctx.scope, locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
   if (l.ambiguousWith || !l.decl || l.decl->kind != NodeKind::UsingNameDecl || !l.foundIn || l.foundIn->kind != ScopeKind::Class)
-    return l.ambiguousWith ? nullptr : throughUsing(l.decl, 0);
+    return l.ambiguousWith ? nullptr : declared(throughUsing(l.decl, 0));
   if (Decl* member = declaredByUsing(l))
     return member;
   std::vector<Entry> functions;
@@ -3235,9 +3252,11 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       // name is no type (the walk's error), and `resolved` is what the walk of the name's own declaration
       // wrote, which another thread asks for before or after it (a base clause's `CHAINABLE_OBJ`, a `const
       // auto` of a class: until 2026-11-29 the class or no base, OpenTTD's Squirrel by the thread count).
+      // (An enumerator's too, whose size is its enumeration's: until 2026-12-22 no type, so that `requires { sizeof(T::Row); }`
+      // was not met, silently.)
       Subst of;
       if (Decl* r = n->sizeofOperand ? sizeofOperandDecl(n, ctx, depth, &of) : nullptr;
-          r && (r->kind == NodeKind::ParamDecl || (r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef))))
+          r && (r->kind == NodeKind::ParamDecl || r->kind == NodeKind::EnumeratorDecl || (r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef))))
         if (const Ty* vt = sizeofOperandType(r, n, of.pairs.empty() ? ctx.subst : &of, ctx.locals, depth + 1); vt && vt->isKnown() && !containsAuto(vt))
           return vt;
       if (const NamePart* part = typeTraitPart(n->name, ctx.scope, ctx.locals, depth))

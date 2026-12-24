@@ -1653,7 +1653,7 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       // enumeration's int's). The name is what the walk found, or where it has not run yet what its lookup
       // finds (sizeofOperandDecl): a function parameter in a trailing requires clause (`requires (sizeof(v) <= 4)`,
       // pushFunctionParams) or in a trailing return type.
-      Subst qualifier; // (the arguments of the class that a using-declaration's member is of)
+      Subst qualifier; // (the arguments of the class that the member is of: `sizeof(S<char>::a)`, whose bound is that instance's)
       Decl* named = s->type && s->type->kind == NodeKind::NamedType ? sizeofOperandDecl(static_cast<NamedType*>(s->type), ctx, depth, &qualifier) : nullptr;
       // `sizeof(copy)` in a class template's member, copy one of several `when` data members of the name (design.md 19):
       // the instance's own, whose condition holds under its arguments (none or two: no constant).
@@ -1675,9 +1675,6 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       if (named && (((named->kind == NodeKind::VariableDecl || named->kind == NodeKind::ParamDecl) && !(named->flags & DF_Typedef)) ||
                     named->kind == NodeKind::EnumeratorDecl))
       {
-        // `sizeof(S<char>::a)`: a member of the instance the name goes through (its bound is that instance's).
-        if (qualifier.pairs.empty() && s->type && s->type->kind == NodeKind::NamedType && static_cast<NamedType*>(s->type)->name.qualified() && named->parent)
-          qualifier = qualifierSubst(static_cast<NamedType*>(s->type)->name, ctx, depth + 1, named->parent->ownScope);
         // `sizeof(buffer<5>)`: a variable template's for these arguments.
         if (named->kind == NodeKind::VariableDecl && !named->templateParams.empty() && s->type && s->type->kind == NodeKind::NamedType &&
             static_cast<NamedType*>(s->type)->name.last().hasTemplateArgs)
@@ -2260,22 +2257,6 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
     std::optional<ConstValue> member;
     if (constOfUsingDeclaredMember(n->name, l, ctx, 1, member))
       return member;
-  }
-  // `std::Conditional<C, A<T>, B<T>>::size`: a static member of the class the trait gives, under that class's arguments
-  // (`::Type` and the like are the trait's own).
-  if (n->name.parts.size() > 1 && !l.decl && !n->name.last().hasTemplateArgs)
-  {
-    QualifiedName prefix = n->name;
-    prefix.parts.count -= 1;
-    NamedType written{};
-    written.kind = NodeKind::NamedType;
-    written.name = prefix;
-    const Ty* q = typeTraitPart(prefix, ctx.scope, ctx.locals, 1) ? convertType(&written, ctx, 1) : nullptr;
-    q = q ? types.unqualified(types.stripRef(q)) : nullptr;
-    Scope* of = q && q->kind == TyKind::Class && !types.isDependent(q) ? classScopeOf(q) : nullptr;
-    if (Lookup m; of && lookupInScope(of, n->name.last().symbol, m, 1) && m.decl && (m.decl->kind == NodeKind::VariableDecl || m.decl->kind == NodeKind::EnumeratorDecl))
-      if (Subst qs = memberSubst(q, m.foundIn, 1); !qs.pairs.empty())
-        return memberConstant(m.decl, ctx, qs);
   }
   // `Bits<uint64_t>::count`: a static member of a class template, under that instantiation's
   // arguments; `decltype(check<T>(nullptr))::value` one of the class the decltype names (or of its base), as an enumerator
