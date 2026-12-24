@@ -1,0 +1,63 @@
+// spec: an error in the body of a generic lambda that a call has typed is said once, as one in a function template is: by the checker. Until 2026-12-24 code generation said another of the same place beside it ("'level' of const Bad is no data member (in a lambda in ofLocal(), line 46)")
+// error: said_once.kpp:16: error: Bad has no member 'level' (in __auto_0 = Bad)
+// error: said_once.kpp:25: error: Bad has no member 'level' (in T = Bad)
+// error: said_once.kpp:34: error: Bad has no member 'level' (in __auto_1 = Bad)
+// error: said_once.kpp:50: error: Bad has no member 'level' (in __auto_2 = Bad)
+// no-warning: is no data member
+struct Bad
+{
+  i32 value = 4;
+};
+
+inline constexpr auto told = [](const auto& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+};
+
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+
+struct Holder
+{
+  static constexpr auto told = [](const auto& t)
+  {
+    i32 sum = 1;
+    sum += t.level();
+    return sum;
+  };
+};
+
+// (each in a function of its own: what a function asks for after its first error is not looked at)
+void ofConstant() { std::println("", told(Bad())); }
+void ofTemplate() { std::println("", total(Bad())); }
+void ofStaticMember() { std::println("", Holder::told(Bad())); }
+
+void ofLocal()
+{
+  auto here = [](const auto& t)
+  {
+    i32 sum = 0;
+    for (i32 i = 0; i < 3; ++i)
+      sum += t.level();
+    return sum;
+  };
+  std::println("", here(Bad()));
+}
+
+i32 main()
+{
+  ofConstant();
+  ofTemplate();
+  ofStaticMember();
+  ofLocal();
+  return 0;
+}

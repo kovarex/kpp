@@ -233,6 +233,9 @@ namespace codegen
     bool enumeratorsShared = false; // a debug type is being made of enumerators' values (Shared::enumeratorsHeld)
     // The function emitFunction emits, as the checker typed it (an instance's copy; fail).
     const FunctionDecl* checkerChecked = nullptr;
+    // The copy of a generic lambda whose body, typed for a call, is emitted now: what the checker found in it is said once, as
+    // checkerChecked's is.
+    const LambdaExpr* checkedLambda = nullptr;
     Decl* constContext = nullptr; // The declaration whose initializer evalConst is folding (a variable template's): the context of the traits in it.
     ParsedFile* currentFile = nullptr;
     int recursionDepth = 0; // guards rvalue/lvalue/statement against stack overflow

@@ -633,7 +633,7 @@ auto codegen::Emitter::requireBinding(const Ty* refTy, Expr* init, bool direct, 
     return;
   // (not said again where the checker has said it, of the initializer or of a range-for's variable: the function's rest is emitted for
   // the errors of its own and of the instances it asks for)
-  if (holdsCheckerError(init) || (currentFile && global.checkerErrorWithin(currentFile, at->token, at->token, checkerChecked)))
+  if (holdsCheckerError(init) || (currentFile && global.checkerErrorWithin(currentFile, at->token, at->token, checkerChecked, checkedLambda)))
     return;
   fail(at, cast ? global.castFaultText(fault, cast, reference, given) : global.bindingFaultText(fault, what, reference, given));
 }

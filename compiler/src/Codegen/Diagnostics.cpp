@@ -158,7 +158,7 @@ auto codegen::Emitter::failAndGoOn(Node* at, const std::string& message, bool sh
     const std::vector<std::pair<Decl*, const Ty*>>& args = currentArgs ? currentArgs->pairs : none;
     if (!at || judged.at != at || judged.file != currentFile || judged.classTy != currentClassTy || judged.message != message || judged.args != args)
       judged = {at, currentFile, currentClassTy, args, message,
-                !((message.find("unknown type") != std::string::npos && global.checkerErrorIn(checkerChecked)) || holdsCheckerError(at) ||
+                !((message.find("unknown type") != std::string::npos && global.checkerErrorIn(checkerChecked, checkedLambda)) || holdsCheckerError(at) ||
                   followsUndeclared(at, message))};
     shown = judged.shown;
   }
@@ -171,7 +171,7 @@ auto codegen::Emitter::holdsCheckerError(Node* at, uint32_t tokensAfter) -> bool
 {
   // A constructor's initializers (`: targetData(input)`, failing at the constructor): an error the checker reported on
   // one of their arguments (`no constructor of SchedulableTargetData takes (Deserialiser&)`) is the one shown.
-  if (at && at->kind == NodeKind::FunctionDecl && currentFile && global.checkerErrorIn(checkerChecked))
+  if (at && at->kind == NodeKind::FunctionDecl && currentFile && global.checkerErrorIn(checkerChecked, checkedLambda))
     for (const FunctionDecl::CtorInit& init : static_cast<FunctionDecl*>(at)->ctorInits)
       for (Expr* a : init.args)
         if (a && holdsCheckerError(a, tokensAfter))
@@ -182,7 +182,7 @@ auto codegen::Emitter::holdsCheckerError(Node* at, uint32_t tokensAfter) -> bool
     Expr* value = at->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(at)->init : static_cast<ReturnStmt*>(at)->value;
     return value && holdsCheckerError(value, tokensAfter);
   }
-  if (!at || at->kind < NodeKind::NameExpr || at->kind > NodeKind::ParenExpr || !currentFile || !global.checkerErrorIn(checkerChecked))
+  if (!at || at->kind < NodeKind::NameExpr || at->kind > NodeKind::ParenExpr || !currentFile || !global.checkerErrorIn(checkerChecked, checkedLambda))
     return false;
   uint32_t first = at->token, last = at->token;
   forEachNode(at, [&](Node* n)
@@ -191,7 +191,7 @@ auto codegen::Emitter::holdsCheckerError(Node* at, uint32_t tokensAfter) -> bool
     // A member access's own member name is the token after its `.` or `->` (`e.str()`: "E has no member 'str'").
     last = std::max(last, n->kind == NodeKind::MemberExpr ? n->token + 1 : n->token);
   });
-  return global.checkerErrorWithin(currentFile, first, last + tokensAfter, checkerChecked);
+  return global.checkerErrorWithin(currentFile, first, last + tokensAfter, checkerChecked, checkedLambda);
 }
 
 auto codegen::Emitter::lambdaHoldsCheckerError(const Ty* t) -> bool

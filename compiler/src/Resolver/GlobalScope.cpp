@@ -1781,11 +1781,15 @@ bool GlobalScope::unitlessErrorIn(const std::string& path)
   return false;
 }
 
-bool GlobalScope::checkerErrorIn(const FunctionDecl* f)
+bool GlobalScope::checkerErrorIn(const FunctionDecl* f, const LambdaExpr* lambda)
 {
-  if (!f)
+  if (!f && !lambda)
     return false;
   std::lock_guard lock(impl->checkerErrorsMutex);
+  if (lambda && impl->instanceLambdaErrors.count(lambda))
+    return true; // (a generic lambda's copy for a call: its own errors)
+  if (!f)
+    return false;
   if (impl->instanceAssertErrors.count(f))
     return true; // (an instance's copy: its own errors)
   if (auto it = impl->instanceNameErrors.find(f); it != impl->instanceNameErrors.end())
@@ -1797,7 +1801,7 @@ bool GlobalScope::checkerErrorIn(const FunctionDecl* f)
   });
 }
 
-bool GlobalScope::checkerErrorWithin(const ParsedFile* file, uint32_t from, uint32_t to, const FunctionDecl* owner)
+bool GlobalScope::checkerErrorWithin(const ParsedFile* file, uint32_t from, uint32_t to, const FunctionDecl* owner, const LambdaExpr* lambda)
 {
   if (impl->checkerErrorBetween(file, from, to))
     return true;
@@ -1809,13 +1813,18 @@ bool GlobalScope::checkerErrorWithin(const ParsedFile* file, uint32_t from, uint
       if (e.file == file && e.token >= from && e.token <= to && !e.codegenSays)
         return true;
   // (owner's own, which its emission reports: an instance's copy's, and those of the elements of a `for constexpr` in it,
-  // `Node has no member 'twice' (in m = member node)`)
+  // `Node has no member 'twice' (in m = member node)`; and those of a generic lambda's copy for a call)
+  auto here = [&](const std::vector<CheckerError>& errors)
+  {
+    return std::any_of(errors.begin(), errors.end(), [&](const CheckerError& e) { return e.file == file && e.token >= from && e.token <= to && !e.codegenSays; });
+  };
   if (owner)
     for (const auto* table : {&impl->instanceNameErrors, &impl->instanceAssertErrors})
-      if (auto it = table->find(owner); it != table->end())
-        for (const CheckerError& e : it->second)
-          if (e.file == file && e.token >= from && e.token <= to && !e.codegenSays)
-            return true;
+      if (auto it = table->find(owner); it != table->end() && here(it->second))
+        return true;
+  if (lambda)
+    if (auto it = impl->instanceLambdaErrors.find(lambda); it != impl->instanceLambdaErrors.end() && here(it->second))
+      return true;
   return false;
 }
 

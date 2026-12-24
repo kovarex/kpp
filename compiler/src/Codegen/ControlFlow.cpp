@@ -401,7 +401,7 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
       if (recorded && verifyDecisions())
         verifyRangeFunctions(f, false, freeBegin, freeEnd, range.ty);
       if (!freeBegin || !freeEnd) // (the walk's error at the loop: the one shown)
-        unsupported(f, "a range without begin()/end()", !global.checkerErrorWithin(currentFile, f->token, f->token, checkerChecked));
+        unsupported(f, "a range without begin()/end()", !global.checkerErrorWithin(currentFile, f->token, f->token, checkerChecked, checkedLambda));
       VariableDecl& var = rangeVariables.emplace_back();
       var.kind = NodeKind::VariableDecl;
       var.token = f->range->token;

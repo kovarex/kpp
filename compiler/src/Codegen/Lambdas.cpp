@@ -1017,6 +1017,9 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
   // its constants folded there too, not in the initializer of the global or member being emitted
   // (`sizeof(Box)`: until 2026-12-01 the program's Box).
   Restore<Decl*> constContextRestore(constContext);
+  Restore<const LambdaExpr*> checkedRestore(checkedLambda);
+  if (!l->templateParams.empty())
+    checkedLambda = l; // (a lambda in its body: the same walk typed it)
   if (l->closure && (l->ownFunction || (l->closure->parent && l->closure->parent->kind == NodeKind::FunctionDecl)))
   {
     // (a generic lambda's instance whose body declares classes: the function they are in, its copy's)

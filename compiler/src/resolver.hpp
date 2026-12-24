@@ -507,11 +507,11 @@ public:
   std::string errorOfNoUnit();
   // Whether the checker reported an error in f's text (its signature or body), or in f, an instance's
   // copy: a value of unknown type the code generator meets in f follows from it.
-  bool checkerErrorIn(const FunctionDecl* f);
+  bool checkerErrorIn(const FunctionDecl* f, const LambdaExpr* lambda = nullptr);
   // Whether the checker reported an error at a token of file from `from` to `to` (both included), one of the program's or,
   // given owner, one of owner's own (an instance's copy's, or one in an element of a `for constexpr` in owner: those its
   // emission reports): the code generator's failure on an expression holding it follows from that error.
-  bool checkerErrorWithin(const ParsedFile* file, uint32_t from, uint32_t to, const FunctionDecl* owner = nullptr);
+  bool checkerErrorWithin(const ParsedFile* file, uint32_t from, uint32_t to, const FunctionDecl* owner = nullptr, const LambdaExpr* lambda = nullptr);
   // The types of a construction's arguments as an error writes them, a list's in braces (Impl::listedArguments).
   std::string listedArguments(Span<Expr*> args, const std::vector<const Ty*>& argTypes);
   // Whether the checker reported "'name' is not declared" or "'name' is private to ..." somewhere (a type the code
