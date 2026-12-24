@@ -1,0 +1,228 @@
+// spec: An enumerator's value that a function template's array bound or a template argument in it reads can be edited again and again: each
+// spec: edit is incremental. Until 2026-12-24 the second one was a build from scratch: the evaluator's copy of the value that the first edit
+// spec: took out stayed among the server's records, whose places the next edit looks for.
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 71 51 202 102
+//--- file: num.kpp
+template<i32 N>
+struct Num
+{
+  i8 room[N];
+};
+//--- file: size.kpp
+enum class Size : u8 { None, Least = 3, Most = 5 };
+//--- file: use.kpp
+template<typename T>
+i32 bound(T x)
+{
+  i8 room[i32(Size::Least) + i32(sizeof(T))];
+  return i32(sizeof(room)) * 10 + i32(x);
+}
+template<typename T>
+i32 argument(T x)
+{
+  Num<i32(Size::Most) * i32(sizeof(T))> num;
+  return i32(sizeof(num.room)) * 10 + i32(x);
+}
+void show()
+{
+  std::println("", bound(1), " ", bound(i16(1)), " ", argument(2), " ", argument(i16(2)));
+}
+//--- step: another value
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 81 61 202 102
+//--- file: num.kpp
+template<i32 N>
+struct Num
+{
+  i8 room[N];
+};
+//--- file: size.kpp
+enum class Size : u8 { None, Least = 4, Most = 5 };
+//--- file: use.kpp
+template<typename T>
+i32 bound(T x)
+{
+  i8 room[i32(Size::Least) + i32(sizeof(T))];
+  return i32(sizeof(room)) * 10 + i32(x);
+}
+template<typename T>
+i32 argument(T x)
+{
+  Num<i32(Size::Most) * i32(sizeof(T))> num;
+  return i32(sizeof(num.room)) * 10 + i32(x);
+}
+void show()
+{
+  std::println("", bound(1), " ", bound(i16(1)), " ", argument(2), " ", argument(i16(2)));
+}
+//--- step: and another
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 101 81 202 102
+//--- file: num.kpp
+template<i32 N>
+struct Num
+{
+  i8 room[N];
+};
+//--- file: size.kpp
+enum class Size : u8 { None, Least = 6, Most = 5 };
+//--- file: use.kpp
+template<typename T>
+i32 bound(T x)
+{
+  i8 room[i32(Size::Least) + i32(sizeof(T))];
+  return i32(sizeof(room)) * 10 + i32(x);
+}
+template<typename T>
+i32 argument(T x)
+{
+  Num<i32(Size::Most) * i32(sizeof(T))> num;
+  return i32(sizeof(num.room)) * 10 + i32(x);
+}
+void show()
+{
+  std::println("", bound(1), " ", bound(i16(1)), " ", argument(2), " ", argument(i16(2)));
+}
+//--- step: two at once
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 111 91 362 182
+//--- file: num.kpp
+template<i32 N>
+struct Num
+{
+  i8 room[N];
+};
+//--- file: size.kpp
+enum class Size : u8 { None, Least = 7, Most = 9 };
+//--- file: use.kpp
+template<typename T>
+i32 bound(T x)
+{
+  i8 room[i32(Size::Least) + i32(sizeof(T))];
+  return i32(sizeof(room)) * 10 + i32(x);
+}
+template<typename T>
+i32 argument(T x)
+{
+  Num<i32(Size::Most) * i32(sizeof(T))> num;
+  return i32(sizeof(num.room)) * 10 + i32(x);
+}
+void show()
+{
+  std::println("", bound(1), " ", bound(i16(1)), " ", argument(2), " ", argument(i16(2)));
+}
+//--- step: one put in before them
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 111 91 362 182
+//--- file: num.kpp
+template<i32 N>
+struct Num
+{
+  i8 room[N];
+};
+//--- file: size.kpp
+enum class Size : u8 { None, Some, Least = 7, Most = 9 };
+//--- file: use.kpp
+template<typename T>
+i32 bound(T x)
+{
+  i8 room[i32(Size::Least) + i32(sizeof(T))];
+  return i32(sizeof(room)) * 10 + i32(x);
+}
+template<typename T>
+i32 argument(T x)
+{
+  Num<i32(Size::Most) * i32(sizeof(T))> num;
+  return i32(sizeof(num.room)) * 10 + i32(x);
+}
+void show()
+{
+  std::println("", bound(1), " ", bound(i16(1)), " ", argument(2), " ", argument(i16(2)));
+}
+//--- step: that one taken out, another last one
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 111 91 402 202
+//--- file: num.kpp
+template<i32 N>
+struct Num
+{
+  i8 room[N];
+};
+//--- file: size.kpp
+enum class Size : u8 { None, Least = 7, Most = 10 };
+//--- file: use.kpp
+template<typename T>
+i32 bound(T x)
+{
+  i8 room[i32(Size::Least) + i32(sizeof(T))];
+  return i32(sizeof(room)) * 10 + i32(x);
+}
+template<typename T>
+i32 argument(T x)
+{
+  Num<i32(Size::Most) * i32(sizeof(T))> num;
+  return i32(sizeof(num.room)) * 10 + i32(x);
+}
+void show()
+{
+  std::println("", bound(1), " ", bound(i16(1)), " ", argument(2), " ", argument(i16(2)));
+}
+//--- step: as at first
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 71 51 202 102
+//--- file: num.kpp
+template<i32 N>
+struct Num
+{
+  i8 room[N];
+};
+//--- file: size.kpp
+enum class Size : u8 { None, Least = 3, Most = 5 };
+//--- file: use.kpp
+template<typename T>
+i32 bound(T x)
+{
+  i8 room[i32(Size::Least) + i32(sizeof(T))];
+  return i32(sizeof(room)) * 10 + i32(x);
+}
+template<typename T>
+i32 argument(T x)
+{
+  Num<i32(Size::Most) * i32(sizeof(T))> num;
+  return i32(sizeof(num.room)) * 10 + i32(x);
+}
+void show()
+{
+  std::println("", bound(1), " ", bound(i16(1)), " ", argument(2), " ", argument(i16(2)));
+}

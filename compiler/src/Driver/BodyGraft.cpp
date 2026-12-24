@@ -575,6 +575,43 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
       old[c] = true;
       found.push_back(c);
     }
+    // And a copy of a member of a class that a body declares, once that body, or the copy of it that declared the class, is the program's
+    // no more: an edit before this one replaced it, or took its instance's last use out. Nothing can name the member now: its copies go.
+    // Until 2026-12-24 they stayed, their tokens those of a text before the last: the second edit in a row of a function template that
+    // declares a struct (`struct Sum { i64 value = 1; };`), or one after its last use had gone, was "a kept node's token has no place in the
+    // new version", a build from scratch (spec kpp/server_template_that_declares_a_struct_edited_again_and_again_is_incremental).
+    auto inBody = [](const Decl* d)
+    {
+      while (d && d->kind != NodeKind::FunctionDecl)
+        d = d->parent;
+      return d != nullptr;
+    };
+    std::vector<size_t> ofLocalClass;
+    for (size_t c = 0; c < copies.size(); ++c)
+      if (const Decl* source = copies[c].second; !old[c] && source && source->parent && source->parent->kind == NodeKind::ClassDecl && inBody(source->parent))
+        ofLocalClass.push_back(c);
+    if (!ofLocalClass.empty())
+    {
+      std::unordered_set<const Node*> declared;
+      auto note = [&](Node* n)
+      {
+        if (n->kind == NodeKind::VariableDecl || n->kind == NodeKind::FunctionDecl)
+          declared.insert(n);
+      };
+      forEachNode(file.decls, note);
+      for (auto& [copy, source] : copies)
+        forEachNode(copy, note);
+      std::vector<const Decl*> gone;
+      for (size_t c : ofLocalClass)
+        if (!declared.count(copies[c].second))
+        {
+          old[c] = true;
+          found.push_back(c);
+          gone.push_back(copies[c].second);
+        }
+      if (!gone.empty() && !kept.global->takeOutInitializerCopies(gone, why))
+        return false;
+    }
     // (then the copies of what the old copies hold, until no more are found: a lambda's whose closure is theirs, one whose
     // source is a declaration of theirs)
     std::unordered_set<const Node*> inOld;
@@ -3169,9 +3206,11 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     // taken out by the next edit, had the first version's copy mapped as a kept node, and that build was one from scratch ("a
     // kept node's token has no place in the new version"; the edit fuzzer, seed 131). So do those of a taken-out function's
     // default arguments (spec kpp/server_constructor_added_and_changed_is_incremental).
+    // (And those of a taken-out enumerator's value, which an array's bound or a template's argument in a template read: until 2026-12-24
+    // the second edit of the value was a build from scratch, spec kpp/server_enumerator_edited_again_that_a_template_reads_is_incremental.)
     std::vector<const Decl*> takenVariables;
     for (const Decl* d : taken)
-      if (d->kind == NodeKind::VariableDecl)
+      if (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::EnumeratorDecl)
         takenVariables.push_back(d);
       else if (d->kind == NodeKind::FunctionDecl)
         for (const Decl* p : static_cast<const FunctionDecl*>(d)->params)
