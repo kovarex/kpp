@@ -1,0 +1,33 @@
+// spec: a parameter of a constructor template's own type takes braces only with their type named, as a function template's does (design.md "Explicit by default"), where the template parameter's default gives it the type: in a variable, a value, a `new`, and a base's initializer
+// error: explicit_by_default_braced_argument_of_a_constructor_template_is_error.kpp:21: error: the braces of a function argument name their type: write `Counted{7}`, not `{7}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_of_a_constructor_template_is_error.kpp:26: error: the braces of a function argument name their type: write `Counted{7}`, not `{7}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_of_a_constructor_template_is_error.kpp:27: error: the braces of a function argument name their type: write `Counted{8}`, not `{8}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_of_a_constructor_template_is_error.kpp:28: error: the braces of a function argument name their type: write `Counted{9}`, not `{9}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_of_a_constructor_template_is_error.kpp:30: error: the braces of a function argument name their type: write `Counted{6}`, not `{6}` (design.md "Explicit by default")
+// factorio: none; until 2026-12-24 such braces were let through
+struct Counted
+{
+  i32 value;
+  implicit Counted(i32 value) : value(value) {}
+};
+struct Made
+{
+  i32 value;
+  template<typename T = Counted>
+  Made(T&& given) : value(given.value) {}
+};
+struct Derived : Made
+{
+  Derived() : Made({7}) {}
+};
+
+i32 main()
+{
+  Made made({7});
+  auto* made2 = new Made({8});
+  std::Pair<Counted, i32> pair({9}, 1);
+  Made nested{{5}}; // (braces inside braces name no type)
+  i32 sum = made.value + made2->value + pair.first.value + nested.value + Derived().value + Made({6}).value;
+  delete made2;
+  return sum;
+}

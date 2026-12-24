@@ -14084,7 +14084,16 @@ auto GlobalScope::Impl::Walker::checkBracedConstruction(const Ty* t, const Span<
     // (`: Range({}, last)`: a constructor delegating to another of its own class, the same instance)
     bool delegated = initialized && initialized->kind == NodeKind::ClassDecl && thisType && thisType->kind == TyKind::Pointer && thisType->inner &&
                      types.unqualified(thisType->inner) == c;
-    checkBracedArguments(called(ctor, impl.declaredTypeOf(ctor, s.empty() ? nullptr : &s, 0)), args, nullptr, delegated);
+    const Ty* type = impl.declaredTypeOf(ctor, s.empty() ? nullptr : &s, 0);
+    checkBracedArguments(called(ctor, type), args, nullptr, delegated);
+    // (a constructor template's parameter whose type the braces leave to its template parameter's default: `Pair<Key, i32>({1,
+    // 2}, 3)` by std::Pair's `template<typename U1 = A, typename U2 = B> Pair(U1&& first, U2&& second)`)
+    if (!ctor->templateParams.empty() && type && type->kind == TyKind::Function)
+    {
+      impl.deduceCall(ctor, type, argTypesOf(args), s);
+      impl.fillDefaultTemplateArgs(ctor, s);
+      checkBracedDeducedArguments(ctor, s, args);
+    }
     return;
   }
   // `: color({r, g, b})`, `Color c({r, g, b})`: one list, which no declared constructor takes: the implicit copy or
