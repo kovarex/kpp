@@ -1,0 +1,4 @@
+an object: 3 3, a const one: 8 8
+one that its conversion changes: 11 11, 101 101
+an lvalue: 4 4, a temporary: 40 40
+to an enumeration: 1 1, of a const one: 2 2

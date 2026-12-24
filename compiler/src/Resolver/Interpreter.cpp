@@ -15233,12 +15233,17 @@ auto GlobalScope::Impl::constRun(FunctionDecl* f, const std::vector<ConstValue>&
   // caller's: which constructor depends on how the caller holds it (a forwarding constructor takes a non-const lvalue,
   // the copy constructor a const one), and one may change it; nor one whose destructor runs, which the caller's temporary
   // would run where the call hands it over or converts it. Not an array the caller holds either, whose pointer parameter
-  // points where it is.)
+  // points where it is. Nor the caller's object that one of its conversion functions makes the scalar of, as those choose by
+  // how the caller holds it too, and may change it: until 2026-12-24 `take(board)` of a Board that converts by `operator
+  // i32&()`, and a const one by its base's `operator i64() const`, gave one what it had given the other, silently (spec
+  // language/constant_call_converts_its_argument_by_how_the_caller_holds_it).)
   for (size_t i = 0; i < f->params.size(); ++i)
   {
     const Ty* t = constParameterType(static_cast<ParamDecl*>(f->params[i]), fctx, 1);
     t = t ? types.unqualified(t) : nullptr;
     const ConstValue& a = args[i];
+    const Ty* object = constObjectClass(a);
+    const bool prvalue = categories && i < categories->size() && (*categories)[i] == 0;
     bool plain = false;
     switch (t ? t->kind : TyKind::Unknown)
     {
@@ -15250,7 +15255,7 @@ auto GlobalScope::Impl::constRun(FunctionDecl* f, const std::vector<ConstValue>&
       case TyKind::Nullptr:
       case TyKind::MemberPointer:
       case TyKind::Vector:
-        plain = true;
+        plain = !object || (prvalue && !constDestroyRunsCode(object));
         break;
       case TyKind::Pointer:
         plain = a.isPointer() || a.kind == ConstValue::Kind::Int || (a.isAddress() && a.target && !a.target->storage) ||
@@ -15260,7 +15265,6 @@ auto GlobalScope::Impl::constRun(FunctionDecl* f, const std::vector<ConstValue>&
       case TyKind::Lambda:
       {
         const Ty* given = a.isObject() && a.type ? types.unqualified(types.stripRef(a.type)) : nullptr;
-        bool prvalue = categories && i < categories->size() && (*categories)[i] == 0;
         plain = given && !constDestroyRunsCode(t) && !constDestroyRunsCode(given) && (prvalue || (given == t && !constCopyRunsCode(t)));
         break;
       }
