@@ -1,0 +1,876 @@
+// spec: a class and an enumeration are what the functions they name return after an edit of those, in a function's body as at
+// namespace scope: a member's type, a base, an alignment, a bit-field's width, an enumerator's value (docs/compile-speed.md, "What
+// an edit builds again")
+// steps: any
+// found by asking a compile server for the size of a class whose member is a `decltype(make())`: the class of a function kept its 4
+// bytes when make returned an i64, silently, as did a base clause, an alignment and a bit-field's width at namespace scope, where
+// only a member's type was looked at again.
+//--- step: the program
+i32 main()
+{
+  std::println(member(), " ", base(), " ", viaAlias(), " ", ofLocal(), " ", sizeof(Based), " ", alignof(Aligned), " ", sizeof(Bits), " ", number(), " ", inLambda());
+  return 0;
+}
+// expect: 44 44 44 44 4 8 4 5 44
+//--- file: code.kpp
+// What each class is made from is the type that a function of make.kpp returns.
+struct Small { i32 v = 1; };
+struct Large { i64 v = 1; };
+
+struct Based : std::Conditional<sizeof(makeBase()) == 4, Small, Large> {};
+struct alignas(sizeof(makeAlignment()) * 2) Aligned { i8 v = 1; };
+struct Bits
+{
+  u32 a : sizeof(makeWidth());
+  u32 b : 28;
+};
+
+// (the size as the code generator has it and as a constant)
+template<typename T>
+i32 size(const T&)
+{
+  static constexpr i32 constant = i32(sizeof(T));
+  return i32(sizeof(T)) * 10 + constant;
+}
+
+i32 member()
+{
+  struct In { decltype(makeMember()) v = 1; };
+  return size(In());
+}
+
+i32 base()
+{
+  struct In : std::Conditional<sizeof(makeLocalBase()) == 4, Small, Large> {};
+  return size(In());
+}
+
+i32 viaAlias()
+{
+  using Low = std::Conditional<sizeof(makeAlias()) == 4, Small, Large>;
+  struct In : Low {};
+  return size(In());
+}
+
+i32 ofLocal()
+{
+  auto made = makeLocal();
+  struct In { decltype(made) v = 1; };
+  return size(In()) + i32(made) * 0;
+}
+
+i32 number()
+{
+  enum class In : i32 { A = i32(sizeof(makeNumber())), B };
+  return i32(In::B);
+}
+
+i32 inLambda()
+{
+  auto f = [](i32 by)
+  {
+    struct In { decltype(makeInLambda()) v = 1; };
+    return size(In()) + by * 0;
+  };
+  return f(1);
+}
+//--- file: make.kpp
+i32 makeMember() { return 1; }
+i32 makeLocalBase() { return 1; }
+i32 makeAlias() { return 1; }
+i32 makeLocal() { return 1; }
+i32 makeBase() { return 1; }
+i32 makeAlignment() { return 1; }
+i32 makeWidth() { return 1; }
+i32 makeNumber() { return 1; }
+i32 makeInLambda() { return 1; }
+//--- step: a member of a function's class has the type that makeMember returns now
+i32 main()
+{
+  std::println(member(), " ", base(), " ", viaAlias(), " ", ofLocal(), " ", sizeof(Based), " ", alignof(Aligned), " ", sizeof(Bits), " ", number(), " ", inLambda());
+  return 0;
+}
+// expect: 88 44 44 44 4 8 4 5 44
+//--- file: code.kpp
+// What each class is made from is the type that a function of make.kpp returns.
+struct Small { i32 v = 1; };
+struct Large { i64 v = 1; };
+
+struct Based : std::Conditional<sizeof(makeBase()) == 4, Small, Large> {};
+struct alignas(sizeof(makeAlignment()) * 2) Aligned { i8 v = 1; };
+struct Bits
+{
+  u32 a : sizeof(makeWidth());
+  u32 b : 28;
+};
+
+// (the size as the code generator has it and as a constant)
+template<typename T>
+i32 size(const T&)
+{
+  static constexpr i32 constant = i32(sizeof(T));
+  return i32(sizeof(T)) * 10 + constant;
+}
+
+i32 member()
+{
+  struct In { decltype(makeMember()) v = 1; };
+  return size(In());
+}
+
+i32 base()
+{
+  struct In : std::Conditional<sizeof(makeLocalBase()) == 4, Small, Large> {};
+  return size(In());
+}
+
+i32 viaAlias()
+{
+  using Low = std::Conditional<sizeof(makeAlias()) == 4, Small, Large>;
+  struct In : Low {};
+  return size(In());
+}
+
+i32 ofLocal()
+{
+  auto made = makeLocal();
+  struct In { decltype(made) v = 1; };
+  return size(In()) + i32(made) * 0;
+}
+
+i32 number()
+{
+  enum class In : i32 { A = i32(sizeof(makeNumber())), B };
+  return i32(In::B);
+}
+
+i32 inLambda()
+{
+  auto f = [](i32 by)
+  {
+    struct In { decltype(makeInLambda()) v = 1; };
+    return size(In()) + by * 0;
+  };
+  return f(1);
+}
+//--- file: make.kpp
+i64 makeMember() { return 1; }
+i32 makeLocalBase() { return 1; }
+i32 makeAlias() { return 1; }
+i32 makeLocal() { return 1; }
+i32 makeBase() { return 1; }
+i32 makeAlignment() { return 1; }
+i32 makeWidth() { return 1; }
+i32 makeNumber() { return 1; }
+i32 makeInLambda() { return 1; }
+//--- step: a function's class derives from another one of two bases
+i32 main()
+{
+  std::println(member(), " ", base(), " ", viaAlias(), " ", ofLocal(), " ", sizeof(Based), " ", alignof(Aligned), " ", sizeof(Bits), " ", number(), " ", inLambda());
+  return 0;
+}
+// expect: 88 88 44 44 4 8 4 5 44
+//--- file: code.kpp
+// What each class is made from is the type that a function of make.kpp returns.
+struct Small { i32 v = 1; };
+struct Large { i64 v = 1; };
+
+struct Based : std::Conditional<sizeof(makeBase()) == 4, Small, Large> {};
+struct alignas(sizeof(makeAlignment()) * 2) Aligned { i8 v = 1; };
+struct Bits
+{
+  u32 a : sizeof(makeWidth());
+  u32 b : 28;
+};
+
+// (the size as the code generator has it and as a constant)
+template<typename T>
+i32 size(const T&)
+{
+  static constexpr i32 constant = i32(sizeof(T));
+  return i32(sizeof(T)) * 10 + constant;
+}
+
+i32 member()
+{
+  struct In { decltype(makeMember()) v = 1; };
+  return size(In());
+}
+
+i32 base()
+{
+  struct In : std::Conditional<sizeof(makeLocalBase()) == 4, Small, Large> {};
+  return size(In());
+}
+
+i32 viaAlias()
+{
+  using Low = std::Conditional<sizeof(makeAlias()) == 4, Small, Large>;
+  struct In : Low {};
+  return size(In());
+}
+
+i32 ofLocal()
+{
+  auto made = makeLocal();
+  struct In { decltype(made) v = 1; };
+  return size(In()) + i32(made) * 0;
+}
+
+i32 number()
+{
+  enum class In : i32 { A = i32(sizeof(makeNumber())), B };
+  return i32(In::B);
+}
+
+i32 inLambda()
+{
+  auto f = [](i32 by)
+  {
+    struct In { decltype(makeInLambda()) v = 1; };
+    return size(In()) + by * 0;
+  };
+  return f(1);
+}
+//--- file: make.kpp
+i64 makeMember() { return 1; }
+i64 makeLocalBase() { return 1; }
+i32 makeAlias() { return 1; }
+i32 makeLocal() { return 1; }
+i32 makeBase() { return 1; }
+i32 makeAlignment() { return 1; }
+i32 makeWidth() { return 1; }
+i32 makeNumber() { return 1; }
+i32 makeInLambda() { return 1; }
+//--- step: and one whose base is named by an alias of the function
+i32 main()
+{
+  std::println(member(), " ", base(), " ", viaAlias(), " ", ofLocal(), " ", sizeof(Based), " ", alignof(Aligned), " ", sizeof(Bits), " ", number(), " ", inLambda());
+  return 0;
+}
+// expect: 88 88 88 44 4 8 4 5 44
+//--- file: code.kpp
+// What each class is made from is the type that a function of make.kpp returns.
+struct Small { i32 v = 1; };
+struct Large { i64 v = 1; };
+
+struct Based : std::Conditional<sizeof(makeBase()) == 4, Small, Large> {};
+struct alignas(sizeof(makeAlignment()) * 2) Aligned { i8 v = 1; };
+struct Bits
+{
+  u32 a : sizeof(makeWidth());
+  u32 b : 28;
+};
+
+// (the size as the code generator has it and as a constant)
+template<typename T>
+i32 size(const T&)
+{
+  static constexpr i32 constant = i32(sizeof(T));
+  return i32(sizeof(T)) * 10 + constant;
+}
+
+i32 member()
+{
+  struct In { decltype(makeMember()) v = 1; };
+  return size(In());
+}
+
+i32 base()
+{
+  struct In : std::Conditional<sizeof(makeLocalBase()) == 4, Small, Large> {};
+  return size(In());
+}
+
+i32 viaAlias()
+{
+  using Low = std::Conditional<sizeof(makeAlias()) == 4, Small, Large>;
+  struct In : Low {};
+  return size(In());
+}
+
+i32 ofLocal()
+{
+  auto made = makeLocal();
+  struct In { decltype(made) v = 1; };
+  return size(In()) + i32(made) * 0;
+}
+
+i32 number()
+{
+  enum class In : i32 { A = i32(sizeof(makeNumber())), B };
+  return i32(In::B);
+}
+
+i32 inLambda()
+{
+  auto f = [](i32 by)
+  {
+    struct In { decltype(makeInLambda()) v = 1; };
+    return size(In()) + by * 0;
+  };
+  return f(1);
+}
+//--- file: make.kpp
+i64 makeMember() { return 1; }
+i64 makeLocalBase() { return 1; }
+i64 makeAlias() { return 1; }
+i32 makeLocal() { return 1; }
+i32 makeBase() { return 1; }
+i32 makeAlignment() { return 1; }
+i32 makeWidth() { return 1; }
+i32 makeNumber() { return 1; }
+i32 makeInLambda() { return 1; }
+//--- step: a member of the type of a local
+i32 main()
+{
+  std::println(member(), " ", base(), " ", viaAlias(), " ", ofLocal(), " ", sizeof(Based), " ", alignof(Aligned), " ", sizeof(Bits), " ", number(), " ", inLambda());
+  return 0;
+}
+// expect: 88 88 88 88 4 8 4 5 44
+//--- file: code.kpp
+// What each class is made from is the type that a function of make.kpp returns.
+struct Small { i32 v = 1; };
+struct Large { i64 v = 1; };
+
+struct Based : std::Conditional<sizeof(makeBase()) == 4, Small, Large> {};
+struct alignas(sizeof(makeAlignment()) * 2) Aligned { i8 v = 1; };
+struct Bits
+{
+  u32 a : sizeof(makeWidth());
+  u32 b : 28;
+};
+
+// (the size as the code generator has it and as a constant)
+template<typename T>
+i32 size(const T&)
+{
+  static constexpr i32 constant = i32(sizeof(T));
+  return i32(sizeof(T)) * 10 + constant;
+}
+
+i32 member()
+{
+  struct In { decltype(makeMember()) v = 1; };
+  return size(In());
+}
+
+i32 base()
+{
+  struct In : std::Conditional<sizeof(makeLocalBase()) == 4, Small, Large> {};
+  return size(In());
+}
+
+i32 viaAlias()
+{
+  using Low = std::Conditional<sizeof(makeAlias()) == 4, Small, Large>;
+  struct In : Low {};
+  return size(In());
+}
+
+i32 ofLocal()
+{
+  auto made = makeLocal();
+  struct In { decltype(made) v = 1; };
+  return size(In()) + i32(made) * 0;
+}
+
+i32 number()
+{
+  enum class In : i32 { A = i32(sizeof(makeNumber())), B };
+  return i32(In::B);
+}
+
+i32 inLambda()
+{
+  auto f = [](i32 by)
+  {
+    struct In { decltype(makeInLambda()) v = 1; };
+    return size(In()) + by * 0;
+  };
+  return f(1);
+}
+//--- file: make.kpp
+i64 makeMember() { return 1; }
+i64 makeLocalBase() { return 1; }
+i64 makeAlias() { return 1; }
+i64 makeLocal() { return 1; }
+i32 makeBase() { return 1; }
+i32 makeAlignment() { return 1; }
+i32 makeWidth() { return 1; }
+i32 makeNumber() { return 1; }
+i32 makeInLambda() { return 1; }
+//--- step: a class at namespace scope derives from another base
+i32 main()
+{
+  std::println(member(), " ", base(), " ", viaAlias(), " ", ofLocal(), " ", sizeof(Based), " ", alignof(Aligned), " ", sizeof(Bits), " ", number(), " ", inLambda());
+  return 0;
+}
+// expect: 88 88 88 88 8 8 4 5 44
+//--- file: code.kpp
+// What each class is made from is the type that a function of make.kpp returns.
+struct Small { i32 v = 1; };
+struct Large { i64 v = 1; };
+
+struct Based : std::Conditional<sizeof(makeBase()) == 4, Small, Large> {};
+struct alignas(sizeof(makeAlignment()) * 2) Aligned { i8 v = 1; };
+struct Bits
+{
+  u32 a : sizeof(makeWidth());
+  u32 b : 28;
+};
+
+// (the size as the code generator has it and as a constant)
+template<typename T>
+i32 size(const T&)
+{
+  static constexpr i32 constant = i32(sizeof(T));
+  return i32(sizeof(T)) * 10 + constant;
+}
+
+i32 member()
+{
+  struct In { decltype(makeMember()) v = 1; };
+  return size(In());
+}
+
+i32 base()
+{
+  struct In : std::Conditional<sizeof(makeLocalBase()) == 4, Small, Large> {};
+  return size(In());
+}
+
+i32 viaAlias()
+{
+  using Low = std::Conditional<sizeof(makeAlias()) == 4, Small, Large>;
+  struct In : Low {};
+  return size(In());
+}
+
+i32 ofLocal()
+{
+  auto made = makeLocal();
+  struct In { decltype(made) v = 1; };
+  return size(In()) + i32(made) * 0;
+}
+
+i32 number()
+{
+  enum class In : i32 { A = i32(sizeof(makeNumber())), B };
+  return i32(In::B);
+}
+
+i32 inLambda()
+{
+  auto f = [](i32 by)
+  {
+    struct In { decltype(makeInLambda()) v = 1; };
+    return size(In()) + by * 0;
+  };
+  return f(1);
+}
+//--- file: make.kpp
+i64 makeMember() { return 1; }
+i64 makeLocalBase() { return 1; }
+i64 makeAlias() { return 1; }
+i64 makeLocal() { return 1; }
+i64 makeBase() { return 1; }
+i32 makeAlignment() { return 1; }
+i32 makeWidth() { return 1; }
+i32 makeNumber() { return 1; }
+i32 makeInLambda() { return 1; }
+//--- step: and another has another alignment
+i32 main()
+{
+  std::println(member(), " ", base(), " ", viaAlias(), " ", ofLocal(), " ", sizeof(Based), " ", alignof(Aligned), " ", sizeof(Bits), " ", number(), " ", inLambda());
+  return 0;
+}
+// expect: 88 88 88 88 8 16 4 5 44
+//--- file: code.kpp
+// What each class is made from is the type that a function of make.kpp returns.
+struct Small { i32 v = 1; };
+struct Large { i64 v = 1; };
+
+struct Based : std::Conditional<sizeof(makeBase()) == 4, Small, Large> {};
+struct alignas(sizeof(makeAlignment()) * 2) Aligned { i8 v = 1; };
+struct Bits
+{
+  u32 a : sizeof(makeWidth());
+  u32 b : 28;
+};
+
+// (the size as the code generator has it and as a constant)
+template<typename T>
+i32 size(const T&)
+{
+  static constexpr i32 constant = i32(sizeof(T));
+  return i32(sizeof(T)) * 10 + constant;
+}
+
+i32 member()
+{
+  struct In { decltype(makeMember()) v = 1; };
+  return size(In());
+}
+
+i32 base()
+{
+  struct In : std::Conditional<sizeof(makeLocalBase()) == 4, Small, Large> {};
+  return size(In());
+}
+
+i32 viaAlias()
+{
+  using Low = std::Conditional<sizeof(makeAlias()) == 4, Small, Large>;
+  struct In : Low {};
+  return size(In());
+}
+
+i32 ofLocal()
+{
+  auto made = makeLocal();
+  struct In { decltype(made) v = 1; };
+  return size(In()) + i32(made) * 0;
+}
+
+i32 number()
+{
+  enum class In : i32 { A = i32(sizeof(makeNumber())), B };
+  return i32(In::B);
+}
+
+i32 inLambda()
+{
+  auto f = [](i32 by)
+  {
+    struct In { decltype(makeInLambda()) v = 1; };
+    return size(In()) + by * 0;
+  };
+  return f(1);
+}
+//--- file: make.kpp
+i64 makeMember() { return 1; }
+i64 makeLocalBase() { return 1; }
+i64 makeAlias() { return 1; }
+i64 makeLocal() { return 1; }
+i64 makeBase() { return 1; }
+i64 makeAlignment() { return 1; }
+i32 makeWidth() { return 1; }
+i32 makeNumber() { return 1; }
+i32 makeInLambda() { return 1; }
+//--- step: and a third a bit-field of another width
+i32 main()
+{
+  std::println(member(), " ", base(), " ", viaAlias(), " ", ofLocal(), " ", sizeof(Based), " ", alignof(Aligned), " ", sizeof(Bits), " ", number(), " ", inLambda());
+  return 0;
+}
+// expect: 88 88 88 88 8 16 8 5 44
+//--- file: code.kpp
+// What each class is made from is the type that a function of make.kpp returns.
+struct Small { i32 v = 1; };
+struct Large { i64 v = 1; };
+
+struct Based : std::Conditional<sizeof(makeBase()) == 4, Small, Large> {};
+struct alignas(sizeof(makeAlignment()) * 2) Aligned { i8 v = 1; };
+struct Bits
+{
+  u32 a : sizeof(makeWidth());
+  u32 b : 28;
+};
+
+// (the size as the code generator has it and as a constant)
+template<typename T>
+i32 size(const T&)
+{
+  static constexpr i32 constant = i32(sizeof(T));
+  return i32(sizeof(T)) * 10 + constant;
+}
+
+i32 member()
+{
+  struct In { decltype(makeMember()) v = 1; };
+  return size(In());
+}
+
+i32 base()
+{
+  struct In : std::Conditional<sizeof(makeLocalBase()) == 4, Small, Large> {};
+  return size(In());
+}
+
+i32 viaAlias()
+{
+  using Low = std::Conditional<sizeof(makeAlias()) == 4, Small, Large>;
+  struct In : Low {};
+  return size(In());
+}
+
+i32 ofLocal()
+{
+  auto made = makeLocal();
+  struct In { decltype(made) v = 1; };
+  return size(In()) + i32(made) * 0;
+}
+
+i32 number()
+{
+  enum class In : i32 { A = i32(sizeof(makeNumber())), B };
+  return i32(In::B);
+}
+
+i32 inLambda()
+{
+  auto f = [](i32 by)
+  {
+    struct In { decltype(makeInLambda()) v = 1; };
+    return size(In()) + by * 0;
+  };
+  return f(1);
+}
+//--- file: make.kpp
+i64 makeMember() { return 1; }
+i64 makeLocalBase() { return 1; }
+i64 makeAlias() { return 1; }
+i64 makeLocal() { return 1; }
+i64 makeBase() { return 1; }
+i64 makeAlignment() { return 1; }
+i64 makeWidth() { return 1; }
+i32 makeNumber() { return 1; }
+i32 makeInLambda() { return 1; }
+//--- step: an enumeration of a function has other values
+i32 main()
+{
+  std::println(member(), " ", base(), " ", viaAlias(), " ", ofLocal(), " ", sizeof(Based), " ", alignof(Aligned), " ", sizeof(Bits), " ", number(), " ", inLambda());
+  return 0;
+}
+// expect: 88 88 88 88 8 16 8 9 44
+//--- file: code.kpp
+// What each class is made from is the type that a function of make.kpp returns.
+struct Small { i32 v = 1; };
+struct Large { i64 v = 1; };
+
+struct Based : std::Conditional<sizeof(makeBase()) == 4, Small, Large> {};
+struct alignas(sizeof(makeAlignment()) * 2) Aligned { i8 v = 1; };
+struct Bits
+{
+  u32 a : sizeof(makeWidth());
+  u32 b : 28;
+};
+
+// (the size as the code generator has it and as a constant)
+template<typename T>
+i32 size(const T&)
+{
+  static constexpr i32 constant = i32(sizeof(T));
+  return i32(sizeof(T)) * 10 + constant;
+}
+
+i32 member()
+{
+  struct In { decltype(makeMember()) v = 1; };
+  return size(In());
+}
+
+i32 base()
+{
+  struct In : std::Conditional<sizeof(makeLocalBase()) == 4, Small, Large> {};
+  return size(In());
+}
+
+i32 viaAlias()
+{
+  using Low = std::Conditional<sizeof(makeAlias()) == 4, Small, Large>;
+  struct In : Low {};
+  return size(In());
+}
+
+i32 ofLocal()
+{
+  auto made = makeLocal();
+  struct In { decltype(made) v = 1; };
+  return size(In()) + i32(made) * 0;
+}
+
+i32 number()
+{
+  enum class In : i32 { A = i32(sizeof(makeNumber())), B };
+  return i32(In::B);
+}
+
+i32 inLambda()
+{
+  auto f = [](i32 by)
+  {
+    struct In { decltype(makeInLambda()) v = 1; };
+    return size(In()) + by * 0;
+  };
+  return f(1);
+}
+//--- file: make.kpp
+i64 makeMember() { return 1; }
+i64 makeLocalBase() { return 1; }
+i64 makeAlias() { return 1; }
+i64 makeLocal() { return 1; }
+i64 makeBase() { return 1; }
+i64 makeAlignment() { return 1; }
+i64 makeWidth() { return 1; }
+i64 makeNumber() { return 1; }
+i32 makeInLambda() { return 1; }
+//--- step: a class of a lambda has another size
+i32 main()
+{
+  std::println(member(), " ", base(), " ", viaAlias(), " ", ofLocal(), " ", sizeof(Based), " ", alignof(Aligned), " ", sizeof(Bits), " ", number(), " ", inLambda());
+  return 0;
+}
+// expect: 88 88 88 88 8 16 8 9 88
+//--- file: code.kpp
+// What each class is made from is the type that a function of make.kpp returns.
+struct Small { i32 v = 1; };
+struct Large { i64 v = 1; };
+
+struct Based : std::Conditional<sizeof(makeBase()) == 4, Small, Large> {};
+struct alignas(sizeof(makeAlignment()) * 2) Aligned { i8 v = 1; };
+struct Bits
+{
+  u32 a : sizeof(makeWidth());
+  u32 b : 28;
+};
+
+// (the size as the code generator has it and as a constant)
+template<typename T>
+i32 size(const T&)
+{
+  static constexpr i32 constant = i32(sizeof(T));
+  return i32(sizeof(T)) * 10 + constant;
+}
+
+i32 member()
+{
+  struct In { decltype(makeMember()) v = 1; };
+  return size(In());
+}
+
+i32 base()
+{
+  struct In : std::Conditional<sizeof(makeLocalBase()) == 4, Small, Large> {};
+  return size(In());
+}
+
+i32 viaAlias()
+{
+  using Low = std::Conditional<sizeof(makeAlias()) == 4, Small, Large>;
+  struct In : Low {};
+  return size(In());
+}
+
+i32 ofLocal()
+{
+  auto made = makeLocal();
+  struct In { decltype(made) v = 1; };
+  return size(In()) + i32(made) * 0;
+}
+
+i32 number()
+{
+  enum class In : i32 { A = i32(sizeof(makeNumber())), B };
+  return i32(In::B);
+}
+
+i32 inLambda()
+{
+  auto f = [](i32 by)
+  {
+    struct In { decltype(makeInLambda()) v = 1; };
+    return size(In()) + by * 0;
+  };
+  return f(1);
+}
+//--- file: make.kpp
+i64 makeMember() { return 1; }
+i64 makeLocalBase() { return 1; }
+i64 makeAlias() { return 1; }
+i64 makeLocal() { return 1; }
+i64 makeBase() { return 1; }
+i64 makeAlignment() { return 1; }
+i64 makeWidth() { return 1; }
+i64 makeNumber() { return 1; }
+i64 makeInLambda() { return 1; }
+//--- step: all as they were
+i32 main()
+{
+  std::println(member(), " ", base(), " ", viaAlias(), " ", ofLocal(), " ", sizeof(Based), " ", alignof(Aligned), " ", sizeof(Bits), " ", number(), " ", inLambda());
+  return 0;
+}
+// expect: 44 44 44 44 4 8 4 5 44
+//--- file: code.kpp
+// What each class is made from is the type that a function of make.kpp returns.
+struct Small { i32 v = 1; };
+struct Large { i64 v = 1; };
+
+struct Based : std::Conditional<sizeof(makeBase()) == 4, Small, Large> {};
+struct alignas(sizeof(makeAlignment()) * 2) Aligned { i8 v = 1; };
+struct Bits
+{
+  u32 a : sizeof(makeWidth());
+  u32 b : 28;
+};
+
+// (the size as the code generator has it and as a constant)
+template<typename T>
+i32 size(const T&)
+{
+  static constexpr i32 constant = i32(sizeof(T));
+  return i32(sizeof(T)) * 10 + constant;
+}
+
+i32 member()
+{
+  struct In { decltype(makeMember()) v = 1; };
+  return size(In());
+}
+
+i32 base()
+{
+  struct In : std::Conditional<sizeof(makeLocalBase()) == 4, Small, Large> {};
+  return size(In());
+}
+
+i32 viaAlias()
+{
+  using Low = std::Conditional<sizeof(makeAlias()) == 4, Small, Large>;
+  struct In : Low {};
+  return size(In());
+}
+
+i32 ofLocal()
+{
+  auto made = makeLocal();
+  struct In { decltype(made) v = 1; };
+  return size(In()) + i32(made) * 0;
+}
+
+i32 number()
+{
+  enum class In : i32 { A = i32(sizeof(makeNumber())), B };
+  return i32(In::B);
+}
+
+i32 inLambda()
+{
+  auto f = [](i32 by)
+  {
+    struct In { decltype(makeInLambda()) v = 1; };
+    return size(In()) + by * 0;
+  };
+  return f(1);
+}
+//--- file: make.kpp
+i32 makeMember() { return 1; }
+i32 makeLocalBase() { return 1; }
+i32 makeAlias() { return 1; }
+i32 makeLocal() { return 1; }
+i32 makeBase() { return 1; }
+i32 makeAlignment() { return 1; }
+i32 makeWidth() { return 1; }
+i32 makeNumber() { return 1; }
+i32 makeInLambda() { return 1; }

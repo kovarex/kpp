@@ -765,6 +765,7 @@ public:
       const Decl* ran = nullptr;          // what the evaluator's runs of its body or initializer record (null: none runs)
       std::vector<const void*> declared;  // the decisions in the nodes its declared type is made from
       std::vector<const void*> rest;      // in the others (a body, an initializer)
+      std::vector<const void*> shapes;    // what a walk's classes and enumerations are made from (those a body declares)
     };
     std::vector<Unit> units;
   };
