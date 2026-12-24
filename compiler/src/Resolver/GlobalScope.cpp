@@ -3573,6 +3573,171 @@ void GlobalScope::retypeFor(FunctionDecl* f, const TemplateArgs& args, const Ty*
   typeFunctionFor(f, f, args, objectType, true, packElement, path, false, rewrites);
 }
 
+// The copies being typed by this thread, each with its level (Impl::cachedLevels): one asked for meanwhile, by a constant in
+// the code copied, is what it is a copy of, and what is computed from that is not kept (Impl::cycleCutAt).
+static thread_local std::vector<std::pair<const void*, int>> constantsCopiesInProgress;
+struct ConstantsCopyInProgress
+{
+  ConstantsCopyInProgress(const void* of, int level) { constantsCopiesInProgress.push_back({of, level}); }
+  ~ConstantsCopyInProgress() { constantsCopiesInProgress.pop_back(); }
+  ConstantsCopyInProgress(const ConstantsCopyInProgress&) = delete;
+  ConstantsCopyInProgress& operator=(const ConstantsCopyInProgress&) = delete;
+  static bool cut(const void* of, int& cutAt)
+  {
+    for (const auto& [copied, level] : constantsCopiesInProgress)
+      if (copied == of)
+      {
+        cutAt = std::min(cutAt, level);
+        return true;
+      }
+    return false;
+  }
+};
+
+// body (a function's or a call operator's whose statements are statements) or the copy of it that make makes: where a loop
+// outside its lambdas and classes, which have copies of their own, was typed for one element after another.
+template<typename Make>
+auto GlobalScope::Impl::constantsCopyOf(Node* body, Stmt* statements, const Make& make) -> Node*
+{
+  if (!mayHaveForConstexpr(statements))
+    return body;
+  {
+    std::shared_lock lock(constantsBodiesMutex);
+    if (auto it = constantsBodies.find(body); it != constantsBodies.end())
+      return it->second;
+  }
+  if (ConstantsCopyInProgress::cut(body, cycleCutAt))
+    return body;
+  bool inPlace = false;
+  forEachNodeExcept(statements, [&](Node* n) { inPlace = inPlace || (n->kind == NodeKind::ForConstexprStmt && static_cast<ForConstexprStmt*>(n)->inPlace); },
+                    [](Node* n) { return n->kind == NodeKind::LambdaExpr || n->kind == NodeKind::ClassDecl; });
+  Node* copy = body;
+  if (inPlace)
+  {
+    ConstantsCopyInProgress making(body, cachedLevels);
+    RecordInto apart(nullptr); // (what its walk reads, the walk of the nodes copied read)
+    CollectNothing apartFromAnswers;
+    OwnBudget budget;
+    InstanceCopier copier(instanceArena());
+    copier.forConstants = copier.keepClosures = true;
+    copy = make(copier);
+  }
+  std::unique_lock lock(constantsBodiesMutex);
+  return constantsBodies.emplace(body, copy).first->second; // (two threads may each make one: the first is everyone's)
+}
+
+// The function whose parameters, initializers and statements a constant runs for body, an instance's body.
+auto GlobalScope::Impl::constantsBody(FunctionDecl* body) -> FunctionDecl*
+{
+  if (!(body->attributes & ATTR_InstanceCopy) || !body->file || !body->file->tokens)
+    return body;
+  return static_cast<FunctionDecl*>(constantsCopyOf(body, body->body, [&](InstanceCopier& copier) -> Node*
+  {
+    FunctionDecl* copy = copier.function(body);
+    copy->instanceMark = body->instanceMark;
+    Subst subst;
+    {
+      InstanceSubstShard& shard = instanceSubstShard(body);
+      std::lock_guard lock(shard.mutex);
+      if (auto it = shard.substs.find(body); it != shard.substs.end())
+        subst = it->second; // (what its walk had: Walker::walkDecl)
+    }
+    ResolveStats scratch;
+    Walker w(*this, scratch, LocalStack(body), *body->file->tokens, body->file->text);
+    w.walkForConstants();
+    walkCodeOf(*this, w, body, subst, nullptr);
+    w.returnFrames.push_back(nullptr);
+    w.walkDecl(copy);
+    w.returnFrames.pop_back();
+    return copy;
+  }));
+}
+
+// So for body, a generic lambda's call operator for the arguments full (checkLambdaInstance).
+auto GlobalScope::Impl::constantsCallOperator(LambdaExpr* body, const Ty* lambdaTy, const Subst& full) -> LambdaExpr*
+{
+  return static_cast<LambdaExpr*>(constantsCopyOf(body, body->body, [&](InstanceCopier& copier) -> Node*
+  {
+    LambdaEnv env;
+    if (!lambdaEnvOf(lambdaTy, env))
+      return body;
+    LambdaExpr* copy = copier.lambdaInstance(body);
+    ResolveStats scratch;
+    Walker w(*this, scratch, env.locals, *env.tokens, env.text);
+    w.walkForConstants();
+    w.lambdaFile = env.file;
+    w.scope = env.scope;
+    w.thisType = env.thisType;
+    w.activeSubst = &full;
+    w.instantiationDepth = env.depth + 1;
+    w.constCopyCaptures = env.constCopies;
+    nameOwnCaptures(w, copy, env);
+    std::vector<const Ty*> params;
+    const Ty* result = nullptr;
+    walkCallOperator(w, copy, full, params, result);
+    return copy;
+  }));
+}
+
+// The nodes of l, of closure type type, that a constant reads and runs: of a lambda in a `for constexpr` or with one in its
+// body the ones typed for the elements that type names, with a body for each element of its own loops (constLambdas). Null,
+// constWhy saying so, where the nodes are another element's and it is not known where the lambda was written.
+auto GlobalScope::Impl::constLambdaNodes(LambdaExpr* l, const Ty* type) -> LambdaExpr*
+{
+  const Ty* const t = type ? types.unqualified(types.stripRef(type)) : nullptr;
+  // A closure's type names the lambda written in the function's own body (lambdaOf), which no walk may have typed yet
+  // where a typed copy of the function made the closure: a no-argument instance's, which keeps its closures' types
+  // (Walker::runFunctionInstance), run for `constexpr i64 c = captures();` written above captures(). That copy's lambda
+  // runs, the one that made the closure: its body typed, its captures the closure's parts. Until 2026-12-13 the untyped
+  // body ran, whose names name nothing: `[&](i64 v) { return v + base; }` captured nothing there where the copy's closure
+  // held `base`, and was no constant (a compile server's build, whose earlier walk had typed the function, printed the
+  // value), and a lambda written in such a body had no type to be made with.
+  auto typedAsIs = [&]
+  {
+    LambdaExpr* typed = l->ty ? nullptr : constTypedCopyOf(l, type);
+    return typed ? typed : l;
+  };
+  if (!t || (!l->inForConstexpr && !mayHaveForConstexpr(l->body)))
+    return typedAsIs();
+  LambdaEnv env;
+  {
+    std::shared_lock lock(constLambdasMutex);
+    if (auto it = constLambdas.find(t); it != constLambdas.end())
+    {
+      if (it->second.nodes)
+        return it->second.nodes;
+      env = it->second.around.now();
+    }
+  }
+  if (env.tokens && env.depth <= 16 && !ConstantsCopyInProgress::cut(t, cycleCutAt))
+  {
+    ConstantsCopyInProgress making(t, cachedLevels);
+    RecordInto apart(nullptr); // (as constantsCopyOf's)
+    CollectNothing apartFromAnswers;
+    OwnBudget budget;
+    InstanceCopier copier(instanceArena());
+    copier.forConstants = copier.keepClosures = true;
+    auto* copy = static_cast<LambdaExpr*>(copier.expression(env.lambda));
+    ResolveStats scratch;
+    Walker w(*this, scratch, env.locals, *env.tokens, env.text);
+    w.walkForConstants();
+    w.lambdaFile = env.file;
+    w.scope = env.scope;
+    w.thisType = env.thisType;
+    w.activeSubst = env.subst.pairs.empty() ? nullptr : &env.subst;
+    w.instantiationDepth = env.depth + 1;
+    w.constCopyCaptures = env.constCopies;
+    if (const Ty* made = w.walkExpr(copy); made && types.unqualified(made) == t) // (which keeps it: Walker::noteConstLambda)
+      return copy;
+  }
+  LambdaExpr* const typed = typedAsIs();
+  if (typed->ty && types.unqualified(types.stripRef(typed->ty)) == t)
+    return typed;
+  if (constWhy().empty())
+    constWhy() = "a call of a lambda of a `for constexpr`, whose code is not known for this element of the loop";
+  return nullptr;
+}
+
 FunctionDecl* GlobalScope::instanceBody(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType)
 {
   if (args.empty() || !f->file || !f->file->tokens)
@@ -4411,6 +4576,17 @@ void GlobalScope::beginRewalk()
   impl->rewalkClosuresStale = false;
   impl->rewalking = true;
   impl->forgetDeclaredAnswers(); // (what an edit's walks may change, computed before them)
+}
+
+void GlobalScope::forgetConstantsCopies()
+{
+  {
+    std::unique_lock lock(impl->constantsBodiesMutex);
+    impl->constantsBodies.clear();
+  }
+  std::unique_lock lock(impl->constLambdasMutex);
+  for (auto& [type, lambda] : impl->constLambdas)
+    lambda.nodes = nullptr;
 }
 
 bool GlobalScope::endRewalk(std::string& why)
@@ -5487,7 +5663,7 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
         auto it = impl->lambdaEnvs.find(rc.lambdaTy);
         if (it == impl->lambdaEnvs.end())
           return why = "a generic lambda's instance whose lambda is gone", false;
-        env = it->second;
+        env = it->second.now();
       }
       if (!env.lambda || !env.tokens || !env.file || env.lambda->closure != r->of)
         return why = "a generic lambda's instance whose lambda is gone", false;

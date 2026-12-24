@@ -1660,6 +1660,15 @@
     std::string_view text;
     const ParsedFile* file = nullptr; // where its errors are reported
     int depth = 0;
+
+    // As it is now: an edit through a compile server gives its file another text (the vector of its tokens stays).
+    LambdaEnv now() const
+    {
+      LambdaEnv env = *this;
+      if (env.file && env.file->tokens == env.tokens)
+        env.text = env.file->text;
+      return env;
+    }
   };
   std::mutex lambdaEnvMutex;
   std::unordered_map<const Ty*, LambdaEnv> lambdaEnvs; // keyed by the lambda's type (one per enclosing instantiation)
@@ -1682,11 +1691,37 @@
     });
     return other;
   }
-  // Whether s may hold a `for constexpr`, in it or in a lambda or a class in it.
+
+  // ---- `for constexpr` in the code that constants run ----
+  // The walk of a function or a lambda types a loop's body for one element after another on the same nodes, as the code
+  // generator does before it emits each (ForConstexprStmt::inPlace): between two walks they hold the last element's types and
+  // the functions its calls chose. A constant, which runs whenever and on whatever thread it is asked for, runs a copy of the
+  // function instead, whose loops have a body of nodes for each element, typed for it. Until 2026-12-24 it ran the shared
+  // nodes: `for constexpr (typename X : types<i8, i32, i64>) sum += pick(X(1));` called pick(i64) three times, silently.
+  // Whether s may hold a loop, in it or in a lambda or a class in it.
   static bool mayHaveForConstexpr(const Stmt* s)
   {
     return s && !(s->kind == NodeKind::BlockStmt && static_cast<const BlockStmt*>(s)->noForConstexpr);
   }
+  // A lambda in a loop's body, or with a loop in its own: its closure type names its loops' elements, its nodes hold the types
+  // of the last one walked. By that type, where it was written (the loops' variables bound in around.subst), noted by the walk
+  // that made the type, and the nodes typed for it, made when a constant first needs them (constLambdaNodes).
+  struct ConstLambda
+  {
+    LambdaEnv around;
+    bool ofCopy = false; // around is of a copy that keeps the closures of the nodes it was made of, which no walk types again
+    LambdaExpr* nodes = nullptr;
+  };
+  std::shared_mutex constLambdasMutex;
+  std::unordered_map<const Ty*, ConstLambda> constLambdas;
+  // The copies that constants run, by the body they are of (an instance's, a generic lambda's call operator's): that body
+  // itself where none of its loops needs one.
+  std::shared_mutex constantsBodiesMutex;
+  std::unordered_map<const Node*, Node*> constantsBodies;
+  FunctionDecl* constantsBody(FunctionDecl* body);
+  LambdaExpr* constantsCallOperator(LambdaExpr* body, const Ty* lambdaTy, const Subst& full);
+  template<typename Make> Node* constantsCopyOf(Node* body, Stmt* statements, const Make& make);
+  LambdaExpr* constLambdaNodes(LambdaExpr* l, const Ty* type);
   // The arguments of the template instance a lambda's closure type was made in (its type's `instance`), by that type: what
   // types a variable it captures by name and does not use in that instance (closureSlots), whose declaration is the
   // template's own.

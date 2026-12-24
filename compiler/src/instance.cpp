@@ -171,6 +171,8 @@ Decl* InstanceCopier::decl(const Decl* d)
     return nullptr;
   if (auto it = decls.find(const_cast<Decl*>(d)); it != decls.end())
     return it->second; // reached twice (a declaration listed in two places)
+  if (forConstants && d != root && sharedByConstants(d))
+    return const_cast<Decl*>(d);
   Decl* copy = nullptr;
   switch (d->kind)
   {
@@ -435,9 +437,13 @@ Stmt* InstanceCopier::stmt(const Stmt* s)
       c->list = node(c->list);
       ++elementBodyDepth;
       c->body = stmt(c->body);
+      if (forConstants)
+        c->elementBodies = span(c->elementBodies, [&](Stmt*& x) { x = stmt(x); });
       --elementBodyDepth;
       if (!keepClosures)
         c->elementBodies = Span<Stmt*>{};
+      if (!keepTypes)
+        c->inPlace = false;
       return c;
     }
     case NodeKind::WhileStmt:
@@ -725,8 +731,8 @@ Expr* InstanceCopier::expr(const Expr* e)
       // and body the copy's, which the copies of those declarations name as their parent (fixReferences), so that the
       // types they name are looked up there. Until 2026-12-24 a copy that keeps the closures kept the one of the nodes
       // copied: in `[] { struct Row { T n; }; Row k = Row(); ... }` of a class template's member's initializer k had the
-      // Row of those nodes, not the copy's, "a Row does not convert to Row".
-      if (c->ownFunction)
+      // Row of those nodes, not the copy's, "a Row does not convert to Row". (What constants run shares those classes.)
+      if (c->ownFunction && !forConstants)
       {
         auto* own = raw(static_cast<const FunctionDecl*>(c->ownFunction));
         decls[c->ownFunction] = own;
@@ -856,10 +862,11 @@ void InstanceCopier::rehomeKeptClosure(Decl* closure)
 }
 
 // The function that the classes and enumerations of the body of c, a lambda copied whole, are declared in
-// (LambdaExpr::bodyFunction): the copy's own, which those copied name as their parent then (fixReferences).
+// (LambdaExpr::bodyFunction): the copy's own, which those copied name as their parent then (fixReferences). Not in a copy that
+// constants run, which shares those classes.
 void InstanceCopier::copyBodyFunction(LambdaExpr* c)
 {
-  if (!c->bodyFunction)
+  if (!c->bodyFunction || forConstants)
     return;
   auto* own = raw(static_cast<const FunctionDecl*>(c->bodyFunction));
   decls[c->bodyFunction] = own;
@@ -930,7 +937,7 @@ LambdaExpr* InstanceCopier::lambdaInstance(const LambdaExpr* l)
   c->returnType = type(c->returnType);
   c->body = stmt(c->body);
   copyBodyFunction(c);
-  if (c->bodyFunction)
+  if (c->bodyFunction && !forConstants)
   {
     c->bodyFunction->attributes |= ATTR_InstanceCopy;
     bodies.push_back(c->bodyFunction);
@@ -1010,8 +1017,9 @@ void InstanceCopier::fixReferences(Node* root)
           d->parent = body;
         else
           fix(d->parent);
-        for (Decl* tp : d->templateParams)
-          push(tp);
+        if (!forConstants) // (a function's own are the ones of the nodes copied)
+          for (Decl* tp : d->templateParams)
+            push(tp);
         switch (n->kind)
         {
           case NodeKind::ParamDecl: push(static_cast<ParamDecl*>(n)->type); push(static_cast<ParamDecl*>(n)->defaultValue); break;
@@ -1090,7 +1098,8 @@ void InstanceCopier::fixReferences(Node* root)
       case NodeKind::ExprStmt: push(static_cast<ExprStmt*>(n)->expr); break;
       case NodeKind::DeclStmt:
         for (Decl* d : static_cast<DeclStmt*>(n)->decls)
-          push(d);
+          if (!forConstants || !sharedByConstants(d))
+            push(d);
         break;
       case NodeKind::IfStmt:
       {
@@ -1112,7 +1121,15 @@ void InstanceCopier::fixReferences(Node* root)
         break;
       }
       case NodeKind::RangeForStmt: push(static_cast<RangeForStmt*>(n)->var); push(static_cast<RangeForStmt*>(n)->range); push(static_cast<RangeForStmt*>(n)->body); break;
-      case NodeKind::ForConstexprStmt: push(static_cast<ForConstexprStmt*>(n)->var); push(static_cast<ForConstexprStmt*>(n)->list); push(static_cast<ForConstexprStmt*>(n)->body); break;
+      case NodeKind::ForConstexprStmt:
+        if (forConstants)
+          for (Stmt* s : static_cast<ForConstexprStmt*>(n)->elementBodies)
+            push(s);
+        else
+          push(static_cast<ForConstexprStmt*>(n)->var);
+        push(static_cast<ForConstexprStmt*>(n)->list);
+        push(static_cast<ForConstexprStmt*>(n)->body);
+        break;
       case NodeKind::WhileStmt: push(static_cast<WhileStmt*>(n)->cond); push(static_cast<WhileStmt*>(n)->body); break;
       case NodeKind::DoStmt: push(static_cast<DoStmt*>(n)->body); push(static_cast<DoStmt*>(n)->cond); break;
       case NodeKind::SwitchStmt: push(static_cast<SwitchStmt*>(n)->init); push(static_cast<SwitchStmt*>(n)->cond); push(static_cast<SwitchStmt*>(n)->body); break;
@@ -1175,8 +1192,6 @@ void InstanceCopier::fixReferences(Node* root)
       case NodeKind::LambdaExpr:
       {
         auto* l = static_cast<LambdaExpr*>(n);
-        for (Decl* p : l->templateParams)
-          push(p);
         for (Decl* p : l->params)
           push(p);
         push(l->returnType);
@@ -1188,6 +1203,10 @@ void InstanceCopier::fixReferences(Node* root)
           fix(cap.variable);
         }
         push(l->body);
+        if (forConstants)
+          break; // (its closure and what that holds are the ones of the nodes copied)
+        for (Decl* p : l->templateParams)
+          push(p);
         // (a closure kept of a lambda outside any function, or of one in such a lambda, stays written in the function of
         // the nodes copied, which is the one of the lambda that it names)
         if (const Decl* writtenIn = l->closure ? l->closure->parent : nullptr;

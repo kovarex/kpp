@@ -1,0 +1,88 @@
+// spec: design.md 8.2, 32: an argument takes the parameter of its type, and the parameters that no argument has the type of take their defaults: in a `for constexpr` for each element's type on its own
+// found 2026-12-24 beside the loops of a constant: a call of the body kept the arrangement that the element before needs, so that `Both(X{5})` for an i32 gave the i32 that is left out its default as well, silently: loop() was 1515 for 1552; with three classes of parameters it was an error, "no constructor of Three takes (Size, Size, Unit)"
+template<i64 N> struct Num { static constexpr i64 value = N; };
+struct Size { i32 v; };
+struct Name { i32 v; };
+struct Unit { i32 v; };
+struct Count { i32 v; constexpr implicit operator i32() const { return this.v; } };
+class Both { public: i32 v; constexpr Both(Count count = Count{1}, i32 n = 2) : v(count.v * 10 + n) {} };
+class Three
+{
+public:
+  i32 v;
+  constexpr Three(Size size = Size{1}, Name name = Name{2}, Unit unit = Unit{3}) : v(size.v * 100 + name.v * 10 + unit.v) {}
+};
+
+constexpr i64 loop()
+{
+  i64 sum = 0;
+  for constexpr (typename X : types<i32, Count>)
+    sum = sum * 100 + Both(X{5}).v;
+  return sum;
+}
+constexpr i64 beside() // (an argument whose type the loop decides, beside one of the same type in every round)
+{
+  i64 sum = 0;
+  for constexpr (typename X : types<Name, Size>)
+    sum = sum * 1000 + Three(X{5}, Unit{4}).v;
+  return sum;
+}
+constexpr i64 locals()
+{
+  i64 sum = 0;
+  for constexpr (typename X : types<Unit, Name, Size>)
+  {
+    Three three(X{5});
+    Three other{X{6}};
+    sum = sum * 10000 + three.v + other.v;
+  }
+  return sum;
+}
+constexpr i64 nested()
+{
+  i64 sum = 0;
+  for constexpr (typename X : types<Name, Size>)
+  {
+    sum = sum * 1000 + Three(X{4}).v;
+    for constexpr (typename Y : types<Unit, X>)
+      sum = sum * 1000 + Three(Y{5}).v + Three(X{6}).v;
+  }
+  return sum;
+}
+constexpr i64 inLambda()
+{
+  i64 sum = 0;
+  for constexpr (typename X : types<Name, Size, Unit>)
+    [&] { sum = sum * 1000 + Three(X{5}).v; }();
+  return sum;
+}
+constexpr i64 generic()
+{
+  i64 sum = 0;
+  auto add = [&](auto y)
+  {
+    for constexpr (typename X : types<Name, decltype(y), Unit>)
+      sum = sum * 1000 + Three(X{5}).v + Three(y).v;
+  };
+  add(Size{7});
+  return sum;
+}
+template<typename... Ts> constexpr auto inTemplate()
+{
+  i64 sum = 0;
+  for constexpr (typename X : types<Ts...>)
+    sum = sum * 1000 + Three(X{5}).v;
+  return sum;
+}
+
+i32 main()
+{
+  std::println("loop       ", loop(), " ", Num<loop()>::value);
+  std::println("beside     ", beside(), " ", Num<beside()>::value);
+  std::println("locals     ", locals(), " ", Num<locals()>::value);
+  std::println("nested     ", nested(), " ", Num<nested()>::value);
+  std::println("inLambda   ", inLambda(), " ", Num<inLambda()>::value);
+  std::println("generic    ", generic(), " ", Num<generic()>::value);
+  std::println("inTemplate ", inTemplate<Size, Unit, Name>(), " ", Num<inTemplate<Size, Unit, Name>()>::value);
+  return 0;
+}

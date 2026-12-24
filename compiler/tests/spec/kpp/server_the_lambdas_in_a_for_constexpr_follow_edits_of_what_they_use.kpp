@@ -1,0 +1,310 @@
+// spec: a compile server's builds after edits of a class, a function and a list that the lambdas in a `for constexpr` use give the constants that run them, and the program, each element's own, as a build from scratch does
+// found 2026-12-24, beside a_lambda_in_or_around_a_for_constexpr_runs_in_a_constant_as_each_element: the last element's lambda ran for each, in the first build as after each edit
+//--- step: the program
+template<i32 N> struct Num { static constexpr i32 value = N; };
+struct Row { i32 a; };
+constexpr i32 outside(i32 n)
+{
+  constexpr i32 (*p)(i32) = [](i32 v) { Row row{v}; return weigh(row.a) * i32(sizeof(Row)); };
+  return p(n);
+}
+constexpr i32 inLoop(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+  {
+    constexpr i32 (*p)(i32) = [](i32 v) { Row row{v}; return weigh(row.a) + i32(sizeof(Row)) + pick(X(v)); };
+    sum = sum * 100 + p(n);
+  }
+  return sum;
+}
+constexpr auto deduced(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+  {
+    constexpr i32 (*p)(i32) = [](i32 v) { Row row{v}; return weigh(row.a) + i32(sizeof(Row)) + pick(X(v)); };
+    sum = sum * 100 + p(n);
+  }
+  return sum;
+}
+constexpr i32 around(i32 n)
+{
+  i32 sum = 0;
+  [&]
+  {
+    for constexpr (typename X : types<i8, i32, i64>)
+    {
+      Row row{n};
+      sum = sum * 100 + weigh(row.a) + i32(sizeof(Row)) + pick(X(n));
+    }
+  }();
+  return sum;
+}
+constexpr i32 withDefault(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+    sum = sum * 100 + [](i32 v, i32 more = pick(X(1)) + weigh(i32(sizeof(Row)))) { return v + more; }(n);
+  return sum;
+}
+int main()
+{
+  std::println(Num<outside(1)>::value, " ", Num<inLoop(1)>::value, " ", Num<deduced(1)>::value, " ", Num<around(1)>::value, " ", Num<withDefault(1)>::value);
+  std::println(outside(1), " ", inLoop(1), " ", deduced(1), " ", around(1), " ", withDefault(1));
+  return 0;
+}
+// expect: 8 70910 70910 70910 70910
+// expect: 8 70910 70910 70910 70910
+//--- file: pick.kpp
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+constexpr i32 weigh(i32 v) { return v + 1; }
+//--- step: the layout of the lambda's class changed
+template<i32 N> struct Num { static constexpr i32 value = N; };
+struct Row { i64 pad = 0; i32 a; };
+constexpr i32 outside(i32 n)
+{
+  constexpr i32 (*p)(i32) = [](i32 v) { Row row{0, v}; return weigh(row.a) * i32(sizeof(Row)); };
+  return p(n);
+}
+constexpr i32 inLoop(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+  {
+    constexpr i32 (*p)(i32) = [](i32 v) { Row row{0, v}; return weigh(row.a) + i32(sizeof(Row)) + pick(X(v)); };
+    sum = sum * 100 + p(n);
+  }
+  return sum;
+}
+constexpr auto deduced(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+  {
+    constexpr i32 (*p)(i32) = [](i32 v) { Row row{0, v}; return weigh(row.a) + i32(sizeof(Row)) + pick(X(v)); };
+    sum = sum * 100 + p(n);
+  }
+  return sum;
+}
+constexpr i32 around(i32 n)
+{
+  i32 sum = 0;
+  [&]
+  {
+    for constexpr (typename X : types<i8, i32, i64>)
+    {
+      Row row{0, n};
+      sum = sum * 100 + weigh(row.a) + i32(sizeof(Row)) + pick(X(n));
+    }
+  }();
+  return sum;
+}
+constexpr i32 withDefault(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+    sum = sum * 100 + [](i32 v, i32 more = pick(X(1)) + weigh(i32(sizeof(Row)))) { return v + more; }(n);
+  return sum;
+}
+int main()
+{
+  std::println(Num<outside(1)>::value, " ", Num<inLoop(1)>::value, " ", Num<deduced(1)>::value, " ", Num<around(1)>::value, " ", Num<withDefault(1)>::value);
+  std::println(outside(1), " ", inLoop(1), " ", deduced(1), " ", around(1), " ", withDefault(1));
+  return 0;
+}
+// expect: 32 192122 192122 192122 192122
+// expect: 32 192122 192122 192122 192122
+//--- file: pick.kpp
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+constexpr i32 weigh(i32 v) { return v + 1; }
+//--- step: a function that the lambda calls edited
+template<i32 N> struct Num { static constexpr i32 value = N; };
+struct Row { i64 pad = 0; i32 a; };
+constexpr i32 outside(i32 n)
+{
+  constexpr i32 (*p)(i32) = [](i32 v) { Row row{0, v}; return weigh(row.a) * i32(sizeof(Row)); };
+  return p(n);
+}
+constexpr i32 inLoop(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+  {
+    constexpr i32 (*p)(i32) = [](i32 v) { Row row{0, v}; return weigh(row.a) + i32(sizeof(Row)) + pick(X(v)); };
+    sum = sum * 100 + p(n);
+  }
+  return sum;
+}
+constexpr auto deduced(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+  {
+    constexpr i32 (*p)(i32) = [](i32 v) { Row row{0, v}; return weigh(row.a) + i32(sizeof(Row)) + pick(X(v)); };
+    sum = sum * 100 + p(n);
+  }
+  return sum;
+}
+constexpr i32 around(i32 n)
+{
+  i32 sum = 0;
+  [&]
+  {
+    for constexpr (typename X : types<i8, i32, i64>)
+    {
+      Row row{0, n};
+      sum = sum * 100 + weigh(row.a) + i32(sizeof(Row)) + pick(X(n));
+    }
+  }();
+  return sum;
+}
+constexpr i32 withDefault(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+    sum = sum * 100 + [](i32 v, i32 more = pick(X(1)) + weigh(i32(sizeof(Row)))) { return v + more; }(n);
+  return sum;
+}
+int main()
+{
+  std::println(Num<outside(1)>::value, " ", Num<inLoop(1)>::value, " ", Num<deduced(1)>::value, " ", Num<around(1)>::value, " ", Num<withDefault(1)>::value);
+  std::println(outside(1), " ", inLoop(1), " ", deduced(1), " ", around(1), " ", withDefault(1));
+  return 0;
+}
+// expect: 48 202223 202223 202223 202223
+// expect: 48 202223 202223 202223 202223
+//--- file: pick.kpp
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+constexpr i32 weigh(i32 v) { return v + 2; }
+//--- step: a function added above
+template<i32 N> struct Num { static constexpr i32 value = N; };
+struct Row { i64 pad = 0; i32 a; };
+i32 other() { return 1; }
+constexpr i32 outside(i32 n)
+{
+  constexpr i32 (*p)(i32) = [](i32 v) { Row row{0, v}; return weigh(row.a) * i32(sizeof(Row)); };
+  return p(n);
+}
+constexpr i32 inLoop(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+  {
+    constexpr i32 (*p)(i32) = [](i32 v) { Row row{0, v}; return weigh(row.a) + i32(sizeof(Row)) + pick(X(v)); };
+    sum = sum * 100 + p(n);
+  }
+  return sum;
+}
+constexpr auto deduced(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+  {
+    constexpr i32 (*p)(i32) = [](i32 v) { Row row{0, v}; return weigh(row.a) + i32(sizeof(Row)) + pick(X(v)); };
+    sum = sum * 100 + p(n);
+  }
+  return sum;
+}
+constexpr i32 around(i32 n)
+{
+  i32 sum = 0;
+  [&]
+  {
+    for constexpr (typename X : types<i8, i32, i64>)
+    {
+      Row row{0, n};
+      sum = sum * 100 + weigh(row.a) + i32(sizeof(Row)) + pick(X(n));
+    }
+  }();
+  return sum;
+}
+constexpr i32 withDefault(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+    sum = sum * 100 + [](i32 v, i32 more = pick(X(1)) + weigh(i32(sizeof(Row)))) { return v + more; }(n);
+  return sum;
+}
+int main()
+{
+  std::println(Num<outside(1)>::value, " ", Num<inLoop(1)>::value, " ", Num<deduced(1)>::value, " ", Num<around(1)>::value, " ", Num<withDefault(1)>::value);
+  std::println(outside(1), " ", inLoop(1), " ", deduced(1), " ", around(1), " ", withDefault(1));
+  return 0;
+}
+// log: incremental: 1 file(s) changed (1 with whole functions)
+// expect: 48 202223 202223 202223 202223
+// expect: 48 202223 202223 202223 202223
+//--- file: pick.kpp
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+constexpr i32 weigh(i32 v) { return v + 2; }
+//--- step: the loop's list changed
+template<i32 N> struct Num { static constexpr i32 value = N; };
+struct Row { i64 pad = 0; i32 a; };
+i32 other() { return 1; }
+constexpr i32 outside(i32 n)
+{
+  constexpr i32 (*p)(i32) = [](i32 v) { Row row{0, v}; return weigh(row.a) * i32(sizeof(Row)); };
+  return p(n);
+}
+constexpr i32 inLoop(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i8, i32>)
+  {
+    constexpr i32 (*p)(i32) = [](i32 v) { Row row{0, v}; return weigh(row.a) + i32(sizeof(Row)) + pick(X(v)); };
+    sum = sum * 100 + p(n);
+  }
+  return sum;
+}
+constexpr auto deduced(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i8, i32>)
+  {
+    constexpr i32 (*p)(i32) = [](i32 v) { Row row{0, v}; return weigh(row.a) + i32(sizeof(Row)) + pick(X(v)); };
+    sum = sum * 100 + p(n);
+  }
+  return sum;
+}
+constexpr i32 around(i32 n)
+{
+  i32 sum = 0;
+  [&]
+  {
+    for constexpr (typename X : types<i64, i8, i32>)
+    {
+      Row row{0, n};
+      sum = sum * 100 + weigh(row.a) + i32(sizeof(Row)) + pick(X(n));
+    }
+  }();
+  return sum;
+}
+constexpr i32 withDefault(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i8, i32>)
+    sum = sum * 100 + [](i32 v, i32 more = pick(X(1)) + weigh(i32(sizeof(Row)))) { return v + more; }(n);
+  return sum;
+}
+int main()
+{
+  std::println(Num<outside(1)>::value, " ", Num<inLoop(1)>::value, " ", Num<deduced(1)>::value, " ", Num<around(1)>::value, " ", Num<withDefault(1)>::value);
+  std::println(outside(1), " ", inLoop(1), " ", deduced(1), " ", around(1), " ", withDefault(1));
+  return 0;
+}
+// expect: 48 232022 232022 232022 232022
+// expect: 48 232022 232022 232022 232022
+//--- file: pick.kpp
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+constexpr i32 weigh(i32 v) { return v + 2; }

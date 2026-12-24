@@ -148,6 +148,7 @@
   // own of; its local classes and enums given scopes of their own under scope, and the arguments around the loop (around)
   // with the variable bound to their element, as the classes of an instance's body have that instance's.
   void copyElementBodies(ForConstexprStmt* f, const std::vector<const Ty*>& elements, const Subst* around, Scope* scope, FunctionDecl* function);
+  static bool declaresOfEachElement(Stmt* body);
 
   // Calls body with each lambda in n, an expression or a type (its arguments, its bound), not looking into the bodies of the
   // lambdas themselves (local types in a lambda's body are indexed with the body: GraphicsInterfaceDX11::logDeviceInfo's
