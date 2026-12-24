@@ -1659,7 +1659,7 @@ namespace
         }
       }
       size_t splitsBefore = splits.size();
-      bool insideArguments = noGreater; // (where the `<` is: inside another list's argument, whose `>` the rest of a `>>` may be)
+      bool insideArguments = greaterEnds(); // (where the `<` is: inside another list's argument, whose `>` the rest of a `>>` may be)
       uint32_t closeAt = pos;
       if (ok && !acceptTemplateClose())
         ok = false;
@@ -10044,7 +10044,6 @@ namespace
     // Pushes comma-separated assignment expressions (or brace-inits) onto scratch until `close`.
     void parseExpressionList(P close)
     {
-      GreaterAllowed greater(noGreater);
       if (at(close))
         return;
       for (;;)
@@ -10361,21 +10360,29 @@ namespace
       }
       return lhs;
     }
-    // Inside parentheses, brackets or an argument list `>` and `>>` are operators again, whatever
-    // encloses them: `b < ((i >> 8) & 3)` read as a trial template argument list.
-    struct GreaterAllowed
+    // Whether the code here is in parentheses, brackets or braces that a token from the one at `from` on opens.
+    bool inBracketsSince(uint32_t from) const
     {
-      explicit GreaterAllowed(bool& flag) : flag(flag), saved(flag) { flag = false; }
-      ~GreaterAllowed() { flag = saved; }
-
-      bool& flag;
-      bool saved;
-    };
+      int open = 0;
+      for (uint32_t i = from; i < pos && i < toks.size(); ++i)
+        if (toks[i].is(P::LParen) || toks[i].is(P::LBracket) || toks[i].is(P::LBrace))
+          ++open;
+        else if (toks[i].is(P::RParen) || toks[i].is(P::RBracket) || toks[i].is(P::RBrace))
+          --open;
+      return open > 0;
+    }
+    // Whether a `>` or a `>>` here ends a template argument: in one, but in no parentheses, brackets or braces of it, where
+    // they are operators as anywhere ([temp.names] 4): `b < ((i >> 8) & 3)` read as a trial argument list, `Num<[] { return
+    // 5 > 3; }()>`. Until 2026-12-24 only a parenthesized expression and a list of arguments made them operators again: in a
+    // lambda's body, in braces, in a condition or a cast such a program was a parse error.
+    bool greaterEnds() const { return noGreater && !inBracketsSince(argumentStart); }
     Expr* parseExpressionNoGreater(bool& sawLogical)
     {
-      bool saved = noGreater;
-      noGreater = true;
+      Restore<bool> restoreGreater(noGreater, noGreater);
+      Restore<uint32_t> restoreStart(argumentStart, argumentStart);
       uint32_t start = pos;
+      noGreater = true;
+      argumentStart = start;
       Expr* e = parseAssignmentImpl(true, true);
       // Detect top-level && / || for the comparison heuristic: not one in parentheses or brackets
       // (`Expr<!(trivial<K> && trivial<V>)>()`, Unreal's UE_STATIC_DEPRECATE, is a template-id).
@@ -10387,7 +10394,6 @@ namespace
           --depth;
         else if (depth == 0 && (toks[i].is(P::AndAnd) || toks[i].is(P::OrOr)))
           sawLogical = true;
-      noGreater = saved;
       return e;
     }
 
@@ -10419,10 +10425,10 @@ namespace
         case P::Amp: return 5;
         case P::EqEq: case P::NotEq: return 6;
         case P::Less: case P::LessEq: case P::GreaterEq: return 7;
-        case P::Greater: return noGreater ? -1 : 7;
+        case P::Greater: return greaterEnds() ? -1 : 7;
         case P::Spaceship: return 8;
         case P::Shl: return 9;
-        case P::Shr: return noGreater ? -1 : 9;
+        case P::Shr: return greaterEnds() ? -1 : 9;
         case P::Plus: case P::Minus: return 10;
         case P::Star: case P::Slash: case P::Percent: return 11;
         case P::DotStar: case P::ArrowStar: return 12;
@@ -10449,15 +10455,7 @@ namespace
     // template arguments, as in any expression (`requires ((i32)sizeof(T) == 4)`). Until 2026-12-22 a parse error there.
     bool castsHere() const
     {
-      if (!inRequires || noGreater)
-        return true;
-      int open = 0;
-      for (uint32_t i = requiresStart; i < pos && i < toks.size(); ++i)
-        if (toks[i].is(P::LParen) || toks[i].is(P::LBracket) || toks[i].is(P::LBrace))
-          ++open;
-        else if (toks[i].is(P::RParen) || toks[i].is(P::RBracket) || toks[i].is(P::RBrace))
-          --open;
-      return open > 0;
+      return !inRequires || noGreater || inBracketsSince(requiresStart);
     }
 
     // The parameters of the requires-expressions in a requires clause (`requires requires (const
@@ -10494,7 +10492,7 @@ namespace
           return lhs;
         // (In a template argument list `>=` is an operator, as in C++, where only `>` and `>>` end the list:
         // `Conditional<sizeof(From) >= sizeof(To), From, To>`, OpenTTD's math_func.hpp.)
-        if (noGreater && at(P::ShrAssign))
+        if (at(P::ShrAssign) && greaterEnds())
           return lhs;
         uint32_t opTok = pos;
         // `a bitand b` is `a & b` ([lex.digraph] 2: an alternative token is its primary one in all but
@@ -11389,7 +11387,6 @@ namespace
           {
             advance();
             ParenExpr* p = node<ParenExpr>(start);
-            GreaterAllowed greater(noGreater);
             p->inner = parseExpression();
             expect(P::RParen, "expected ')'");
             return p;
@@ -12288,8 +12285,9 @@ namespace
     // alternatives(U))`): `a.type` names a type (design.md 8.5).
     std::vector<uint32_t> descriptorNames;
 
-    // Expression inside template arguments: no top-level '>' so relational operators are off.
+    // An expression that is a template argument is being read, whose first token is at argumentStart: greaterEnds.
     bool noGreater = false;
+    uint32_t argumentStart = 0;
   };
 
   template<> constexpr NodeKind Parser::nodeKindOf<NamedType>() { return NodeKind::NamedType; }
