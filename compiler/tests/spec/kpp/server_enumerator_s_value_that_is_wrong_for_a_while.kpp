@@ -1,0 +1,141 @@
+// spec: An enumerator whose value an edit mistypes, or makes a division by zero, gives its error, and the compile server goes on. In an
+// spec: enumeration whose str() or isValid() code calls, until 2026-12-24 the server ended in the middle of the build, "fatal: unknown
+// spec: exception", and the build began again in the client's process, as the next one did from scratch.
+//--- step: the program
+i32 main()
+{
+  show(Size::Large);
+  show(Size(4));
+  return 0;
+}
+// expect: true Large 6
+// expect: false none 4
+//--- file: beside.kpp
+i32 beside(i32 x) { return x + 1; }
+//--- file: level.kpp
+constexpr i32 level(i32 x) { return x * 3; }
+//--- file: size.kpp
+enum class Size : u8 { Small = u8(level(1)), Large = u8(level(2)) };
+//--- file: use.kpp
+void show(Size size)
+{
+  std::println("", size.isValid(), " ", size.isValid() ? size.str() : "none", " ", i32(size));
+}
+//--- step: a function in a value is mistyped
+i32 main()
+{
+  show(Size::Large);
+  show(Size(4));
+  return 0;
+}
+// error: size.kpp:1: error: 'levl' is not declared
+//--- file: beside.kpp
+i32 beside(i32 x) { return x + 1; }
+//--- file: level.kpp
+constexpr i32 level(i32 x) { return x * 3; }
+//--- file: size.kpp
+enum class Size : u8 { Small = u8(levl(1)), Large = u8(level(2)) };
+//--- file: use.kpp
+void show(Size size)
+{
+  std::println("", size.isValid(), " ", size.isValid() ? size.str() : "none", " ", i32(size));
+}
+//--- step: an edit elsewhere, the name mistyped still
+i32 main()
+{
+  show(Size::Large);
+  show(Size(4));
+  return 0;
+}
+// error: size.kpp:1: error: 'levl' is not declared
+//--- file: beside.kpp
+i32 beside(i32 x) { return x + 2; }
+//--- file: level.kpp
+constexpr i32 level(i32 x) { return x * 3; }
+//--- file: size.kpp
+enum class Size : u8 { Small = u8(levl(1)), Large = u8(level(2)) };
+//--- file: use.kpp
+void show(Size size)
+{
+  std::println("", size.isValid(), " ", size.isValid() ? size.str() : "none", " ", i32(size));
+}
+//--- step: the name corrected
+i32 main()
+{
+  show(Size::Large);
+  show(Size(4));
+  return 0;
+}
+// expect: true Large 6
+// expect: false none 4
+//--- file: beside.kpp
+i32 beside(i32 x) { return x + 2; }
+//--- file: level.kpp
+constexpr i32 level(i32 x) { return x * 3; }
+//--- file: size.kpp
+enum class Size : u8 { Small = u8(level(1)), Large = u8(level(2)) };
+//--- file: use.kpp
+void show(Size size)
+{
+  std::println("", size.isValid(), " ", size.isValid() ? size.str() : "none", " ", i32(size));
+}
+//--- step: the other value divides by zero
+i32 main()
+{
+  show(Size::Large);
+  show(Size(4));
+  return 0;
+}
+// error: size.kpp:1: error: the enumerator Large is no constant the compiler could evaluate: a division by zero (in main())
+// error: size.kpp:1: error: the enumerator Large is no constant the compiler could evaluate: a division by zero (in show(Size))
+//--- file: beside.kpp
+i32 beside(i32 x) { return x + 2; }
+//--- file: level.kpp
+constexpr i32 level(i32 x) { return x * 3; }
+//--- file: size.kpp
+enum class Size : u8 { Small = u8(level(1)), Large = u8(18 / level(0)) };
+//--- file: use.kpp
+void show(Size size)
+{
+  std::println("", size.isValid(), " ", size.isValid() ? size.str() : "none", " ", i32(size));
+}
+//--- step: an edit elsewhere
+i32 main()
+{
+  show(Size::Large);
+  show(Size(4));
+  return 0;
+}
+// error: size.kpp:1: error: the enumerator Large is no constant the compiler could evaluate: a division by zero (in main())
+// error: size.kpp:1: error: the enumerator Large is no constant the compiler could evaluate: a division by zero (in show(Size))
+//--- file: beside.kpp
+i32 beside(i32 x) { return x + 3; }
+//--- file: level.kpp
+constexpr i32 level(i32 x) { return x * 3; }
+//--- file: size.kpp
+enum class Size : u8 { Small = u8(level(1)), Large = u8(18 / level(0)) };
+//--- file: use.kpp
+void show(Size size)
+{
+  std::println("", size.isValid(), " ", size.isValid() ? size.str() : "none", " ", i32(size));
+}
+//--- step: by three
+i32 main()
+{
+  show(Size::Large);
+  show(Size(4));
+  return 0;
+}
+// expect: true Large 6
+// expect: false none 4
+//--- file: beside.kpp
+i32 beside(i32 x) { return x + 3; }
+//--- file: level.kpp
+constexpr i32 level(i32 x) { return x * 3; }
+//--- file: size.kpp
+enum class Size : u8 { Small = u8(level(1)), Large = u8(18 / level(1)) };
+//--- file: use.kpp
+void show(Size size)
+{
+  std::println("", size.isValid(), " ", size.isValid() ? size.str() : "none", " ", i32(size));
+}

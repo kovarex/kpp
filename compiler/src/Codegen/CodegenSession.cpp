@@ -6556,7 +6556,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         }
         sh.declaredNames.release(name);
         const size_t from = sh.shared.entries.size();
-        write();
+        try
+        {
+          write();
+        }
+        catch (Emitter::Unsupported&)
+        {
+          // (an enumerator whose value the edit mistyped, or whose evaluation fails now: until 2026-12-24 nothing caught this, and the
+          // compile server ended in the middle of the build; spec kpp/server_enumerator_s_value_that_is_wrong_for_a_while)
+          out.declined = "the function " + name + " of an edited enumeration, a value of which cannot be computed now";
+          return false;
+        }
         std::set<std::string> now;
         for (size_t i = from; i < sh.shared.entries.size(); ++i)
           for (const std::string& s : stringsIn(sh.shared.entries[i]))
