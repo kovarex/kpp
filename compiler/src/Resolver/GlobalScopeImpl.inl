@@ -1069,13 +1069,16 @@
 
   // A copy of f's own nodes for one instantiation, its local classes and enums given scopes of
   // their own under scope (the copy is typed next). An out-of-line definition takes `static` and
-  // `virtual` from its declaration first, so that the copy has them.
-  FunctionDecl* copyInstance(FunctionDecl* f, Scope* scope, const Subst& subst, bool keepClosures = false)
+  // `virtual` from its declaration first, so that the copy has them. originals: the original of each such class and enum.
+  FunctionDecl* copyInstance(FunctionDecl* f, Scope* scope, const Subst& subst, bool keepClosures = false,
+                             std::unordered_map<const Decl*, Decl*>* originals = nullptr)
   {
     declarationOfDefinition(f);
     InstanceCopier copier(instanceArena());
     copier.keepClosures = keepClosures;
     FunctionDecl* copy = copier.function(f);
+    if (originals)
+      *originals = copier.originalTypes();
     copy->instanceMark = instanceMarkOf(subst);
     indexFunctionLocalTypes(copy, scope);
     return copy;
