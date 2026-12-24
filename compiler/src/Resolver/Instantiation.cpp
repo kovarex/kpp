@@ -444,10 +444,12 @@ auto GlobalScope::Impl::instantiationOfBase(const Ty* t, Scope* cls, Scope* in, 
     }
     return nullptr;
   };
-  LocalStack params = baseClauseLocals(cls);
   // (the kept bases: converted at each lookup, `Level<N> : Mix<typename Level<N - 1>::First, typename Level<N - 1>::Second>`
   // took twice as long for each N)
-  if (!unqualified || params.items.empty())
+  if (!unqualified)
+    return within(directBaseInstances(t, cls, depth + 1));
+  LocalStack params = baseClauseLocals(cls);
+  if (!holdsTemplateParams(params))
     return within(directBaseInstances(t, cls, depth + 1));
   Subst own = substFor(t);
   ParsedFile* file = cls->owner->file;
@@ -7225,17 +7227,44 @@ auto GlobalScope::Impl::primaryArgumentsOf(const Ty* t, Decl* primary, int depth
               ? static_cast<ClassDecl*>(t->decl) : nullptr;
   if (!specializes(c, primary))
     return std::nullopt;
+  const bool known = !types.isDependent(t);
   std::vector<const Ty*> patterns;
-  if (!specializationPatterns(c, primary, patterns, depth))
+  std::vector<size_t> byValue; // (which no type of the template's own holds, as matchPatterns has them)
+  if (!specializationPatterns(c, primary, patterns, depth, known ? &byValue : nullptr))
     return std::nullopt;
-  std::vector<const Ty*> out;
   Subst s = substFor(t);
+  const Span<Node*> written = c->name.last().templateArgs;
+  const bool expansion = !written.empty() && written[written.size() - 1] && written[written.size() - 1]->kind == NodeKind::PackType;
+  LocalStack own = namesAround(c);
+  for (Decl* p : c->templateParams)
+    own.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  const TypeContext sctx = contextOf(c, own, &s);
+  std::vector<const Ty*> made;
+  for (size_t i = 0; i < patterns.size(); ++i)
+  {
+    const Ty* sub = substitute(patterns[i], s, depth + 1);
+    // `Traits<T *, EnableIf<isObject<T>>>`, `Row<T, N + 1>`: what the generic type does not hold, from what is written, under the
+    // arguments. Until 2026-12-23 the instance had no such argument, so that nothing was deduced from it: `Is<Traits<T>>` took
+    // the general template for a Traits<i32*> of that specialization, silently, where C++ takes the one for Traits<T>
+    // (nlohmann::json's is_iterator_traits, so that a json made of a vector was no array).
+    if (known && i < written.size() && written[i] && written[i]->kind != NodeKind::PackType &&
+        (!sub || !sub->isKnown() || types.isDependent(sub) || mentionsUnknown(sub) || std::find(byValue.begin(), byValue.end(), i) != byValue.end() ||
+         astNeedsArguments(written[i], sctx.scope, &own, depth + 1)))
+    {
+      const EarlierArguments earlier = EarlierArguments::of(primary->templateParams, Span<const Ty* const>{made.data(), uint32_t(made.size())}, &s);
+      if (const Ty* again = templateArgument(written[i], parameterFor(primary, i), sctx, depth + 1, earlier.get()); again && again->isKnown())
+        sub = again;
+    }
+    if (!spliceIfPack(sub, made))
+      made.push_back(sub);
+  }
+  if (known && !expansion && patterns.size() < primary->templateParams.size())
+    appendDefaultPatterns(primary, made, depth, &s); // (a default that a value decides, `i32 N = sizeof(U)`)
   // (A member template's specialization: the enclosing instance's arguments first, as the primary's instances have them.)
+  std::vector<const Ty*> out;
   for (size_t i = 0; i < enclosingParamCount(c) && i < t->args.size(); ++i)
     out.push_back(t->args[i]);
-  for (const Ty* p : patterns)
-    if (const Ty* sub = substitute(p, s, depth + 1); !spliceIfPack(sub, out))
-      out.push_back(sub);
+  out.insert(out.end(), made.begin(), made.end());
   return out;
 }
 

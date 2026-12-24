@@ -1,0 +1,43 @@
+// spec: a class in a function whose base is named by the function's own alias derives from what that alias stands for, in every instance, never from a type of the program with the alias's name
+// found by a test of the names of a function's classes for the conversion of Eigen: `isConvertible<Based *, Mine *>` was false, and `requires { b.value; }` true of a member of the program's Mine, silently
+struct Mine { i32 value = 5; i32 whole = 50; i32 name() const { return 500; } enum { size = 5000 }; struct Part { i32 rows[9]; }; static constexpr i32 fixed = 70; };
+template<typename X> struct Shape { struct Part { X x; i32 more; }; i32 whole = 1; i32 other = 7; i32 name() const { return 2; } enum { size = 3 }; static constexpr i32 fixed = 4; };
+template<> struct Shape<i32> { struct Part { i32 x; }; i32 whole = 10; i32 name() const { return 20; } enum { size = 30 }; static constexpr i32 fixed = 40; };
+template<typename T> i32 based()
+{
+  using Mine = Shape<T>;
+  struct Based : Mine
+  {
+    i32 all() const { return this.whole + this.name() * 1000 + i32(Based::size) * 100000 + Based::fixed; }
+    i32 parts() const { return i32(sizeof(typename Based::Part)); }
+  };
+  struct Twice : Based { i32 all() const { return this.whole + Based::name() * 1000 + i32(Based::size) * 100000 + i32(sizeof(typename Based::Part)) * 10000000; } };
+  Based b;
+  Twice t;
+  return b.all() + b.parts() * 10000000 + b.whole + t.all() + t.name() + t.whole;
+}
+i32 plain()
+{
+  using Mine = Shape<f64>;
+  struct Based : Mine
+  {
+    i32 all() const { return this.whole + this.name() * 1000 + i32(size) * 100000 + This::fixed; }
+    i32 parts() const { return i32(sizeof(Part)); }
+  };
+  Based b;
+  return b.all() + b.parts() * 10000000 + b.whole + b.other;
+}
+template<typename T> i32 upcast()
+{
+  using Mine = Shape<T>;
+  using Other = Mine;
+  struct Based : Other { i32 more = 2; };
+  struct Beside : Mine { i32 more = 3; };
+  Based b;
+  Beside c;
+  const Mine &m = b;
+  Mine *p = &c;
+  static_assert(std::isConvertible<Based *, Shape<T> *> && std::isConvertible<Based &, Mine &> && !std::isConvertible<Based *, Beside *> && !std::isConvertible<Based *, ::Mine *>);
+  return m.whole * 100 + p->whole + i32(sizeof(typename Other::Part)) * 1000;
+}
+i32 main() { std::println(based<f64>(), " ", based<i32>(), " ", plain()); Mine m; std::println(m.whole, " ", upcast<f64>(), " ", upcast<i32>()); }

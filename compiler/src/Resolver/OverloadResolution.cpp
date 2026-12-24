@@ -3559,11 +3559,19 @@ auto GlobalScope::Impl::pushEnclosingTemplateParams(Decl* d, LocalStack& own) ->
 
 auto GlobalScope::Impl::baseClauseLocals(const Scope* cls) -> LocalStack
 {
-  LocalStack locals(cls->owner);
+  // (A class of a function template's body: `ElemProvider<ElemType>`. Until 2026-12-23 without the function's own names: a base
+  // named by its alias was the program's type of the alias's name, or none.)
+  LocalStack locals = namesAround(cls->owner);
+  if (!declaredInFunction(cls->owner))
+    pushEnclosingTemplateParams(cls->owner->parent, locals);
   for (Decl* p : cls->templateParams)
     locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
-  pushEnclosingTemplateParams(cls->owner->parent, locals); // (a class of a function template's body: `ElemProvider<ElemType>`)
   return locals;
+}
+
+auto GlobalScope::Impl::holdsTemplateParams(const LocalStack& locals) -> bool
+{
+  return std::any_of(locals.items.begin(), locals.items.end(), [](const auto& item) { return item.decl && item.decl->kind == NodeKind::TemplateParamDecl; });
 }
 
 auto GlobalScope::Impl::pushFunctionParams(Decl* d, LocalStack& own) -> void

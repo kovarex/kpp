@@ -1,0 +1,32 @@
+// spec: a typedef that a class has from a base, an instance of a template, named to make a value (`Arc()`, `Up::Arc(5)`, `Number(5)`), is the type under the arguments of that base, as an alias written with `using` is
+// found in Blender's conversion: lemon's `Parent::notifier(Arc())` was "a call that did not resolve"
+struct Base { struct Arc { i32 id = 1; Arc() {} Arc(i32 given) : id(given) {} }; };
+template<typename B> struct Extended : B
+{
+  typedef B Parent;
+  typedef Parent::Arc Arc;
+  using Kept = B::Arc;
+  typedef i64 Number;
+  typedef Arc *Pointer;
+  i32 of(Arc a) const { return a.id; }
+  i32 of(const Arc *a) const { return a ? a->id : -5; }
+};
+using Whole = Extended<Base>;
+struct Smart : Whole
+{
+  typedef Whole Up;
+  i32 run() { return Arc().id + Arc(4).id * 10; }
+  i32 qualified() { return Up::Arc().id + Up::Arc(5).id * 10 + Whole::Kept(6).id * 100 + Extended<Base>::Arc(7).id * 1000; }
+  i32 give() { return Up::of(Arc()) + this.of(Arc(3)) * 10 + this.of(Pointer(nullptr)) * 100; }
+  i32 number() { return i32(sizeof(Number(5))) + i32(Number(6)); }
+};
+template<typename T> struct Later : Extended<T>
+{
+  using Up = Extended<T>;
+  using typename Up::Arc;
+  typedef typename Up::Number Count;
+  i32 run() { return Arc().id + Arc(4).id * 10 + i32(Count(3)) * 100 + typename Up::Kept(5).id * 1000; }
+  i32 give() { return this.of(typename Up::Arc()) + this.of(typename Up::Arc(8)) * 10; }
+};
+i32 free() { return Smart::Arc().id + Whole::Arc(2).id * 10 + Whole::Kept(3).id * 100 + Later<Base>::Arc(4).id * 1000 + i32(Smart::Number(5)) * 10000; }
+i32 main() { Smart s; Later<Base> l; std::println(s.run(), " ", s.qualified(), " ", s.give(), " ", s.number(), " ", l.run(), " ", l.give(), " ", free()); }

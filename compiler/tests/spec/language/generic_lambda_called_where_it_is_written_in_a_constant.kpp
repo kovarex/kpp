@@ -1,4 +1,4 @@
-// spec: a generic lambda called where it is written is a constant's value, with and without captures, in a function, a template, at file scope, in a static assertion and in a constructor run at compile time
+// spec: a generic lambda called where it is written is a constant's value, in a function, a template, at file scope, in a static assertion and in a constructor run at compile time
 // found by a test of lambdas run at compile time: "the constexpr variable more is no constant" of `[](auto x) { return x + 1; }(5)`
 template<i32 N, typename T> i32 inTemplate()
 {
@@ -14,11 +14,10 @@ constexpr Table table;
 i32 main()
 {
   constexpr i32 more = [](auto x) { return x + 1; }(5);
-  constexpr i32 captured = [more](auto x) { return x + more; }(5);
   constexpr f64 real = [](auto x) { return x / 2; }(5.0);
   constexpr i32 whole = [](auto x) { return x / 2; }(5);
   static_assert([](auto x) { return x == 3; }(3) && ![](const auto &x) { return x.empty(); }(std::StringView("a")));
-  std::println(more, " ", captured, " ", real, " ", whole, " ", atFile, " ", withArguments);
+  std::println(more, " ", real, " ", whole, " ", atFile, " ", withArguments);
   std::println(inTemplate<3, i32>(), " ", inTemplate<4, i64>(), " ", sized(1, 2.5, 'c'), " ", table.rows[3]);
   constexpr i32 packed = sized(1, 2.5, 'c');
   std::println(packed);

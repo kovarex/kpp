@@ -1,0 +1,42 @@
+// spec: a specialization or a function for `Traits<T>` takes a Traits whose own specialization a condition or a computed value chose (`Traits<T *, EnableIf<isObject<T>>>`, `Row<T *, sizeof(T) + 1>`), deducing the arguments that name it
+// found in Blender's conversion: nlohmann::json took a vector for no array, as its is_iterator_traits was false for every pointer, silently
+template<typename T, typename = void> struct Traits {};
+template<typename T> struct Traits<T, std::EnableIf<!std::isPointer<T>>> { using Value = T; };
+template<typename T> struct Traits<T *, std::EnableIf<std::isObject<T>>> { using Value = T; };
+template<typename T, typename = void> struct Is { static constexpr i32 value = 0; };
+template<typename T> struct Is<Traits<T>> { static constexpr i32 value = 1 + i32(sizeof(T)); };
+template<typename T> struct Alone { static constexpr i32 value = 0; };
+template<typename T> struct Alone<Traits<T>> { static constexpr i32 value = 1 + i32(sizeof(T)); };
+template<typename T> struct Both { static constexpr i32 value = 0; };
+template<typename T, typename U> struct Both<Traits<T, U>> { static constexpr i32 value = 1 + i32(sizeof(T)) + i32(std::isVoid<U>) * 100; };
+template<typename T> i32 of(Traits<T>) { return i32(sizeof(T)); }
+template<typename T, typename U> i32 both(Traits<T, U>) { return i32(sizeof(T)) + i32(std::isVoid<U>) * 100; }
+// An argument computed of the parameters, a constant and a type.
+template<typename T, i32 N> struct Row { i32 kind = 1; };
+template<typename T> struct Row<T *, sizeof(T) + 1> { i32 kind = 2; };
+template<typename T, i32 N> i32 length(Row<T, N> row) { return N * 10 + row.kind + i32(sizeof(T)) * 100; }
+template<typename T, typename U> struct Pair { i32 kind = 1; };
+template<typename T> struct Pair<T, std::Conditional<(sizeof(T) > 4), i64, i8>> { i32 kind = 2; };
+template<typename T, typename U> i32 second(Pair<T, U> pair) { return i32(sizeof(U)) * 10 + pair.kind; }
+// A default that a value of the parameter before it decides.
+template<typename T, i32 N = sizeof(T)> struct Sized { i32 kind = 1; };
+template<typename T> struct Sized<T *> { i32 kind = 2; };
+template<typename T, i32 N> i32 sized(Sized<T, N> of) { return N * 10 + of.kind; }
+// A member template's.
+template<typename O> struct Outer
+{
+  template<typename T, typename = void> struct In { i32 kind = 1; };
+  template<typename T> struct In<T, std::EnableIf<(sizeof(T) > sizeof(O))>> { i32 kind = 2; };
+  template<typename T> static i32 kindOf(In<T> in) { return in.kind * 10 + i32(sizeof(T)); }
+};
+template<typename T> struct Derived : Traits<T> {};
+i32 main()
+{
+  std::println(Is<Traits<i32 *>>::value, " ", Is<Traits<i16>>::value, " ", Is<i32>::value);
+  std::println(Alone<Traits<i32 *>>::value, " ", Alone<Traits<i16>>::value, " ", Alone<i32>::value);
+  std::println(Both<Traits<i32 *>>::value, " ", Both<Traits<i16>>::value, " ", Both<i32>::value);
+  std::println(of(Traits<i32 *>()), " ", of(Traits<i16>()), " ", both(Traits<i32 *>()), " ", both(Traits<i16>()), " ", of(Derived<i32>()));
+  std::println(length(Row<i32 *, 5>()), " ", length(Row<i32 *, 6>()), " ", second(Pair<f64, i64>()), " ", second(Pair<i16, i8>()), " ", second(Pair<i16, i64>()));
+  std::println(sized(Sized<i16>()), " ", sized(Sized<i16 *>()), " ", sized(Sized<i16 *, 3>()));
+  std::println(Outer<i32>::kindOf(Outer<i32>::In<f64>()), " ", Outer<i32>::kindOf(Outer<i32>::In<i16>()));
+}
