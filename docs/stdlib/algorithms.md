@@ -183,7 +183,8 @@ iterator included; the functions return the position after the last element writ
   `prevPermutation(first, last [, less])`: the next smaller one; from the least, the greatest one,
   returning false.
 - `partition(first, last, predicate)`: moves the elements that satisfy predicate before the others,
-  by swaps, and returns the first of the others. Not stable; exactly n predicate calls.
+  by swaps, at most n / 2 of them for bidirectional iterators, and returns the first of the others.
+  Not stable; exactly n predicate calls.
 - `stablePartition(first, last, predicate)`: the same, each group keeping its order; moves the elements
   from the first that fails on through a temporary buffer of them; exactly n predicate calls.
 - `isPartitioned(first, last, predicate)`: whether no element that satisfies predicate comes after
