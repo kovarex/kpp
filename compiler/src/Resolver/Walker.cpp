@@ -21909,9 +21909,12 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
   }
   // A declaration's walk outside any other unit (a function's body, a variable's initializer, a
   // static_assert, an alias, an enumeration's values) is a unit of its own; what is declared
-  // inside it belongs to it. Not a namespace's or a class's: their members are units each.
+  // inside it belongs to it. Not a namespace's or a class's: their members are units each, and so are an enumeration's functions
+  // (its values' unit below). Until 2026-12-24 those were in the enumeration's own, so that a name one of them read, or one of them taken
+  // out, was read by its values, for which a compile server wrote all code of the program again (spec
+  // kpp/server_function_of_an_enumeration_follows_what_it_reads).
   std::optional<RecordInto> unit;
-  if (!recordingInto && !activeSubst && d->kind != NodeKind::NamespaceDecl && d->kind != NodeKind::ClassDecl)
+  if (!recordingInto && !activeSubst && d->kind != NodeKind::NamespaceDecl && d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl)
   {
     // (a function's walk, where it starts: a compile server's edit of its body alone walks it again from here,
     // GlobalScope::resolveFunction)
@@ -21927,8 +21930,8 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
     // they name walks the class's file again, which reports what no longer resolves. (Until 2026-12-14 they were read in no
     // unit: the default argument's class taken out, the server's build said codegen's "a class not instantiated yet" of its
     // instance alone, where a build from scratch says "'DefaultAllocator' is not declared" first; the edit fuzzer, seed 133.)
-    std::optional<RecordInto> params;
-    if (d->kind == NodeKind::ClassDecl && !recordingInto && !activeSubst)
+    std::optional<RecordInto> params; // (an enumeration template's too)
+    if ((d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl) && !recordingInto && !activeSubst)
       params.emplace(recordingDependencies ? impl.dependenciesOf(d, Impl::UNIT_Walk) : nullptr);
     pushTemplateParams(d->templateParams);
   }
@@ -22115,6 +22118,10 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
     case NodeKind::EnumDecl:
     {
       auto* e = static_cast<EnumDecl*>(d);
+      // (what its underlying type, its values and the members it has by itself, `values`, `count` and `str()`, read)
+      std::optional<RecordInto> values;
+      if (!recordingInto && !activeSubst)
+        values.emplace(recordingDependencies ? impl.dependenciesOf(e, Impl::UNIT_Walk) : nullptr);
       if (plainEnumWarningsOn() && file && !file->isImported && !probing)
         notePlainEnumDecl(e);
       walkType(e->underlying);
@@ -22148,7 +22155,13 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       checkDeclaredAccess(e, e->underlying);
       for (Decl* en : e->enumerators)
         checkDeclaredAccess(e, en);
-      walkDecls(e->members);
+      for (Decl* m : e->members)
+        if (m && m->builtin)
+          walkDecl(m);
+      values.reset();
+      for (Decl* m : e->members)
+        if (m && !m->builtin)
+          walkDecl(m);
       scope = saved;
       thisType = savedThis;
       break;

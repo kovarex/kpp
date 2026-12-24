@@ -3879,50 +3879,24 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
         kept.changedGlobals.push_back(d); // (its constructor emitted again)
       else if (d->kind == NodeKind::UsingAliasDecl || d->kind == NodeKind::UsingNameDecl || d->kind == NodeKind::StaticAssertDecl ||
                d->kind == NodeKind::UsingDirectiveDecl || d->kind == NodeKind::DeductionGuideDecl || d->kind == NodeKind::EmptyDecl ||
-               d->kind == NodeKind::ClassDecl || d->kind == NodeKind::VariableDecl)
+               d->kind == NodeKind::ClassDecl || d->kind == NodeKind::VariableDecl ||
+               (d->kind == NodeKind::EnumDecl && !global.isTemplateContext(const_cast<Decl*>(d))))
       {
         // No code holds what it read: an alias or a typedef, a concept (stdlib's ranges::SizedRange names `size`, so until
         // 2026-12-12 an edit of a function so named was codegen in full), a using-declaration (an inherited constructor's code
         // is its callers'), a static_assert (checked again by its walk), a class's own checks (its errors). A type it gives that ran
         // the edited body is a build from scratch already ("a declared type ran a changed body"). Until 2026-11-10 codegen in
         // full: a constructor's name is its class's, which `using super = Base;` names (20 of the game's classes for
-        // FloatingGuiWindow's), 3 of 83 one-token edits of the game.
+        // FloatingGuiWindow's), 3 of 83 one-token edits of the game. Nor for an enumeration's values (`Front = start()`): whether an
+        // edited body gives them others, invalidateReaders looks after; until 2026-12-24 codegen in full.
       }
       else
         inFull(initializerOf(d) + " read an edited function");
     };
     // (An instance whose code holds an edited body, inlined or constant-folded, codegen finds itself:
     // its inlined-body record, cef267b.)
-    // An enumeration's walk is one unit with the functions it declares (Walker.cpp, walkDecl), so it is what read the name
-    // when one of them did. When its values are all written as numbers (`Front = 2`, `Back = -1`, or none: no edit reaches
-    // them), each of its members is taken as a walk that read it, but the ones the compiler generates (str, fromStr,
-    // isValid, count, values: made of its values alone). One with a value computed by code (`Front = start()`) makes codegen
-    // run in full: the code that uses its values holds them as numbers. (Until 2026-12-07 every enumeration did: the game's
-    // RailDirection(MapDeserialiser&) calls MapDeserialiser::load, so each edit of load was codegen in full.)
-    auto valuesWrittenAsNumbers = [](const EnumDecl* e)
-    {
-      for (const Decl* v : e->enumerators)
-      {
-        if (v->kind != NodeKind::EnumeratorDecl)
-          return false;
-        const Expr* x = static_cast<const EnumeratorDecl*>(v)->value;
-        if (x && x->kind == NodeKind::UnaryExpr && !static_cast<const UnaryExpr*>(x)->isKeyword && !static_cast<const UnaryExpr*>(x)->postfix &&
-            (static_cast<const UnaryExpr*>(x)->op == uint32_t(P::Minus) || static_cast<const UnaryExpr*>(x)->op == uint32_t(P::Plus)))
-          x = static_cast<const UnaryExpr*>(x)->operand;
-        if (x && x->kind != NodeKind::LiteralExpr)
-          return false;
-      }
-      return true;
-    };
     for (const Decl* d : global.walksReading(edited))
-      if (d->kind == NodeKind::EnumDecl && valuesWrittenAsNumbers(static_cast<const EnumDecl*>(d)))
-      {
-        for (const Decl* m : static_cast<const EnumDecl*>(d)->members)
-          if (!m->builtin)
-            readEdited(m);
-      }
-      else
-        readEdited(d);
+      readEdited(d);
   }
   // (and what the last build changed that generated no code: none of it removed since, as a removal
   // there makes codegen run in full)

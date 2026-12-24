@@ -1,0 +1,248 @@
+// spec: An edit of what a function of an enumeration reads (a constant, an overload, a class that it measures) is followed to that function and
+// spec: its callers, as to a class's member function: the enumeration's values, its str() and the rest of the program stay as they are. Until
+// spec: 2026-12-24 a compile server took it for a change of the enumeration's values and wrote the code of the whole program again.
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 6 11 4 6 false High
+//--- file: weight.kpp
+constexpr i32 WEIGHT = 3;
+//--- file: chosen.kpp
+i32 chosen(i64 x) { return i32(x) + 10; }
+//--- file: item.kpp
+struct Item
+{
+  i8 name[3];
+};
+//--- file: kind.kpp
+enum class Kind : u8
+{
+  { Low, High }
+  i32 weight() const { return (i32(this) + 1) * WEIGHT; }
+  i32 choice() const { return chosen(i32(this)); }
+  constexpr i32 size() const { return i32(sizeof(Item)) + i32(this); }
+  template<typename T>
+  i32 of(T x) const { return i32(x) * WEIGHT; }
+  bool isLow() const { return this == Low; }
+};
+//--- file: use.kpp
+constexpr i32 SIZE = Kind::High.size();
+void show()
+{
+  Kind kind = Kind::High;
+  std::println("", kind.weight(), " ", kind.choice(), " ", SIZE, " ", kind.of(i64(2)), " ", kind.isLow(), " ", kind.str());
+}
+//--- step: another WEIGHT
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 10 11 4 10 false High
+//--- file: weight.kpp
+constexpr i32 WEIGHT = 5;
+//--- file: chosen.kpp
+i32 chosen(i64 x) { return i32(x) + 10; }
+//--- file: item.kpp
+struct Item
+{
+  i8 name[3];
+};
+//--- file: kind.kpp
+enum class Kind : u8
+{
+  { Low, High }
+  i32 weight() const { return (i32(this) + 1) * WEIGHT; }
+  i32 choice() const { return chosen(i32(this)); }
+  constexpr i32 size() const { return i32(sizeof(Item)) + i32(this); }
+  template<typename T>
+  i32 of(T x) const { return i32(x) * WEIGHT; }
+  bool isLow() const { return this == Low; }
+};
+//--- file: use.kpp
+constexpr i32 SIZE = Kind::High.size();
+void show()
+{
+  Kind kind = Kind::High;
+  std::println("", kind.weight(), " ", kind.choice(), " ", SIZE, " ", kind.of(i64(2)), " ", kind.isLow(), " ", kind.str());
+}
+//--- step: an overload that choice() calls now
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 10 21 4 10 false High
+//--- file: weight.kpp
+constexpr i32 WEIGHT = 5;
+//--- file: chosen.kpp
+i32 chosen(i64 x) { return i32(x) + 10; }
+i32 chosen(i32 x) { return x + 20; }
+//--- file: item.kpp
+struct Item
+{
+  i8 name[3];
+};
+//--- file: kind.kpp
+enum class Kind : u8
+{
+  { Low, High }
+  i32 weight() const { return (i32(this) + 1) * WEIGHT; }
+  i32 choice() const { return chosen(i32(this)); }
+  constexpr i32 size() const { return i32(sizeof(Item)) + i32(this); }
+  template<typename T>
+  i32 of(T x) const { return i32(x) * WEIGHT; }
+  bool isLow() const { return this == Low; }
+};
+//--- file: use.kpp
+constexpr i32 SIZE = Kind::High.size();
+void show()
+{
+  Kind kind = Kind::High;
+  std::println("", kind.weight(), " ", kind.choice(), " ", SIZE, " ", kind.of(i64(2)), " ", kind.isLow(), " ", kind.str());
+}
+//--- step: a member of the class that size() measures
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 10 21 6 10 false High
+//--- file: weight.kpp
+constexpr i32 WEIGHT = 5;
+//--- file: chosen.kpp
+i32 chosen(i64 x) { return i32(x) + 10; }
+i32 chosen(i32 x) { return x + 20; }
+//--- file: item.kpp
+struct Item
+{
+  i8 name[3];
+  i8 more[2];
+};
+//--- file: kind.kpp
+enum class Kind : u8
+{
+  { Low, High }
+  i32 weight() const { return (i32(this) + 1) * WEIGHT; }
+  i32 choice() const { return chosen(i32(this)); }
+  constexpr i32 size() const { return i32(sizeof(Item)) + i32(this); }
+  template<typename T>
+  i32 of(T x) const { return i32(x) * WEIGHT; }
+  bool isLow() const { return this == Low; }
+};
+//--- file: use.kpp
+constexpr i32 SIZE = Kind::High.size();
+void show()
+{
+  Kind kind = Kind::High;
+  std::println("", kind.weight(), " ", kind.choice(), " ", SIZE, " ", kind.of(i64(2)), " ", kind.isLow(), " ", kind.str());
+}
+//--- step: the overload taken out, and a line above the enumeration
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 10 11 6 10 false High
+//--- file: weight.kpp
+constexpr i32 WEIGHT = 5;
+//--- file: chosen.kpp
+i32 chosen(i64 x) { return i32(x) + 10; }
+//--- file: item.kpp
+struct Item
+{
+  i8 name[3];
+  i8 more[2];
+};
+//--- file: kind.kpp
+// (moved)
+enum class Kind : u8
+{
+  { Low, High }
+  i32 weight() const { return (i32(this) + 1) * WEIGHT; }
+  i32 choice() const { return chosen(i32(this)); }
+  constexpr i32 size() const { return i32(sizeof(Item)) + i32(this); }
+  template<typename T>
+  i32 of(T x) const { return i32(x) * WEIGHT; }
+  bool isLow() const { return this == Low; }
+};
+//--- file: use.kpp
+constexpr i32 SIZE = Kind::High.size();
+void show()
+{
+  Kind kind = Kind::High;
+  std::println("", kind.weight(), " ", kind.choice(), " ", SIZE, " ", kind.of(i64(2)), " ", kind.isLow(), " ", kind.str());
+}
+//--- step: a third WEIGHT, and the member taken out
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 14 11 4 14 false High
+//--- file: weight.kpp
+constexpr i32 WEIGHT = 7;
+//--- file: chosen.kpp
+i32 chosen(i64 x) { return i32(x) + 10; }
+//--- file: item.kpp
+struct Item
+{
+  i8 name[3];
+};
+//--- file: kind.kpp
+// (moved)
+enum class Kind : u8
+{
+  { Low, High }
+  i32 weight() const { return (i32(this) + 1) * WEIGHT; }
+  i32 choice() const { return chosen(i32(this)); }
+  constexpr i32 size() const { return i32(sizeof(Item)) + i32(this); }
+  template<typename T>
+  i32 of(T x) const { return i32(x) * WEIGHT; }
+  bool isLow() const { return this == Low; }
+};
+//--- file: use.kpp
+constexpr i32 SIZE = Kind::High.size();
+void show()
+{
+  Kind kind = Kind::High;
+  std::println("", kind.weight(), " ", kind.choice(), " ", SIZE, " ", kind.of(i64(2)), " ", kind.isLow(), " ", kind.str());
+}
+//--- step: the program as it was
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 6 11 4 6 false High
+//--- file: weight.kpp
+constexpr i32 WEIGHT = 3;
+//--- file: chosen.kpp
+i32 chosen(i64 x) { return i32(x) + 10; }
+//--- file: item.kpp
+struct Item
+{
+  i8 name[3];
+};
+//--- file: kind.kpp
+enum class Kind : u8
+{
+  { Low, High }
+  i32 weight() const { return (i32(this) + 1) * WEIGHT; }
+  i32 choice() const { return chosen(i32(this)); }
+  constexpr i32 size() const { return i32(sizeof(Item)) + i32(this); }
+  template<typename T>
+  i32 of(T x) const { return i32(x) * WEIGHT; }
+  bool isLow() const { return this == Low; }
+};
+//--- file: use.kpp
+constexpr i32 SIZE = Kind::High.size();
+void show()
+{
+  Kind kind = Kind::High;
+  std::println("", kind.weight(), " ", kind.choice(), " ", SIZE, " ", kind.of(i64(2)), " ", kind.isLow(), " ", kind.str());
+}
