@@ -1,0 +1,120 @@
+// spec: A lambda that an array of pointers to functions holds takes another parameter type after an edit elsewhere of the alias that names
+// spec: it: the function that the pointer calls is made anew, and every object file that names it declares it with the new type, the one
+// spec: that holds the array too, as a build from scratch does
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println("", called<i32>(), " ", called<i64>(), " ", called<u8>(), " ", called<f64>(), " ", i32(sizeof(Number)));
+  return 0;
+}
+// expect: 134 134 134 134 1
+//--- file: number.kpp
+using Number = u8;
+//--- file: kept.kpp
+using Handler = i32 (*)(Number);
+template<typename T>
+Handler kept(T t)
+{
+  static Handler handlers[2] = {+[](Number x) { return i32(x) * 2; }, +[](Number x) { return i32(x) + 2; }};
+  return handlers[i32(t)];
+}
+//--- file: called.kpp
+template<typename T>
+i32 called()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+  {
+    Handler handler = kept(T(i));
+    sum += handler(Number(300));
+  }
+  return sum;
+}
+//--- step: the alias names a type of two bytes
+i32 main()
+{
+  std::println("", called<i32>(), " ", called<i64>(), " ", called<u8>(), " ", called<f64>(), " ", i32(sizeof(Number)));
+  return 0;
+}
+// expect: 902 902 902 902 2
+//--- file: number.kpp
+using Number = u16;
+//--- file: kept.kpp
+using Handler = i32 (*)(Number);
+template<typename T>
+Handler kept(T t)
+{
+  static Handler handlers[2] = {+[](Number x) { return i32(x) * 2; }, +[](Number x) { return i32(x) + 2; }};
+  return handlers[i32(t)];
+}
+//--- file: called.kpp
+template<typename T>
+i32 called()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+  {
+    Handler handler = kept(T(i));
+    sum += handler(Number(300));
+  }
+  return sum;
+}
+//--- step: of eight, and the lambdas are edited with it
+i32 main()
+{
+  std::println("", called<i32>(), " ", called<i64>(), " ", called<u8>(), " ", called<f64>(), " ", i32(sizeof(Number)));
+  return 0;
+}
+// expect: 1203 1203 1203 1203 8
+//--- file: number.kpp
+using Number = i64;
+//--- file: kept.kpp
+using Handler = i32 (*)(Number);
+template<typename T>
+Handler kept(T t)
+{
+  static Handler handlers[2] = {+[](Number x) { return i32(x) * 3; }, +[](Number x) { return i32(x) + 3; }};
+  return handlers[i32(t)];
+}
+//--- file: called.kpp
+template<typename T>
+i32 called()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+  {
+    Handler handler = kept(T(i));
+    sum += handler(Number(300));
+  }
+  return sum;
+}
+//--- step: as it was at first
+i32 main()
+{
+  std::println("", called<i32>(), " ", called<i64>(), " ", called<u8>(), " ", called<f64>(), " ", i32(sizeof(Number)));
+  return 0;
+}
+// expect: 134 134 134 134 1
+//--- file: number.kpp
+using Number = u8;
+//--- file: kept.kpp
+using Handler = i32 (*)(Number);
+template<typename T>
+Handler kept(T t)
+{
+  static Handler handlers[2] = {+[](Number x) { return i32(x) * 2; }, +[](Number x) { return i32(x) + 2; }};
+  return handlers[i32(t)];
+}
+//--- file: called.kpp
+template<typename T>
+i32 called()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+  {
+    Handler handler = kept(T(i));
+    sum += handler(Number(300));
+  }
+  return sum;
+}

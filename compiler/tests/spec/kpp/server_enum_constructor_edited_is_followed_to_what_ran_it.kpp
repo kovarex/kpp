@@ -1,0 +1,114 @@
+// spec: An enumeration's constructor whose body an edit changes is followed to every constant evaluation that ran it: the length of a
+// spec: function's local array, a constexpr variable, an array's element, a template's instance. Until 2026-12-24 the array kept its length.
+//--- step: the program
+i32 main()
+{
+  std::println("", held(), " ", i32(MADE), " ", ALL[1], " ", sized<i32>());
+  return 0;
+}
+// expect: 4 0 0 8
+//--- file: mode.kpp
+enum class Mode : u8
+{
+  { Off, On, Fast }
+  constexpr Mode(i32 a, i32 b) { this = a + b < 5 ? Off : On; }
+};
+//--- file: made.kpp
+constexpr Mode MADE = Mode(1, 2);
+i32 ALL[2] = {0, i32(Mode(1, 2))};
+//--- file: held.kpp
+i32 held()
+{
+  i32 places[i32(Mode(1, 2)) + 1] = {};
+  return i32(sizeof(places));
+}
+template<typename T>
+i32 sized()
+{
+  T places[i32(Mode(1, 2)) + 2] = {};
+  return i32(sizeof(places));
+}
+//--- step: its body chooses otherwise
+i32 main()
+{
+  std::println("", held(), " ", i32(MADE), " ", ALL[1], " ", sized<i32>());
+  return 0;
+}
+// expect: 8 1 1 12
+//--- file: mode.kpp
+enum class Mode : u8
+{
+  { Off, On, Fast }
+  constexpr Mode(i32 a, i32 b) { this = a + b < 2 ? Off : On; }
+};
+//--- file: made.kpp
+constexpr Mode MADE = Mode(1, 2);
+i32 ALL[2] = {0, i32(Mode(1, 2))};
+//--- file: held.kpp
+i32 held()
+{
+  i32 places[i32(Mode(1, 2)) + 1] = {};
+  return i32(sizeof(places));
+}
+template<typename T>
+i32 sized()
+{
+  T places[i32(Mode(1, 2)) + 2] = {};
+  return i32(sizeof(places));
+}
+//--- step: and otherwise
+i32 main()
+{
+  std::println("", held(), " ", i32(MADE), " ", ALL[1], " ", sized<i32>());
+  return 0;
+}
+// expect: 12 2 2 16
+//--- file: mode.kpp
+enum class Mode : u8
+{
+  { Off, On, Fast }
+  constexpr Mode(i32 a, i32 b) { this = a + b < 2 ? Off : Fast; }
+};
+//--- file: made.kpp
+constexpr Mode MADE = Mode(1, 2);
+i32 ALL[2] = {0, i32(Mode(1, 2))};
+//--- file: held.kpp
+i32 held()
+{
+  i32 places[i32(Mode(1, 2)) + 1] = {};
+  return i32(sizeof(places));
+}
+template<typename T>
+i32 sized()
+{
+  T places[i32(Mode(1, 2)) + 2] = {};
+  return i32(sizeof(places));
+}
+//--- step: as it was at first
+i32 main()
+{
+  std::println("", held(), " ", i32(MADE), " ", ALL[1], " ", sized<i32>());
+  return 0;
+}
+// expect: 4 0 0 8
+//--- file: mode.kpp
+enum class Mode : u8
+{
+  { Off, On, Fast }
+  constexpr Mode(i32 a, i32 b) { this = a + b < 5 ? Off : On; }
+};
+//--- file: made.kpp
+constexpr Mode MADE = Mode(1, 2);
+i32 ALL[2] = {0, i32(Mode(1, 2))};
+//--- file: held.kpp
+i32 held()
+{
+  i32 places[i32(Mode(1, 2)) + 1] = {};
+  return i32(sizeof(places));
+}
+template<typename T>
+i32 sized()
+{
+  T places[i32(Mode(1, 2)) + 2] = {};
+  return i32(sizeof(places));
+}

@@ -3135,7 +3135,18 @@
   // w, made for it, types init, a copy of v's initializer, in that instance.
   void walkInitializerCopy(Walker& w, VariableDecl* v, const Subst& subst, Expr* init);
 
-  // e (an expression of key's: a constant's initializer, an enumerator's value) as constInitializerOf
+  // The default argument that a constant evaluation reads for p, a parameter of f as the call names f, where the definition's copy that
+  // runs holds none of its own (it is written on a declaration apart from the body, or by another declaration of f: inheritedDefault),
+  // under subst (the arguments of f's class and its own, or none): a copy of it as constInitializerOf has a constant's. Until 2026-12-23
+  // it was the declaration's own node, which its file's walk may not have reached yet: in a compile server's build it named what the
+  // walk before the edit had found, `i32 p = Data().a` the member of a Data that is no more, and the constant that calls f was none,
+  // in that build and the ones after it (spec kpp/server_default_argument_written_apart_from_the_body_is_the_edit_s).
+  Expr* constDefaultOf(FunctionDecl* f, ParamDecl* p, const Subst* subst)
+  {
+    return constWalkedCopy(p, p->defaultValue, f->file, lexicalScopeOf(p), f, subst);
+  }
+
+  // e (an expression of key's: a constant's initializer, an enumerator's value, a parameter's default argument) as constInitializerOf
   // has it: a copy typed by a walk of its own in scope, with the template parameters of paramsOf and
   // its parents, under subst; the record of key keeps it.
   Expr* constWalkedCopy(const Decl* key, Expr* e, const ParsedFile* file, Scope* scope, Decl* paramsOf, const Subst* subst)
@@ -3205,9 +3216,17 @@
     if (active)
       w.activeSubst = active;
     if (Decl* cls = enclosingClassDecl(w.scope))
-      w.thisType = types.pointer(active ? substitute(selfType(cls), *active) : selfType(cls));
+      w.thisType = thisTypeOf(active ? substitute(selfType(cls), *active) : selfType(cls));
     indexLambdaBodies(copy, scope, active ? active : &s); // (the classes its lambdas declare: the copy's, as a function instance's are)
+    const auto* parameter = key->kind == NodeKind::ParamDecl ? static_cast<const ParamDecl*>(key) : nullptr;
+    if (parameter)
+    {
+      w.thisType = nullptr; // (a default argument has no object: walkParam)
+      w.inDefaultArgument = true;
+    }
     w.walkExpr(copy);
+    if (parameter && parameter->type)
+      w.bindTemplateAddresses(copy, w.typeOf(parameter->type));
     markBuilt(record->state);
     return copy;
   }

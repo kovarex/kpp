@@ -6747,6 +6747,10 @@ auto GlobalScope::Impl::constFieldDefault(const ConstClassLayout& layout, size_t
   VariableDecl* f = layout.fields[i];
   if (!f || !f->init)
     return constKeeping(keeps, [&] { return constEmpty(layout.fieldTypes[i], zero, depth + 1); });
+  // (what is made of it holds what it gives, though its own walk names nothing of it: `Entry ENTRY;` with `i32 size = i32(Kind::Last);`
+  // in Entry. Until 2026-12-23 it kept the value it had after an edit of Kind in another file, SILENT: spec
+  // kpp/server_object_made_by_its_members_default_initializers_follows_what_they_read)
+  readInitializer(f);
   LocalStack params = namesAround(f); // (`struct S { i32 at = Actual::stride; };` with the function's `using Actual = T;`)
   for (Decl* p : effectiveParams(layout.decl))
     params.push(static_cast<TemplateParamDecl*>(p)->name, p);
@@ -6775,6 +6779,7 @@ auto GlobalScope::Impl::constFieldDefaultOn(const ConstClassLayout& layout, size
   const ConstPlace* const target = types.unqualified(at.type)->kind == TyKind::Class ? &at : nullptr;
   if (!f || !f->init)
     return constKeeping(keeps, [&] { return constEmpty(layout.fieldTypes[i], zero, depth + 1, target); });
+  readInitializer(f); // (as constFieldDefault)
   LocalStack params = namesAround(f); // (`struct S { i32 at = Actual::stride; };` with the function's `using Actual = T;`)
   for (Decl* p : effectiveParams(layout.decl))
     params.push(static_cast<TemplateParamDecl*>(p)->name, p);
@@ -11025,6 +11030,20 @@ auto GlobalScope::Impl::constRangeEnd(const ConstValue& range, const Ty* object,
   return constCallOn(free.function, args, {range}, nullptr, depth + 1, nullptr, &places, &categories);
 }
 
+auto GlobalScope::Impl::ranEnumBody(FunctionDecl* def) -> FunctionDecl*
+{
+  ranBody(def);
+  if (recordingDependencies)
+  {
+    std::lock_guard lock(ranOutsideMutex);
+    ranOwnBodies.insert(def);
+  }
+  FunctionDecl* walked = constInstanceBody(def, nullptr);
+  if (walked != def)
+    ranBody(walked);
+  return walked;
+}
+
 auto GlobalScope::Impl::constEnumConstruct(const Ty* t, const std::vector<ConstValue>& args, int depth) -> std::optional<ConstValue>
 {
   EvaluationCall call; // (past the bound: its why is set)
@@ -11051,6 +11070,9 @@ auto GlobalScope::Impl::constEnumConstruct(const Ty* t, const std::vector<ConstV
   FunctionDecl* def = ctor->body ? ctor : constDefinition(ctor);
   if (!def || !def->body || def->params.size() != ctor->params.size() || !ctor->templateParams.empty())
     return none("its body is not where the constant evaluation sees it");
+  // (noted as a method's, constEnumMethod. Until 2026-12-23 it was not: a compile server kept `i32 a[i32(Mode(1, 0))]` as long as it was
+  // when the constructor's body was edited; spec kpp/server_enum_constructor_edited_is_followed_to_what_ran_it)
+  def = ranEnumBody(def);
   depth = 0; // as a function's body (constRun): the call guard bounds the chain
   LocalStack params = namesAround(ctor), declaredParams = params;
   TypeContext fctx = contextOf(ctor, params, nullptr, def);
@@ -11064,9 +11086,10 @@ auto GlobalScope::Impl::constEnumConstruct(const Ty* t, const std::vector<ConstV
     auto* p = static_cast<ParamDecl*>(def->params[i]);
     if (p->isPack)
       return none("a parameter pack");
-    Expr* defaultValue = p->defaultValue ? p->defaultValue : static_cast<ParamDecl*>(ctor->params[i])->defaultValue;
     const Ty* type = constParameterType(p, fctx, depth + 1);
-    if (!constBindParameter(p, type, i, args, defaultValue, p->defaultValue ? fctx : declared, depth, nullptr, nullptr, env))
+    const bool own = holdsDefault(p);
+    if (!constBindParameter(p, type, i, args, own ? p->defaultValue : constDefaultLeftOut(ctor, i, args, nullptr), own ? fctx : declared, depth, nullptr,
+                            nullptr, env))
       return std::nullopt;
   }
   size_t self = env.size();
@@ -11157,12 +11180,7 @@ auto GlobalScope::Impl::constEnumMethod(FunctionDecl* f, ConstValue& self, const
   // `Dir next() const`'s body a compile server kept what a static_assert in another file computed by running it, and the
   // program built where a build from scratch fails the assertion, silently (found by the edit fuzzer, seed 107;
   // kpp/server_static_assert_that_ran_an_edited_enum_method_is_checked_again).
-  ranBody(def);
-  if (recordingDependencies)
-  {
-    std::lock_guard lock(ranOutsideMutex);
-    ranOwnBodies.insert(def);
-  }
+  def = ranEnumBody(def);
   depth = 0; // as a function's body (constRun): the call guard bounds the chain
   LocalStack params = namesAround(f), declaredParams = params;
   TypeContext fctx = contextOf(f, params, nullptr, def);
@@ -11176,9 +11194,10 @@ auto GlobalScope::Impl::constEnumMethod(FunctionDecl* f, ConstValue& self, const
     auto* p = static_cast<ParamDecl*>(def->params[i]);
     if (p->isPack)
       return none("a parameter pack");
-    Expr* defaultValue = p->defaultValue ? p->defaultValue : static_cast<ParamDecl*>(f->params[i])->defaultValue;
     const Ty* type = constParameterType(p, fctx, depth + 1);
-    if (!constBindParameter(p, type, i, args, defaultValue, p->defaultValue ? fctx : declared, depth, places, categories, env))
+    const bool own = holdsDefault(p);
+    if (!constBindParameter(p, type, i, args, own ? p->defaultValue : constDefaultLeftOut(f, i, args, nullptr), own ? fctx : declared, depth, places,
+                            categories, env))
       return std::nullopt;
   }
   size_t at = env.size();
@@ -11293,9 +11312,6 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
   for (size_t i = 0; i < ctor->params.size(); ++i)
   {
     auto* p = static_cast<ParamDecl*>(ctor->params[i]);
-    Expr* defaultValue = p->defaultValue                         ? p->defaultValue
-                         : declared && i < declared->params.size() ? static_cast<ParamDecl*>(declared->params[i])->defaultValue
-                                                                   : nullptr;
     if (p->isPack)
     {
       // `Holder(int, Args&&... args)`: the arguments from here on, as constRun binds them.
@@ -11310,7 +11326,9 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
     // an lvalue gets a copy by String's copy constructor (it shared the lvalue's block: "memory
     // freed twice"), which the constructor destroys when it returns (constRunBody).
     const Ty* type = constParameterType(p, fctx, depth + 1);
-    if (!constBindParameter(p, type, i, args, defaultValue, p->defaultValue ? fctx : declaredCtx, depth, places, categories, env))
+    const bool own = holdsDefault(p);
+    if (!constBindParameter(p, type, i, args, own ? p->defaultValue : constDefaultLeftOut(declared ? declared : definition, i, args, declaredCtx.subst),
+                            own ? fctx : declaredCtx, depth, places, categories, env))
       return std::nullopt;
   }
   // The members' initial values: the bases' in their order, then the data members' in declaration
@@ -15499,8 +15517,6 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
   for (size_t i = 0; i < def->params.size(); ++i)
   {
     auto* p = static_cast<ParamDecl*>(def->params[i]);
-    // (a specialization's parameters may be more than its template's, whose pack is several of them)
-    Expr* defaultValue = p->defaultValue ? p->defaultValue : i < f->params.size() ? static_cast<ParamDecl*>(f->params[i])->defaultValue : nullptr;
     if (p->isPack)
     {
       // `Args&&... args`: the arguments from here on, each converted to its element's type.
@@ -15512,7 +15528,9 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
     const Ty* unkept = nullptr;
     const Ty*& type = i < std::size(signature.params) ? signature.params[i] : unkept;
     typeOnce(type, [&] { return constParameterType(p, fctx, depth + 1); });
-    if (!constBindParameter(p, type, i, args, defaultValue, p->defaultValue ? fctx : declared, depth, places, categories, env))
+    const bool own = holdsDefault(p);
+    if (!constBindParameter(p, type, i, args, own ? p->defaultValue : constDefaultLeftOut(f, i, args, given), own ? fctx : declared, depth, places,
+                            categories, env))
       return std::nullopt;
   }
   size_t selfAt = env.size();
@@ -15564,6 +15582,14 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
   if (flow != ConstFlow::Returned || !result)
     return std::nullopt;
   return returns ? constConvertTo(result, returns, depth + 1) : result;
+}
+
+auto GlobalScope::Impl::constDefaultLeftOut(FunctionDecl* f, size_t i, const std::vector<ConstValue>& args, const Subst* subst) -> Expr*
+{
+  // (a specialization's parameters may be more than its template's, whose pack is several of them)
+  if (i >= f->params.size() || (i < args.size() && !isDefaultArgumentMark(args[i])))
+    return nullptr;
+  return constDefaultOf(f, static_cast<ParamDecl*>(f->params[i]), subst);
 }
 
 auto GlobalScope::Impl::constParameterType(ParamDecl* p, const TypeContext& fctx, int depth) -> const Ty*

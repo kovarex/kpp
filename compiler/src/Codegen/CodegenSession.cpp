@@ -6389,10 +6389,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       takeTableOut(info.vtableName, info.vtableText);
       takeTableOut(info.typeInfoName, info.descriptorText);
     }
+  NameKeyMap<std::string> declaredBefore; // (how each function that goes was declared: one emitted again may be declared otherwise)
   for (const std::string& name : droppedNames.names)
   {
     sh.lambdaInstances.erase(name);
     sh.definedIn.erase(name);
+    if (auto it = sh.declareLines.find(name); it != sh.declareLines.end())
+      declaredBefore.emplace(name, std::move(it->second));
     sh.declareLines.erase(name);
   }
   // After errors, a lambda's operator that failed is marked emitted without a definition: emitted
@@ -8272,7 +8275,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // virtual function taken in a release build; spec kpp/server_first_pointer_to_a_virtual_function_in_a_release_build)
   std::vector<unsigned> declarationModules;
   bool declarationsAgain = false;
-  if (!sh.decls.entries.empty() || !sh.globalsGone.empty() || sh.shared.entries.size() > sharedEntriesBefore)
+  // The functions emitted again that are declared otherwise now under the name they had, as the thunk of a lambda that a pointer to function
+  // holds is where an edit elsewhere gives the lambda's parameter another type: each module that names one declares it, also one whose texts
+  // call it nowhere (a constant that holds its address). Until 2026-12-24 that one kept the old line, `declare i32 @X(i8)` for an i16: spec
+  // kpp/server_lambda_as_a_pointer_to_function_is_declared_with_its_new_types.
+  std::vector<std::string> functionsRetyped;
+  for (const auto& [name, line] : declaredBefore)
+    if (auto it = sh.declareLines.find(name); it != sh.declareLines.end() && it->second != line)
+      functionsRetyped.push_back(name);
+  if (!sh.decls.entries.empty() || !sh.globalsGone.empty() || sh.shared.entries.size() > sharedEntriesBefore || !functionsRetyped.empty())
   {
     DeclarationChanges changes(sh);
     std::vector<std::string> firstUses; // (those that take codegen in full)
@@ -8449,10 +8460,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (std::any_of(all.begin(), all.end(), [](std::string_view name) { return name.starts_with("%struct."); }))
         everyModule = everyModule || namedIn(sh.declareLines) || namedIn(sh.requestDeclarations);
     }
-    if (!typesChanged.empty() || !globalsRetyped.empty())
+    if (!typesChanged.empty() || !globalsRetyped.empty() || !functionsRetyped.empty())
     {
       std::vector<std::string> asked = typesChanged;
       asked.insert(asked.end(), globalsRetyped.begin(), globalsRetyped.end());
+      asked.insert(asked.end(), functionsRetyped.begin(), functionsRetyped.end());
       const std::vector<std::vector<char>> namedBy = textsNaming(asked);
       for (size_t part = 0; part < namedBy.size(); ++part)
         for (size_t i = 0; i < asked.size(); ++i)

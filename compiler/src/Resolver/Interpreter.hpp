@@ -2115,6 +2115,15 @@
   // constBindParameter evaluates as one left out at the end.
   ConstValue defaultArgumentMark() { return ConstValue::unset(types.unknown()); }
   bool isDefaultArgumentMark(const ConstValue& v) { return v.isUnset() && v.type == types.unknown(); }
+  // Whether the copy of a function's definition that runs, whose parameter p is, holds a default argument for it that its walk typed:
+  // not one that another declaration of the function gives.
+  static bool holdsDefault(const ParamDecl* p) { return p->defaultValue && !p->inheritedDefault; }
+  // Else the one that f, the function as the call names it, has for its parameter i (constDefaultOf), null where the call gives an
+  // argument.
+  Expr* constDefaultLeftOut(FunctionDecl* f, size_t i, const std::vector<ConstValue>& args, const Subst* subst);
+  // The body of an enumeration's method or constructor that a constant evaluation runs, noted as run: the copy its walk typed
+  // (constInstanceBody).
+  FunctionDecl* ranEnumBody(FunctionDecl* def);
   // A parameter's type as the function takes it: an array parameter is a pointer to its element.
   const Ty* constParameterType(ParamDecl* p, const TypeContext& fctx, int depth);
   bool constBindParameter(ParamDecl* p, const Ty* type, size_t i, const std::vector<ConstValue>& args, Expr* defaultValue, const TypeContext& fctx, int depth,

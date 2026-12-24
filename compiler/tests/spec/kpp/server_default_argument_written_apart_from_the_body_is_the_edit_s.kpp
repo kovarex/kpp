@@ -1,0 +1,212 @@
+// spec: A default argument that is written on a declaration apart from the function's body has the value the edit gives it where a
+// spec: constant's evaluation calls the function: a static member function, a method, a constructor, an enumeration's method. Until
+// spec: 2026-12-24 it was read as the walk before the edit had left it, where another file's constant asked for it first: the constant
+// spec: was none ("cannot evaluate `.first)`"), and stayed so. (The slow static_assert makes the other files come first.)
+//--- step: the program
+i32 main()
+{
+  std::println("", GIVEN, " ", CALLED, " ", BUILT, " ", CHOSEN, " ", held());
+  return 0;
+}
+// expect: 1 2 1 3 2
+//--- file: data.kpp
+struct Data { i32 first = 1; };
+//--- file: tool.kpp
+constexpr i32 counted(i32 to)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < to; ++i)
+    sum += i % 3;
+  return sum;
+}
+static_assert(counted(60000 + Data().first) > 0);
+struct Tool
+{
+  i32 more = 1;
+  static constexpr i32 given(i32 n = Data().first);
+  constexpr i32 called(i32 n = Data().first) const;
+};
+constexpr i32 Tool::given(i32 n) { return n; }
+constexpr i32 Tool::called(i32 n) const { return n + this.more; }
+struct Built
+{
+  i32 number;
+  constexpr Built(i32 n = Data().first);
+};
+constexpr Built::Built(i32 n) : number(n) {}
+enum class Mode : u8
+{
+  { Off, On }
+  constexpr i32 chosen(i32 n = Data().first) const;
+};
+constexpr i32 Mode::chosen(i32 n) const { return n * 3; }
+//--- file: constants.kpp
+constexpr i32 GIVEN = Tool::given();
+constexpr i32 CALLED = Tool().called();
+constexpr i32 BUILT = Built().number;
+constexpr i32 CHOSEN = Mode::On.chosen();
+//--- file: held.kpp
+i32 held()
+{
+  static_assert(Tool::given() > 0);
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += GIVEN;
+  return sum;
+}
+//--- step: the default that the default arguments read is another
+i32 main()
+{
+  std::println("", GIVEN, " ", CALLED, " ", BUILT, " ", CHOSEN, " ", held());
+  return 0;
+}
+// expect: 2 3 2 6 4
+//--- file: data.kpp
+struct Data { i32 first = 2; };
+//--- file: tool.kpp
+constexpr i32 counted(i32 to)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < to; ++i)
+    sum += i % 3;
+  return sum;
+}
+static_assert(counted(60000 + Data().first) > 0);
+struct Tool
+{
+  i32 more = 1;
+  static constexpr i32 given(i32 n = Data().first);
+  constexpr i32 called(i32 n = Data().first) const;
+};
+constexpr i32 Tool::given(i32 n) { return n; }
+constexpr i32 Tool::called(i32 n) const { return n + this.more; }
+struct Built
+{
+  i32 number;
+  constexpr Built(i32 n = Data().first);
+};
+constexpr Built::Built(i32 n) : number(n) {}
+enum class Mode : u8
+{
+  { Off, On }
+  constexpr i32 chosen(i32 n = Data().first) const;
+};
+constexpr i32 Mode::chosen(i32 n) const { return n * 3; }
+//--- file: constants.kpp
+constexpr i32 GIVEN = Tool::given();
+constexpr i32 CALLED = Tool().called();
+constexpr i32 BUILT = Built().number;
+constexpr i32 CHOSEN = Mode::On.chosen();
+//--- file: held.kpp
+i32 held()
+{
+  static_assert(Tool::given() > 0);
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += GIVEN;
+  return sum;
+}
+//--- step: and another
+i32 main()
+{
+  std::println("", GIVEN, " ", CALLED, " ", BUILT, " ", CHOSEN, " ", held());
+  return 0;
+}
+// expect: 7 8 7 21 14
+//--- file: data.kpp
+struct Data { i32 first = 7; };
+//--- file: tool.kpp
+constexpr i32 counted(i32 to)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < to; ++i)
+    sum += i % 3;
+  return sum;
+}
+static_assert(counted(60000 + Data().first) > 0);
+struct Tool
+{
+  i32 more = 1;
+  static constexpr i32 given(i32 n = Data().first);
+  constexpr i32 called(i32 n = Data().first) const;
+};
+constexpr i32 Tool::given(i32 n) { return n; }
+constexpr i32 Tool::called(i32 n) const { return n + this.more; }
+struct Built
+{
+  i32 number;
+  constexpr Built(i32 n = Data().first);
+};
+constexpr Built::Built(i32 n) : number(n) {}
+enum class Mode : u8
+{
+  { Off, On }
+  constexpr i32 chosen(i32 n = Data().first) const;
+};
+constexpr i32 Mode::chosen(i32 n) const { return n * 3; }
+//--- file: constants.kpp
+constexpr i32 GIVEN = Tool::given();
+constexpr i32 CALLED = Tool().called();
+constexpr i32 BUILT = Built().number;
+constexpr i32 CHOSEN = Mode::On.chosen();
+//--- file: held.kpp
+i32 held()
+{
+  static_assert(Tool::given() > 0);
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += GIVEN;
+  return sum;
+}
+//--- step: as it was at first
+i32 main()
+{
+  std::println("", GIVEN, " ", CALLED, " ", BUILT, " ", CHOSEN, " ", held());
+  return 0;
+}
+// expect: 1 2 1 3 2
+//--- file: data.kpp
+struct Data { i32 first = 1; };
+//--- file: tool.kpp
+constexpr i32 counted(i32 to)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < to; ++i)
+    sum += i % 3;
+  return sum;
+}
+static_assert(counted(60000 + Data().first) > 0);
+struct Tool
+{
+  i32 more = 1;
+  static constexpr i32 given(i32 n = Data().first);
+  constexpr i32 called(i32 n = Data().first) const;
+};
+constexpr i32 Tool::given(i32 n) { return n; }
+constexpr i32 Tool::called(i32 n) const { return n + this.more; }
+struct Built
+{
+  i32 number;
+  constexpr Built(i32 n = Data().first);
+};
+constexpr Built::Built(i32 n) : number(n) {}
+enum class Mode : u8
+{
+  { Off, On }
+  constexpr i32 chosen(i32 n = Data().first) const;
+};
+constexpr i32 Mode::chosen(i32 n) const { return n * 3; }
+//--- file: constants.kpp
+constexpr i32 GIVEN = Tool::given();
+constexpr i32 CALLED = Tool().called();
+constexpr i32 BUILT = Built().number;
+constexpr i32 CHOSEN = Mode::On.chosen();
+//--- file: held.kpp
+i32 held()
+{
+  static_assert(Tool::given() > 0);
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += GIVEN;
+  return sum;
+}

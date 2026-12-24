@@ -1,0 +1,234 @@
+// spec: An object that nothing but the default initializers of its class's data members makes (`Entry ENTRY;`, an array of them, a member
+// spec: or a base of that class, a std::Optional of it) has the values they have now after an edit elsewhere of what they read: an
+// spec: enumerator, an alias, another class's default. The object's own declaration names nothing of that. Until 2026-12-24 it kept the
+// spec: enumerator's old number, without a message.
+//--- step: the program
+i32 main()
+{
+  std::println("", sum(ENTRY), " ", sum(LASTING), " ", sum(ENTRIES[1]), " ", sum(OWN), " ", sum(OUTER.one), " ", sum(DERIVED));
+  std::println("", sum(*MAYBE), " ", sum(Holder::HELD), " ", sum(HolderOf<i32>::HELD), " ", kept(), " ", sum(MADE), " ", sum(Entry()));
+  return 0;
+}
+// expect: 111 111 111 111 111 111
+// expect: 111 111 111 111 111 111
+//--- file: kind.kpp
+enum class Kind { First, Last };
+//--- file: level.kpp
+using Level = u8;
+//--- file: data.kpp
+struct Data { i32 first = 1; };
+//--- file: entry.kpp
+struct Entry
+{
+  i32 kinds = i32(Kind::Last);
+  i32 bytes = i32(sizeof(Level));
+  i32 data = Data().first;
+};
+i32 sum(const Entry& entry) { return entry.kinds * 100 + entry.bytes * 10 + entry.data; }
+//--- file: entries.kpp
+Entry ENTRY;
+const Entry LASTING;
+Entry ENTRIES[2];
+thread_local Entry OWN;
+struct Outer
+{
+  Entry one;
+  i32 more = 1;
+};
+Outer OUTER;
+struct Derived : public Entry { i32 more = 1; };
+Derived DERIVED;
+std::Optional<Entry> MAYBE = Entry();
+struct Holder { static inline Entry HELD; };
+template<typename T>
+struct HolderOf { static inline Entry HELD; };
+constexpr Entry MADE;
+i32 kept()
+{
+  static Entry entry;
+  return sum(entry);
+}
+//--- step: an enumerator more, which one of the defaults reads
+i32 main()
+{
+  std::println("", sum(ENTRY), " ", sum(LASTING), " ", sum(ENTRIES[1]), " ", sum(OWN), " ", sum(OUTER.one), " ", sum(DERIVED));
+  std::println("", sum(*MAYBE), " ", sum(Holder::HELD), " ", sum(HolderOf<i32>::HELD), " ", kept(), " ", sum(MADE), " ", sum(Entry()));
+  return 0;
+}
+// expect: 211 211 211 211 211 211
+// expect: 211 211 211 211 211 211
+//--- file: kind.kpp
+enum class Kind { First, Second, Last };
+//--- file: level.kpp
+using Level = u8;
+//--- file: data.kpp
+struct Data { i32 first = 1; };
+//--- file: entry.kpp
+struct Entry
+{
+  i32 kinds = i32(Kind::Last);
+  i32 bytes = i32(sizeof(Level));
+  i32 data = Data().first;
+};
+i32 sum(const Entry& entry) { return entry.kinds * 100 + entry.bytes * 10 + entry.data; }
+//--- file: entries.kpp
+Entry ENTRY;
+const Entry LASTING;
+Entry ENTRIES[2];
+thread_local Entry OWN;
+struct Outer
+{
+  Entry one;
+  i32 more = 1;
+};
+Outer OUTER;
+struct Derived : public Entry { i32 more = 1; };
+Derived DERIVED;
+std::Optional<Entry> MAYBE = Entry();
+struct Holder { static inline Entry HELD; };
+template<typename T>
+struct HolderOf { static inline Entry HELD; };
+constexpr Entry MADE;
+i32 kept()
+{
+  static Entry entry;
+  return sum(entry);
+}
+//--- step: the alias whose type another one measures names another type
+i32 main()
+{
+  std::println("", sum(ENTRY), " ", sum(LASTING), " ", sum(ENTRIES[1]), " ", sum(OWN), " ", sum(OUTER.one), " ", sum(DERIVED));
+  std::println("", sum(*MAYBE), " ", sum(Holder::HELD), " ", sum(HolderOf<i32>::HELD), " ", kept(), " ", sum(MADE), " ", sum(Entry()));
+  return 0;
+}
+// expect: 281 281 281 281 281 281
+// expect: 281 281 281 281 281 281
+//--- file: kind.kpp
+enum class Kind { First, Second, Last };
+//--- file: level.kpp
+using Level = i64;
+//--- file: data.kpp
+struct Data { i32 first = 1; };
+//--- file: entry.kpp
+struct Entry
+{
+  i32 kinds = i32(Kind::Last);
+  i32 bytes = i32(sizeof(Level));
+  i32 data = Data().first;
+};
+i32 sum(const Entry& entry) { return entry.kinds * 100 + entry.bytes * 10 + entry.data; }
+//--- file: entries.kpp
+Entry ENTRY;
+const Entry LASTING;
+Entry ENTRIES[2];
+thread_local Entry OWN;
+struct Outer
+{
+  Entry one;
+  i32 more = 1;
+};
+Outer OUTER;
+struct Derived : public Entry { i32 more = 1; };
+Derived DERIVED;
+std::Optional<Entry> MAYBE = Entry();
+struct Holder { static inline Entry HELD; };
+template<typename T>
+struct HolderOf { static inline Entry HELD; };
+constexpr Entry MADE;
+i32 kept()
+{
+  static Entry entry;
+  return sum(entry);
+}
+//--- step: another class's own default, which the third one reads
+i32 main()
+{
+  std::println("", sum(ENTRY), " ", sum(LASTING), " ", sum(ENTRIES[1]), " ", sum(OWN), " ", sum(OUTER.one), " ", sum(DERIVED));
+  std::println("", sum(*MAYBE), " ", sum(Holder::HELD), " ", sum(HolderOf<i32>::HELD), " ", kept(), " ", sum(MADE), " ", sum(Entry()));
+  return 0;
+}
+// expect: 285 285 285 285 285 285
+// expect: 285 285 285 285 285 285
+//--- file: kind.kpp
+enum class Kind { First, Second, Last };
+//--- file: level.kpp
+using Level = i64;
+//--- file: data.kpp
+struct Data { i32 first = 5; };
+//--- file: entry.kpp
+struct Entry
+{
+  i32 kinds = i32(Kind::Last);
+  i32 bytes = i32(sizeof(Level));
+  i32 data = Data().first;
+};
+i32 sum(const Entry& entry) { return entry.kinds * 100 + entry.bytes * 10 + entry.data; }
+//--- file: entries.kpp
+Entry ENTRY;
+const Entry LASTING;
+Entry ENTRIES[2];
+thread_local Entry OWN;
+struct Outer
+{
+  Entry one;
+  i32 more = 1;
+};
+Outer OUTER;
+struct Derived : public Entry { i32 more = 1; };
+Derived DERIVED;
+std::Optional<Entry> MAYBE = Entry();
+struct Holder { static inline Entry HELD; };
+template<typename T>
+struct HolderOf { static inline Entry HELD; };
+constexpr Entry MADE;
+i32 kept()
+{
+  static Entry entry;
+  return sum(entry);
+}
+//--- step: as it was at first
+i32 main()
+{
+  std::println("", sum(ENTRY), " ", sum(LASTING), " ", sum(ENTRIES[1]), " ", sum(OWN), " ", sum(OUTER.one), " ", sum(DERIVED));
+  std::println("", sum(*MAYBE), " ", sum(Holder::HELD), " ", sum(HolderOf<i32>::HELD), " ", kept(), " ", sum(MADE), " ", sum(Entry()));
+  return 0;
+}
+// expect: 111 111 111 111 111 111
+// expect: 111 111 111 111 111 111
+//--- file: kind.kpp
+enum class Kind { First, Last };
+//--- file: level.kpp
+using Level = u8;
+//--- file: data.kpp
+struct Data { i32 first = 1; };
+//--- file: entry.kpp
+struct Entry
+{
+  i32 kinds = i32(Kind::Last);
+  i32 bytes = i32(sizeof(Level));
+  i32 data = Data().first;
+};
+i32 sum(const Entry& entry) { return entry.kinds * 100 + entry.bytes * 10 + entry.data; }
+//--- file: entries.kpp
+Entry ENTRY;
+const Entry LASTING;
+Entry ENTRIES[2];
+thread_local Entry OWN;
+struct Outer
+{
+  Entry one;
+  i32 more = 1;
+};
+Outer OUTER;
+struct Derived : public Entry { i32 more = 1; };
+Derived DERIVED;
+std::Optional<Entry> MAYBE = Entry();
+struct Holder { static inline Entry HELD; };
+template<typename T>
+struct HolderOf { static inline Entry HELD; };
+constexpr Entry MADE;
+i32 kept()
+{
+  static Entry entry;
+  return sum(entry);
+}

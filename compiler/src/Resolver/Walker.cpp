@@ -3678,9 +3678,9 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
   }
   const Ty* bodyThis = nullptr;
   if (objectType)
-    bodyThis = types.pointer(types.unqualified(types.stripRef(objectType)));
+    bodyThis = impl.thisTypeOf(objectType);
   else if (Decl* cls = enclosingClassDecl(bodyScope))
-    bodyThis = types.pointer(impl.substitute(impl.selfType(cls), full));
+    bodyThis = impl.thisTypeOf(impl.substitute(impl.selfType(cls), full)); // (an enumeration's method: its value, `++this` its own operator)
   ++impl.instRequests;
   bool producer;
   Impl::InstanceRecord* inst = impl.claimInstance(def, key, bodyThis, producer);
