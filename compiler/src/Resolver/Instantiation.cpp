@@ -98,6 +98,31 @@ auto GlobalScope::Impl::enclosingInstance(const Ty* t, int depth) -> const Ty*
   return substitute(selfType(around), arguments, depth);
 }
 
+auto GlobalScope::Impl::primaryInstance(const Ty* t, int depth) -> const Ty*
+{
+  auto* c = t->kind == TyKind::Class && t->decl && t->decl->kind == NodeKind::ClassDecl && (t->decl->flags & DF_Specialization) ? static_cast<ClassDecl*>(t->decl) : nullptr;
+  if (!c || c->name.empty())
+    return t;
+  Lookup l;
+  if (lookupAtDeclaration(c, c->name.last().symbol, l, 0) && l.overloads) // (beyond a file's private names too)
+    if (Decl* primary = primaryOf(*l.overloads); primary && primary != c)
+      if (std::optional<std::vector<const Ty*>> args = primaryArgumentsOf(t, primary, depth))
+        return types.classType(primary, Span<const Ty*>{args->data(), uint32_t(args->size())});
+  return t;
+}
+
+auto GlobalScope::Impl::ownArguments(const Ty* t, int depth) -> std::vector<const Ty*>
+{
+  std::vector<const Ty*> out;
+  t = primaryInstance(t, depth);
+  if (t->decl->templateParams.empty())
+    return out;
+  for (size_t i = enclosingArgCount(t->decl); i < t->args.size(); ++i)
+    if (!spliceIfPack(t->args[i], out))
+      out.push_back(t->args[i]);
+  return out;
+}
+
 auto GlobalScope::Impl::enumTypeIn(Decl* e, const Subst* subst) -> const Ty*
 {
   Span<Decl*> params = effectiveParams(e);
@@ -6214,15 +6239,7 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
     // One<int>`): the template is the primary, its arguments the primary's. Until 2026-11-08 the
     // parameter was the specialization's own declaration with its own arguments (none), so
     // `Q<TT<T>>` did not match Q<One<int>> and `Q<TT<Ts...>>` matched it with Ts empty.
-    if (a->decl->kind == NodeKind::ClassDecl && (a->decl->flags & DF_Specialization) && !static_cast<ClassDecl*>(a->decl)->name.empty())
-    {
-      auto* c = static_cast<ClassDecl*>(a->decl);
-      Lookup l;
-      if (lookupAtDeclaration(c, c->name.last().symbol, l, 0) && l.overloads) // (beyond a file's private names too)
-        if (Decl* primary = primaryOf(*l.overloads); primary && primary != c)
-          if (std::optional<std::vector<const Ty*>> args = primaryArgumentsOf(a, primary, depth + 1))
-            a = types.classType(primary, Span<const Ty*>{args->data(), uint32_t(args->size())});
-    }
+    a = primaryInstance(a, depth + 1);
     std::vector<const Ty*> given; // the instance's arguments, a pack among them by its elements
     for (const Ty* e : a->args)
       if (!spliceIfPack(e, given))

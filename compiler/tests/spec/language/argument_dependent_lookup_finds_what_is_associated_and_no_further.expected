@@ -1,0 +1,9 @@
+friend: 1 table 1 1 member 0 0 0 its own 1 specialized 1 1 packs 1 0 base's 1
+space: 2 table 2 2 member 0 0 0 its own 2 specialized 2 2 packs 2 0 base's 2
+none: 0 table 0 0 member 0 0 0 its own 0 specialized 0 0 packs 0 0 base's 0
+derived 1 1, of a base given it 0 0
+in a class whose base has it 0 0
+member 3 3, further in 0 0, derived from a member 0
+given templates 2 3
+lambda 2 2, local class 2
+pointer 1, to member 1

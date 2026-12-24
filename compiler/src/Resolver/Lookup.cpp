@@ -2398,76 +2398,100 @@ auto GlobalScope::Impl::keepArgumentDependent(Lookup& l, const std::vector<const
   return true;
 }
 
-auto GlobalScope::Impl::associatedNamespaces(const Ty* t, std::vector<Scope*>& out, int depth, std::vector<const Ty*>* visited,
-                                             std::vector<const NamespaceDecl*>* unnamed) -> void
+auto GlobalScope::Impl::associatedTypes(const Ty* t, std::vector<const Ty*>& out) -> void
+{
+  std::vector<const Ty*> visited;
+  associatedTypes(t, out, visited, 0);
+}
+
+// Until 2026-12-24 the class around brought all that is associated with it, the classes further out, their bases and arguments,
+// and so did a base: `found(Outer::Middle::Inner{}, 1)` called Outer's hidden friend, silently, where C++ calls the function that
+// it finds without. The arguments of an explicit specialization (`Pick<Key>` with `template<> struct Pick<Key>`), the packs of a
+// partial one and the namespace that a lambda is written in brought nothing.
+auto GlobalScope::Impl::associatedTypes(const Ty* t, std::vector<const Ty*>& out, std::vector<const Ty*>& visited, int depth) -> void
 {
   if (!t || depth > maxNestedLevels)
     return;
   t = types.unqualified(types.stripRef(t));
   while (t && (t->kind == TyKind::Pointer || t->kind == TyKind::Array))
     t = t->inner ? types.unqualified(t->inner) : nullptr;
-  // (The associated classes are a graph, not a tree: `class Robot : Hook<Robot>` is its own base's argument.)
-  std::vector<const Ty*> own;
-  if (!visited)
-    visited = &own;
   // A function's: those of its parameter types and its result type, a pointer to a member's: those of its
   // class and of the member's type ([basic.lookup.argdep] 3.3 to 3.5): `f(&ns::takesX)` finds ns::f
   // (it was "'f' is not declared", thread E's battery a5).
-  if (t && t->kind == TyKind::Function)
+  if (t && (t->kind == TyKind::Function || t->kind == TyKind::MemberPointer))
   {
     for (const Ty* p : t->args)
-      associatedNamespaces(p, out, depth + 1, visited, unnamed);
-    associatedNamespaces(t->inner, out, depth + 1, visited, unnamed);
+      associatedTypes(p, out, visited, depth + 1);
+    associatedTypes(t->inner, out, visited, depth + 1);
     return;
   }
-  if (t && t->kind == TyKind::MemberPointer)
+  if (!t || !t->decl || (t->kind != TyKind::Class && t->kind != TyKind::Enum && t->kind != TyKind::Lambda))
+    return;
+  // (The associated classes are a graph, not a tree: `class Robot : Hook<Robot>` is its own base's argument.)
+  if (std::find(visited.begin(), visited.end(), t) != visited.end())
+    return;
+  visited.push_back(t);
+  auto add = [&](const Ty* associated)
   {
-    if (!t->args.empty())
-      associatedNamespaces(t->args[0], out, depth + 1, visited, unnamed);
-    associatedNamespaces(t->inner, out, depth + 1, visited, unnamed);
+    if (std::find(out.begin(), out.end(), associated) == out.end())
+      out.push_back(associated);
+  };
+  add(t);
+  const bool open = types.isDependent(t);
+  // (Until 2026-12-22 the class around was made of the member's arguments as they stand: for `enum { Sizes = sizeof...(Is) };` in
+  // `struct Layout<std::Tuple<Ts...>, std::IndexSequence<Is...>>` a Layout whose first pack held every argument, an instance
+  // of nothing the program names, whose static assertions could not be evaluated: abseil's layout.h.)
+  if (t->kind != TyKind::Lambda && t->decl->parent && t->decl->parent->kind == NodeKind::ClassDecl && !open)
+    add(types.unqualified(enclosingInstance(t, depth + 1)));
+  if (t->kind != TyKind::Class)
     return;
-  }
-  if (!t || !t->decl || (t->kind != TyKind::Class && t->kind != TyKind::Enum))
-    return;
-  if (std::find(visited->begin(), visited->end(), t) != visited->end())
-    return;
-  visited->push_back(t);
-  Scope* scope = t->kind == TyKind::Class ? classScopeOf(t) : t->decl->ownScope;
-  // (A class only declared has no scope of its own: the scope around its declaration, where a file's private names stand
-  // for the namespace they hide unless the class is private to that file, operandScopeOf. Until 2026-12-08 that file's
-  // private scope, so that another file's call of a private function of its own, OpenSSL's sk_BIGNUM_num(const
-  // STACK_OF(BIGNUM)*) of rsa_gen.c, found the declaring file's too and was ambiguous:
-  // kpp/private_functions_of_two_files_for_a_class_only_declared.)
-  Scope* s = scope ? scope->parent : operandScopeOf(t->decl);
-  while (s && s->kind != ScopeKind::Namespace)
-    s = s->parent;
-  // (The global namespace is one as any other ([basic.lookup.argdep] 2): a program's `hashOf(Key)` for its global Key, from
-  // a namespace with a hashOf of its own, or from std.) A class private to a file or an audience (design.md 15) is in the
-  // names those have in a namespace, and in that namespace; an inline namespace's is in the one around it too
-  // ([basic.lookup.argdep] 3). Until 2026-12-24 the innermost of the scopes alone: `show(key)` of a `private struct Key` and of a
-  // class of an inline namespace did not find the namespace's functions.
-  for (bool more = true; s && more; s = s->parent)
-    if (s->kind == ScopeKind::Namespace)
-    {
-      if (std::find(out.begin(), out.end(), s) == out.end())
-        out.push_back(s);
-      more = s->privateTo || s->audience ||
-             (s->parent && std::find(s->parent->inlineScopes.begin(), s->parent->inlineScopes.end(), s) != s->parent->inlineScopes.end());
-    }
-  if (const NamespaceDecl* u = unnamed ? unnamedNamespaceOf(t->decl) : nullptr; u && std::find(unnamed->begin(), unnamed->end(), u) == unnamed->end())
-    unnamed->push_back(u);
-  if (t->kind == TyKind::Class)
-  {
-    for (const Ty* a : t->args)
-      associatedNamespaces(a, out, depth + 1, visited, unnamed);
-    // A base class's namespace is associated as the class's own is ([basic.lookup.argdep] 2.2).
-    if (ClassDecl* def = types.isDependent(t) ? nullptr : classDefinition(t))
+  std::vector<const Ty*> derived{t}; // (and its bases, direct and indirect)
+  for (size_t i = 0; i < derived.size(); ++i)
+    if (ClassDecl* def = open ? nullptr : classDefinition(derived[i]))
     {
       std::vector<const Ty*> bases;
-      directBases(t, def, bases);
+      directBases(derived[i], def, bases);
       for (const Ty* b : bases)
-        associatedNamespaces(b, out, depth + 1, visited, unnamed);
+        if (b = types.unqualified(b); std::find(derived.begin(), derived.end(), b) == derived.end())
+        {
+          derived.push_back(b);
+          add(b);
+        }
     }
+  for (const Ty* a : ownArguments(t, depth + 1))
+    associatedTypes(a, out, visited, depth + 1);
+}
+
+auto GlobalScope::Impl::associatedNamespaces(const Ty* argument, std::vector<Scope*>& out, std::vector<const NamespaceDecl*>* unnamed) -> void
+{
+  std::vector<const Ty*> associated;
+  associatedTypes(argument, associated);
+  for (const Ty* t : associated)
+  {
+    Scope* scope = t->kind == TyKind::Class ? classScopeOf(t) : t->decl->ownScope;
+    // (A class only declared has no scope of its own: the scope around its declaration, where a file's private names stand
+    // for the namespace they hide unless the class is private to that file, operandScopeOf. Until 2026-12-08 that file's
+    // private scope, so that another file's call of a private function of its own, OpenSSL's sk_BIGNUM_num(const
+    // STACK_OF(BIGNUM)*) of rsa_gen.c, found the declaring file's too and was ambiguous:
+    // kpp/private_functions_of_two_files_for_a_class_only_declared.)
+    Scope* s = scope ? scope->parent : operandScopeOf(t->decl);
+    while (s && s->kind != ScopeKind::Namespace)
+      s = s->parent;
+    // (The global namespace is one as any other ([basic.lookup.argdep] 2): a program's `hashOf(Key)` for its global Key, from
+    // a namespace with a hashOf of its own, or from std.) A class private to a file or an audience (design.md 15) is in the
+    // names those have in a namespace, and in that namespace; an inline namespace's is in the one around it too
+    // ([basic.lookup.argdep] 3). Until 2026-12-24 the innermost of the scopes alone: `show(key)` of a `private struct Key` and of a
+    // class of an inline namespace did not find the namespace's functions.
+    for (bool more = true; s && more; s = s->parent)
+      if (s->kind == ScopeKind::Namespace)
+      {
+        if (std::find(out.begin(), out.end(), s) == out.end())
+          out.push_back(s);
+        more = s->privateTo || s->audience ||
+               (s->parent && std::find(s->parent->inlineScopes.begin(), s->parent->inlineScopes.end(), s) != s->parent->inlineScopes.end());
+      }
+    if (const NamespaceDecl* u = unnamed ? unnamedNamespaceOf(t->decl) : nullptr; u && std::find(unnamed->begin(), unnamed->end(), u) == unnamed->end())
+      unnamed->push_back(u);
   }
 }
 
@@ -2506,65 +2530,15 @@ auto GlobalScope::Impl::hiddenFriendsOf(ClassDecl* def, uint32_t symbol) -> cons
   return it->second.get();
 }
 
-auto GlobalScope::Impl::hiddenFriends(const Ty* t, uint32_t symbol, std::vector<HiddenFriends>& out, int depth, std::vector<const Ty*>* visited) -> void
+auto GlobalScope::Impl::hiddenFriends(const Ty* t, uint32_t symbol, std::vector<HiddenFriends>& out) -> void
 {
-  if (!t || depth > maxNestedLevels)
-    return;
-  t = types.unqualified(types.stripRef(t));
-  while (t && (t->kind == TyKind::Pointer || t->kind == TyKind::Array))
-    t = t->inner ? types.unqualified(t->inner) : nullptr;
-  // (The associated classes are a graph, not a tree: `class Robot : Hook<Robot>` is its own base's argument.)
-  std::vector<const Ty*> own;
-  if (!visited)
-    visited = &own;
-  // A function's associated classes are its parameter types' and its result type's, a pointer to a
-  // member's its class's and the member type's ([basic.lookup.argdep] 3.3 to 3.5), as associatedNamespaces.
-  if (t && t->kind == TyKind::Function)
-  {
-    for (const Ty* p : t->args)
-      hiddenFriends(p, symbol, out, depth + 1, visited);
-    hiddenFriends(t->inner, symbol, out, depth + 1, visited);
-    return;
-  }
-  if (t && t->kind == TyKind::MemberPointer)
-  {
-    if (!t->args.empty())
-      hiddenFriends(t->args[0], symbol, out, depth + 1, visited);
-    hiddenFriends(t->inner, symbol, out, depth + 1, visited);
-    return;
-  }
-  if (!t || std::find(visited->begin(), visited->end(), t) != visited->end())
-    return;
-  visited->push_back(t);
-  // An enumeration's associated class is the class it is a member of (NotificationData's `Flags
-  // operator|` for its nested `enum class Flags`), a nested class's the one around it too (C++'s
-  // [basic.lookup.argdep] 3), with the instance's arguments.
-  auto enclosing = [&](const Decl* member)
-  {
-    // (Until 2026-12-22 the class was made of the member's arguments as they stand: for `enum { Sizes = sizeof...(Is) };` in
-    // `struct Layout<std::Tuple<Ts...>, std::IndexSequence<Is...>>` a Layout whose first pack held every argument, an instance
-    // of nothing the program names, whose static assertions could not be evaluated: abseil's layout.h.)
-    if (member && member->parent && member->parent->kind == NodeKind::ClassDecl && !types.isDependent(t))
-      hiddenFriends(enclosingInstance(t, depth + 1), symbol, out, depth + 1, visited);
-  };
-  if (t && t->kind == TyKind::Enum && t->decl)
-  {
-    enclosing(t->decl);
-    return;
-  }
-  ClassDecl* def = t && t->kind == TyKind::Class && !types.isDependent(t) ? classDefinition(t) : nullptr;
-  if (!def)
-    return;
-  if (const std::vector<Entry>* entries = hiddenFriendsOf(def, symbol))
-    if (std::none_of(out.begin(), out.end(), [&](const HiddenFriends& h) { return h.entries == entries && h.cls == t; }))
-      out.push_back({entries, t});
-  enclosing(def);
-  std::vector<const Ty*> bases;
-  directBases(t, def, bases);
-  for (const Ty* b : bases)
-    hiddenFriends(b, symbol, out, depth + 1, visited);
-  for (const Ty* a : t->args)
-    hiddenFriends(a, symbol, out, depth + 1, visited);
+  std::vector<const Ty*> associated;
+  associatedTypes(t, associated);
+  for (const Ty* cls : associated)
+    if (ClassDecl* def = cls->kind == TyKind::Class && !types.isDependent(cls) ? classDefinition(cls) : nullptr)
+      if (const std::vector<Entry>* entries = hiddenFriendsOf(def, symbol))
+        if (std::none_of(out.begin(), out.end(), [&](const HiddenFriends& h) { return h.entries == entries && h.cls == cls; }))
+          out.push_back({entries, cls});
 }
 
 auto GlobalScope::Impl::InstanceArgs::conflicting() const -> bool
@@ -2781,7 +2755,7 @@ auto GlobalScope::Impl::freeCandidates(uint32_t symbol, const std::vector<const 
   std::vector<Scope*> namespaces;
   std::vector<const NamespaceDecl*> unnamed;
   for (const Ty* a : argTypes)
-    associatedNamespaces(a, namespaces, 0, nullptr, &unnamed);
+    associatedNamespaces(a, namespaces, &unnamed);
   const ParsedFile* file = privateFileFor(scope, locals);
   for (Scope* ns : namespaces)
     out.add(associatedFunctions(symbol, ns, file, unnamed));
@@ -2804,7 +2778,7 @@ auto GlobalScope::Impl::addArgumentDependentCandidates(Lookup& l, uint32_t symbo
   std::vector<Scope*> namespaces;
   std::vector<const NamespaceDecl*> unnamed;
   for (const Ty* a : argTypes)
-    associatedNamespaces(a, namespaces, 0, nullptr, &unnamed);
+    associatedNamespaces(a, namespaces, &unnamed);
   const ParsedFile* file = privateFileFor(scope, locals);
   // (ordinary lookup got that far: a file's `private` names, a package's, a library's stand before the global ones)
   const Scope* ordinary = l.foundIn && (l.foundIn->privateTo || l.foundIn->audience) ? l.foundIn->parent : l.foundIn;
