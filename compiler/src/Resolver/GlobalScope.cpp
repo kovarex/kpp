@@ -6452,8 +6452,8 @@ namespace
             {
               auto* c = static_cast<CallExpr*>(n);
               decided(c->callOperator);
-              for (size_t i = 0; i < c->templateArgCount && i < std::size(c->templateArgs); ++i)
-                out.push_back(c->templateArgs[i]);
+              const Span<const Ty*> recorded = c->templateArgs();
+              out.insert(out.end(), recorded.begin(), recorded.end());
               break;
             }
             default: break;

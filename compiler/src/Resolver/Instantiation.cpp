@@ -638,6 +638,11 @@ auto GlobalScope::Impl::bindingMembersClass(const Ty* t, int depth) -> const Ty*
   return found;
 }
 
+auto GlobalScope::Impl::madeWithArguments(const Ty* t) -> bool
+{
+  return !t->args.empty() || (t->decl && instanceSubstOf(t->decl));
+}
+
 auto GlobalScope::Impl::bindingType(const VariableDecl* v, uint32_t symbol, const Ty* object, const Subst* subst) -> const Ty*
 {
   size_t index = v->structuredBindings.size();

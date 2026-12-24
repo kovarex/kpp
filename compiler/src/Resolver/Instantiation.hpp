@@ -136,6 +136,9 @@
   // the one base (direct or not) that declares them when t declares none, as C++ has it (Vector2D's
   // x and y in its base Vector2<double, Vector2D>); null when no class or several do.
   const Ty* bindingMembersClass(const Ty* t, int depth = 0);
+  // Whether what t's members and bases are may depend on arguments: it has some of its own, or the body of a function's
+  // instance declares it, whose arguments it then has (substFor).
+  bool madeWithArguments(const Ty* t);
 
   // Whether member m of that class is one that a name binds. (An unnamed bit field is no member: `unsigned : 0;` before `double y;`
   // gave y's binding the type unsigned, and codegen read y's double through it.)

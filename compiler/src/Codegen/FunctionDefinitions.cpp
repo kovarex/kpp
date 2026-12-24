@@ -309,7 +309,7 @@ struct ParameterReads
       Callee out = functionCallee(f);
       if (!c->callOperator)
       {
-        out.templateArgs = Span<const Ty*>{c->templateArgs, c->templateArgCount};
+        out.templateArgs = c->templateArgs();
         out.currentInstance = ofCurrentInstance(x, f);
       }
       return out;
