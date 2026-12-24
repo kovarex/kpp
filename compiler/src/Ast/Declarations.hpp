@@ -243,6 +243,9 @@ struct FunctionDecl : Decl
   // override(expr), with DF_Override: overrides where expr is true, and nothing where it is false (`override(std::isBaseOf<Base, T>)`,
   // design.md 23b): each instance of its class template says which (saysVirtual, Impl::virtualIn).
   Expr* overrideCondition = nullptr;
+  // One that stands for a lambda written outside any function (LambdaExpr::ownFunction): the lambda, whose template
+  // parameters are names that its body's declarations see (GlobalScope::Impl::pushLambdaNames).
+  LambdaExpr* ofLambda = nullptr;
   // `Pair<int, Mode> five(a, m);` at namespace scope: the names as expressions. The resolver makes
   // the declaration an object constructed from them when they are variables (design.md rule 2).
   Span<Expr*> objectArgs;

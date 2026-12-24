@@ -824,17 +824,22 @@ auto GlobalScope::Impl::collectLambdaBodyAliases(Decl* context, uint32_t at, Loc
   if (!context || context->kind != NodeKind::ClassDecl || !static_cast<ClassDecl*>(context)->isClosure)
     return;
   LambdaExpr* l = static_cast<ClassDecl*>(context)->lambda;
-  if (l && l->body && l->body->token < at)
-  {
-    pushLambdaNames(l, out, false);
+  if (!l)
+    return;
+  pushLambdaNames(l, at, out);
+  if (l->body && l->body->token < at)
     collectVisibleLocalAliases(l->body, at, out);
-  }
 }
 
-auto GlobalScope::Impl::pushLambdaNames(LambdaExpr* l, LocalStack& out, bool variables) -> void
+auto GlobalScope::Impl::pushLambdaNames(const LambdaExpr* l, uint32_t at, LocalStack& out, bool variables) -> void
 {
+  // Until 2026-12-24 a declaration in the body of a lambda outside any function did not see them, silently: `X y = x;` in
+  // `i32 made = []<typename X>(X x) { ... }(1);` was of the program's X, where there was one, `i32 cells[N];` of its constant N.
   for (Decl* p : l->templateParams)
-    out.push(static_cast<TemplateParamDecl*>(p)->name, p);
+    if (p->token < at)
+      out.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  if (!l->body || l->body->token > at)
+    return;
   for (const LambdaCapture& capture : l->captures)
     if (capture.decl && (variables || out.find(capture.symbol)))
       out.push(capture.symbol, capture.decl);
@@ -842,27 +847,26 @@ auto GlobalScope::Impl::pushLambdaNames(LambdaExpr* l, LocalStack& out, bool var
     pushNamesOf(p, out, variables);
 }
 
-auto GlobalScope::Impl::initializerLambda(FunctionDecl* f, uint32_t at) -> LambdaExpr*
+auto GlobalScope::Impl::initializerLambdaAround(FunctionDecl* f, uint32_t at) -> LambdaExpr*
 {
-  if (!f || f->ctorInits.empty() || (f->body && f->body->token <= at))
-    return nullptr;
-  LambdaExpr* found = nullptr;
-  for (const FunctionDecl::CtorInit& init : f->ctorInits)
-    for (Expr* a : init.args)
-      forEachLambda(a, [&](LambdaExpr* l)
-      {
-        if (l->body && l->body->kind == NodeKind::BlockStmt && l->body->token <= at && at <= static_cast<BlockStmt*>(l->body)->endToken)
-          found = l;
-      });
-  return found;
+  LambdaExpr* around = nullptr;
+  if (f && !(f->body && f->body->token <= at))
+    for (const FunctionDecl::CtorInit& init : f->ctorInits)
+      for (Expr* a : init.args)
+        forEachLambda(a, [&](LambdaExpr* l)
+        {
+          if (!around && l->body && l->body->kind == NodeKind::BlockStmt && l->token <= at && at <= static_cast<BlockStmt*>(l->body)->endToken)
+            around = l;
+        });
+  return around;
 }
 
 auto GlobalScope::Impl::collectInitializerLambdaAliases(FunctionDecl* f, uint32_t at, LocalStack& out, uint32_t element, bool variables) -> bool
 {
-  LambdaExpr* l = initializerLambda(f, at);
+  LambdaExpr* l = initializerLambdaAround(f, at);
   if (!l)
     return false;
-  pushLambdaNames(l, out, variables);
+  pushLambdaNames(l, at, out, variables);
   collectVisibleLocalAliases(l->body, at, out, 0, element, variables);
   return true;
 }
@@ -1004,9 +1008,11 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
     {
       forEachLambda(written, [&](LambdaExpr* l)
       {
-        if (l->body && l->body->kind == NodeKind::BlockStmt && l->body->token <= at && at <= static_cast<BlockStmt*>(l->body)->endToken)
+        if (!l->body || l->body->kind != NodeKind::BlockStmt || at > static_cast<BlockStmt*>(l->body)->endToken)
+          return;
+        pushLambdaNames(l, at, out, variables); // (from its header on, whose parameters' types name them)
+        if (l->body->token <= at)
         {
-          pushLambdaNames(l, out, variables);
           inner(l->body);
           found = true;
         }
@@ -1221,9 +1227,11 @@ auto GlobalScope::Impl::pushEnclosingLocals(const Decl* d, LocalStack& out) -> v
     auto* f = static_cast<FunctionDecl*>(chain[i]);
     const Decl* nested = i > 0 ? chain[i - 1] : d; // the declaration in f's body that holds d
     const bool ofBody = f->body && f->body->token <= nested->token;
-    if ((f->endToken && nested->token >= f->endToken) || (!ofBody && !initializerLambda(f, nested->token)))
+    if ((f->endToken && nested->token >= f->endToken) || (!ofBody && !initializerLambdaAround(f, nested->token)))
       continue; // (a lambda's in a default argument)
     inBody = true;
+    if (ofBody && f->ofLambda)
+      pushLambdaNames(f->ofLambda, nested->token, out, true);
     for (Decl* p : f->params)
       pushNamesOf(p, out, true);
     if (ofBody)

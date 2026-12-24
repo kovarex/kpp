@@ -728,6 +728,7 @@ Expr* InstanceCopier::expr(const Expr* e)
           decls[c->ownFunction] = own;
           own->params = c->params;
           own->body = c->body;
+          own->ofLambda = c;
           c->ownFunction = own;
         }
       }
