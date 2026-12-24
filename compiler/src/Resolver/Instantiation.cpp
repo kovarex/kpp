@@ -4721,7 +4721,7 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       const Ty* t = convertType(pd->type, ctx, depth + 1);
       // `double m[3][3]` is a pointer parameter, and so is `PreChangeCheck check` of a function type, a pointer to it ([dcl.fct] 5;
       // until 2026-12-01 the function type: a call through it called the parameter's own slot)
-      return t && (t->kind == TyKind::Array || t->kind == TyKind::Function) ? types.decay(t) : t;
+      return parameterType(t);
     }
     case NodeKind::EnumeratorDecl:
       return d->parent && d->parent->kind == NodeKind::EnumDecl ? enumTypeIn(d->parent, subst) : types.intType();
@@ -4775,12 +4775,11 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
           // Before the pattern is converted with its pack whole: that made the class Box<int, char>, an instance C++ does not
           // have, whose static_asserts were then checked (until 2026-12-22; Unreal's `const TArrayView<T>& ...Views`).
           for (const Ty* e : elements->args)
-            params.push_back(e->kind == TyKind::Array || e->kind == TyKind::Function ? types.decay(e) : !e->isReference() ? types.unqualified(e) : e);
+            params.push_back(e->kind == TyKind::Array || e->kind == TyKind::Function ? parameterType(e) : !e->isReference() ? types.unqualified(e) : e);
           continue;
         }
-        const Ty* pt = convertType(pd->type, pctx, depth + 1);
-        if (pt && (pt->kind == TyKind::Array || pt->kind == TyKind::Function))
-          pt = types.decay(pt); // `f(double m[3][3])` takes a pointer, as in C, and `f(void callback(i32))` a pointer to the function
+        // (`f(double m[3][3])` takes a pointer, as in C, and `f(void callback(i32))` a pointer to the function)
+        const Ty* pt = parameterType(convertType(pd->type, pctx, depth + 1));
         if (pt && !pt->isReference() && pt->kind != TyKind::Pack)
           pt = types.unqualified(pt); // `f(const int x)` is f(int): the const is the definition's business
         if (pd->isPack && spliceIfPack(pt, params))
@@ -7150,6 +7149,20 @@ auto GlobalScope::Impl::spliceIfPack(const Ty* sub, std::vector<const Ty*>& out)
   return false;
 }
 
+auto GlobalScope::Impl::parameterType(const Ty* t) -> const Ty*
+{
+  if (!t || (t->kind != TyKind::Pack && t->kind != TyKind::Array && t->kind != TyKind::Function))
+    return t;
+  if (t->kind != TyKind::Pack)
+    return types.decay(t);
+  if (std::none_of(t->args.begin(), t->args.end(), [](const Ty* e) { return e && (e->kind == TyKind::Array || e->kind == TyKind::Function); }))
+    return t;
+  std::vector<const Ty*> elements(t->args.begin(), t->args.end());
+  for (const Ty*& e : elements)
+    e = parameterType(e);
+  return types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
+}
+
 // A type's own parts (arguments, a pointee) keep the depth, as a written type's do (convertType): a
 // type 17 class templates deep kept its parameters past the bound (a function template's return type
 // `W<W<...<T>...>>` was unknown). What leads to another declaration (resolveSpecialization,
@@ -7369,6 +7382,9 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
       // [temp.deduct.type] 20: `sum(values, weights)` deduces no u32 size from a usize.)
       if (valueBound && t->kind == TyKind::Class && t->decl && t->decl->kind == NodeKind::ClassDecl && !t->isBraceList())
         normalizeValueArgs(effectiveParams(t->decl), args, depth + 1);
+      if (t->kind == TyKind::Function)
+        for (const Ty*& a : args)
+          a = parameterType(a);
       Span<const Ty*> span{args.data(), uint32_t(args.size())};
       if (t->kind == TyKind::Pack)
         return types.pack(span);
