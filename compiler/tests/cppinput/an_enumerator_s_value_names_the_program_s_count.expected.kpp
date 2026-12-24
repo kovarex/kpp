@@ -1,0 +1,41 @@
+// cppinput: a constant named count, which kpp gives every enumeration too, in the value of an enumerator: of the file, a namespace, a class, a class template and a function
+constexpr i32 count = 5;
+enum class Own : i32 { a = count, b = 2 };
+enum Plain { p = count, q = count + 1 };
+namespace shapes
+{
+  constexpr i32 count = 9;
+  enum class Kind : i32 { first = count, second = shapes::count + 1, third = ::count };
+}
+struct Holder
+{
+  static constexpr i32 count = 3;
+  enum class In : i32 { one = count, two };
+};
+template<typename T> struct Of
+{
+  static constexpr i32 count = i32(sizeof(T));
+  enum class In : i32 { one = count, two };
+};
+template<i32 count> struct Given
+{
+  enum class In : i32 { one = count, two };
+};
+
+i32 main()
+{
+  enum class Mine : i32 { x = count, y = 1 };
+  if (i32(Own::a) != 5)
+    return 1;
+  if (i32(p) != 5 || i32(q) != 6)
+    return 2;
+  if (i32(shapes::Kind::first) != 9 || i32(shapes::Kind::second) != 10 || i32(shapes::Kind::third) != 5)
+    return 3;
+  if (i32(Holder::In::one) != 3 || i32(Holder::In::two) != 4)
+    return 4;
+  if (i32(Of<char>::In::one) != 1 || i32(Of<i32>::In::one) != 4)
+    return 5;
+  if (i32(Given<7>::In::one) != 7 || i32(Given<7>::In::two) != 8)
+    return 6;
+  return i32(Mine::x) == 5 ? 0 : 7;
+}
