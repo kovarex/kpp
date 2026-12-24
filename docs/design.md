@@ -5750,11 +5750,16 @@ C++'s `explicit` one is.
    A parameter whose type is the function template's own parameter is no exception once the call has decided that
    type, from another argument or the parameter's default: `std::exchange(handle, Handle{})`, not
    `std::exchange(handle, {})`; a container's list is unnamed there too. Braces that deduce an array's bound or an
-   InitializerList's elements are that parameter's own (`count({1, 2, 3})` of `const T (&)[N]`).
+   InitializerList's elements are that parameter's own (`count({1, 2, 3})` of `const T (&)[N]`). A list is checked
+   against the parameter as the call makes it, its narrowing and the constructors that it calls: `fill<i32>({1.5, 2})`
+   of a `fill(const Vector<T>& values)` is the error that `Vector<i32> values = {1.5, 2};` is.
 
    A call of a function's value, that is of a lambda, through a pointer or a reference to a function or by an object's
    `operator()`, takes braces that name no type: `f({1, 2})` with `auto f = [](Point p) {...}` is checked as
    `Point p = {1, 2};` is.
+
+   What a requirement or a function's signature asks is whether the list initializes the parameter, as in C++, not whether
+   its braces name a type: `requires { draw({1, 0, 0}); }` holds where `draw(Color{1, 0, 0})` does.
 
    In parentheses a list is the argument of a constructor of a class that has constructors (its own or inherited),
    never the object's own list, as C++'s direct-initialization has it: `new Pick({1, 4})`, `: pick({3, 4})`,

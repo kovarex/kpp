@@ -1,0 +1,73 @@
+// spec: a list given to a function template's parameter gives its values as one given to any other parameter does ([dcl.init.list] 3, 7): `fill<i32>({1.5, 2})` narrows, and what the list's values are made with must be accessible to the caller, for a container, an InitializerList, an array, each element of a pack, whether the call writes or deduces the parameter's type
+// factorio: none; until 2026-12-24 silently taken: the .5 was dropped, 300 became 44, a private constructor made the elements; clang refuses the same lines
+// error: list_argument_of_a_function_template_is_checked_is_error.kpp:50: error: a brace initialization narrows double to int32
+// error: list_argument_of_a_function_template_is_checked_is_error.kpp:57: error: a brace initialization narrows double to int32
+// error: list_argument_of_a_function_template_is_checked_is_error.kpp:58: error: a brace initialization narrows double to int32
+// error: list_argument_of_a_function_template_is_checked_is_error.kpp:59: error: a brace initialization narrows double to int32
+// error: list_argument_of_a_function_template_is_checked_is_error.kpp:60: error: a brace initialization narrows double to int32
+// error: list_argument_of_a_function_template_is_checked_is_error.kpp:61: error: a brace initialization narrows double to int32
+// error: list_argument_of_a_function_template_is_checked_is_error.kpp:62: error: a brace initialization narrows 300 (int32) to uint8, which cannot hold it
+// error: list_argument_of_a_function_template_is_checked_is_error.kpp:63: error: a brace initialization narrows double to int32
+// error: list_argument_of_a_function_template_is_checked_is_error.kpp:64: error: a brace initialization narrows double to int64
+// error: list_argument_of_a_function_template_is_checked_is_error.kpp:65: error: a brace initialization narrows double to int32
+// error: list_argument_of_a_function_template_is_checked_is_error.kpp:66: error: a brace initialization narrows double to int32
+// error: list_argument_of_a_function_template_is_checked_is_error.kpp:67: error: a brace initialization narrows double to int32
+// error: list_argument_of_a_function_template_is_checked_is_error.kpp:69: error: Closed::Closed is private, named in the function main
+// error: list_argument_of_a_function_template_is_checked_is_error.kpp:70: error: Closed::Closed is private, named in the function main
+// error: list_argument_of_a_function_template_is_checked_is_error.kpp:71: error: Closed::Closed is private, named in the function main
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+class Closed
+{
+public:
+  static Closed make() { return Closed(1); }
+
+  i32 v = 0;
+
+private:
+  implicit Closed(i32 value) : v(value) {}
+};
+
+template<typename T> usize fill(const std::Vector<T>& all) { return all.size(); }
+template<typename T> usize list(std::InitializerList<T> all) { return all.size(); }
+template<typename T> usize array(const T (&all)[2]) { return sizeof(all); }
+template<typename T> usize with(T first, std::InitializerList<T> all) { return sizeof(first) + all.size(); }
+template<typename T> usize ints(T first, const std::Vector<i32>& all) { return sizeof(first) + all.size(); }
+template<typename... Ts> usize lists(std::InitializerList<Ts>... all) { return (all.size() + ...); }
+
+template<typename T> class Box
+{
+public:
+  template<typename U> usize with(U first, const std::Vector<T>& all) const { return sizeof(first) + all.size(); }
+  template<typename U> usize fill(const std::Vector<U>& all) const { return all.size(); }
+  template<typename U> usize operator()(U first, const std::Vector<T>& all) const { return sizeof(first) + all.size(); }
+};
+
+template<typename T> usize inTemplate() { return fill<T>({2.5, 3}); }
+
+i32 main()
+{
+  usize n = fill<i32>({1, 2}) + list<i64>({1, 2}) + array<f64>({1, 2}) + with(1, {2, 3}) + lists<i32, f64>({1}, {2.5});
+  n += fill<Point>({{1, 2}, {3, 4}}) + inTemplate<f64>();
+  // (each of these was taken)
+  n += fill<i32>({1.5, 2});
+  n += list<i32>({1, 2.5});
+  n += array<i32>({1.5, 2});
+  n += fill<Point>({{1.5, 2}, {3, 4}});
+  n += with(1, {1.5, 2.5});
+  n += with(u8(1), {300, 2});
+  n += ints(1, {1.5, 2});
+  n += lists<i32, i64>({1}, {2.5});
+  n += Box<i32>().with(1, {1.5});
+  n += Box<i32>().fill<i32>({1.5});
+  n += Box<i32>()(1, {1.5});
+  n += inTemplate<i32>();
+  n += fill<Closed>({1, 2});
+  n += list<Closed>({1, 2});
+  n += array<Closed>({1, 2});
+  return i32(n) + Closed::make().v;
+}
