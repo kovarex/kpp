@@ -1,0 +1,39 @@
+// spec: a UniquePtr compares with a plain pointer of its class or of a base of it, by a free operator, so that a program's own operator== for the pointers of its classes is the more specialized one and is called ([temp.func.order])
+// found by a table of operators compared with clang's: until 2026-12-28 the library's operator was a member template, which kpp called without a look at the program's own
+struct Widget { i32 id; };
+struct Button : Widget {};
+struct Closer
+{
+  i32 closed = 0;
+  void operator()(i32* object) { ++this.closed; delete object; }
+};
+
+// The program's own for its widgets: more specialized than the library's for any pointer.
+i32 asked = 0;
+template<typename T> requires (std::isBaseOf<Widget, T>)
+bool operator==(const std::UniquePtr<T>& owner, const Widget* other)
+{
+  ++asked;
+  return owner.get() == other;
+}
+
+i32 main()
+{
+  std::UniquePtr<i32> number = std::makeUnique<i32>(5);
+  i32* address = number.get();
+  const i32* readOnly = address;
+  i32 other = 5;
+  std::println(number == address, " ", number == readOnly, " ", address == number, " ", number != address, " ", number == &other);
+  std::UniquePtr<i32, Closer> closed(new i32(6), Closer{});
+  std::println(closed == address, " ", closed == closed.get(), " ", address != closed);
+
+  std::Vector<std::UniquePtr<Button>> buttons;
+  for (i32 i = 0; i < 3; ++i)
+    buttons.push_back(std::makeUnique<Button>(Button{{i}}));
+  const Widget* wanted = buttons[2].get();
+  std::println(buttons[1] == wanted, " ", wanted == buttons[2], " ", asked);
+  for (auto it = std::find(buttons.begin(), buttons.end(), wanted); it != buttons.end(); ++it)
+    std::println((*it)->id, " ", asked);
+  std::println(buttons[0] == nullptr, " ", asked);
+  return 0;
+}

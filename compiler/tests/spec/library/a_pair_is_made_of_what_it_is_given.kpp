@@ -1,0 +1,55 @@
+// spec: a Pair is made of two values as C++'s std::pair is ([pairs.pair]): each member of what it is given, copied from an lvalue, moved from what ends, converted in its place with no object in between, made of a list's value, and a reference bound to the object itself
+// factorio: none; until 2026-12-28 the library had a constructor for each kind of argument beside a template, which by C++'s rules take an object beside a text equally well (`Pair<Counted, const char*>(two, "after")`)
+extern "C" i32 printf(const char* format, ...);
+
+i32 copies = 0;
+i32 moves = 0;
+struct Counted
+{
+  i32 value;
+  implicit Counted(i32 value) : value(value) {}
+  Counted(const Counted& other) : value(other.value) { ++copies; }
+  Counted(Counted&& other) noexcept : value(other.value) { ++moves; }
+};
+using Both = std::Pair<Counted, Counted>;
+void show(const Both& pair)
+{
+  printf("%d %d: %d copies, %d moves\n", pair.first.value, pair.second.value, copies, moves);
+  copies = moves = 0;
+}
+// Made of one value alone: only by a cast or a construction.
+struct Unmarked
+{
+  i32 value;
+  Unmarked(i32 value) : value(value) {}
+};
+
+i32 main()
+{
+  Counted one(1);
+  Counted two(2);
+  const Counted three(3);
+  show(Both(one, two));
+  show(Both(three, two));
+  show(Both(one, std::move(two)));
+  show(Both(std::move(one), three));
+  show(Both(std::move(one), std::move(two)));
+  show(Both(three, Counted(4)));
+  show(Both(5, two));
+  show(Both(5, 6));
+  show(Both{{7}, two});
+  show(Both{{7}, {8}});
+  // An object beside a text, which becomes a pointer: each kind of argument as good for one member alone.
+  std::Pair<Counted, const char*> after(two, "after");
+  std::Pair<const char*, Counted> before("before", std::move(two));
+  printf("%d %s, %s %d: %d copies, %d moves\n", after.first.value, after.second, before.first, before.second.value, copies, moves);
+  copies = moves = 0;
+  std::Pair<Counted&, const Counted&> named(one, two);
+  named.first.value = 9;
+  printf("%d %d: %d copies, %d moves\n", one.value, i32(&named.second == &two), copies, moves);
+  std::Pair<Unmarked, const char*> text(10, "text");
+  std::Pair<const char* const, i64> turned("turned", 'a');
+  std::Pair<i64, i32*> none(11, nullptr);
+  printf("%d %s %s %d %d %d\n", text.first.value, text.second, turned.first, i32(turned.second), i32(none.first), i32(none.second == nullptr));
+  return 0;
+}

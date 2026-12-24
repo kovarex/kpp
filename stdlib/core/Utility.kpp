@@ -275,25 +275,13 @@ struct Pair
   // Both value-initialized, as std::pair's: a Pair<int, double>() is (0, 0).
   Pair() : first(), second() {}
   Pair(const A& first, const B& second) : first(first), second(second) {}
-  // Rvalues are moved in, as std::pair's forwarding constructor does: Pair<K, UniquePtr<T>>(key,
-  // makeUnique<T>()) works. (Plain overloads rather than a template, which would also claim to
-  // build a Pair from any two arguments in constructibility checks.)
-  // (With a reference member these forms are the one above: a Pair<int&, int&> has that one. With a pointer member too, which
-  // is copied either way: a `const char*&&` takes a literal better than the forwarding constructor below does, and that one takes
-  // a variable better, so `Pair<String, const char*>(name, "literal")` would be ambiguous.)
-  Pair(const A& first, B&& second) requires(!isReference<B> && !isPointer<B>) : first(first), second(std::move(second)) {}
-  Pair(A&& first, const B& second) requires(!isReference<A> && !isPointer<A>) : first(std::move(first)), second(second) {}
 
-  Pair(A&& first, B&& second) requires(!isReference<A> && !isPointer<A> && !isReference<B> && !isPointer<B>)
-    : first(std::move(first)), second(std::move(second))
-  {
-  }
-
-  // From two values the members are constructed from, as std::pair's converting constructor:
-  // explicit when one of them converts to its member only explicitly
+  // From two values the members are constructed from, as std::pair's forwarding constructor: an
+  // rvalue is moved in, Pair<K, UniquePtr<T>>(key, makeUnique<T>()) works, and a value in braces is
+  // one of the member's type. Explicit when one of them converts to its member only explicitly
   // (`Pair<SharedStringKey, bool> emptyItem{StringView(), false}` with an explicit
   // SharedStringKey(StringView)); there only for arguments the members can be constructed from.
-  template<typename U1, typename U2>
+  template<typename U1 = A, typename U2 = B>
   implicit(isConvertible<U1, A> && isConvertible<U2, B>) Pair(U1&& first, U2&& second)
     requires(isConstructible<A, U1> && isConstructible<B, U2>)
     : first(std::forward<U1>(first)), second(std::forward<U2>(second))
