@@ -1019,6 +1019,30 @@ static std::shared_ptr<const RequestStep> requestStep(const Request& r)
   return std::make_shared<const RequestStep>(RequestStep{r.file, r.offset, r.fileEdits, r.byContext.empty() ? r.by : r.byContext, r.chain});
 }
 
+// Once everything that was asked for is emitted: the call operators that code calls and whose closures no code made
+// (Emitter::emitUnmadeCallOperator), the lambdas of `using F = decltype([](i32 n) { ... });` where F's objects are made by F() alone. Not
+// while there is an error, which may have kept the code that makes them from it. Whether there were any: what they ask for is next.
+static bool emitUnmadeOperators(Shared& sh, std::vector<std::unique_ptr<Emitter>>& emitters)
+{
+  if (std::any_of(emitters.begin(), emitters.end(), [](const std::unique_ptr<Emitter>& em) { return !em->errors.empty() || em->hiddenErrors; }))
+    return false;
+  std::vector<const Ty*> unmade;
+  for (const auto& [name, closure] : sh.closureCalls)
+    if (!sh.definedIn.count(name))
+      unmade.push_back(closure);
+  bool emitted = false;
+  for (const Ty* closure : unmade)
+    try
+    {
+      emitted = emitters[0]->emitUnmadeCallOperator(closure) || emitted;
+    }
+    catch (Emitter::Unsupported&)
+    {
+      emitted = true; // (its error says why)
+    }
+  return emitted;
+}
+
 // The next level: what the emitters asked for (each function once: the names were claimed), in
 // the order of their names, each with its first requester by name over all emitters
 // (Emitter::levelRequests). A large one is collected on the emitters' threads (collectInParallel).
@@ -2325,7 +2349,8 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
             e.checkLayoutAssert(a);
             checked = true;
           }
-        if (!checked)
+        // (and the call operators that code calls and no code's emission made)
+        if (!checked && !emitUnmadeOperators(sh, emitters))
           break;
         nextLevel();
         continue;
@@ -2521,15 +2546,20 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   // that never was is reported, unless that function failed (its own error says why).
   {
     NameKeySet failed;
+    bool errors = false;
     for (auto& em : emitters)
+    {
       failed.insert(em->failedFunctions.begin(), em->failedFunctions.end());
+      errors = errors || !em->errors.empty() || em->hiddenErrors;
+    }
     for (auto& [name, lambda] : sh.closureCalls)
       if (!sh.definedIn.count(name))
       {
         std::string writer;
         if (auto recorded = sh.closureWriters.find(lambda); recorded != sh.closureWriters.end())
           writer = recorded->second.writtenIn;
-        if (!writer.empty() && failed.count(writer))
+        // (made nowhere: by an instance that an error kept from it, or it waits until there is no error, emitUnmadeOperators)
+        if (writer.empty() ? errors : failed.count(writer) != 0)
           continue;
         e.currentFile = lambda->decl->file;
         e.error(lambda->decl, "the call operator of a lambda written in " + (writer.empty() ? std::string("a function never emitted") : writer) +

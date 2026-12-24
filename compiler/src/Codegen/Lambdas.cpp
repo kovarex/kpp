@@ -1313,7 +1313,12 @@ auto codegen::Emitter::emitCallOperatorOnDemand(const Ty* t, const Ty* callTy, c
 {
   LambdaExpr* l = lambdaOf(t);
   FunctionDecl* writer = lambdaWriter(l);
-  if (!writer)
+  // One in a generic lambda's body, typed for the arguments of a call of that one (Ty::value), needs them, and they are in effect where
+  // the outer operator's emission makes the closure. Until 2026-12-24 a caller that came to it while another thread was at the outer
+  // operator emitted it with none, so it hung on the threads whether `[]<typename T>(T k) { return [k](i32 n) { return i32(sizeof(T)) +
+  // k.v + n; }; }` of two callers was "codegen does not support this sizeof yet" (spec
+  // templates/lambda_that_a_generic_lambda_gives_back_reads_its_types).
+  if (!writer || t->value != 0)
     return;
   Decl* ownerClass = global.owningClass(writer);
   {
@@ -1472,7 +1477,6 @@ auto codegen::Emitter::emitOwnCallOperator(const Ty* t, const std::vector<std::p
     if (!sh.closuresEmitted.insert(t).second)
       return true;
   }
-  ClosureInfo info = closureFor(t, at);
   // Not the function or global being emitted's: its own, as an operator emitted on demand is (Shared::Definition::closure). What
   // it inlines, the positions it holds and the layouts it uses are its definition's, and an edit that changes one of them emits
   // it again on its own (rebuildLLVM), under the arguments recorded here (Shared::ownCallOperators). Until 2026-12-07 it recorded
@@ -1484,6 +1488,42 @@ auto codegen::Emitter::emitOwnCallOperator(const Ty* t, const std::vector<std::p
     auto lock = sharedLock();
     sh.ownCallOperators[t] = instance;
   }
+  emitCallOperatorAlone(l, t, closureFor(t, at).functionName, inTemplate || retypedPerElement(l->body, args) ? &args : nullptr);
+  return true;
+}
+
+auto codegen::Emitter::emitUnmadeCallOperator(const Ty* t) -> bool
+{
+  t = types.unqualified(t);
+  LambdaExpr* l = lambdaOf(t);
+  TemplateArgs args;
+  const Ty* enclosing = nullptr;
+  if (!l || !l->templateParams.empty() || t->count != 0 || !global.closurePlace(t, args, enclosing))
+    return false;
+  // (a body whose nodes are typed again for each element of an expansion needs a private copy, which only a lambda written outside any
+  // function has: emitLambda)
+  const bool perElement = retypedPerElement(l->body, args);
+  if (perElement && !l->ownFunction)
+    return false;
+  {
+    auto lock = sharedLock();
+    if (!sh.closuresEmitted.insert(t).second)
+      return false;
+    if (ClosureWriter& recorded = sh.closureWriters[t]; !recorded.enclosingClass)
+      recorded.enclosingClass = enclosing;
+  }
+  // As where the lambda is written: under those arguments, its nodes' choices those their walk recorded.
+  ArgsScope argsScope(*this, args.empty() ? nullptr : &args);
+  Restore choicesRestore(choicesRecorded);
+  choicesRecorded = true;
+  Restore retypedRestore(retyped);
+  retyped = {};
+  emitCallOperatorAlone(l, t, closureFor(t, l).functionName, perElement ? &args : nullptr);
+  return true;
+}
+
+auto codegen::Emitter::emitCallOperatorAlone(LambdaExpr* l, const Ty* t, const std::string& name, const TemplateArgs* args) -> void
+{
   struct Restore
   {
     ~Restore()
@@ -1508,16 +1548,15 @@ auto codegen::Emitter::emitOwnCallOperator(const Ty* t, const std::vector<std::p
   positionsNow.clear();
   layoutsNow.clear();
   const Ty* callTy = types.function(t->inner ? t->inner : types.voidType(), t->args, false);
-  owner = info.functionName;
-  onDemandNow = {info.functionName, t, callTy, nullptr}; // (no writer: no function's emission makes it again)
+  owner = name;
+  onDemandNow = {name, t, callTy, nullptr}; // (no writer: no function's emission makes it again)
   // (its lines, --debug-info, are positions it holds: emitLambda)
   // Written outside any function, it is in none: not in the function whose use of the constant emitted it first, nor in the
   // one a compile server's emitter emitted last (a caller location's function in its body: rebuildLLVM's emission of it again
   // named the function emitted before it, kpp/server_lambda_in_a_constant_follows_a_layout_an_inlined_body_and_a_moved_line).
   currentFunction = nullptr;
-  NameHome home(*this, lambdaHome(l, info.functionName));
-  emitLambda(l, t, callTy, info.functionName, inTemplate || retypedPerElement(l->body, args) ? &args : nullptr);
-  return true;
+  NameHome home(*this, lambdaHome(l, name));
+  emitLambda(l, t, callTy, name, args);
 }
 
 auto codegen::Emitter::emitCallOperatorWrittenHere(const Ty* t) -> bool

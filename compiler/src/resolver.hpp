@@ -1352,9 +1352,10 @@ public:
   // `for constexpr` in it (retypeLambdaFor), while other threads read the instance's own copy. Not
   // kept. Null when the lambda's environment is not known. withBody: false for its parameters alone (their default arguments).
   LambdaExpr* privateLambdaInstance(const Ty* lambdaTy, LambdaExpr* body, const TemplateArgs& args, bool withBody = true);
-  // Where the lambda of type lambdaTy is written, one with default arguments, which are typed and emitted there whoever calls it:
-  // args gets the arguments of the template's instance that made the closure (one in an expansion's pattern: the packs bound to
-  // its element), classType the type of the class around it, or null. False when that is not known.
+  // Where the lambda of type lambdaTy is written, one with default arguments, which are typed and emitted there whoever calls it, or
+  // one whose closure no code makes (Emitter::emitUnmadeCallOperator): args gets the arguments of the template's instance, or of the
+  // generic lambda's around it, that made the closure's type (one in an expansion's pattern: the packs bound to its element),
+  // classType the type of the class around it, or null. False when that is not known.
   bool closurePlace(const Ty* lambdaTy, TemplateArgs& args, const Ty*& classType);
   // Retypes such a copy for args, as retypeFor retypes a function's (packElement alike).
   void retypeLambdaFor(const Ty* lambdaTy, LambdaExpr* body, const TemplateArgs& args, bool packElement = false);

@@ -1,0 +1,6 @@
+called by many: 1440
+of a constant: 1 2
+of a function: 4 5
+by its type alone: 24 112 9 46 7 23
+by a constant's data: 5 34
+outside a function: true false 4 8

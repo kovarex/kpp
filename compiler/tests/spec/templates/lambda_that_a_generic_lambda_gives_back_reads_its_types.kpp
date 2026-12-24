@@ -1,0 +1,142 @@
+// spec: a lambda in a generic lambda's body is one of its own for each type that one is called with ([expr.prim.lambda.closure] 1): its body reads that call's types, however many functions call it, and also where its closure is made by its type alone. Until 2026-12-24 two functions that called what `[]<typename T>(T k) { return [k](i32 n) { return i32(k.number) * n + i32(sizeof(T)); }; }` gave back were refused in most builds, "codegen does not support this sizeof yet", by which of the threads was faster.
+struct Low
+{
+  static constexpr i32 LIMIT = 3;
+  i32 number = 1;
+};
+
+struct High
+{
+  static constexpr i32 LIMIT = 7;
+  i64 number = 2;
+  i64 more = 5;
+};
+
+// (Their work is there so that other functions' threads come to their calls of the inner lambda while the outer one is emitted.)
+inline constexpr auto HELD = []<typename T>(T k)
+{
+  i32 sum = 0;
+  sum = sum * 3 + i32(k.number) % 2 + 0; sum ^= sum >> 1; sum += i32(k.number) * 5; sum ^= sum << 1;
+  sum = sum * 5 + i32(k.number) % 3 + 1; sum ^= sum >> 2; sum += i32(k.number) * 6; sum ^= sum << 2;
+  sum = sum * 7 + i32(k.number) % 4 + 2; sum ^= sum >> 3; sum += i32(k.number) * 7; sum ^= sum << 3;
+  sum = sum * 9 + i32(k.number) % 5 + 3; sum ^= sum >> 4; sum += i32(k.number) * 8; sum ^= sum << 4;
+  sum = sum * 11 + i32(k.number) % 6 + 4; sum ^= sum >> 5; sum += i32(k.number) * 9; sum ^= sum << 5;
+  sum = sum * 13 + i32(k.number) % 7 + 5; sum ^= sum >> 6; sum += i32(k.number) * 10; sum ^= sum << 1;
+  sum = sum * 15 + i32(k.number) % 8 + 6; sum ^= sum >> 7; sum += i32(k.number) * 11; sum ^= sum << 2;
+  sum = sum * 17 + i32(k.number) % 9 + 7; sum ^= sum >> 1; sum += i32(k.number) * 12; sum ^= sum << 3;
+  sum = sum * 19 + i32(k.number) % 10 + 8; sum ^= sum >> 2; sum += i32(k.number) * 13; sum ^= sum << 4;
+  sum = sum * 21 + i32(k.number) % 11 + 9; sum ^= sum >> 3; sum += i32(k.number) * 14; sum ^= sum << 5;
+  sum = sum * 23 + i32(k.number) % 12 + 10; sum ^= sum >> 4; sum += i32(k.number) * 15; sum ^= sum << 1;
+  sum = sum * 25 + i32(k.number) % 13 + 11; sum ^= sum >> 5; sum += i32(k.number) * 16; sum ^= sum << 2;
+  sum = sum * 27 + i32(k.number) % 14 + 12; sum ^= sum >> 6; sum += i32(k.number) * 17; sum ^= sum << 3;
+  sum = sum * 29 + i32(k.number) % 15 + 13; sum ^= sum >> 7; sum += i32(k.number) * 18; sum ^= sum << 4;
+  sum = sum * 31 + i32(k.number) % 16 + 14; sum ^= sum >> 1; sum += i32(k.number) * 19; sum ^= sum << 5;
+  sum = sum * 33 + i32(k.number) % 17 + 15; sum ^= sum >> 2; sum += i32(k.number) * 20; sum ^= sum << 1;
+  sum = sum * 35 + i32(k.number) % 18 + 16; sum ^= sum >> 3; sum += i32(k.number) * 21; sum ^= sum << 2;
+  sum = sum * 37 + i32(k.number) % 19 + 17; sum ^= sum >> 4; sum += i32(k.number) * 22; sum ^= sum << 3;
+  sum = sum * 39 + i32(k.number) % 20 + 18; sum ^= sum >> 5; sum += i32(k.number) * 23; sum ^= sum << 4;
+  sum = sum * 41 + i32(k.number) % 21 + 19; sum ^= sum >> 6; sum += i32(k.number) * 24; sum ^= sum << 5;
+  sum = sum * 43 + i32(k.number) % 22 + 20; sum ^= sum >> 7; sum += i32(k.number) * 25; sum ^= sum << 1;
+  sum = sum * 45 + i32(k.number) % 23 + 21; sum ^= sum >> 1; sum += i32(k.number) * 26; sum ^= sum << 2;
+  sum = sum * 47 + i32(k.number) % 24 + 22; sum ^= sum >> 2; sum += i32(k.number) * 27; sum ^= sum << 3;
+  sum = sum * 49 + i32(k.number) % 25 + 23; sum ^= sum >> 3; sum += i32(k.number) * 28; sum ^= sum << 4;
+  return [k, sum](i32 n) { return i32(k.number) * n + i32(sizeof(T)) + T::LIMIT + sum % 10; };
+};
+
+auto given()
+{
+  return [](auto k)
+  {
+    i32 sum = 1;
+    sum = sum * 3 + i32(k.number) % 2 + 0; sum ^= sum >> 1; sum += i32(k.number) * 5; sum ^= sum << 1;
+    sum = sum * 5 + i32(k.number) % 3 + 1; sum ^= sum >> 2; sum += i32(k.number) * 6; sum ^= sum << 2;
+    sum = sum * 7 + i32(k.number) % 4 + 2; sum ^= sum >> 3; sum += i32(k.number) * 7; sum ^= sum << 3;
+    sum = sum * 9 + i32(k.number) % 5 + 3; sum ^= sum >> 4; sum += i32(k.number) * 8; sum ^= sum << 4;
+    sum = sum * 11 + i32(k.number) % 6 + 4; sum ^= sum >> 5; sum += i32(k.number) * 9; sum ^= sum << 5;
+    sum = sum * 13 + i32(k.number) % 7 + 5; sum ^= sum >> 6; sum += i32(k.number) * 10; sum ^= sum << 1;
+    sum = sum * 15 + i32(k.number) % 8 + 6; sum ^= sum >> 7; sum += i32(k.number) * 11; sum ^= sum << 2;
+    sum = sum * 17 + i32(k.number) % 9 + 7; sum ^= sum >> 1; sum += i32(k.number) * 12; sum ^= sum << 3;
+    sum = sum * 19 + i32(k.number) % 10 + 8; sum ^= sum >> 2; sum += i32(k.number) * 13; sum ^= sum << 4;
+    sum = sum * 21 + i32(k.number) % 11 + 9; sum ^= sum >> 3; sum += i32(k.number) * 14; sum ^= sum << 5;
+    sum = sum * 23 + i32(k.number) % 12 + 10; sum ^= sum >> 4; sum += i32(k.number) * 15; sum ^= sum << 1;
+    sum = sum * 25 + i32(k.number) % 13 + 11; sum ^= sum >> 5; sum += i32(k.number) * 16; sum ^= sum << 2;
+    sum = sum * 27 + i32(k.number) % 14 + 12; sum ^= sum >> 6; sum += i32(k.number) * 17; sum ^= sum << 3;
+    sum = sum * 29 + i32(k.number) % 15 + 13; sum ^= sum >> 7; sum += i32(k.number) * 18; sum ^= sum << 4;
+    sum = sum * 31 + i32(k.number) % 16 + 14; sum ^= sum >> 1; sum += i32(k.number) * 19; sum ^= sum << 5;
+    sum = sum * 33 + i32(k.number) % 17 + 15; sum ^= sum >> 2; sum += i32(k.number) * 20; sum ^= sum << 1;
+    sum = sum * 35 + i32(k.number) % 18 + 16; sum ^= sum >> 3; sum += i32(k.number) * 21; sum ^= sum << 2;
+    sum = sum * 37 + i32(k.number) % 19 + 17; sum ^= sum >> 4; sum += i32(k.number) * 22; sum ^= sum << 3;
+    sum = sum * 39 + i32(k.number) % 20 + 18; sum ^= sum >> 5; sum += i32(k.number) * 23; sum ^= sum << 4;
+    sum = sum * 41 + i32(k.number) % 21 + 19; sum ^= sum >> 6; sum += i32(k.number) * 24; sum ^= sum << 5;
+    sum = sum * 43 + i32(k.number) % 22 + 20; sum ^= sum >> 7; sum += i32(k.number) * 25; sum ^= sum << 1;
+    sum = sum * 45 + i32(k.number) % 23 + 21; sum ^= sum >> 1; sum += i32(k.number) * 26; sum ^= sum << 2;
+    sum = sum * 47 + i32(k.number) % 24 + 22; sum ^= sum >> 2; sum += i32(k.number) * 27; sum ^= sum << 3;
+    sum = sum * 49 + i32(k.number) % 25 + 23; sum ^= sum >> 3; sum += i32(k.number) * 28; sum ^= sum << 4;
+    return [k, sum](i32 n)
+    {
+      if constexpr (decltype(k)::LIMIT > 5)
+        return i32(k.more) * n + sum % 10;
+      else
+        return i32(sizeof(k)) * n + sum % 10;
+    };
+  };
+}
+
+// By their types alone: in a generic lambda, in a template, at namespace scope and in a class.
+inline constexpr auto BY_TYPE = []<typename T>(T k)
+{
+  using Twice = decltype([](i32 n) { i32 all = i32(sizeof(T)); for (i32 i = 0; i < n; ++i) all += i32(sizeof(T)); return all; });
+  Twice twice;
+  return twice(i32(k.number)) + Twice()(3);
+};
+
+inline constexpr auto GIVES = []<typename T>(T k)
+{
+  (void)k;
+  return [](i32 n) { i32 all = i32(sizeof(T)); for (i32 i = 0; i < n; ++i) all += T::LIMIT; return all; };
+};
+
+template<typename T> i32 inTemplate(T k)
+{
+  using Once = decltype([](i32 n) { i32 all = n; for (i32 i = 0; i < T::LIMIT; ++i) all += i; return all; });
+  Once once;
+  return once(i32(k.number)) + Once()(2);
+}
+
+using Before = decltype([](i32 a, i32 b) { i32 all = 0; for (i32 i = 0; i < a; ++i) all += i; return all < b; });
+
+struct Board
+{
+  using Third = decltype([](i32 n) { i32 all = n; for (i32 i = 0; i < n; ++i) all += 3; return all; });
+
+  Third third;
+};
+
+// (The constant's data alone names the operator.)
+template<typename T> i32 byPointer(T k)
+{
+  auto held = []<typename U>(U k)
+  {
+    static constexpr i32 (*POINTER)(i32) = [](i32 n) { i32 all = n; for (i32 i = 0; i < n; ++i) all += i32(sizeof(U)); return all; };
+    return POINTER(i32(k.number));
+  };
+  return held(k);
+}
+
+i32 main(i32 argc, char**)
+{
+  i32 sum = 0;
+  for (i32 n = 0; n < 2; ++n)
+    sum += calls0(n) + calls1(n) + calls2(n) + calls3(n) + calls4(n) + calls5(n);
+  std::println("called by many: ", sum);
+  std::println("of a constant: ", HELD(Low())(argc) - HELD(Low())(0), " ", HELD(High())(argc) - HELD(High())(0));
+  std::println("of a function: ", given()(Low())(argc) - given()(Low())(0), " ", given()(High())(argc) - given()(High())(0));
+  decltype(GIVES(Low())) low;
+  decltype(GIVES(High())) high;
+  std::println("by its type alone: ", BY_TYPE(Low()), " ", BY_TYPE(High()), " ", inTemplate(Low()), " ", inTemplate(High()), " ", low(argc), " ", high(argc));
+  std::println("by a constant's data: ", byPointer(Low()), " ", byPointer(High()));
+  Before before;
+  Board board;
+  std::println("outside a function: ", before(argc, 2), " ", Before()(argc + 5, 2), " ", board.third(argc), " ", Board::Third()(argc + 1));
+  return 0;
+}

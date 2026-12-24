@@ -179,8 +179,9 @@
     // The call operator of a (non-generic) lambda a call needs, emitted from the lambda's AST by
     // whoever needs it first when its writer has not (a lambda a function returns, whose caller may
     // be emitted before it; a private copy's lambda type the writer never makes: the callers of
-    // RenderParameters::getScreenPositionFunction). Only for a lambda written outside templates:
-    // an instance's arguments, which its body may need, are known to its writer alone.
+    // RenderParameters::getScreenPositionFunction). Only for a lambda written outside templates and
+    // other, generic lambdas: an instance's arguments, which its body may need, are in effect where
+    // its writer makes the closure alone.
     void emitCallOperatorOnDemand(const Ty* t, const Ty* callTy, const std::string& name);
 
     // A lambda without captures used as a pointer to function: a function with the pointer's
@@ -194,6 +195,14 @@
     // template (a class template's static member's initializer) under instance, the arguments of the instance that made
     // its closure (the interpreter's ConstTarget::args): false, and nothing emitted, when none are known.
     bool emitOwnCallOperator(const Ty* t, const std::vector<std::pair<Decl*, const Ty*>>& instance, Node* at);
+
+    // The call operator of a (non-generic) lambda whose closure no code makes with it, though code calls it, emitted once all else is:
+    // one made by its type alone (`using F = decltype([](i32 n) { ... }); F f;`), in a template's instance or another, generic lambda,
+    // or at namespace or class scope. Under the arguments its place has (GlobalScope::closurePlace), and its own owner. False, and
+    // nothing emitted, when it cannot be: that it is missing is an error then (generateLLVM).
+    bool emitUnmadeCallOperator(const Ty* t);
+    // t's call operator, that of l, as a definition of its own: what it inlines, the positions it holds and the layouts it uses are its.
+    void emitCallOperatorAlone(LambdaExpr* l, const Ty* t, const std::string& name, const TemplateArgs* args);
 
     // The call operator of a (non-generic) lambda written in the function being emitted, as the function's making of its
     // closure emits it (makeClosure): a constant's lambda used as a pointer to function where no code makes the closure (a

@@ -4366,7 +4366,21 @@ bool GlobalScope::closurePlace(const Ty* lambdaTy, TemplateArgs& args, const Ty*
 {
   Impl::LambdaEnv env;
   if (!impl->lambdaEnvOf(lambdaTy, env))
-    return false;
+  {
+    // One in a function's body, whose environment is kept only for its default arguments: the arguments its type was made under.
+    const Ty* t = impl->types.unqualified(lambdaTy);
+    const std::optional<Subst> around = t->decl && t->value != 0 ? impl->lambdaInstanceSubst(t) : std::nullopt;
+    if (!around)
+      return false;
+    args = {};
+    args.pairs = Impl::argumentsOf(*around);
+    Decl* writer = t->decl->parent;
+    while (writer && writer->kind != NodeKind::FunctionDecl)
+      writer = writer->parent;
+    Decl* cls = writer ? owningClass(writer) : nullptr;
+    classType = !cls ? nullptr : cls->kind == NodeKind::EnumDecl ? impl->types.enumType(cls) : impl->substitute(impl->selfType(cls), *around);
+    return true;
+  }
   args = {};
   args.pairs = Impl::argumentsOf(env.subst);
   const Ty* self = env.thisType && env.thisType->kind == TyKind::Pointer ? env.thisType->inner : env.thisType;

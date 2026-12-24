@@ -1,0 +1,5 @@
+i32 calls0_0(i32 n) { i32 sum = 0; for (i32 i = 0; i < 3; ++i) sum += HELD(Low())(n + i); return sum; }
+i32 calls0_1(i32 n) { i32 sum = 0; for (i32 i = 0; i < 3; ++i) sum += given()(High())(n + i); return sum; }
+i32 calls0_2(i32 n) { i32 sum = 0; for (i32 i = 0; i < 3; ++i) sum += HELD(High())(n + i); return sum; }
+i32 calls0_3(i32 n) { i32 sum = 0; for (i32 i = 0; i < 3; ++i) sum += given()(Low())(n + i); return sum; }
+i32 calls0(i32 n) { return calls0_0(n) + calls0_1(n) + calls0_2(n) + calls0_3(n); }
