@@ -3247,7 +3247,7 @@ bool GlobalScope::isTemplateContext(Decl* d)
 bool GlobalScope::freeOperatorBeatsMember(FunctionDecl* f, const TemplateArgs& freeArgs, FunctionDecl* member, const TemplateArgs& memberArgs,
                                           const Ty* lhs, const Ty* rhs)
 {
-  return impl->freeOperatorBeatsMember(f, toSubst(freeArgs), member, toSubst(memberArgs), lhs, rhs, rhs ? 2 : 1);
+  return impl->freeOperatorBeatsMember(f, toSubst(freeArgs), member, toSubst(memberArgs), lhs, rhs);
 }
 
 bool GlobalScope::implicitAssignmentBeats(FunctionDecl* member, const TemplateArgs& memberArgs, const Ty* lhs, const Ty* rhs)

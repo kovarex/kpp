@@ -5264,11 +5264,11 @@ auto GlobalScope::Impl::constClassOperator(const Ty* t, P op, const std::vector<
 auto GlobalScope::Impl::constFreeBeatingInherited(P op, FunctionDecl* member, const Subst& memberSubst, const std::vector<const Ty*>& operandTypes,
                                                   const TypeContext& ctx, Subst& args) -> FunctionDecl*
 {
-  if (!member || operandTypes.empty() || operatorObjectRank(member, operandTypes[0], nullptr) == 0)
+  if (!member || operandTypes.empty())
     return nullptr;
   FunctionDecl* free = constFreeFunction(opSymbols[uint32_t(op)], operandTypes, ctx, true, &args);
-  size_t arity = operandTypes.size();
-  return free && freeOperatorBeatsMember(free, args, member, memberSubst, operandTypes[0], arity == 2 ? operandTypes[1] : nullptr, arity) ? free : nullptr;
+  const Ty* right = operandTypes.size() == 2 ? operandTypes[1] : nullptr;
+  return free && freeOperatorBeatsMember(free, args, member, memberSubst, operandTypes[0], right) ? free : nullptr;
 }
 
 auto GlobalScope::Impl::constFreeOverInherited(P op, FunctionDecl* member, const Subst& memberSubst, const std::vector<const Ty*>& operandTypes,
@@ -5823,9 +5823,8 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
       // (a member operator template where the class has no function of the operator: `!(a == b)` for `a != b`, which the
       // checker records no function of, over `template<class U> bool operator==(const U&) const`; its own arguments bound
       // below)
-      else if (((f = constClassOperator(a.type, o, {constOperandType(b, bo)}, subst, depth)) ||
-                (f = constClassOperator(a.type, o, {constOperandType(b, bo)}, subst, depth, true))) &&
-               !memberOperatorExact(f, subst, constOperandType(a, ao), constOperandType(b, bo), 2))
+      else if ((f = constClassOperator(a.type, o, {constOperandType(b, bo)}, subst, depth)) ||
+               (f = constClassOperator(a.type, o, {constOperandType(b, bo)}, subst, depth, true)))
       {
         // The member and the free operators ranked together, as the checker ranks them
         // (freeOperatorBeatsMember): a free one taking the operands strictly better is called.
@@ -5833,7 +5832,7 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
         const Ty* bt = constOperandType(b, bo);
         Subst deduced; // (a friend's class arguments, or a template's own as bindFree deduces them)
         if (FunctionDecl* free = constFreeFunction(opSymbols[uint32_t(o)], {at, bt}, ctx, true, &deduced);
-            free && bindFree(free, a, b, ao, bo, deduced) && freeOperatorBeatsMember(free, deduced, f, subst, at, bt, 2))
+            free && bindFree(free, a, b, ao, bo, deduced) && freeOperatorBeatsMember(free, deduced, f, subst, at, bt))
         {
           ranked = free;
           freeArgs = deduced;
@@ -16963,11 +16962,10 @@ auto GlobalScope::Impl::constUndecidedEnumComparison(P op, const ConstValue& l, 
     }
     Subst classArgs;
     std::vector<FunctionDecl*> tied;
-    FunctionDecl* free = own && memberOperatorExact(own, Subst{}, first, second, 2) ? nullptr
-                                                                            : constFreeFunction(symbol, {first, second}, ctx, true, &classArgs, &tied);
+    FunctionDecl* free = constFreeFunction(symbol, {first, second}, ctx, true, &classArgs, &tied);
     if (own)
     {
-      int better = free ? compareFreeWithMember(free, classArgs, own, Subst{}, first, second, 2) : -1;
+      const int better = free ? compareFreeWithMember(free, classArgs, own, Subst{}, first, second) : -1;
       if (better == 0 || (!free && !tied.empty()))
         return false;
       if (better != 1)

@@ -3855,40 +3855,57 @@ auto GlobalScope::Impl::surrogateFunction(const Ty* object, const std::vector<co
     if (callee->kind == TyKind::Function && std::find(given.begin(), given.end(), c.result) == given.end())
       given.push_back(c.result);
   }
-  const Ty* best = nullptr;
-  const Ty* bestCallee = nullptr;
-  std::vector<int> bestRanks;
+  struct Surrogate
+  {
+    const Ty* type;
+    OperandConversions taken; // (each argument)
+  };
+  std::vector<Surrogate> viable;
   for (const Ty* t : given)
   {
     const Ty* callee = types.unqualified(types.stripRef(t));
     callee = callee->kind == TyKind::Pointer ? types.unqualified(callee->inner) : callee;
     if (args.size() < callee->args.size() || (args.size() > callee->args.size() && !callee->variadic))
       continue;
-    std::vector<int> ranks;
-    for (size_t i = 0; i < callee->args.size(); ++i)
-      ranks.push_back(args[i] ? conversionRank(args[i], callee->args[i]) : 0);
-    if (std::any_of(ranks.begin(), ranks.end(), [](int r) { return r >= NotViable; }))
-      continue;
-    bool better = !best, worse = false;
-    for (size_t i = 0; best && i < ranks.size() && i < bestRanks.size(); ++i)
-    {
-      const int order = conversionOrder(args[i], callee->args[i], ranks[i], bestCallee->args[i], bestRanks[i]);
-      better = better || order < 0;
-      worse = worse || order > 0;
-    }
-    if (better && !worse)
-      best = t, bestCallee = callee, bestRanks = ranks, ambiguous = false;
-    else if (better == worse)
-      ambiguous = true;
+    Surrogate s{t, {}};
+    for (size_t i = 0; i < args.size(); ++i)
+      if (const Ty* p = i < callee->args.size() ? callee->args[i] : nullptr)
+        s.taken.push_back({args[i] ? conversionRank(args[i], p) : 0, p});
+      else
+        s.taken.push_back({6, nullptr}); // (C's `...`)
+    if (std::none_of(s.taken.begin(), s.taken.end(), [](const OperandConversion& c) { return c.rank >= NotViable; }))
+      viable.push_back(std::move(s));
   }
+  auto better = [&](const Surrogate& a, const Surrogate& b)
+  {
+    bool some = false;
+    for (size_t i = 0; i < args.size(); ++i)
+    {
+      const int order = compareOperand(args[i], a.taken[i], b.taken[i]);
+      if (order > 0)
+        return false;
+      some = some || order < 0;
+    }
+    return some;
+  };
+  const Surrogate* best = nullptr;
+  for (const Surrogate& a : viable)
+    if (std::all_of(viable.begin(), viable.end(), [&](const Surrogate& b) { return &a == &b || better(a, b); }))
+      best = &a;
+  ambiguous = !best && !viable.empty();
+  if (ambiguous)
+    best = &viable[0];
   // The function that gives it, as any conversion of the object to that type runs it: two alike (two bases have one each) are an
   // ambiguous call.
   if (best && !ambiguous)
-    if (FunctionDecl* f = chooseConversion(object, best, ConversionKind::ToType, false, nullptr, nullptr, false, &ambiguous); chosen)
+  {
+    FunctionDecl* f = chooseConversion(object, best->type, ConversionKind::ToType, false, nullptr, nullptr, false, &ambiguous);
+    if (chosen)
       *chosen = f;
+  }
   if (only)
     *only = !best && given.size() == 1 ? given[0] : nullptr;
-  return best;
+  return best ? best->type : nullptr;
 }
 
 auto GlobalScope::Impl::pushEnclosingTemplateParams(Decl* d, LocalStack& own) -> void
@@ -5983,7 +6000,9 @@ auto GlobalScope::Impl::namesOnlyDeduced(const FunctionDecl* f, Node* n, const S
 
 auto GlobalScope::Impl::typeForOrdering(FunctionDecl* f, const Ty* t, Node* n, const Subst* of) -> const Ty*
 {
-  return !mentionsUnknown(t) || f->templateParams.empty() ? t : withComputedNamed(t, n, f, of ? *of : Subst{}, f->templateParams[0]);
+  if (!n || !mentionsUnknown(t) || f->templateParams.empty())
+    return t;
+  return withComputedNamed(t, n, f, of ? *of : Subst{}, f->templateParams[0]);
 }
 
 auto GlobalScope::Impl::dropsQualifiers(const Ty* from, const Ty* to) -> bool
@@ -6010,24 +6029,42 @@ auto GlobalScope::Impl::orderReferences(const Ty* a, const Ty* b, bool& ofA, boo
     ofA = false;
 }
 
-auto GlobalScope::Impl::moreSpecialized(FunctionDecl* a, FunctionDecl* b, size_t count, const Subst* ofA, const Subst* ofB) -> bool
+auto GlobalScope::Impl::moreSpecialized(FunctionDecl* a, const Subst* ofA, const OperandConversion* aObject, FunctionDecl* b,
+                                        const Subst* ofB, const OperandConversion* bObject, size_t count) -> bool
 {
   const Ty* at = declaredTypeOf(a, ofA, 0);
   const Ty* bt = declaredTypeOf(b, ofB, 0);
   if (!at || !bt || at->kind != TyKind::Function || bt->kind != TyKind::Function)
     return false;
+  // (the object's, `X&` of a member without a ref-qualifier, `X&&` beside an rvalue reference)
+  auto parameter = [&](FunctionDecl* f, const Ty* ft, const OperandConversion* object, FunctionDecl* other, const Ty* otherType,
+                       size_t i, bool& pack) -> const Ty*
+  {
+    if (!object)
+      return orderingParam(f, ft, i, pack);
+    if (i > 0)
+      return orderingParam(f, ft, i - 1, pack);
+    bool otherPack = false;
+    const Ty* beside = object->plainObject ? orderingParam(other, otherType, 0, otherPack) : nullptr;
+    return beside && beside->kind == TyKind::RRef ? types.rref(types.stripRef(object->param)) : object->param;
+  };
   Subst fromA, fromB; // b's parameters deduced from a's types, a's from b's
   bool aAtLeast = true, bAtLeast = true;
-  auto written = [](FunctionDecl* f, size_t i) { return static_cast<ParamDecl*>(f->params[std::min<size_t>(i, f->params.size() - 1)])->type; };
+  // (as it is written: nothing of an object's)
+  auto written = [](FunctionDecl* f, const OperandConversion* object, size_t i) -> Node*
+  {
+    const size_t at = std::min<size_t>(i - (object ? 1 : 0), f->params.size() - 1);
+    return object && i == 0 ? nullptr : static_cast<ParamDecl*>(f->params[at])->type;
+  };
   for (size_t i = 0; i < count; ++i)
   {
     bool aPack = false, bPack = false;
-    const Ty* ta = orderingParam(a, at, i, aPack);
-    const Ty* tb = orderingParam(b, bt, i, bPack);
+    const Ty* ta = parameter(a, at, aObject, b, bt, i, aPack);
+    const Ty* tb = parameter(b, bt, bObject, a, at, i, bPack);
     if (!ta || !tb)
       return false;
-    bool aOk = aAtLeast && orderingDeduces(tb, bPack, typeForOrdering(a, ta, written(a, i), ofA), aPack, fromA);
-    bool bOk = bAtLeast && orderingDeduces(ta, aPack, typeForOrdering(b, tb, written(b, i), ofB), bPack, fromB);
+    bool aOk = aAtLeast && orderingDeduces(tb, bPack, typeForOrdering(a, ta, written(a, aObject, i), ofA), aPack, fromA);
+    bool bOk = bAtLeast && orderingDeduces(ta, aPack, typeForOrdering(b, tb, written(b, bObject, i), ofB), bPack, fromB);
     orderReferences(ta, tb, aOk, bOk);
     aAtLeast = aOk;
     bAtLeast = bOk;
@@ -6036,8 +6073,8 @@ auto GlobalScope::Impl::moreSpecialized(FunctionDecl* a, FunctionDecl* b, size_t
   }
   for (size_t i = 0; i < count; ++i)
   {
-    aAtLeast = aAtLeast && namesOnlyDeduced(b, written(b, i), fromA);
-    bAtLeast = bAtLeast && namesOnlyDeduced(a, written(a, i), fromB);
+    aAtLeast = aAtLeast && namesOnlyDeduced(b, written(b, bObject, i), fromA);
+    bAtLeast = bAtLeast && namesOnlyDeduced(a, written(a, aObject, i), fromB);
   }
   if (!aAtLeast)
     return false;
@@ -6047,7 +6084,8 @@ auto GlobalScope::Impl::moreSpecialized(FunctionDecl* a, FunctionDecl* b, size_t
     bool aPack = false, bPack = false;
     bool aHasPack = !a->params.empty() && static_cast<ParamDecl*>(a->params[a->params.size() - 1])->isPack;
     bool bHasPack = !b->params.empty() && static_cast<ParamDecl*>(b->params[b->params.size() - 1])->isPack;
-    return !aHasPack && bHasPack && !orderingParam(a, at, count, aPack) && orderingParam(b, bt, count, bPack) && bPack;
+    return !aHasPack && bHasPack && !parameter(a, at, aObject, b, bt, count, aPack) &&
+           parameter(b, bt, bObject, a, at, count, bPack) && bPack;
   }
   return !bAtLeast;
 }
@@ -7826,21 +7864,6 @@ auto GlobalScope::Impl::compareUserDefined(const Ty* arg, const Ty* paramA, cons
   return compareStandardConversions(pa, paramA, 0, paramB, 0);
 }
 
-auto GlobalScope::Impl::compareOperandConversions(const Ty* operand, int rankA, const Ty* paramA, int rankB, const Ty* paramB) -> int
-{
-  if (rankA >= 3 && rankB >= 3 && paramA && paramB)
-    return compareUserDefined(operand, paramA, paramB);
-  // (an object converted to two of its bases: the nearer is the better, [over.ics.rank] 4.4)
-  if (rankA == 2 && rankB == 2 && paramA && paramB)
-  {
-    const Ty* a = types.unqualified(types.stripRef(paramA));
-    const Ty* b = types.unqualified(types.stripRef(paramB));
-    if (a->kind == TyKind::Class && b->kind == TyKind::Class && a != b)
-      return isBaseClass(b, a) ? -1 : isBaseClass(a, b) ? 1 : 0;
-  }
-  return rankA < rankB ? -1 : rankA > rankB ? 1 : 0;
-}
-
 thread_local bool GlobalScope::Impl::membersThroughBases = true;
 
 auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* sharedSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit, const std::vector<bool>* nullConstants, std::vector<FunctionDecl*>* tiedOut, const std::vector<const Ty*>* bitFieldPromotions, const std::vector<const Subst*>* candidateSubsts, size_t* chosenIndex, const std::function<bool(size_t, Subst&)>* afterDeduction, const std::function<void(std::vector<Candidate>&)>* beside, bool userDefined) -> FunctionDecl*
@@ -8312,7 +8335,7 @@ auto GlobalScope::Impl::enumOperatorCall(FunctionDecl* f, P op, const std::vecto
   for (const Ty* o : operands)
     if (!o)
       return EnumOperatorCall::NotCandidate;
-  // (a template's own parameters deduced from the operands, its defaults filled, as binaryOperatorRanks has them: until
+  // (a template's own parameters deduced from the operands, its defaults filled, as operandConversions has them: until
   // 2026-12-01 a template was never the enumeration's operator, and `Zoom::Min + 2` was codegen's "+ on a value of an
   // enum class", `++zoom` called nothing: language/enum_operand_calls_operator_template)
   Subst args = classArgs ? *classArgs : Subst{};
@@ -8338,7 +8361,7 @@ auto GlobalScope::Impl::enumOperatorCall(FunctionDecl* f, P op, const std::vecto
     }
   if (deduced)
     *deduced = args;
-  std::optional<std::vector<int>> builtin = builtinEnumOperatorRanks(op, operands);
+  const std::optional<OperandConversions> builtin = builtinEnumOperator(op, operands);
   if (!builtin)
     return every ? EnumOperatorCall::Function : EnumOperatorCall::NotCandidate;
   if (!some)
@@ -8353,9 +8376,9 @@ auto GlobalScope::Impl::enumOperatorCall(FunctionDecl* f, P op, const std::vecto
   bool worse = false;
   for (size_t i = 0; i < operands.size(); ++i)
   {
-    int mine = std::max(1, conversionRank(operands[i], ft->args[i])) - 1;
-    better = better || mine < (*builtin)[i];
-    worse = worse || mine > (*builtin)[i];
+    const int order = compareOperand(operands[i], {conversionRank(operands[i], ft->args[i]), ft->args[i]}, (*builtin)[i]);
+    better = better || order < 0;
+    worse = worse || order > 0;
   }
   if (better != worse)
     return better ? EnumOperatorCall::Function : EnumOperatorCall::BuiltIn;
@@ -8369,7 +8392,7 @@ auto GlobalScope::Impl::enumOperatorCall(FunctionDecl* f, P op, const std::vecto
   return EnumOperatorCall::Function;
 }
 
-auto GlobalScope::Impl::builtinEnumOperatorRanks(P op, const std::vector<const Ty*>& operands) -> std::optional<std::vector<int>>
+auto GlobalScope::Impl::builtinEnumOperator(P op, const std::vector<const Ty*>& operands) -> std::optional<OperandConversions>
 {
   std::vector<const Ty*> plain;
   for (const Ty* o : operands)
@@ -8384,19 +8407,20 @@ auto GlobalScope::Impl::builtinEnumOperatorRanks(P op, const std::vector<const T
   }
   // Each operand's best conversion to one of the types the built-in operators take (all of their pairs are candidates,
   // so the best is each operand's own); none where one converts to none of them.
-  auto best = [&](const std::vector<const Ty*>& targets) -> std::vector<int>
+  auto best = [&](const std::vector<const Ty*>& targets) -> OperandConversions
   {
-    std::vector<int> ranks;
+    OperandConversions taken;
     for (const Ty* o : operands)
     {
-      int r = NotViable;
+      OperandConversion c{NotViable, nullptr};
       for (const Ty* t : targets)
-        r = std::min(r, conversionRank(o, t));
-      if (r >= NotViable)
+        if (const int rank = conversionRank(o, t); rank < c.rank)
+          c = {rank, t};
+      if (c.rank >= NotViable)
         return {};
-      ranks.push_back(std::max(1, r) - 1);
+      taken.push_back(c);
     }
-    return ranks;
+    return taken;
   };
   std::vector<const Ty*> integral{types.intType(32), types.intType(32, true), types.longType(), types.longType(true), types.intType(64), types.intType(64, true)};
   std::vector<const Ty*> arithmetic = integral;
@@ -8409,7 +8433,8 @@ auto GlobalScope::Impl::builtinEnumOperatorRanks(P op, const std::vector<const T
       case P::Plus: case P::Minus: return best(arithmetic);
       case P::Tilde: return best(integral);
       case P::Bang: return best({types.boolType()});
-      case P::PlusPlus: case P::MinusMinus: case P::Amp: return std::vector<int>{}; // (++ and -- take an arithmetic lvalue; & has none)
+      case P::PlusPlus: case P::MinusMinus: case P::Amp: // (++ and -- take an arithmetic lvalue; & has none)
+        return OperandConversions{};
       default: return std::nullopt;
     }
   switch (op)
@@ -8418,14 +8443,14 @@ auto GlobalScope::Impl::builtinEnumOperatorRanks(P op, const std::vector<const T
     case P::Percent: case P::Amp: case P::Pipe: case P::Caret: case P::Shl: case P::Shr: return best(integral);
     case P::EqEq: case P::NotEq: case P::Less: case P::Greater: case P::LessEq: case P::GreaterEq: case P::Spaceship:
       if (enumLeft && plain[0] == plain[1])
-        return std::vector<int>{0, 0}; // (`bool operator==(T, T)` of the enumeration T)
+        return OperandConversions{{0, plain[0]}, {0, plain[0]}}; // (`bool operator==(T, T)` of the enumeration T)
       return best(arithmetic);
     case P::AndAnd: case P::OrOr: return best({types.boolType()});
-    case P::PlusPlus: case P::MinusMinus: return std::vector<int>{}; // (a postfix one's operand and int)
+    case P::PlusPlus: case P::MinusMinus: return OperandConversions{}; // (a postfix one's operand and int)
     case P::PlusAssign: case P::MinusAssign: case P::StarAssign: case P::SlashAssign: case P::PercentAssign: case P::AmpAssign: case P::PipeAssign:
     case P::CaretAssign: case P::ShlAssign: case P::ShrAssign:
       if (enumLeft)
-        return std::vector<int>{}; // (the built-in compound assignments take an arithmetic lvalue)
+        return OperandConversions{}; // (the built-in compound assignments take an arithmetic lvalue)
       return std::nullopt;
     default: return std::nullopt;
   }
@@ -8448,14 +8473,11 @@ auto GlobalScope::Impl::addEnumComparisonCandidates(std::vector<EnumComparisonCa
       c.args = classArgs;
     else if (enumOperatorCall(f, which, {first, second}, classArgs.empty() ? nullptr : &classArgs, &c.args) == EnumOperatorCall::NotCandidate)
       continue;
-    c.ranks = binaryOperatorRanks(f, classArgs, member, first, second, &c.params);
-    if (c.ranks.size() != 2)
+    c.taken = operandConversions(f, classArgs, member, first, second);
+    if (c.taken.empty())
       continue;
     if (reversed)
-    {
-      std::swap(c.ranks[0], c.ranks[1]);
-      std::swap(c.params[0], c.params[1]);
-    }
+      std::swap(c.taken[0], c.taken[1]);
     candidates.push_back(std::move(c));
   }
 }
@@ -8496,14 +8518,14 @@ auto GlobalScope::Impl::chooseEnumComparison(P op, std::vector<EnumComparisonCan
     return true;
   };
   // (none where no built-in operator takes the operands: two scoped enumerations of two types)
-  if (std::optional<std::vector<int>> builtin = builtinEnumOperatorRanks(op, {lhs, rhs});
+  if (const std::optional<OperandConversions> builtin = builtinEnumOperator(op, {lhs, rhs});
       builtin && builtin->size() == 2 && std::none_of(candidates.begin(), candidates.end(), ofBuiltinParameters))
   {
     EnumComparisonCandidate b;
-    b.ranks = *builtin;
+    b.taken = *builtin;
     candidates.push_back(std::move(b));
   }
-  // (two user-defined conversions of an operand compare as C++ compares them, compareOperandConversions: `First::A ==
+  // (two user-defined conversions of an operand compare as C++ compares them, conversionOrder: `First::A ==
   // Second::B` with operator==(First, const Wide&) beside operator==(Narrow, First) reversed, each converting Second::B by
   // its class's constructor, calls the first, which takes First::A as it is and is not rewritten; until 2026-12-15 the
   // Narrow taken by value beat the `const Wide&`, and the second was called)
@@ -8513,8 +8535,7 @@ auto GlobalScope::Impl::chooseEnumComparison(P op, std::vector<EnumComparisonCan
     bool higher = false;
     for (size_t i = 0; i < 2; ++i)
     {
-      int order = compareOperandConversions(i == 0 ? lhs : rhs, a.ranks[i], i < a.params.size() ? a.params[i] : nullptr, b.ranks[i],
-                                            i < b.params.size() ? b.params[i] : nullptr);
+      const int order = compareOperand(i == 0 ? lhs : rhs, a.taken[i], b.taken[i]);
       lower = lower || order < 0;
       higher = higher || order > 0;
     }
@@ -8548,68 +8569,49 @@ auto GlobalScope::Impl::chooseEnumComparison(P op, std::vector<EnumComparisonCan
   return std::nullopt;
 }
 
-auto GlobalScope::Impl::operatorObjectRank(FunctionDecl* f, const Ty* lhs, const Ty** param) -> int
+auto GlobalScope::Impl::objectConversion(FunctionDecl* f, const Ty* lhs) -> OperandConversion
 {
-  if (param)
-    *param = nullptr;
+  const OperandConversion itself{0, nullptr, true};
   const Ty* cls = lhs ? types.unqualified(types.stripRef(lhs)) : nullptr;
   Decl* owner = f ? owningClassOf(f) : nullptr;
-  if (!cls || cls->kind != TyKind::Class || !cls->isKnown() || types.isDependent(cls) || !owner || owner->kind != NodeKind::ClassDecl || cls->decl == owner)
-    return 0;
-  ClassDecl* def = classDefinition(cls);
-  if (!def || def == owner)
-    return 0;
-  // (a using-declaration's: a member of the class it is written in, [over.match.funcs] 4)
-  Decl* declaring = owner;
-  if (uint32_t symbol = usingSymbol(f); symbol != UINT32_MAX && owner->ownScope && def->ownScope)
+  if (!cls || cls->kind != TyKind::Class || !cls->isKnown() || types.isDependent(cls) || !owner ||
+      owner->kind != NodeKind::ClassDecl)
+    return itself;
+  // The class whose member f is as the object has it: its own, or the base that it converts to.
+  auto of = [&]() -> const Ty*
   {
-    std::vector<std::pair<UsingNameDecl*, Scope*>> usings;
-    usingsOnPath(def->ownScope, owner->ownScope, symbol, usings);
-    for (auto [u, in] : usings)
+    ClassDecl* def = cls->decl == owner ? nullptr : classDefinition(cls);
+    if (!def || def == owner)
+      return cls;
+    // (a using-declaration's: a member of the class it is written in, [over.match.funcs] 4)
+    Decl* declaring = owner;
+    if (uint32_t symbol = usingSymbol(f); symbol != UINT32_MAX && owner->ownScope && def->ownScope)
     {
-      if (in == def->ownScope)
-        return 0;
-      if (in->owner && declaring == owner)
-        declaring = in->owner; // (the first on the way: the nearest)
+      std::vector<std::pair<UsingNameDecl*, Scope*>> usings;
+      usingsOnPath(def->ownScope, owner->ownScope, symbol, usings);
+      for (auto [u, in] : usings)
+      {
+        if (in == def->ownScope)
+          return cls;
+        if (in->owner && declaring == owner)
+          declaring = in->owner; // (the first on the way: the nearest)
+      }
     }
-  }
-  const Ty* base = baseOfClass(cls, declaring);
-  if (!base)
-    base = baseOfClass(cls, owner);
-  if (!base || types.unqualified(base) == cls)
-    return 0;
-  if (param)
-    *param = types.lref(types.qualified(types.unqualified(base), true, false));
-  return 2; // (a derived-to-base conversion, as conversionRank's 3 is in memberOperatorRanks')
+    const Ty* base = baseOfClass(cls, declaring);
+    if (!base)
+      base = baseOfClass(cls, owner);
+    return base ? types.unqualified(base) : cls;
+  }();
+  const bool isConst = f->flags & DF_Const, isVolatile = f->flags & DF_Volatile;
+  const Ty* object = types.qualified(of, isConst, isVolatile);
+  const Ty* given = types.stripRef(lhs);
+  const int rank = of != cls ? 3 : given->isConst == isConst && given->isVolatile == isVolatile ? 0 : 1;
+  const bool plain = f->refQualifier == FunctionDecl::RefQualifier::None;
+  return {rank, f->refQualifier == FunctionDecl::RefQualifier::RValue ? types.rref(object) : types.lref(object), plain};
 }
 
-auto GlobalScope::Impl::memberOperatorRanks(FunctionDecl* f, const Subst& subst, const Ty* lhs, const Ty* rhs, size_t arity,
-                                             std::vector<const Ty*>* params) -> std::vector<int>
-{
-  if (!f || !f->templateParams.empty())
-    return {};
-  const Ty* ft = declaredTypeOf(f, subst.empty() ? nullptr : &subst, 0);
-  if (!ft || ft->kind != TyKind::Function || (arity == 2 && ft->args.empty()))
-    return {};
-  // The object binds the implicit object parameter, a reference to the class declaring the member: no conversion for an
-  // object of that class, a derived-to-base one for an inherited member, which a free operator taking the object's own
-  // class beats ([over.match.funcs] 4, [over.best.ics] 6; operatorObjectRank). Exact and qualification ranks are one here:
-  // their order is C++'s tie-breakers', not ranked against a member.
-  const Ty* objectParam = nullptr;
-  std::vector<int> ranks{operatorObjectRank(f, lhs, &objectParam)};
-  if (params)
-    *params = {objectParam};
-  if (arity == 2)
-  {
-    ranks.push_back(std::max(1, conversionRank(rhs, ft->args[0])) - 1);
-    if (params)
-      params->push_back(ft->args[0]);
-  }
-  return ranks;
-}
-
-auto GlobalScope::Impl::binaryOperatorRanks(FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs,
-                                             std::vector<const Ty*>* params) -> std::vector<int>
+auto GlobalScope::Impl::operandConversions(FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs)
+    -> OperandConversions
 {
   if (!f)
     return {};
@@ -8623,39 +8625,23 @@ auto GlobalScope::Impl::binaryOperatorRanks(FunctionDecl* f, const Subst& subst,
     if (rhs)
       operands.push_back(rhs);
     deduceCall(f, declaredTypeOf(f, deduced.empty() ? nullptr : &deduced, 0), operands, deduced);
+    fillDefaultTemplateArgs(f, deduced);
     for (Decl* p : f->templateParams)
       if (const Ty* bound = deduced.find(p); !bound || !bound->isKnown() || types.isDependent(bound))
         return {};
   }
   const Ty* ft = declaredTypeOf(f, deduced.empty() ? nullptr : &deduced, 0);
-  if (!ft || ft->kind != TyKind::Function || dependentParameters(ft) || mentionsUnknown(ft) || ft->args.size() < (member ? 0u : 1u) + (rhs ? 1u : 0u))
+  const size_t first = member ? 0 : 1;
+  if (!ft || ft->kind != TyKind::Function || dependentParameters(ft) || mentionsUnknown(ft) ||
+      ft->args.size() < first + (rhs ? 1 : 0))
     return {};
-  const Ty* objectParam = nullptr;
-  std::vector<int> ranks{member ? operatorObjectRank(f, lhs, &objectParam) : std::max(1, conversionRank(lhs, ft->args[0])) - 1};
+  OperandConversions taken{member ? objectConversion(f, lhs) : OperandConversion{conversionRank(lhs, ft->args[0]), ft->args[0]}};
   if (rhs)
-    ranks.push_back(std::max(1, conversionRank(rhs, ft->args[member ? 0 : 1])) - 1);
-  for (int r : ranks)
-    if (r >= NotViable - 1)
+    taken.push_back({conversionRank(rhs, ft->args[first]), ft->args[first]});
+  for (const OperandConversion& c : taken)
+    if (c.rank >= NotViable)
       return {};
-  if (params)
-  {
-    *params = {member ? objectParam : ft->args[0]};
-    if (rhs)
-      params->push_back(ft->args[member ? 0 : 1]);
-  }
-  return ranks;
-}
-
-auto GlobalScope::Impl::memberOperatorExact(FunctionDecl* f, const Subst& subst, const Ty* lhs, const Ty* rhs, size_t arity) -> bool
-{
-  // (an inherited member converts the object to the base that declares it)
-  if (operatorObjectRank(f, lhs, nullptr) != 0)
-    return false;
-  // (a template's specialization is not: a non-template free operator taking the operands as well beats it)
-  if (f && !f->templateParams.empty())
-    return arity < 2;
-  std::vector<int> ranks = memberOperatorRanks(f, subst, lhs, rhs, arity);
-  return ranks.empty() || arity < 2 || ranks[1] == 0;
+  return taken;
 }
 
 bool GlobalScope::Impl::callableAssignment(ClassDecl* def, FunctionDecl* f)
@@ -8769,62 +8755,40 @@ auto GlobalScope::Impl::compareImplicitAssignment(ClassDecl* def, const Ty* self
 }
 
 auto GlobalScope::Impl::freeOperatorBeatsMember(FunctionDecl* free, const Subst& freeSubst, FunctionDecl* member, const Subst& memberSubst,
-                                                         const Ty* lhs, const Ty* rhs, size_t arity) -> bool
+                                                         const Ty* lhs, const Ty* rhs) -> bool
 {
-  return compareFreeWithMember(free, freeSubst, member, memberSubst, lhs, rhs, arity) == 1;
+  return compareFreeWithMember(free, freeSubst, member, memberSubst, lhs, rhs) == 1;
 }
 
 auto GlobalScope::Impl::compareFreeWithMember(FunctionDecl* free, const Subst& freeSubst, FunctionDecl* member, const Subst& memberSubst,
-                                                       const Ty* lhs, const Ty* rhs, size_t arity) -> int
+                                                       const Ty* lhs, const Ty* rhs) -> int
 {
-  // A template's specialization is ranked by the operands it deduces from (binaryOperatorRanks); of
-  // two alike, the non-template wins ([over.match.best] 2.4: `out << 3` with a member `template<class
-  // T> Out& operator<<(const T&)` beside `Out& operator<<(Out&, int)` called the member;
-  // language/non_template_operator_beats_member_template). Two templates are ranked by their operands' conversions
-  // alone: which of two taking them alike is more specialized is not decided here (2).
-  bool freeTemplate = free && !free->templateParams.empty();
-  bool memberTemplate = member && !member->templateParams.empty();
-  if ((arity != 1 && arity != 2) || !free || !member)
-    return 2;
-  std::vector<const Ty*> memberParams, freeParams;
-  std::vector<int> mine = memberTemplate ? binaryOperatorRanks(member, memberSubst, true, lhs, arity == 2 ? rhs : nullptr, &memberParams)
-                                         : memberOperatorRanks(member, memberSubst, lhs, rhs, arity, &memberParams);
-  if (mine.size() != arity)
-    return 2;
-  std::vector<int> theirs;
-  if (freeTemplate)
-  {
-    theirs = binaryOperatorRanks(free, freeSubst, false, lhs, arity == 2 ? rhs : nullptr, &freeParams);
-    if (theirs.size() != arity)
-      return memberTemplate ? 2 : -1; // (the free one does not take them, or is not known to)
-  }
-  else
-  {
-    const Ty* ft = declaredTypeOf(free, freeSubst.empty() ? nullptr : &freeSubst, 0);
-    if (!ft || ft->kind != TyKind::Function || ft->args.size() != arity)
-      return 2;
-    for (size_t i = 0; i < arity; ++i)
-    {
-      theirs.push_back(std::max(1, conversionRank(i ? rhs : lhs, ft->args[i])) - 1);
-      if (theirs.back() >= NotViable - 1)
-        return -1; // (the free one does not take them)
-      freeParams.push_back(ft->args[i]);
-    }
-  }
-  // Two user-defined conversions of an operand by two functions are alike, whatever binds the value (compareUserDefined):
-  // `s == r` of a String and a RefNull whose `operator String()` the member's `const String&` takes, beside operator==(Ref,
-  // Ref) whose constructors convert both, calls the member, which takes s as it is. Until 2026-12-15 the value taken by
-  // value ranked above the one bound to a `const String&`, so the free one tied with it there ("ambiguous"), and with the
-  // operands reversed won, silently another function than C++'s (classes/operator_conversions_by_two_functions_are_alike).
-  int left = compareOperandConversions(lhs, theirs[0], freeParams[0], mine[0], memberParams[0]);
-  int right = arity == 2 ? compareOperandConversions(rhs, theirs[1], freeParams[1], mine[1], memberParams[1]) : 0;
-  if (left <= 0 && right <= 0 && (left < 0 || right < 0))
-    return 1;
-  if (left >= 0 && right >= 0 && (left > 0 || right > 0))
+  const OperandConversions mine = operandConversions(member, memberSubst, true, lhs, rhs);
+  const OperandConversions theirs = operandConversions(free, freeSubst, false, lhs, rhs);
+  if (mine.empty() || theirs.empty())
     return -1;
-  if (freeTemplate && memberTemplate)
-    return 2;
-  if (left == 0 && right == 0 && freeTemplate != memberTemplate)
+  bool freeBetter = false, memberBetter = false;
+  for (size_t i = 0; i < mine.size(); ++i)
+  {
+    const int order = compareOperand(i ? rhs : lhs, theirs[i], mine[i]);
+    freeBetter = freeBetter || order < 0;
+    memberBetter = memberBetter || order > 0;
+  }
+  if (freeBetter != memberBetter)
+    return freeBetter ? 1 : -1;
+  if (freeBetter)
+    return 0;
+  // Of two that take the operands alike, the one that is no template ([over.match.best] 2.4: `out << 3` with a member
+  // `template<class T> Out& operator<<(const T&)` beside `Out& operator<<(Out&, int)` calls the free one;
+  // language/non_template_operator_beats_member_template), of two templates the more specialized (2.5).
+  const bool freeTemplate = !free->templateParams.empty(), memberTemplate = !member->templateParams.empty();
+  if (freeTemplate != memberTemplate)
     return memberTemplate ? 1 : -1;
-  return 0;
+  if (!freeTemplate || !mine[0].param)
+    return 0;
+  const Subst* ofFree = freeSubst.empty() ? nullptr : &freeSubst;
+  const Subst* ofMember = memberSubst.empty() ? nullptr : &memberSubst;
+  if (moreSpecialized(free, ofFree, nullptr, member, ofMember, &mine[0], mine.size()))
+    return 1;
+  return moreSpecialized(member, ofMember, &mine[0], free, ofFree, nullptr, mine.size()) ? -1 : 0;
 }

@@ -1,0 +1,33 @@
+// spec: a class's member operator and a free one of which neither takes the operands better are ambiguous: an error ([over.match.oper] 3, [over.match.best] 2): the member const, the free one better for an object that is not and worse for the number; or two templates, each more specialized for one operand
+// error: a_member_operator_and_a_free_one_neither_better_is_error.kpp:29: error: the operator * on Changing and int32 is ambiguous: the class's member operator* and a free one take the operands equally well
+// error: a_member_operator_and_a_free_one_neither_better_is_error.kpp:30: error: the operator == on Holder<Widget> and const Widget* is ambiguous: the class's member operator== and a free one take the operands equally well
+// found by a table of operators compared with clang's and g++'s: until 2026-12-28 the member was called, silently
+struct Changing
+{
+  i32 value;
+  i32 operator*(i32) const { return 1; }
+};
+i32 operator*(Changing&, i64) { return 2; }
+
+struct Widget { i32 id; };
+template<typename T>
+struct Holder
+{
+  T* held;
+  template<typename U>
+  bool operator==(const U* other) const { return this.held == other; }
+};
+template<typename T>
+bool operator==(const Holder<T>& holder, const Widget* other) { return holder.held == other; }
+
+i32 main()
+{
+  Changing changing{1};
+  Widget widget{2};
+  Holder<Widget> holder{&widget};
+  const Widget* address = &widget;
+  i32 sum = changing * 1;
+  if (holder == address)
+    ++sum;
+  return sum;
+}

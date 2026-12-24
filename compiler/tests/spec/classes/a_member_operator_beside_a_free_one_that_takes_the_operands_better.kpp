@@ -1,0 +1,67 @@
+// spec: a class's member operator and the free ones are ranked together by every operand's conversion ([over.match.oper], [over.match.best]), the object's too, which a member takes by a reference to its class as const as the member is ([over.match.funcs] 4), a base's member by a conversion; where they take the operands alike, a function goes before a template's and the more specialized of two templates' before the other; at compile time as at run time
+// found by a table of operators compared with clang's and g++'s: until 2026-12-28 a member that takes the right operand exactly was called without a look at the free ones, silently
+extern "C" i32 printf(const char* format, ...);
+
+// The object that a member takes counts as an operand like any other: `This&`, `const This&` where the member is const.
+struct Changing
+{
+  i32 value;
+  constexpr i32 operator+(i32) { return 1; }
+  constexpr i32 operator-(i32) const { return 1; }
+  constexpr i32 operator*(i32) const { return 1; }
+  constexpr i32 operator!() const { return 1; }
+};
+constexpr i32 operator+(const Changing&, i32) { return 2; }
+constexpr i32 operator-(Changing&, i32) { return 2; }
+constexpr i32 operator*(Changing&, i64) { return 2; } // (better for the object, worse for the number: only a const one chooses)
+constexpr i32 operator!(Changing&) { return 2; }
+
+// A member of a base takes the object by a conversion.
+struct Base
+{
+  i32 value;
+  constexpr i32 operator+(i32) const { return 1; }
+  constexpr i32 operator<<(i64) const { return 1; }
+};
+struct Derived : Base {};
+constexpr i32 operator+(const Derived&, i32) { return 2; }
+constexpr i32 operator<<(const Base&, i32) { return 2; }
+
+// Alike by the operands: a function before a template's, and of two templates the more specialized one.
+template<typename T>
+struct Holder
+{
+  T* held;
+  template<typename U>
+  constexpr i32 operator+(const U*) const { return 1; }
+  constexpr i32 operator-(const T*) const { return 1; }
+  template<typename U>
+  constexpr i32 operator*(const U&) const { return 1; }
+};
+constexpr i32 operator+(const Holder<i32>&, const i32*) { return 2; }
+template<typename T>
+constexpr i32 operator-(const Holder<T>&, const T*) { return 2; }
+template<typename T>
+constexpr i32 operator*(const Holder<T>&, const Base&) { return 2; }
+
+i32 main()
+{
+  Changing changing{1};
+  const Changing fixed{2};
+  Derived derived{{3}};
+  i32 number = 4;
+  const i32* address = &number;
+  Holder<i32> holder{&number};
+  printf("%d %d %d %d\n", changing + 1, fixed + 1, changing - 1, fixed - 1);
+  printf("%d %d %d\n", fixed * 1, !changing, !fixed);
+  printf("%d %d %d\n", derived + 1, derived << 1, derived << i64(1));
+  printf("%d %d %d %d\n", holder + address, holder - address, holder * derived, holder * number);
+  constexpr Changing constant{5};
+  constexpr Derived nearer{{6}};
+  constexpr Holder<i32> empty{nullptr};
+  constexpr i32 inConstants[] = {constant + 1, constant - 1, constant * 1, !constant, Changing{7} + 1, nearer + 1, nearer << 1, empty * nearer, empty * 1};
+  for (i32 each : inConstants)
+    printf("%d ", each);
+  printf("\n");
+  return 0;
+}

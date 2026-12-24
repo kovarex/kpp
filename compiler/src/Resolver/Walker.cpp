@@ -17543,11 +17543,11 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
     // C++ ranks the class's own operator and the free ones together ([over.match.oper]): a free one
     // that takes the operands strictly better is called (`A{1} + 1.5` with A::operator+(int) beside
     // operator+(const A&, double): the free one, where the member was, silently another function
-    // than C++'s; classes/operator_member_and_free_ranked_together).
+    // than C++'s; classes/operator_member_and_free_ranked_together). (An assignment, a subscript and an arrow have no free ones.)
     Subst freeSubst;
-    if (FunctionDecl* free = impl.memberOperatorExact(member, memberSubst, lhs, rhs, arity) ? nullptr : findFree(true, freeSubst))
+    if (FunctionDecl* free = op == P::Assign || op == P::LBracket || op == P::Arrow ? nullptr : findFree(true, freeSubst))
     {
-      int better = impl.compareFreeWithMember(free, freeSubst, member, memberSubst, lhs, rhs, arity);
+      const int better = impl.compareFreeWithMember(free, freeSubst, member, memberSubst, lhs, rhs);
       if (better == 1)
       {
         subst = freeSubst;
@@ -17828,22 +17828,20 @@ auto GlobalScope::Impl::Walker::comparisonThrows(P op, const Ty* cls, uint32_t t
 auto GlobalScope::Impl::Walker::rewrittenBeats(P op, FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs, uint32_t token,
                                               Subst* chosenArgs) -> bool
 {
-  std::vector<const Ty*> myParams;
-  std::vector<int> mine = impl.binaryOperatorRanks(f, subst, member, lhs, rhs, &myParams);
-  if (mine.size() != 2)
+  const OperandConversions mine = impl.operandConversions(f, subst, member, lhs, rhs);
+  if (mine.empty())
     return false;
   bool mineTemplate = !f->templateParams.empty();
-  // (theirs ranks the operands in the candidate's own order: the reversed one takes rhs first. Two user-defined conversions
-  // of an operand compare as C++ compares them, compareOperandConversions: `r == s` of a RefNull whose `operator Str()`
+  // (theirs takes the operands in the candidate's own order: the reversed one takes rhs first. Two user-defined conversions
+  // of an operand compare as C++ compares them, conversionOrder: `r == s` of a RefNull whose `operator Str()`
   // Str's own operator== binds to its `const Str&` and a Str calls that member reversed, which takes s as its object, over
   // operator==(Ref, Ref), whose constructors convert both. Until 2026-12-15 the Ref taken by value ranked above the
   // `const Str&`, and operator==(Ref, Ref) was called: classes/operator_conversions_by_two_functions_are_alike.)
-  auto beats = [&](FunctionDecl* g, const std::vector<int>& theirs, const std::vector<const Ty*>& params, bool reversed) {
-    if (!g || g == f || theirs.size() != 2 || params.size() != 2)
+  auto beats = [&](FunctionDecl* g, const OperandConversions& theirs, bool reversed) {
+    if (!g || g == f || theirs.empty())
       return false;
-    size_t li = reversed ? 1 : 0, ri = reversed ? 0 : 1;
-    int l = impl.compareOperandConversions(lhs, theirs[li], params[li], mine[0], myParams[0]);
-    int r = impl.compareOperandConversions(rhs, theirs[ri], params[ri], mine[1], myParams[1]);
+    const int l = impl.compareOperand(lhs, theirs[reversed ? 1 : 0], mine[0]);
+    const int r = impl.compareOperand(rhs, theirs[reversed ? 0 : 1], mine[1]);
     if (l <= 0 && r <= 0 && (l < 0 || r < 0))
       return true;
     return l == 0 && r == 0 && mineTemplate && g->templateParams.empty();
@@ -17866,9 +17864,8 @@ auto GlobalScope::Impl::Walker::rewrittenBeats(P op, FunctionDecl* f, const Subs
     bool forwardMember = false;
     OperatorTie forwardTie;
     forwardTie.keepsNotConst = true;
-    std::vector<const Ty*> params;
     if (FunctionDecl* g = operatorFunction(with, lhs, rhs, token, 2, forward, forwardMember, nullptr, &forwardTie))
-      if (std::vector<int> theirs = impl.binaryOperatorRanks(g, forward, forwardMember, lhs, rhs, &params); beats(g, theirs, params, false))
+      if (beats(g, impl.operandConversions(g, forward, forwardMember, lhs, rhs), false))
       {
         sayOperatorTie(forwardTie);
         return wins(g, forward, forwardMember, false);
@@ -17878,9 +17875,8 @@ auto GlobalScope::Impl::Walker::rewrittenBeats(P op, FunctionDecl* f, const Subs
   bool reversedMember = false;
   OperatorTie reversedTie;
   reversedTie.keepsNotConst = true;
-  std::vector<const Ty*> params;
   if (FunctionDecl* g = operatorFunction(with, rhs, lhs, token, 2, reversed, reversedMember, nullptr, &reversedTie))
-    if (std::vector<int> theirs = impl.binaryOperatorRanks(g, reversed, reversedMember, rhs, lhs, &params); beats(g, theirs, params, true))
+    if (beats(g, impl.operandConversions(g, reversed, reversedMember, rhs, lhs), true))
     {
       sayOperatorTie(reversedTie);
       return wins(g, reversed, reversedMember, true);

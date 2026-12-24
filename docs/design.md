@@ -4615,15 +4615,18 @@ fewer qualifiers. A reference that is bound to a value made of the argument rank
 ([over.ics.ref] 2): `f(const char* const&)` takes a text as exactly as `f(const char*)` does, and goes before
 `template<typename T> f(const T&)`. Only a `const T&` and a `T&&` are bound to such a value: `f(const volatile i32&)`
 is no candidate for `f(5)`. Two functions of which each takes one argument better are ambiguous: an error.
-Constructors, the functions that an object converts to and class template argument deduction compare so too.
+Constructors, the functions that an object converts to, class template argument deduction and operators compare so
+too.
 
-**An operator a class inherits takes the object as its base.** A class's member operators and the free ones are ranked
-together ([over.match.oper]), and the object of a member that a base declares is converted to that base, a conversion
-as any argument's ([over.match.funcs] 4, [over.best.ics] 6): `size * 0.5f` of a class with `friend Size operator*(const
-Size&, float)`, whose base has an operator*(float), calls the friend, and so do `size *= 2.0f`, `-size`, `size == other`
-and what the language compares by itself (a defaulted == of a class holding it, a range-for's `begin != end`). A member
-that a using-declaration brings in is the class's own. A free operator better for one operand and worse for the other
-is ambiguous with the member: an error.
+**An operator's member and free candidates are ranked together.** A class's member operators and the free ones compare
+by every operand ([over.match.oper]), the object too: a member takes it by a reference to its class, a const one where
+the member is const ([over.match.funcs] 4). The object of a member that a base declares is converted to that base, a
+conversion as any argument's ([over.best.ics] 6): `size * 0.5f` of a class with `friend Size operator*(const Size&,
+float)`, whose base has an operator*(float), calls the friend, and so do `size *= 2.0f`, `-size`, `size == other` and
+what the language compares by itself (a defaulted == of a class holding it, a range-for's `begin != end`). A member
+that a using-declaration brings in is the class's own. Where both take the operands alike, a function goes before a
+template's, and the more specialized of two templates' before the other. Otherwise they are ambiguous, and so are two
+of which each is better for one operand: an error.
 
 **A using-declaration names the member of one base.** `struct Both : Small, Wide { using Wide::value; };` has Wide's
 `value`, though Small has one too, and so where the bases are two instances of one class template, `struct Both :

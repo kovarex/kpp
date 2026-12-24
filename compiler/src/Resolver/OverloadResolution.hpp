@@ -303,10 +303,22 @@
   // and are alike by two functions, or where they make a value for the one parameter and bind a reference for the other
   // ([over.ics.rank] 3.3).
   int compareUserDefined(const Ty* arg, const Ty* paramA, const Ty* paramB);
-  // How two operator candidates' conversions of an operand compare, as binaryOperatorRanks ranks them (rankA to paramA,
-  // rankB to paramB; a member's object has no parameter): -1 the first is the better, 1 the second, 0 neither; two
-  // user-defined ones as compareUserDefined has them.
-  int compareOperandConversions(const Ty* operand, int rankA, const Ty* paramA, int rankB, const Ty* paramB);
+  // How an operator's candidate takes an operand: the rank of its conversion (conversionRank's) and the parameter that it is to,
+  // for a member's object the implicit one ([over.match.funcs] 4), for a built-in operator's operand the type it takes;
+  // plainObject: the object of a member without a ref-qualifier, as conversionOrder has it.
+  struct OperandConversion
+  {
+    int rank;
+    const Ty* param;
+    bool plainObject = false;
+  };
+  // (one per operand, as they are written)
+  using OperandConversions = std::vector<OperandConversion>;
+  // How two candidates take an operand compare: -1 a is the better, 1 b, 0 neither.
+  int compareOperand(const Ty* operand, const OperandConversion& a, const OperandConversion& b)
+  {
+    return conversionOrder(operand, a.param, a.rank, b.param, b.rank, false, a.plainObject || b.plainObject);
+  }
 
   // Whether an object of type t is const: t's own const, an array's its elements' ([basic.type.qualifier]
   // 3: `const int (&)[3]` is a reference to const, a brace list or a temporary binds it).
@@ -839,7 +851,14 @@
   // (`reverse(T&)` over `reverse(T&&)`), then the more qualified one (`begin(const C&)` over
   // `begin(C&)`); equal otherwise, a template with no trailing pack beats one whose pack takes
   // no argument (`emplace(it, key)` over `emplace(it, key, values...)`).
-  bool moreSpecialized(FunctionDecl* a, FunctionDecl* b, size_t count, const Subst* ofA, const Subst* ofB);
+  bool moreSpecialized(FunctionDecl* a, FunctionDecl* b, size_t count, const Subst* ofA, const Subst* ofB)
+  {
+    return moreSpecialized(a, ofA, nullptr, b, ofB, nullptr, count);
+  }
+  // The same of two of which one may be a member: aObject, bObject: its implicit object parameter, which stands before its others
+  // ([temp.func.order] 3), for count operands.
+  bool moreSpecialized(FunctionDecl* a, const Subst* ofA, const OperandConversion* aObject, FunctionDecl* b, const Subst* ofB,
+                       const OperandConversion* bObject, size_t count);
 
   // Whether t names one of params, a template's parameters, that deduction binds (not one the first
   // `given` pairs of s, the class's and the explicit arguments, already bound; not under `T::x`).
@@ -1053,22 +1072,12 @@
   // C++ ranks a class's member operator and the free ones together ([over.match.oper]); the checker
   // (Walker::operatorFunction) and the interpreter's own lookup rank them so: the member, unless a
   // free one takes the operands strictly better (classes/operator_member_and_free_ranked_together).
-  // The rank of the object lhs bound to member operator f's implicit object parameter, as memberOperatorRanks has them: 0
-  // where lhs's class declares f, or brings it in by a using-declaration, 2 (a conversion) where a base of it does; param
-  // gets the base, null for none.
-  int operatorObjectRank(FunctionDecl* f, const Ty* lhs, const Ty** param);
-  // The ranks of member operator f (of the class subst instantiates): the object's binding to its implicit object
-  // parameter (operatorObjectRank), then rhs to its parameter (arity 2), exact and
-  // qualification as one rank; empty for a template or a type not known (not ranked then). params, when given, gets the
-  // parameter each operand converts to (null for an object of its own class), as compareOperandConversions takes them.
-  std::vector<int> memberOperatorRanks(FunctionDecl* f, const Subst& subst, const Ty* lhs, const Ty* rhs, size_t arity,
-                                       std::vector<const Ty*>* params = nullptr);
-  // The ranks of operator f on lhs and rhs (null: a unary one's), as memberOperatorRanks has them, a template's parameters
-  // bound in subst; empty where f takes them not or its type is not known. params as memberOperatorRanks'.
-  std::vector<int> binaryOperatorRanks(FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs,
-                                       std::vector<const Ty*>* params = nullptr);
-  // Whether member operator f takes the operands with no conversion (no free one can be better).
-  bool memberOperatorExact(FunctionDecl* f, const Subst& subst, const Ty* lhs, const Ty* rhs, size_t arity);
+  // The object lhs bound to member operator f's implicit object parameter: a reference to lhs's class, which declares f or brings
+  // it in by a using-declaration, or to a base of it that does (a conversion), as const and volatile as f is.
+  OperandConversion objectConversion(FunctionDecl* f, const Ty* lhs);
+  // How operator f, a member of the class subst instantiates or a free one, takes lhs and rhs (null: a unary one's), its own
+  // template's parameters deduced from them; empty where it does not take them or its type is not known.
+  OperandConversions operandConversions(FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs);
   // How class def's implicit copy or move assignment compares with f, the operator= def declares that lookup chose for the
   // right operand rhs, a list's type too (self: the left operand's class; subst: the arguments f is read under), as overload
   // resolution ranks the two ([class.copy.assign] 1, 2, 4; [over.match.best]): 1 the implicit one is called, taking rhs as it
@@ -1084,23 +1093,21 @@
   // using-declaration in def brings in (BoolConfigItem's `using StorageConfigItem<bool>::operator=;`). Any other base's is
   // hidden by def's implicit assignment.
   static bool callableAssignment(ClassDecl* def, FunctionDecl* f);
-  // Whether free operator free (freeSubst: its class's arguments, a friend's) takes lhs and rhs
-  // strictly better than member operator member: no worse for either operand, better for one, or as
-  // well where the member is a template's specialization and the free one is not. rhs null, arity 1: a unary operator.
+  // Whether free operator free (freeSubst: its class's arguments, a friend's) takes lhs and rhs (null: a unary operator)
+  // better than member operator member.
   bool freeOperatorBeatsMember(FunctionDecl* free, const Subst& freeSubst, FunctionDecl* member, const Subst& memberSubst, const Ty* lhs,
-                               const Ty* rhs, size_t arity);
-  // How free operator free and member operator member compare on lhs and rhs ([over.match.best]):
-  // 1 the free one is better, -1 the member, 0 neither (the same ranks, or each better for one
-  // operand: ambiguous, as C++ has it; of the same ranks, the non-template is better when the other is a
-  // template's specialization), 2 not ranked (two templates that take them alike, a type not known).
+                               const Ty* rhs);
+  // How the two compare ([over.match.best] 2): 1 the free one is the better, by an operand's conversion and no worse by the
+  // other's, or taking both as well where the member is a template's specialization and it is none, or a more specialized one's;
+  // -1 the member, by the same rules, or where the free one's type is not known; 0 neither: ambiguous.
   int compareFreeWithMember(FunctionDecl* free, const Subst& freeSubst, FunctionDecl* member, const Subst& memberSubst, const Ty* lhs,
-                            const Ty* rhs, size_t arity);
+                            const Ty* rhs);
 
   // How C++ takes the free operator f for operator op on operands of no class, an enumeration among them (`lhs op rhs`,
   // `op operand`, a postfix `operand op`'s operand and int; [over.match.oper] 3). f is a candidate only where it takes an
   // enumeration operand as its type, a parameter of that type or a reference to it (3.2), not where it takes them only
   // through conversions (to some class: `operator==(const Key&, const Key&)` beside a Key built from a float); then the
-  // built-in operators are candidates beside it (3.3, builtinEnumOperatorRanks): f is called where it takes the operands
+  // built-in operators are candidates beside it (3.3, builtinEnumOperator): f is called where it takes the operands
   // better than the best of them (`a + b` of two Color with `operator+(Color, int)`: its Color exact, where the built-in
   // `+` promotes both), the built-in operator where that one takes them better, or equally and f is a template's
   // specialization (`template<class E> bool operator==(E, E)` beside the built-in `bool operator==(Color, Color)`, no
@@ -1112,13 +1119,12 @@
   enum class EnumOperatorCall { NotCandidate, BuiltIn, Function, Ambiguous };
   EnumOperatorCall enumOperatorCall(FunctionDecl* f, P op, const std::vector<const Ty*>& operands, const Subst* classArgs = nullptr,
                                     Subst* deduced = nullptr);
-  // The ranks of the operands' conversions (binaryOperatorRanks': 0 exact, 1 promotion, 2 conversion) to the best of the
-  // built-in operators op ([over.built]) for operands of no class, an enumeration among them (enumOperatorCall): an
-  // unscoped enumeration promoted for the arithmetic, bitwise and shift operators, two of one enumeration exact for a
-  // comparison (`bool operator==(T, T)`), each converted to bool for ! && and ||. Empty where none takes them (a scoped
-  // enumeration's arithmetic, ++ and --, a compound assignment to an enumeration, an operand converted to no promoted
+  // How the best of the built-in operators op ([over.built]) takes operands of no class, an enumeration among them
+  // (enumOperatorCall): an unscoped enumeration promoted for the arithmetic, bitwise and shift operators, two of one enumeration
+  // exact for a comparison (`bool operator==(T, T)`), each converted to bool for ! && and ||. Empty where none takes them (a
+  // scoped enumeration's arithmetic, ++ and --, a compound assignment to an enumeration, an operand converted to no promoted
   // arithmetic type); nullopt where they are not told here (a pointer operand, an explicit type's own operators).
-  std::optional<std::vector<int>> builtinEnumOperatorRanks(P op, const std::vector<const Ty*>& operands);
+  std::optional<OperandConversions> builtinEnumOperator(P op, const std::vector<const Ty*>& operands);
   // A candidate of a comparison of operands of no class, an enumeration among them (chooseEnumComparison).
   struct EnumComparisonCandidate
   {
@@ -1128,8 +1134,7 @@
     bool reversed = false;    // given the operands the other way round
     bool rewritten = false;   // a rewritten candidate as [over.match.best] 2.8 ranks it
     bool threeWay = false;    // a relation's operator<=>: `(a <=> b) < 0`
-    std::vector<int> ranks;   // (each operand's conversion, in the order the operands are written)
-    std::vector<const Ty*> params; // (the parameter each takes, so ordered: none for an object or the built-in operator)
+    OperandConversions taken; // (in the order the operands are written)
   };
   // Adds to candidates the operator functions found of which (the comparison's own operator, or the operator== or
   // operator<=> a rewritten candidate calls) that take lhs and rhs, the other way round where reversed: a free one where it
