@@ -31,6 +31,19 @@ auto GlobalScope::Impl::wellFormedArgument(Node* n, const TypeContext& ctx, int 
       // type only, so a variable template's specialization that wrote one matched no arguments)
       if (!named->typename_ && named->name.parts.size() > 1)
         return qualifiedNameForms(named, ctx, depth + 1);
+      // (and so may a bare one: a constant, an enumerator, a variable template's value, a function. Until 2026-12-24 the
+      // specialization of `template<typename T> constexpr i32 HELD<Pair<T, EIGHT>> = 1;` was taken for no arguments, and
+      // HELD<Pair<i64, 8>> was the primary's, silently; spec templates/variable_template_specialized_for_a_constant_by_its_name)
+      if (!named->typename_ && !named->elaborated && !named->name.typeQualifier)
+      {
+        if (boolTraitPart(named->name, ctx.scope, ctx.locals, depth + 1))
+          return true;
+        const Lookup l =
+          throughNamespaceUsing(lookupQualified(named->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex), depth + 1);
+        if (l.decl && ((l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef)) || l.decl->kind == NodeKind::EnumeratorDecl ||
+                       l.decl->kind == NodeKind::FunctionDecl))
+          return true;
+      }
       break;
     }
     case NodeKind::PointerType: return wellFormedArgument(static_cast<PointerType*>(n)->pointee, ctx, depth + 1);

@@ -1,0 +1,97 @@
+// spec: A specialization of a variable template is taken for the arguments that it names, a constant by its bare name too, in a type as well as
+// spec: alone: a variable, an enumerator, an object, a function, another variable template's value, as a class template's is ([temp.expl.spec]).
+// spec: (Until 2026-12-24 none was that has such a name in a type, SILENT: `HELD<Pair<i64, 8>>` had the primary's value beside
+// spec: `template<typename T> constexpr i32 HELD<Pair<T, EIGHT>> = 1;`. With a qualifier, in parentheses or in an expression it was found.)
+constexpr i32 EIGHT = 8;
+namespace inner { constexpr i32 NINE = 9; }
+using inner::NINE;
+enum Plain : i32 { SEVEN = 7, TEN = 10 };
+struct Number { i32 value; };
+constexpr Number OBJECT = Number{8};
+i32 function() { return 8; }
+i32 other() { return 9; }
+template<typename T>
+constexpr i32 SIZE_OF = i32(sizeof(T));
+template<typename T>
+constexpr bool IS_WIDE = sizeof(T) > 4;
+template<typename T, i32 N>
+struct Pair {};
+template<i32 N>
+struct Sized {};
+struct Has { using Type = i32; };
+template<typename T>
+using Inner = typename T::Type;
+
+template<i32 N>
+constexpr i32 ALONE = 0;
+template<>
+constexpr i32 ALONE<EIGHT> = 1;
+template<>
+constexpr i32 ALONE<NINE> = 2;
+template<>
+constexpr i32 ALONE<TEN> = 3;
+template<>
+constexpr i32 ALONE<SIZE_OF<i32>> = 4;
+template<>
+constexpr i32 ALONE<::SEVEN> = 5;
+
+template<typename T>
+constexpr i32 IN_A_TYPE = 0;
+template<typename T>
+constexpr i32 IN_A_TYPE<Pair<T, EIGHT>> = 1;
+template<>
+constexpr i32 IN_A_TYPE<Sized<TEN>> = 2;
+
+template<i32 (*F)()>
+constexpr i32 OF_A_FUNCTION = 0;
+template<>
+constexpr i32 OF_A_FUNCTION<function> = 1;
+
+template<Number N>
+constexpr i32 OF_AN_OBJECT = 0;
+template<>
+constexpr i32 OF_AN_OBJECT<OBJECT> = 1;
+
+template<auto N>
+constexpr i32 OF_ANY = 0;
+template<>
+constexpr i32 OF_ANY<EIGHT> = 1;
+
+template<i32... N>
+constexpr i32 OF_SEVERAL = 0;
+template<>
+constexpr i32 OF_SEVERAL<EIGHT, NINE> = 1;
+
+// Made of the parameters: compared once they are known, and not taken where it does not form.
+template<typename T, i32 N>
+constexpr i32 OF_ITS_SIZE = 0;
+template<typename T>
+constexpr i32 OF_ITS_SIZE<T, SIZE_OF<T>> = 1;
+template<typename T, i32 N>
+constexpr i32 OF_ITS_INNER = 0;
+template<typename T>
+constexpr i32 OF_ITS_INNER<T, SIZE_OF<Inner<T>>> = 1;
+template<typename T, bool B>
+constexpr i32 WHETHER = 0;
+template<typename T>
+constexpr i32 WHETHER<T, IS_WIDE<T>> = 1;
+
+struct Holder
+{
+  static constexpr i32 LIMIT = 8;
+  template<i32 N>
+  static constexpr i32 MEMBER = 0;
+  template<>
+  static constexpr i32 MEMBER<LIMIT> = 1;
+};
+
+i32 main()
+{
+  std::println("", ALONE<8>, ALONE<9>, ALONE<10>, ALONE<4>, ALONE<7>, ALONE<6>, ALONE<EIGHT>);
+  std::println("", (IN_A_TYPE<Pair<i64, 8>>), (IN_A_TYPE<Pair<i64, 9>>), (IN_A_TYPE<Sized<10>>), (IN_A_TYPE<Sized<11>>));
+  std::println("", OF_A_FUNCTION<&function>, OF_A_FUNCTION<&other>, (OF_AN_OBJECT<Number{8}>));
+  std::println("", OF_ANY<8>, OF_ANY<8u>, (OF_SEVERAL<8, 9>), (OF_SEVERAL<8, 8>));
+  std::println("", (OF_ITS_SIZE<i64, 8>), (OF_ITS_SIZE<i32, 8>), (OF_ITS_INNER<Has, 4>), (OF_ITS_INNER<Has, 8>), (OF_ITS_INNER<i32, 4>));
+  std::println("", (WHETHER<i64, true>), (WHETHER<i32, true>), (WHETHER<i32, false>), Holder::MEMBER<8>, Holder::MEMBER<7>);
+  return 0;
+}
