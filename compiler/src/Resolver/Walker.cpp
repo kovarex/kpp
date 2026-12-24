@@ -4742,6 +4742,17 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
     {
       // A type used as an expression: constructor call `Foo(x)`, `Foo{}` or `Enum(x)`.
       TypeContext c = ctx();
+      // `Outside<i32>::Common(5)`: a base by its injected class name, through the class derived from it, as the type is.
+      if (e && e->kind == NodeKind::NameExpr && !lastPart.hasTemplateArgs && Impl::foundInjectedClass(l))
+        if (const QualifiedName& name = static_cast<NameExpr*>(e)->name; name.qualified() || name.typeQualifier)
+        {
+          NamedType written{};
+          written.kind = NodeKind::NamedType;
+          written.token = e->token;
+          written.name = name;
+          if (const Ty* t = impl.convertType(&written, c, 0); t && t->isKnown())
+            return t;
+        }
       // `const_iterator(*this)` in a member of ParticleSurface : InfiniteRectangle<ParticleChunk*>:
       // the base's nested class with the base's arguments.
       Subst bs;

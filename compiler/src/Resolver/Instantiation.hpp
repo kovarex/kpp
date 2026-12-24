@@ -70,6 +70,14 @@
   // struct Const : T` over a Map) is searched as the class it is for t: its scope has no such base.
   const Ty* memberTypeOf(const Ty* t, uint32_t symbol, int depth);
 
+  // Whether l, a lookup of a name without arguments, found the injected class name of a class template or of a specialization
+  // of one ([class.pre] 2), which names an instance: the one the class it was looked up in is or derives from.
+  static bool foundInjectedClass(const Lookup& l);
+  // That instance where the name was looked up in class type of (`MapParams<i32, f64>::Common` with `struct MapParams :
+  // Common<K, Policy<D>>`: Common<i32, Policy<f64>>), a dependent one under of's parameters. Null for another name, and where
+  // of's bases reach no such class or two.
+  const Ty* injectedClassIn(const Ty* of, const Lookup& l, int depth);
+
   // The type part names looked up in class type t: t itself by its own name, a member type of t or of a base, a base by its
   // name (`p->~Vector<int>()` where only the class of the object knows a Vector); only types are found. Its template
   // arguments are the naming code's (writtenIn). Null when t has none.

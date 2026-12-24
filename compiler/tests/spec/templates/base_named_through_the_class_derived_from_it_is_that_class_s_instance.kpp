@@ -1,0 +1,113 @@
+// spec: a base class named by its injected class name through the class derived from it ([class.pre] 2: `Derived::Base`, `typename T::Base`) is the instance that class derives from, in a template, as a type, a qualifier, a constructor call or a sizeof, whatever class the code is in
+// found by abseil's btree_map in Blender's conversion (`using super_type = typename map_params::common_params; using slot_type = typename super_type::slot_type;`): the base template with its own parameters until 2026-12-22, so that slot_type was unknown, and in a class with a base of the same template that base, silently
+template<typename K, typename Policy>
+struct Common
+{
+  using Key = K;
+  using Slot = Policy::Slot;
+  K value = K(1);
+  static i32 kind() { return 1; }
+};
+template<typename V> struct Pointers { using Slot = V *; };
+template<typename V> struct Values { using Slot = V; };
+template<typename Policy>
+struct Common<bool, Policy>
+{
+  using Key = u8;
+  using Slot = Policy::Slot;
+  i32 other = 3;
+  static i32 kind() { return 2; }
+};
+template<>
+struct Common<char, Values<char>>
+{
+  using Key = u16;
+  using Slot = u32;
+  i32 only = 4;
+  static i32 kind() { return 3; }
+};
+
+// (abseil's map_params, and the node that asks it)
+template<typename K, typename V>
+struct MapParams : Common<K, Pointers<V>>
+{
+  using Super = MapParams::Common;
+  using Slot = Super::Slot;
+  using Key = Super::Key;
+};
+template<typename Params>
+struct Node
+{
+  using Slot = Params::Slot;
+  Slot slot = nullptr;
+};
+
+template<typename K> struct Outside : Common<K, Values<K>> {};
+template<typename K> struct Deep : Outside<K *> {};
+struct Plain : Common<i32, Values<i32>> {};
+
+// Code in a class with a base of the same template: the qualifier's base, not its own.
+struct Other : Common<f64, Values<f64>>
+{
+  using Mine = Common;
+  using Theirs = Outside<i32>::Common;
+  using Plains = Plain::Common;
+  static i32 size() { return i32(sizeof(Outside<u8>::Common)); }
+};
+template<typename T>
+struct Asks : Common<f64, Values<f64>>
+{
+  using Type = T::Common;
+  using Key = T::Common::Key;
+  static i32 kind() { return T::Common::kind(); }
+};
+
+template<typename T>
+struct Outer
+{
+  struct Inner { T value = T(2.5); };
+  struct More : Inner {};
+};
+struct Nested : Outer<f64>::Inner
+{
+  using Theirs = Outer<i32>::More::Inner;
+};
+
+template<typename T>
+struct Given
+{
+  T value;
+  implicit Given(T given) : value(given) {}
+};
+struct Four : Given<i32> { implicit Four() : Given(4) {} };
+struct Half : Given<f64>
+{
+  implicit Half() : Given(0.5) {}
+  static i32 sum() { return Four::Given(6).value + Four::Given{7}.value; }
+};
+
+i32 main()
+{
+  std::println(std::isSame<MapParams<i32, f64>::Super, Common<i32, Pointers<f64>>>, " ", std::isSame<MapParams<i32, f64>::Slot, f64 *>, " ",
+               std::isSame<MapParams<bool, f64>::Super, Common<bool, Pointers<f64>>>, " ", std::isSame<MapParams<bool, f64>::Key, u8>);
+  f64 value = 2.5;
+  Node<MapParams<i32, f64>> node{&value};
+  std::println(*node.slot, " ", std::isSame<Node<MapParams<bool, u16>>::Slot, u16 *>);
+  std::println(std::isSame<Outside<i32>::Common, Common<i32, Values<i32>>>, " ", std::isSame<Outside<bool>::Common, Common<bool, Values<bool>>>, " ",
+               std::isSame<Outside<char>::Common, Common<char, Values<char>>>, " ", std::isSame<Deep<i32>::Common, Common<i32 *, Values<i32 *>>>, " ",
+               std::isSame<Plain::Common, Common<i32, Values<i32>>>);
+  std::println(std::isSame<Other::Mine, Common<f64, Values<f64>>>, " ", std::isSame<Other::Theirs, Common<i32, Values<i32>>>, " ",
+               std::isSame<Other::Plains, Common<i32, Values<i32>>>, " ", std::isSame<Nested::Theirs, Outer<i32>::Inner>, " ", Other::size());
+  std::println(std::isSame<Asks<Outside<i32>>::Type, Common<i32, Values<i32>>>, " ", std::isSame<Asks<Plain>::Type, Common<i32, Values<i32>>>, " ",
+               std::isSame<Asks<Outside<char>>::Type, Common<char, Values<char>>>, " ", std::isSame<Asks<Outside<bool>>::Key, u8>, " ",
+               std::isSame<Asks<Outside<char>>::Key, u16>, " ", std::isSame<Asks<Deep<i32>>::Key, i32 *>);
+  std::println(Outside<i32>::Common::kind(), " ", Outside<bool>::Common::kind(), " ", Outside<char>::Common::kind(), " ", Deep<i32>::Common::kind(), " ",
+               Asks<Outside<i32>>::kind(), " ", Asks<Outside<bool>>::kind(), " ", Asks<Outside<char>>::kind(), " ", Asks<Plain>::kind());
+  Outside<i32>::Common one{};
+  Outside<bool>::Common two{};
+  Outside<char>::Common three{};
+  Outer<i32>::More::Inner four{};
+  auto five = Four::Given(5);
+  std::println(one.value, " ", two.other, " ", three.only, " ", four.value, " ", five.value, " ", Half::sum(), " ", sizeof(Outside<i64>::Common));
+  return 0;
+}
