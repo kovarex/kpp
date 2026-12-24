@@ -2344,7 +2344,8 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     LocalStack enumParams(e);
     // (a function's own: `enum { stride = Actual::InnerStride };` of its `typedef std::conditional_t<...> Actual;`, no constant
     // until 2026-12-23)
-    if (declaredInFunction(e))
+    const bool inFunction = declaredInFunction(e);
+    if (inFunction)
       pushEnclosingLocals(e, enumParams);
     for (Decl* p : effectiveParams(e))
       if (p->kind == NodeKind::TemplateParamDecl)
@@ -2435,6 +2436,8 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       }
       if (!seen)
         return std::nullopt;
+      if (from)
+        pushEnumeratorsBefore(e, from, enumParams);
       std::optional<ConstValue> v = from ? writtenValue(from) : std::optional<ConstValue>(ConstValue::integer(0, enumType));
       if (!v)
         return std::nullopt;
@@ -2490,6 +2493,8 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       }
       found.values.push_back({cur, next});
       ++next.i;
+      if (inFunction)
+        enumParams.push(cur->name, cur); // (pushEnumeratorsBefore)
     }
     if (asked)
     {

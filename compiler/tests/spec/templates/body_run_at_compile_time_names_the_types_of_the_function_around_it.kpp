@@ -1,0 +1,46 @@
+// spec: a function run at compile time that a function's body declares, a member function of a local class or a lambda, names the types that function declares, its aliases of its template's arguments among them, and not the program's of the same name
+// found by a test of enumerations in functions for the conversion of Eigen: `Table::count` in a local class's member function was the program's Table's at compile time and the function's own at run time, silently
+struct Item { enum { stride = 900 }; };
+struct Table { struct Item { enum { stride = 77 }; }; static constexpr i32 count = 78; };
+struct Narrow { enum { stride = 3 }; };
+struct Broad { enum { stride = 8 }; };
+template<typename T, i32 N> struct Row { using Item = T; static constexpr i32 count = N; };
+constexpr i32 own() { using Table = Row<Narrow, 3>; return Table::Item::stride * 10 + Table::count; }
+template<typename T> constexpr i32 owned() { using Table = Row<T, 4>; return Table::Item::stride * 10 + Table::count; }
+template<typename T, i32 N> i32 member()
+{
+  using Table = Row<T, N>;
+  struct Inner
+  {
+    static constexpr i32 rows() { return Table::Item::stride * 10 + Table::count; }
+    constexpr i32 read() const { Table t{}; return i32(decltype(t)::count) + Table::Item::stride * 100; }
+  };
+  constexpr i32 rows = Inner::rows();
+  constexpr i32 read = Inner().read();
+  return rows * 1000000 + read * 1000 + (rows == Inner::rows() && read == Inner().read() ? 0 : 1);
+}
+template<typename T, i32 N> i32 lambda()
+{
+  using Table = Row<T, N>;
+  constexpr i32 rows = [] { return Table::Item::stride * 10 + Table::count; }();
+  constexpr auto f = [](auto x) { return Table::Item::stride * 10 + Table::count + x; };
+  constexpr i32 more = f(5);
+  return rows * 1000 + more;
+}
+i32 plain()
+{
+  using Table = Row<Narrow, 6>;
+  struct Inner { static constexpr i32 rows() { return Table::Item::stride * 10 + Table::count; } };
+  constexpr i32 rows = Inner::rows();
+  constexpr i32 inner = [] { return Table::Item::stride * 10 + Table::count; }();
+  constexpr i32 more = [](auto x) { return Table::Item::stride * 10 + Table::count + x; }(5);
+  return rows * 1000000 + inner * 1000 + more;
+}
+i32 main()
+{
+  constexpr i32 a = own(), b = owned<Broad>();
+  std::println(a, " ", b, " ", own(), " ", owned<Broad>());
+  std::println(member<Narrow, 5>(), " ", member<Broad, 7>());
+  std::println(lambda<Narrow, 5>(), " ", lambda<Broad, 7>());
+  std::println(plain());
+}

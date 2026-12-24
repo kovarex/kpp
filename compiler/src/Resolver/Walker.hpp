@@ -3158,7 +3158,10 @@
         w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
     pushEnclosingLocals(key, w.locals); // (a data member's of a class a function's body declares, an enumerator's there)
     if (key->kind == NodeKind::EnumeratorDecl)
+    {
+      pushEnumeratorsBefore(static_cast<const EnumDecl*>(key->parent), key, w.locals);
       w.locals.enumeratorValuesOf = scope; // (`This` in a value: the class around, design.md 23c)
+    }
     w.scope = scope;
     if (active)
       w.activeSubst = active;

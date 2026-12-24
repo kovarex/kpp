@@ -41,13 +41,31 @@ auto GlobalScope::Impl::Walker::hasNoSize(const Ty* t, bool alignment) -> bool
          (t->kind == TyKind::Void || t->kind == TyKind::Function || (t->kind == TyKind::Class && !t->isBraceList() && !impl.classDefinition(t)));
 }
 
-// Whether a function's body returns a value: a return statement with an operand of its own, not one of a lambda's or of a
-// member function of a class the body declares.
+// Whether a function's body, as the walk took it, returns a value: a return statement with an operand of its own, not one of
+// a lambda's or of a member function of a class the body declares, nor one in a branch that an `if constexpr` left out (a
+// discarded statement: [dcl.spec.auto.general] 4). Until 2026-12-23 those counted, and blenlib's `template<typename Function>
+// auto isolate_task(const Function& f)`, whose only return stands in the branch for a function that gives something, was
+// "codegen does not support the type auto of FunctionDecl" for one that gives nothing.
 static bool returnsAValue(Stmt* body)
 {
+  auto decided = [](Node* n) { return n->kind == NodeKind::IfStmt && static_cast<IfStmt*>(n)->isConstexpr && static_cast<IfStmt*>(n)->constexprKnown >= 0; };
+  auto copied = [](Node* n) { return n->kind == NodeKind::ForConstexprStmt && !static_cast<ForConstexprStmt*>(n)->elementBodies.empty(); };
   bool found = false;
-  forEachNodeExcept(body, [&](Node* n) { found |= n->kind == NodeKind::ReturnStmt && static_cast<ReturnStmt*>(n)->value; },
-                    [](Node* n) { return n->kind == NodeKind::LambdaExpr || n->kind == NodeKind::ClassDecl; });
+  forEachNodeExcept(body, [&](Node* n)
+  {
+    if (n->kind == NodeKind::ReturnStmt)
+      found |= static_cast<ReturnStmt*>(n)->value != nullptr;
+    else if (decided(n))
+    {
+      // (every branch a `for constexpr` element took, which constexprSeen gathers; constexprKnown is the last one's)
+      auto* i = static_cast<IfStmt*>(n);
+      const uint8_t taken = i->constexprSeen ? i->constexprSeen : uint8_t(i->constexprKnown ? 1 : 2);
+      found = found || ((taken & 1) && i->then && returnsAValue(i->then)) || ((taken & 2) && i->else_ && returnsAValue(i->else_));
+    }
+    else if (copied(n))
+      for (Stmt* each : static_cast<ForConstexprStmt*>(n)->elementBodies)
+        found = found || returnsAValue(each);
+  }, [&](Node* n) { return n->kind == NodeKind::LambdaExpr || n->kind == NodeKind::ClassDecl || decided(n) || copied(n); });
   return found;
 }
 
@@ -21907,12 +21925,17 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       const Scope* savedValuesOf = locals.enumeratorValuesOf;
       locals.enumeratorValuesOf = e->ownScope; // (`This` in a value: the class around, design.md 23c)
       EnumCount count;
+      const bool inFunction = Impl::declaredInFunction(e);
+      const size_t around = locals.mark();
       for (Decl* en : e->enumerators)
         if (en->kind == NodeKind::EnumeratorDecl)
         {
           walkExpr(static_cast<EnumeratorDecl*>(en)->value);
           checkEnumeratorFits(e, static_cast<EnumeratorDecl*>(en), count);
+          if (inFunction)
+            locals.push(static_cast<EnumeratorDecl*>(en)->name, en); // (for the values after it: Impl::pushEnumeratorsBefore)
         }
+      locals.pop(around);
       locals.enumeratorValuesOf = savedValuesOf;
       checkDeclaredAccess(e, e->underlying);
       for (Decl* en : e->enumerators)

@@ -1,0 +1,37 @@
+// spec: a function whose return type is deduced and whose returns all stand in branches that an `if constexpr` leaves out returns void ([dcl.spec.auto.general] 4), a template's instance, a member function and a plain function alike, and a return in a branch taken gives the type
+// found by converting Blender: blenlib's threading::isolate_task, whose only return stands in the branch for a function that gives something ("codegen does not support the type auto of FunctionDecl")
+auto plainVoid() { if constexpr (false) { return 5; } }
+auto plainFirst() { if constexpr (true) { return 5; } else { return "x"; } }
+auto plainSecond() { if constexpr (sizeof(i32) == 8) { return "x"; } else { return 2.5; } }
+template<typename T> auto pick(T x) { if constexpr (sizeof(T) == 1) { return "one"; } else if constexpr (sizeof(T) == 4) { return x + 1; } }
+template<typename T> auto nested(T x) { if constexpr (sizeof(T) == 1) { if constexpr (T(-1) < T(0)) { return 1; } } else { return x; } }
+template<i32... Ns> auto looped(std::IndexSequence<Ns...>) { i32 sum = 0; ((sum += Ns), ...); if constexpr (sizeof...(Ns) > 2) { return sum; } }
+template<typename T> struct Holder { auto of(T x) { if constexpr (sizeof(T) == 1) { return x; } } };
+template<typename F> auto lambda(F f) { auto g = [&](auto x) { if constexpr (sizeof(x) == 1) { return x; } }; if constexpr (sizeof(f(1)) == 8) { return g(1); } else { return g('c'); } }
+template<typename T> auto around(T x)
+{
+  struct Inner { i32 get() const { return 7; } auto same() const { return 8; } };
+  if constexpr (sizeof(T) == 1) { return Inner().get() + Inner().same(); }
+  auto l = [] { return 5; };
+  (void)l; (void)x;
+}
+template<typename T> decltype(auto) made(T x) { if constexpr (sizeof(T) == 1) { return x; } }
+template<typename T> const auto constant(T x) { if constexpr (sizeof(T) == 1) { return x; } }
+i32 main()
+{
+  static_assert(std::isVoid<decltype(plainVoid())>);
+  std::println(plainFirst(), " ", plainSecond(), " ", pick('a'), " ", pick(4), " ", nested(5), " ", looped(std::IndexSequence<1, 2, 3>{}));
+  static_assert(std::isVoid<decltype(pick(2.5))> && std::isVoid<decltype(nested(u8(3)))> && std::isSame<decltype(nested(i8(3))), i32>);
+  static_assert(std::isVoid<decltype(looped(std::IndexSequence<1, 2>{}))> && std::isVoid<decltype(Holder<i32>().of(3))> && std::isSame<decltype(Holder<char>().of('c')), char>);
+  static_assert(std::isVoid<decltype(around(3))> && std::isSame<decltype(around('c')), i32> && std::isVoid<decltype(made(3))> && std::isVoid<decltype(constant(2.5))>);
+  plainVoid();
+  pick(2.5);
+  nested(u8(3));
+  looped(std::IndexSequence<1, 2>{});
+  Holder<i32>().of(3);
+  around(3);
+  made(3);
+  constant(2.5);
+  lambda([](i32 x) { return f64(x); });
+  std::println(lambda([](i32 x) { return x; }), " ", around('c'), " ", Holder<char>().of('c'));
+}

@@ -1,0 +1,57 @@
+// spec: an enumerator of an enumeration declared in a function, a class or a lambda hides a variable, a parameter or a template's parameter of its name from its own definition on, so the values after it are computed from the enumerator ([basic.scope.pdecl] 3), and one before it from the variable
+// found by a test of enumerations in functions for the conversion of Eigen: `enum { first = 1, second = first + 1 }` beside `constexpr i32 first = 70` gave second 71, silently
+constexpr i32 a = 500;
+constexpr i32 zero = 600;
+enum { fileFirst = 3, fileSecond = fileFirst + 1 };
+i32 plain()
+{
+  constexpr i32 first = 70;
+  constexpr i32 other = 7;
+  i32 sum = 0;
+  {
+    enum { first = 1, second = first + 1, third = other + second };
+    sum += i32(second) * 100 + i32(first) + i32(third) * 10000;
+  }
+  enum class Kind { one = 5, two = one * 2, first = two + 1, last = first + 1 };
+  sum += i32(Kind::last) * 1000000;
+  return sum + first * 100000000 / 70 * 0;
+}
+i32 parameter(i32 count, i32 a)
+{
+  (void)count;
+  (void)a;
+  {
+    enum { count = 4, twice = count * 2, a };
+    return i32(twice) + i32(a) + count * 0;
+  }
+}
+template<typename T> i32 instance(T first)
+{
+  constexpr i32 size = 90;
+  (void)size;
+  (void)first;
+  {
+    enum { first = sizeof(T), size = first + 1, all = size * 10 + first };
+    return i32(all) + size;
+  }
+}
+i32 inClass()
+{
+  constexpr i32 count = 33;
+  struct Inner
+  {
+    static constexpr i32 number() { return 1000; }
+    enum { count = 2, next = count + 1 };
+    i32 values[next] = {};
+    enum class Own { count = 5, next = count + 1 } own = Own::next;
+    i32 read() const { return next * 100 + i32(sizeof(this.values)) + i32(this.own) * 1000 + count; }
+  };
+  return Inner().read() + count * 100000;
+}
+i32 main()
+{
+  std::println(plain(), " ", parameter(9, 8), " ", instance(1.5), " ", instance('a'), " ", inClass(), " ", i32(fileSecond));
+  auto f = [](i32 first) { constexpr i32 b = 40; (void)b; (void)first; { enum { first = 7, b = first * 2, c = b + 1 }; return i32(c) + i32(b) * 100; } };
+  std::println(f(3));
+  switch (constexpr i32 first = 8; first) { case 8: { enum { first = 9, second = first + 1 }; std::println(i32(second)); } default: {} }
+}
