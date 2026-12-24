@@ -167,6 +167,11 @@ struct LambdaExpr : Expr
   // standing for its call operator: its name the closure's, its parameters and body the lambda's, in no scope), as those
   // of a lambda written in a function belong to that function. Null for any other.
   Decl* ownFunction = nullptr;
+  // A generic one whose body, or a generic lambda in it, declares a class or an enumeration: the function they are declared in,
+  // which stands for the call operator (a FunctionDecl the parser makes in the function around: its name the closure's, its
+  // template parameters, parameters and body the lambda's, in no scope). Each instance's copy has its own, so that its
+  // classes are types of its own, which see its arguments (InstanceCopier::lambdaInstance, Impl::indexLambdaInstance). Null for any other.
+  Decl* bodyFunction = nullptr;
 };
 // designators: the member named per argument (`.x = 1`), UINT32_MAX for none; empty when no argument has one.
 // indexes: in the C the converter reads, the element's index per argument (C's `[N] = value`), null for none; empty when

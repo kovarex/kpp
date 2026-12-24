@@ -591,6 +591,18 @@ auto GlobalScope::Impl::indexFunctionLocalTypes(FunctionDecl* f, Scope* scope) -
       indexLambdaBodies(static_cast<ParamDecl*>(p)->defaultValue, scope);
 }
 
+auto GlobalScope::Impl::indexLambdaInstance(LambdaExpr* l, Scope* scope, const Subst& args) -> void
+{
+  // (Until 2026-12-23 no instance's were indexed: a class was only declared to every use there, and an unnamed enumeration ended the
+  // compiler.)
+  if (!l->bodyFunction)
+    return;
+  auto* own = static_cast<FunctionDecl*>(l->bodyFunction);
+  own->instanceMark = instanceMarkOf(args);
+  recordInstanceSubst(own, args);
+  indexLocalTypes(l->body, scope, own);
+}
+
 auto GlobalScope::Impl::localUsingTarget(UsingNameDecl* u, Scope* scope, const LocalStack* locals) -> Decl*
 {
   Lookup l = lookupQualified(u->name, scope, locals, 0);

@@ -1,0 +1,115 @@
+// spec: a class or an enumeration that a generic lambda's body declares is each instance's own, as a function template's is: its members, bases, sizes and enumerators name the lambda's parameters with the types of that call (`decltype(given)`, a parameter of the function around the lambda), in a lambda of a function template, of a function, of the file, one in another generic lambda and one run at compile time; the program's namesakes stay out of it
+// found reading what a function's local types are asked for (2026-12-23): a class there was "only declared (no definition in the program)", a scoped enumeration's enumerator "is not declared", and an enumeration without a name crashed the compiler; none in Blender
+// The program's own types of the names that the lambdas below give theirs.
+struct Inner { i32 wrong = 7; };
+enum class Kind { A = 70, B = 71 };
+class Shape
+{
+public:
+  virtual ~Shape() {}
+  virtual i32 area() const { return 1000; }
+};
+template<i32 N> struct Show { i32 kind() { return N; } };
+
+template<typename Dest> i32 inTemplate(Dest from)
+{
+  using Mine = Dest;
+  auto f = [from](auto given)
+  {
+    struct Inner
+    {
+      using Own = Mine;
+      using Given = decltype(given);
+      enum { a = sizeof(Own), b = sizeof(Given) * 10 };
+      Own own;
+      Given value;
+      i32 sum() const { return i32(this.own) + i32(this.value) * 10; }
+    };
+    Inner both{from, given};
+    return Show<Inner::a + Inner::b>().kind() * 1000 + both.sum() + i32(sizeof(Inner)) * 1000000;
+  };
+  return f(i8(2)) + f(i64(3));
+}
+constexpr i32 atCompileTime = [](auto given)
+{
+  enum { size = sizeof(given), twice = size * 2 };
+  struct Held { i32 value; constexpr i32 more(i32 by) const { return this.value + by; } };
+  return Held{i32(twice)}.more(i32(given));
+}(i16(5));
+auto outside = [](auto given)
+{
+  struct Pair { decltype(given) first; i32 second; };
+  enum class Kind { A, B = 4 };
+  Pair made{given, i32(Kind::B)};
+  return made;
+};
+i32 main()
+{
+  std::println(inTemplate(i32(5)), " ", inTemplate(i16(4)));
+  std::println(atCompileTime);
+  auto one = outside(i16(1));
+  auto two = outside(2.5);
+  std::println(one.first, " ", one.second, " ", two.first, " ", two.second, " ", sizeof(one), " ", sizeof(two), " ", std::isSame<decltype(one), decltype(two)>);
+
+  auto left = [](auto x) { struct Inner { decltype(x) v; i32 f() { return i32(this.v) * 2; } }; return Inner{x}.f(); };
+  auto right = [](auto x) { struct Inner { decltype(x) v; i32 f() { return i32(this.v) * 3; } }; return Inner{x}.f(); };
+  std::println(left(5), " ", right(5), " ", left(i16(6)), " ", right(i16(6)));
+
+  i32 ended = 0;
+  auto guarded = [&ended](auto times)
+  {
+    struct Guard { i32 &count; decltype(times) by; ~Guard() { this.count += i32(this.by); } };
+    for (i32 i = 0; i < 3; ++i)
+      Guard g{ended, times};
+    return ended;
+  };
+  i32 first = guarded(2);
+  i32 second = guarded(i64(5));
+  std::println(first, " ", second);
+
+  auto outer = [](auto a)
+  {
+    struct Mine { decltype(a) v; };
+    auto inner = [](auto b)
+    {
+      struct Both { Mine m; decltype(b) w; };
+      enum { size = sizeof(Mine) * 100 + sizeof(Both) };
+      return i32(size);
+    };
+    auto plain = [] { struct Third { Mine twice[2]; enum { n = sizeof(Mine) * 2 }; }; return i32(Third::n) + i32(sizeof(Third)); };
+    return inner(i8(1)) * 10000 + inner(i64(1)) + plain() * 100000000;
+  };
+  std::println(outer(i16(1)), " ", outer(i32(1)));
+
+  auto area = [](auto side)
+  {
+    class Square : public Shape
+    {
+    public:
+      Square(decltype(side) given) : v(given) {}
+      i32 area() const override { return i32(this.v * this.v) + i32(sizeof(this.v)); }
+    private:
+      decltype(side) v;
+    };
+    Square made(side);
+    const Shape &seen = made;
+    return seen.area();
+  };
+  std::println(area(3), " ", area(1.5), " ", area(i64(10)));
+
+  auto several = [](auto given)
+  {
+    struct Row { decltype(given) value; i32 at; };
+    using Rows = Row[2];
+    static i32 calls = 0;
+    ++calls;
+    Rows rows = {{given, 1}, {given, 2}};
+    const Row *last = &rows[1];
+    auto more = [&rows](i32 by) { Row copy = rows[0]; copy.at += by; return copy.at; };
+    auto [value, at] = *last;
+    return i32(sizeof(rows)) * 1000 + more(5) * 100 + at * 10 + calls + i32(sizeof(value)) * 100000;
+  };
+  i32 bytes = several(i8(1));
+  i32 longs = several(i64(1));
+  std::println(bytes, " ", longs, " ", several(i8(2)));
+}

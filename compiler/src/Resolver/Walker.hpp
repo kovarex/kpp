@@ -2761,6 +2761,7 @@
     OwnBudget budget;
     OrdinaryLayout ordinary; // (whoever asks first: subCheck)
     LambdaExpr* l = InstanceCopier(instanceArena()).lambdaInstance(original);
+    indexLambdaInstance(l, env.scope, full);
     inst->lambda = l;
     ++instBodies;
     inst->counted |= 1;
