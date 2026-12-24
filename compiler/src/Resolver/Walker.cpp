@@ -22832,8 +22832,12 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       returnFrames.pop_back();
       lambdaReturns.pop_back();
       decltypeReturns.pop_back();
+      // (In a template's own walk a returned value may have no type yet: `return sums[0] + sums[1];` of a `Sum sums[2]` with
+      // `using Kind = std::Conditional<sizeof(T) == 4, A, B>; using Sum = Kind::Sum;`. Its result is as unknown there; until
+      // 2026-12-24 void: "void is no piece of a Text" of `std::println(total())`, in a program with another template that names a
+      // parameter Kind.)
       if (!result)
-        result = deduced ? types.decay(deduced) : types.voidType();
+        result = deduced ? types.decay(deduced) : inGenericTemplate() && returnsAValue(l->body) ? types.unknown() : types.voidType();
       else if (impl.containsAuto(result))
         result = deduced ? impl.deducedShape(result, deduced) : types.voidType(); // `-> decltype(auto)`, `-> auto&`
       if (generic && (!result->isKnown() || types.isDependent(result)))
