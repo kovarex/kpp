@@ -6571,6 +6571,13 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Formi
       concrete = concrete && known;
       givenConcrete = givenConcrete && (known || std::find(defaulted.begin(), defaulted.end(), q.param) != defaulted.end());
     }
+  // (A parameter that the call leaves open, an argument's type being not known yet: `-> decltype(This::key(std::forward<Key>(k),
+  // 0))` of a member template of a class template, asked under the class's arguments before a call gives Key. Until 2026-12-24
+  // the constant's type was asked without it, "this constant in the type of key cannot be evaluated for ? = 0"; Abseil's hash
+  // tables, spec templates/member_template_s_return_type_calls_constrained_overloads.)
+  for (Decl* d : f->templateParams)
+    if (!static_cast<TemplateParamDecl*>(d)->isPack && !s.find(d))
+      concrete = givenConcrete = false;
   // A qualified name a default writes in a template argument list must name something, though the type drops it
   // (`class = AlwaysVoid<T::Special>::type`, or `class = EnableIf<T::big>::type` for a double, whose value is then no
   // type the arguments give; [temp.deduct] 8, CWG 1558), with or without `typename`: until 2026-12-13 such a default was
