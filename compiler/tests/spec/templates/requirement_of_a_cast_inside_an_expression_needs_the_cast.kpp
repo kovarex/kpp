@@ -1,0 +1,65 @@
+// spec: an expression that holds a cast is well-formed only where the cast is: `requires { void((T)t); }`, `requires { ((i32)t, 1); }`, `requires { i32(t); }` do not hold for a type that has no such conversion, in a decltype of a function's signature as in a requirement ([temp.deduct] 8)
+// factorio: none; until 2026-12-24 `void(...)`, a comma and a pair of parentheses around such a cast hid it, and `i32(object)` was never asked about: the requirement held, and the code that it guarded did not compile; clang's output
+class Number
+{
+public:
+  implicit Number(i32 value) : v(value) {}
+  implicit operator i32() const { return this.v; }
+
+  i32 v = 0;
+};
+
+class Name
+{
+public:
+  Name() {}
+
+  i32 length = 3;
+};
+
+template<typename... Answers> void show(const char* what, Answers... answers)
+{
+  std::print(what);
+  (std::print(answers ? 1 : 0), ...);
+  std::println("");
+}
+
+template<typename T> auto cast(T t) -> decltype(void((i32)t), 1) { return 1 + i32(sizeof(t) * 0); }
+template<typename T> i32 cast(...) { return 0; }
+template<typename T> auto named(T t) -> decltype(void(static_cast<i32>(t)), 1) { return 1 + i32(sizeof(t) * 0); }
+template<typename T> i32 named(...) { return 0; }
+template<typename T> auto called(T t) -> decltype(i32(t), 1) { return 1 + i32(sizeof(t) * 0); }
+template<typename T> i32 called(...) { return 0; }
+
+template<typename T> i32 number(const T& t)
+{
+  if constexpr (requires { void((i32)t); })
+    return (i32)t;
+  return -1;
+}
+
+template<typename T> i32 numberByName(const T& t)
+{
+  if constexpr (requires { i32(t); })
+    return i32(t);
+  return -1;
+}
+
+template<typename T> void ask(const char* name, T t)
+{
+  show(name, requires { (i32)t; }, requires { void((i32)t); }, requires { (void)(i32)t; }, requires { ((i32)t, 1); },
+       requires { ((i32)t); }, requires { (i32)t + 1; }, requires { -(i32)t; });
+  show(name, requires { static_cast<i32>(t); }, requires { void(static_cast<i32>(t)); }, requires { (static_cast<i32>(t), 1); });
+  show(name, requires { i32(t); }, requires { void(i32(t)); }, requires { (i32(t), 1); }, requires { i32(t) + 1; });
+  show(name, requires { (T)3; }, requires { void((T)3); }, requires { ((T)3, 1); }, requires { void(static_cast<T>(3)); });
+  std::println(cast<T>(t), named<T>(t), called<T>(t), " ", number(t), " ", numberByName(t));
+}
+
+i32 main()
+{
+  ask("Number ", Number(5));
+  ask("Name ", Name());
+  ask("pointer ", (const char*)"text");
+  ask("f64 ", 2.5);
+  return 0;
+}

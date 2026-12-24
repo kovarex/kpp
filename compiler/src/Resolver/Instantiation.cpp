@@ -3901,17 +3901,18 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         });
         Expr* typedCopy = nullptr;
         NamingClasses through;
-        const Ty* typed = typeOfSignatureExpression(d->expr, own, &typedCopy, nullptr, true, &through);
+        const bool asksAccess = concrete && own.function;
+        const Ty* typed = typeOfSignatureExpression(d->expr, own, &typedCopy, nullptr, true, asksAccess ? &through : nullptr, true);
         if (typed && typed->isKnown() && !types.isDependent(typed))
         {
           // What it names must be accessible from the template's declaration, access checking being part of the
           // substitution ([temp.deduct] 8): `-> decltype(t.secret, 1)` of a private member is a substitution failure,
           // until 2026-11-10 the instance's error ("Priv::secret is private").
-          if (concrete && own.function && typedCopy)
+          if (asksAccess && typedCopy)
           {
             std::vector<Scope*> context;
             accessContext(own.function, context);
-            if (!namesOnlyAccessible(typedCopy, own.function, context, nullptr, through))
+            if (!namesOnlyAccessible(typedCopy, own.function, context, selfUnder(own), through))
               return types.unknown();
           }
           return decltypeOfExpr(typed, typedCopy);

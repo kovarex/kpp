@@ -1,0 +1,159 @@
+// spec: what a requirement asks of private and protected members is asked for the code that it stands in, wherever that is: a requires clause and a decltype in a function's signature, which only pass the function over ([temp.deduct] 8); a lambda, whose rights are those of the function around it, a friend's too ([expr.prim.lambda.closure] 2, [class.friend] 9); a nested class of the class or of its friend; a concept, which is the code of no class; a derived class, which may name its base's protected constructor and destructor for its own base part alone, not for an object of the base ([class.protected] 1)
+// factorio: none; until 2026-12-24 a decltype that may not use a member was an error in place of passing the function over, a lambda in a friend function had no more rights than a stranger, and `Base(3)` of a protected constructor held in a derived class, silently; clang's output
+template<typename... Answers> void show(const char* what, Answers... answers)
+{
+  std::print(what);
+  (std::print(answers ? 1 : 0), ...);
+  std::println("");
+}
+
+class Closed
+{
+public:
+  static void own()
+  {
+    show("own ", requires { Closed(3); }, []<typename L>(L*) { return requires { new L(3); }; }((Closed*)nullptr), Closed(3) < 1);
+  }
+
+  class Nested
+  {
+  public:
+    template<typename T> static bool asks() { return requires { T(3); }; }
+  };
+
+private:
+  friend class Friend;
+  friend bool inFriend(i32 which);
+  friend bool operator<(const Closed& a, i32 b);
+  implicit Closed(i32 value) : n(value) {}
+  ~Closed() {}
+  implicit operator i32() const { return this.n; }
+
+  i32 n = 0;
+};
+
+class Friend
+{
+public:
+  template<typename T> requires (requires { new T(3); }) static i32 clause(i32) { return 1; }
+  template<typename T> static i32 clause(...) { return 0; }
+  template<typename T> static auto signature(i32) -> decltype(new T(3), 1) { return 1; }
+  template<typename T> static i32 signature(...) { return 0; }
+  template<typename T> static auto cast(i32) -> decltype(void(static_cast<T>(3)), 1) { return 1; }
+  template<typename T> static i32 cast(...) { return 0; }
+  template<typename T> static auto number(T* p) -> decltype(static_cast<i32>(*p)) { return p ? 2 : 1; }
+  static i32 number(...) { return 0; }
+
+  class Nested
+  {
+  public:
+    template<typename T> static bool asks() { return requires { T(3); }; }
+  };
+};
+
+class Stranger
+{
+public:
+  template<typename T> requires (requires { new T(3); }) static i32 clause(i32) { return 1; }
+  template<typename T> static i32 clause(...) { return 0; }
+  template<typename T> static auto signature(i32) -> decltype(new T(3), 1) { return 1; }
+  template<typename T> static i32 signature(...) { return 0; }
+  template<typename T> static auto cast(i32) -> decltype(void(static_cast<T>(3)), 1) { return 1; }
+  template<typename T> static i32 cast(...) { return 0; }
+  template<typename T> static auto number(T* p) -> decltype(static_cast<i32>(*p)) { return p ? 2 : 1; }
+  static i32 number(...) { return 0; }
+};
+
+template<typename T> bool generic()
+{
+  return []<typename L>(L*) { return requires { L(3); }; }((T*)nullptr);
+}
+
+bool inFriend(i32 which)
+{
+  if (which == 0)
+    return []<typename L>(L*) { return requires { L(3); }; }((Closed*)nullptr);
+  if (which == 1)
+    return []<typename L>(L*) { return requires (L* p) { delete p; }; }((Closed*)nullptr);
+  auto outer = [] { return []<typename L>(L*) { return requires (L* p) { static_cast<i32>(*p); }; }((Closed*)nullptr); };
+  return outer();
+}
+
+bool inStranger(i32 which)
+{
+  if (which == 0)
+    return []<typename L>(L*) { return requires { L(3); }; }((Closed*)nullptr);
+  return []<typename L>(L*) { return requires (L* p) { delete p; }; }((Closed*)nullptr);
+}
+
+bool operator<(const Closed&, i32)
+{
+  return []<typename L>(L*) { return requires { new L(3); }; }((Closed*)nullptr);
+}
+
+template<typename T> concept Positive = T().value > 0;
+
+class Meter
+{
+public:
+  constexpr Meter() {}
+  template<typename T> requires (T().value > 0) static i32 positive(i32) { return 1; }
+  template<typename T> static i32 positive(...) { return 0; }
+
+private:
+  i32 value = 3;
+};
+
+class OpenMeter
+{
+public:
+  constexpr OpenMeter() {}
+  template<typename T> requires (T().value > 0) static i32 positive(i32) { return 1; }
+  template<typename T> static i32 positive(...) { return 0; }
+
+  i32 value = 3;
+};
+
+class Base
+{
+public:
+  static i32 count() { return 1; }
+
+protected:
+  implicit Base(i32 value) : n(value) {}
+  Base() {}
+  ~Base() {}
+  static void operator delete(void* p) { std::free(p); }
+  i32 half() const { return this.n / 2; }
+
+  i32 n = 0;
+};
+
+class Derived : public Base
+{
+public:
+  Derived() : Base(3) {}
+
+  template<typename T, typename Own> static void asks()
+  {
+    show("derived ", requires { T(3); }, requires { new T(3); }, requires (T* p) { delete p; }, requires (T& t) { t.n; },
+         requires (T& t) { t.half(); }, requires { new Own; }, requires (Own* p) { delete p; }, requires (Own& t) { t.n; },
+         requires (Own& t) { t.half(); }, requires { &T::n; }, requires { &Own::n; });
+  }
+};
+
+i32 main()
+{
+  Closed::own();
+  show("nested ", Closed::Nested::asks<Closed>(), Friend::Nested::asks<Closed>());
+  show("friend ", Friend::clause<Closed>(1), Friend::signature<Closed>(1), Friend::cast<Closed>(1),
+       Friend::number((Closed*)nullptr));
+  show("stranger ", Stranger::clause<Closed>(1), Stranger::signature<Closed>(1), Stranger::cast<Closed>(1),
+       Stranger::number((Closed*)nullptr));
+  show("in a friend function ", inFriend(0), inFriend(1), inFriend(2));
+  show("in another one ", inStranger(0), inStranger(1), generic<Closed>());
+  show("concept ", Positive<Meter>, Positive<OpenMeter>);
+  show("condition ", Meter::positive<Meter>(1), OpenMeter::positive<Meter>(1), OpenMeter::positive<OpenMeter>(1));
+  Derived::asks<Base, Derived>();
+  return 0;
+}

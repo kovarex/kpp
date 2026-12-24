@@ -175,19 +175,6 @@
   // null when not known (an operator-> returning auto).
   const Ty* arrowObject(const Ty* t, int depth = 0);
 
-  // The operator functions a requirement's probe chose on its copy of the requirement, by node: the function, whether it is a
-  // member, and whether it takes the operands reversed (a comparison C++ rewrites, `3 == id` as `id == 3`). Such a probe,
-  // under an instance's arguments, records no operator's call on the nodes it walks (Walker::recordOperatorCall), and no
-  // walk records the function a rewritten comparison calls through (codegen chooses it again), so a probe keeps them here
-  // for namesOnlyAccessible.
-  struct ProbedOperator
-  {
-    FunctionDecl* function = nullptr;
-    bool member = false;
-    bool reversed = false;
-  };
-  using ProbedOperatorCalls = std::unordered_map<const Node*, ProbedOperator>;
-
   // The classes a walk's qualified names name members through, by node ([class.access.base] 5: the naming class, Derived of
   // `Derived::count()` with count a base's, `T` of `&T::count` with T a local alias or a template's parameter), which the
   // walk alone knows, having the locals and the arguments the qualifier names (Walker::noteNamingClass). Of a name whose
@@ -249,8 +236,9 @@
   bool closesObjectUncached(const Ty* t);
   // Whether a copy of an object of type t, its end or a conversion of it may be closed to some code, or that of a pointer to one to a base.
   bool closesUses(const Ty* t);
-  // Whether that is so of an argument of one of the types given or of a parameter of function type fnTy.
-  bool closesArguments(const Ty* fnTy, const std::vector<const Ty*>& given);
+  // Whether that is so of an argument of one of the types given, or of a parameter of function type fnTy under the arguments s of a
+  // template: what is written may be another type than what is given (`take<Shut>(3)`).
+  bool closesArguments(const Ty* fnTy, const std::vector<const Ty*>& given, const Subst& s);
   // Whether the destructor of class t is closed to some code, or deleted.
   bool closesEnd(const Ty* t) { return traitValue("isDestructible", {t}) == std::optional<bool>(false); }
   // Whether a constructor or the destructor of a base or member of class t, or of one of an aggregate among them, may be closed to
@@ -269,8 +257,8 @@
     const Ty* object = nullptr; // the class of the object, for a member of one (`o.x`, `o == p`; `o.Base::x` too): ObjectOfName
   };
   // An operator's node names the function the walk chose for it (`a = b`, `a < b`, `-a` of a class's operator), recorded
-  // on the node or, in a requirement's probe, in probed, named through its object's class when a member.
-  NamedAt usedAt(Node* n, const NamingClasses& through, const Ty* self = nullptr, const ProbedOperatorCalls* probed = nullptr);
+  // on the node, named through its object's class when a member.
+  NamedAt usedAt(Node* n, const NamingClasses& through, const Ty* self = nullptr);
   // The object of what a node names (NamedAt::object), while a tree is walked from its root down: that of a data member or a
   // function which is not static alone, and where the name has none, for `&Base::count` one of the class it is qualified with,
   // for `Base::update()` the code's own (`this`).
@@ -286,31 +274,42 @@
   // The class of the object that `this` is in the code of d, a function or a data member's initializer (self: as the instance the
   // code is of has it); null where there is none.
   const Ty* thisClassIn(Decl* d, const Ty* self);
-
-  // Whether every declaration a typed requirement (n: a private copy, typed by its probe) names is
-  // one the code of fn in the classes of context may name. C++ checks access in a requires-expression
-  // where it is written ([expr.prim.req.general] 5, [temp.deduct] 8): a requirement naming a private
-  // member from elsewhere is an invalid expression, and the requires-expression false
-  // (LuaBinder<T>'s `requires() { &T::luaIndex; }` with LuaDebugAdapter's luaIndex private).
-  // It also converts a derived class's object, reference or pointer to a base only where that base is accessible, and a value
-  // by a user-defined conversion only through a function that code may call (convertsOnlyAccessibly):
-  // `std::isAssignable<FCbFieldView, const FCbObjectView&>` is false, FCbObjectView's FCbFieldView a protected base.
+  // Calls named(n, at) for each declaration that a node n of the walked tree top names (usedAt, NamingClasses::others), which
+  // says whether to go on with n, and unnamed(n, u) for each use that n's conversions make of one without naming it
+  // (NamingClasses::unnamed). through: that walk's. alone: of the code top is of. Not looked into: what is in apart, a local class,
+  // whose members are checked as its own, and the branch of an if constexpr that the walk did not take, as in C++ ([stmt.if] 2:
+  // an instance's discarded statement is not instantiated).
+  template<class Named, class UsedUnnamed>
+  void forEachUse(Node* top, const NamingClasses& through, const Ty* self, ObjectOfName alone, std::unordered_set<const Node*> apart, const Named& named,
+                  const UsedUnnamed& unnamed);
+  // Whether the code of fn in the classes of context may use everything that a typed requirement or a decltype's operand (n: a
+  // private copy, typed by a probe that asked for it, Walker::asksAccess) names, and what it uses without naming it, a base that
+  // it converts to, a constructor, a conversion function, a destructor: what the same expression in that code's body is checked
+  // for (checkAccessIn). C++ checks access in a requires-expression where it is written ([expr.prim.req.general] 5, [temp.deduct]
+  // 8): a requirement naming a private member from elsewhere is an invalid expression, and the requires-expression false
+  // (LuaBinder<T>'s `requires() { &T::luaIndex; }` with LuaDebugAdapter's luaIndex private; `std::isAssignable<FCbFieldView,
+  // const FCbObjectView&>`, FCbObjectView's FCbFieldView a protected base).
   // from: the declaration whose code it is, where fn is null (a class's own, whose file an audience asks for); why: set to
   // what is denied, "Secret::info is private".
   bool namesOnlyAccessible(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self, const NamingClasses& through,
-                           const ProbedOperatorCalls* probed = nullptr, const Decl* from = nullptr, std::string* why = nullptr);
+                           const Decl* from = nullptr, std::string* why = nullptr);
   // Whether code (writtenForms), under ctx's arguments, may access what the names in expression e name, e typed anew; the
   // members that the parts of written name n name through a class that naming's parameters decide (null: any class), its last
   // part's too unless that names functions; and constant value of a template's or an array's, made its value if known. note:
-  // why not. type: e's type (null: too deep to follow, unknown: e has none).
+  // why not. type: of a decltype's operand e, its type (null: too deep to follow, unknown: e has none).
   bool expressionAccessible(Expr* e, Decl* code, const TypeContext& ctx, FormingNote* note, const Ty** type = nullptr);
   bool nameAccessible(const QualifiedName& name, uint32_t token, Decl* code, const Subst* naming, const TypeContext& ctx, int depth, FormingNote* note);
   bool constantAccessible(Node* value, const Ty* made, Decl* code, const TypeContext& ctx, int depth, FormingNote* note);
   // Whether that code may name used through class namingType (naming, its scope), a member of it or of a base of it that is
-  // accessible there (accessOf, reachesMember); true for a name through no class. why: as namesOnlyAccessible's. unreached:
+  // accessible there (accessOf, reachedThere); true for a name through no class. why: as namesOnlyAccessible's. unreached:
   // whether only a base between them is not accessible.
   bool mayName(Decl* used, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self, const Ty* namingType, const Decl* from,
                std::string* why, bool* unreached = nullptr, const Ty* object = nullptr);
+  // The same of what a conversion uses without naming it.
+  bool mayUse(const NamingClasses::Unnamed& u, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self, const Decl* from, std::string* why);
+  // Whether the bases on the way to used, a member of class namingType (naming, its scope) or of a base of it, are accessible from
+  // that code, and so is that class from the object's, of which it is a base where the name says it (`d.Base::count`).
+  bool reachedThere(Decl* used, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self, const Ty* namingType, const Ty* object);
   // The declaration that part `part` of a written name names as a member of the class its qualifier gives under ctx (through:
   // that class); null where the qualifier is no class (a namespace, an enumeration) or has no such member.
   Decl* memberNamedAt(const QualifiedName& name, uint32_t token, size_t part, const TypeContext& ctx, int depth, const Ty*& through);
@@ -352,15 +351,6 @@
                         const Ty* instance = nullptr);
   // Class t itself, or the base of it (followed through its bases) whose class cls is; null when none is found.
   const Ty* baseOfClass(const Ty* t, Decl* cls, int depth = 0);
-  // Whether node n of a typed requirement converts a derived class's object, reference or pointer to a base only where that
-  // base is accessible (baseAccessibleAt), and a value by a user-defined conversion only through a converting constructor or
-  // conversion operator the code of fn in the classes of context may call (userConversionFunction, accessOf; a base's
-  // conversion operator through an accessible base), C++ checking both where the requirement is written ([class.access.base]
-  // 4 to 6, [conv.ptr] 3, [dcl.init.ref] 5, [class.access] 4): an argument given to its parameter, an operand to its
-  // operator's, the right side of an assignment, the object an operator or member of a base is called on or named through.
-  // An operator's function a requirement's probe chose under an instance's arguments, and a rewritten comparison's, is in
-  // probed (usedAt).
-  bool convertsOnlyAccessibly(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self, const ProbedOperatorCalls* probed = nullptr);
 
   // After the walk of d, a function or a variable: every name, member and type name in it (in a
   // function also its signature, member initializers and the lambdas and local classes of its

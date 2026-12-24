@@ -48,6 +48,8 @@
     Decl* declaredBeforeInit = nullptr; // a local walkDecl declares after its type, before its initializer (walkLocalDecl)
     Type* initTypeWalked = nullptr;     // `T x(args)`: the type its initializer, the parser's `T(args)`, shares, walked as the declaration's
     const Expr* unmade = nullptr;       // the call that is a decltype's operand: it makes no object ([dcl.type.decltype] 2)
+    // What a decltype's operand e is that may be such a call: e, or what its parentheses or its last comma give.
+    static const Expr* madeLast(const Expr* e);
     size_t blockLocals = 0;            // where the innermost block's locals start (checkDeclaredOnce's message)
     std::vector<size_t> blockStarts;   // where each enclosing block's locals start, the innermost last (whenUse)
     // Where the locals of the scope a declaration is in start, which it may not declare again (checkDeclaredOnce): the
@@ -189,12 +191,13 @@
     // conversion of a class to a type that is no class (`bool(instance)`) is typed only when
     // the class has an operator for it, since a requirement holds exactly when it is valid.
     bool probing = false;
+    // Beside probing or substituting: whoever asks is to be told what the expression uses too, for its access (namingClasses,
+    // Impl::namesOnlyAccessible). The walk then makes the checks of constructions, conversions and arguments that the same
+    // expression has in a function's body, which note what it uses without naming it; their errors are counted with the others.
+    bool asksAccess = false;
     // A list of arguments of the walk's own being packed or arranged (an operator's two operands, a typed union's creator's
     // arguments after its tag), which no node holds: its rewrite is not noted (noteRewrite).
     const Span<Expr*>* localArguments = nullptr;
-    // Where a requirement's probe keeps the operator functions it chose, which it records on no node (recordOperatorCall)
-    // under an instance's arguments: their access is checked as a named function's (Impl::namesOnlyAccessible).
-    ProbedOperatorCalls* probedOperatorCalls = nullptr;
     // An expression statement's expression, whose value nothing uses: a `?->` there gives nothing (design.md 23a).
     const Expr* unusedValue = nullptr;
     // Reporting the names a requires-expression's requirements did not find (reportUndeclared): a class's member it has
@@ -222,8 +225,8 @@
     std::vector<UndeclaredSeen>* undeclaredSink = nullptr;
     bool walkingQueued = false; // a queued walk (Impl::DeclWalk): its own declaration is walked here, not queued again
 
-    // The type of an explicit conversion of operand to t (a cast) while probing: unknown when the
-    // operand is a class with no conversion operator to t (explicit ones count), t otherwise.
+    // The type of an explicit conversion of operand to t (a cast) while probing or substituting: unknown, and an error
+    // counted, when the operand is a class with no conversion operator to t (explicit ones count), t otherwise.
     const Ty* probedCast(const Ty* t, const Ty* operand);
     // Set on the walker that types a declaration's expression under a substitution (a decltype in a
     // signature, as deduction types it again): what does not form there is a substitution failure.
@@ -889,8 +892,27 @@
     // The same of the arguments that constructor chosen takes for an object of class c: one of c's own, or one that it inherits from
     // class inheritedFrom, or a template.
     void noteConstructorArguments(const Ty* c, FunctionDecl* chosen, const Ty* inheritedFrom, const Span<Expr*>& args);
-    // Whether this walk's uses are checked for their access.
-    bool notesAccess() const { return impl.accessErrors && !probing && !substituting && !retypingElements && file && !file->isImported; }
+    // Whether this walk's uses are checked for their access, by it or by the one who asked for them.
+    bool notesAccess() const
+    {
+      return asksAccess || (impl.accessErrors && !probing && !substituting && !retypingElements && file && !file->isImported);
+    }
+    // Whether the checks of a construction, a conversion or an argument have nobody to tell: code of no file or of a C header's,
+    // which no one asks about. leavesChecks: they are left out in a probe that is not asked for the access, too.
+    bool checksNothing() const { return !asksAccess && (!file || file->isImported); }
+    bool leavesChecks() const { return checksNothing() || (probing && !asksAccess); }
+    // While one lives, the walk is a probe that nobody asks: what it walks is said and noted elsewhere.
+    struct Quiet
+    {
+      explicit Quiet(Walker& w) : probing(w.probing), errors(w.probeErrors), asks(w.asksAccess)
+      {
+        w.probing = true;
+        w.asksAccess = false;
+      }
+      Restore<bool> probing;
+      Restore<uint32_t> errors;
+      Restore<bool> asks;
+    };
     // Checks the access of what root names, a part of the declaration d that no function's check comes to: d's code is a class (its
     // bases), an alias, an enumeration, ... outside every function or in a class declared in one. apart: what is not looked into.
     void checkDeclaredAccess(Decl* d, Node* root, std::vector<const Node*> apart = {});
@@ -1305,16 +1327,14 @@
     // Return type of calling `f` with the given arguments, deducing its template parameters. An
     // operator expression has no argument list: its operand types (operands) are deduced from.
     const Ty* returnTypeOfCall(FunctionDecl* f, const Subst* classSubst, const Span<Expr*>& args, const NamePart* namePart, CallExpr* call = nullptr, const std::vector<const Ty*>* operands = nullptr);
-    // The code walked, for what it may use: the function (or probedBody), its class and the classes around it (into classes).
-    Impl::WrittenIn writtenHere(std::vector<Scope*>& classes);
     // A call of a function with these parameters (substituted by deduced, a template's deduction) and arguments of these
     // types (argTypesOf's: an lvalue's an lvalue reference) initializes one it takes as an object of a class, or as a
-    // reference to a new one, by what C++ refuses there: a constructor or conversion function that is deleted or out of reach
-    // of the code walked (Impl::initializes).
+    // reference to a new one, by what C++ refuses there, a constructor or conversion function that is deleted
+    // (Impl::initializes). This and the ones below refuse nothing for its access, which is asked of each use apart (asksAccess).
     bool argumentsRefusedInCall(Span<const Ty*> params, const Subst* deduced, const std::vector<const Ty*>& argTypes);
-    // Whether `T(args)`, or `T t(args);`, with arguments of these types (argTypesOf's), is no construction that the code walked
-    // may write (Impl::constructible). False where that is not known.
-    bool constructionRefused(const Ty* t, const std::vector<const Ty*>& argTypes);
+    // Whether `T(args)`, or `T t(args);`, with arguments of these types (argTypesOf's), is no construction
+    // (Impl::constructible). False where that is not known. at: the expression that makes the object (`new T(args)` too).
+    bool constructionRefused(const Ty* t, const std::vector<const Ty*>& argTypes, const Node* at = nullptr);
     // The same of `T t = x;`, x's type given: an element's of a list, an argument's (Impl::initializes).
     bool initializationRefused(const Ty* t, const Ty* given);
     // While probing or substituting: whether `T{elements}` (a list naming no members) is no valid expression, by the rules a
@@ -1327,13 +1347,13 @@
     // element that does not convert to a member that is an aggregate or an array begins that member's own elements), no
     // element narrowed, none left over, and no reference member left without a value. False where it builds or where the
     // rules are not told here (an element of unknown type, a class with an unknown member, an element its class's
-    // conversion function makes).
-    bool listInitializationRefused(const Ty* t, Span<Expr*> elements, int depth = 0);
+    // conversion function makes). at: the expression that makes the object (constructionRefused).
+    bool listInitializationRefused(const Ty* t, Span<Expr*> elements, int depth = 0, const Node* at = nullptr);
     // The same of one element of a list, of type given, for the part that it initializes.
     bool elementRefused(Expr* e, const Ty* given, const Ty* part, int depth);
     // The same of a list as it is written, one that names members too (`{.x = 1}`: a name of no member, a member or two of one
     // union named twice, a value that its member does not take).
-    bool braceListRefused(const Ty* t, BraceInitExpr* list, int depth = 0);
+    bool braceListRefused(const Ty* t, BraceInitExpr* list, int depth = 0, const Node* at = nullptr);
     // Whether a constructor of class `of` takes one value only where it is given directly (`T{x}`, never `= {x}`: isExplicit).
     bool takesDirectlyAlone(FunctionDecl* constructor, const Ty* of);
     // Whether an object, of type given, narrows to the number part after the conversion function that converts it, one that is
@@ -2156,8 +2176,7 @@
     // A comparison overloadedOperator rewrote (operatorCall Rewritten): the operator== or operator<=> it calls through,
     // whose access C++ checks ([over.match.oper] 3.4, [class.access] 4; for the == a defaulted <=> implies, that <=>, whose
     // access it has), whether a member, and whether it takes the operands reversed (`3 == id` as `id == 3`). Null for a
-    // struct's implicit == (design.md 31). Not recorded on the node (codegen chooses it again): typeOfBinary keeps it for a
-    // requirement's probe, whose access check reads it (Impl::ProbedOperatorCalls).
+    // struct's implicit == (design.md 31). Not recorded on the node (codegen chooses it again): noteOperands reads it.
     FunctionDecl* rewrittenChosen = nullptr;
     bool rewrittenMember = false;
     bool rewrittenReversed = false;
@@ -2281,17 +2300,12 @@
 
     // Records on an operator's node what it calls: call as the class branch decided it, else the
     // built-in operator when both operands are known and not dependent (a template's own walk leaves
-    // its dependent operators undecided). A probe of shared nodes records nothing on them; a requirement's
-    // probe keeps a function it chose in probedOperatorCalls, for its access.
+    // its dependent operators undecided). A probe of shared nodes records nothing on them.
     template<class E>
     void recordOperatorCall(E* e, const Ty* t, Expr* lhs, Expr* rhs, OperatorCall call, FunctionDecl* callee, bool member)
     {
       if (probesSharedNodes())
-      {
-        if (probedOperatorCalls && call == OperatorCall::Function && callee)
-          (*probedOperatorCalls)[e] = {callee, member};
         return;
-      }
       if (call == OperatorCall::Undecided && t && t->isKnown() && !types.isDependent(t))
       {
         auto plain = [&](Expr* x) { return !x || (x->ty && x->ty->isKnown() && !types.isDependent(x->ty)); };
@@ -2306,17 +2320,12 @@
     }
 
     // Records the operator[] a subscript, or the operator() a call of an object, chose (IndexExpr::callee,
-    // CallExpr::callOperator), as recordOperatorCall records an operator's function: a probe of shared nodes keeps it in
-    // probedOperatorCalls instead, for its access. Null: none chosen (ambiguous, or left to the instances).
-    void recordObjectOperator(Expr* e, FunctionDecl*& slot, FunctionDecl* f)
+    // CallExpr::callOperator), as recordOperatorCall records an operator's function. Null: none chosen (ambiguous, or left to
+    // the instances).
+    void recordObjectOperator(FunctionDecl*& slot, FunctionDecl* f)
     {
-      if (probesSharedNodes())
-      {
-        if (probedOperatorCalls && f)
-          (*probedOperatorCalls)[e] = {f, true};
-        return;
-      }
-      slot = f;
+      if (!probesSharedNodes())
+        slot = f;
     }
 
     const Ty* typeOfBinaryOperator(BinaryExpr* b, OperatorCall& call, FunctionDecl*& callee, bool& member);
@@ -2521,9 +2530,9 @@
     // specialisation, full or partial, is in the specialisation's (specializationMembers).
     Scope* semanticScopeFor(const Decl* d, const QualifiedName& name);
 
-    // A probe of a requires-expression under arguments walks the template's own nodes, which other
-    // walks share: nothing it finds is cached on them. (An instance's walk has its own copy.)
-    bool probesSharedNodes() const { return probing && activeSubst; }
+    // A probe under arguments walks nodes that another walk has typed (an expansion's pattern, for its packs whole): nothing it
+    // finds is cached on them. (A requirement's has a copy of its own, as an instance's walk has.)
+    bool probesSharedNodes() const { return probing && activeSubst && !asksAccess; }
 
     // A template's own walk: a template parameter in scope that this walk binds to nothing.
     // Whether a function's signature is typed by its walk: a decltype or a deduced auto in its

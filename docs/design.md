@@ -4096,9 +4096,17 @@ friend comparison (`friend bool operator==(const C&, const C&) = default;`, `<=>
 comparison. A constant expression calls a hidden friend of an instance with that instance's arguments, as a call at
 run time does.
 
-**Access in requirements.** A requirement (a requires-expression, so a concept and std::isAssignable, and an
-expression a template's signature tests in a decltype) is unmet where the code it is in may not do what it asks, as
-C++ answers:
+**Access in requirements.** A requirement (a requires-expression, so a concept and std::isAssignable, a requires
+clause, and an expression a template's signature tests in a decltype) is unmet where the code it is in may not do what
+it asks, as C++ answers: whatever the same expression uses in plain code, named or not, is asked of that code.
+- `T()` asks for T's constructor and destructor, `new T` for the constructor and the operator new and operator delete
+  that it calls but not for the destructor, `new T[2]`, `delete p` and `p->~T()` for the destructor too; a call for what
+  makes and ends its parameters and its result; a cast, a condition, an index and an operator's operand
+  (`static_cast<i32>(t)`, `t ? 1 : 2`, `all[t]`, `!t`) for the conversion function or the constructor that they call.
+- The code is the one that the requirement is written in: in a lambda the function, class or friend around it; in a
+  requires clause and in a signature the function that has them, which a use that it may not make passes over. A concept
+  is the code of no class, so a private member meets none, asked by the class's own code too (C++ leaves it open, CWG
+  2589, where clang and g++ give all code the answer that the first one got).
 - It converts an object, reference or pointer of a derived class to its base, and names a member of a base through
   the derived class, only where that base is accessible ([class.access.base] 4 to 6). Accessible: through a public
   path; from a member or friend of the derived class, of a class between it and the base or of a class deriving from
@@ -4132,10 +4140,7 @@ conversion only by a public converting constructor or conversion operator; a req
 pointer (`std::isAssignable<Base*&, Hidden*>`) converts a derived class's pointer through an accessible base alone.
 
 Not checked yet: in a template's instance, the type that an alias template or a variable template makes of its
-arguments, a default template argument, and a member of an object that a concept's or a requires-clause's own
-condition makes (`concept Positive = T().value > 0;`); in a requirement, the conversion a cast, a condition or a
-built-in operator's operand makes (`static_cast<i32>(t)`, `!t`, `t + 1` through a private conversion), and the object
-[class.protected] requires of a protected member named in a member or friend of a derived class.
+arguments, and a default template argument.
 
 **isStruct, isInstanceOf, hasConstructor.** Compiler traits for generic code that works by inspection:
 - `std::isStruct<T>` is true for a class declared `struct` (through const and a reference, a class template's

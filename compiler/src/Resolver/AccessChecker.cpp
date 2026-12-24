@@ -842,14 +842,40 @@ auto GlobalScope::Impl::mayName(Decl* used, FunctionDecl* fn, const std::vector<
                                 const Decl* from, std::string* why, bool* unreached, const Ty* object) -> bool
 {
   AccessDecision a = accessOf(used, fn, context, naming, self, namingType, from, object);
-  const bool reached = !a.allowed || !namingType || reachesMember(namingType, used, fn, context, self, object);
+  const bool reached = !a.allowed || reachedThere(used, fn, context, naming, self, namingType, object);
   if (unreached)
     *unreached = !reached;
   if (why && !a.allowed)
     *why = accessName(a.member) + " is " + (a.isProtected ? "protected" : "private");
   else if (why && !reached)
-    *why = accessName(used) + " is a member of a base of " + types.toString(namingType, &symbols) + " that is not accessible";
+    *why = accessName(used) + " is a member of a base of " + types.toString(types.unqualified(object ? object : namingType), &symbols) + " that is not accessible";
   return a.allowed && reached;
+}
+
+auto GlobalScope::Impl::reachedThere(Decl* used, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self, const Ty* namingType,
+                                     const Ty* object) -> bool
+{
+  if (!namingType)
+    return true;
+  Scope* objectScope = object ? classScopeOf(object) : nullptr;
+  return ((!naming || !closesMembers(naming) || reachesMember(namingType, used, fn, context, self, object)) &&
+          (!objectScope || objectScope == naming || !closesMembers(objectScope) || !isBaseClass(namingType, object) ||
+           baseAccessibleAt(object, namingType, fn, context, self))) ||
+         (fn && !fn->name.empty() && namePartText(fn->name.last()) == "debugValue" && owningClassOf(fn)); // (as in accessOf)
+}
+
+auto GlobalScope::Impl::mayUse(const NamingClasses::Unnamed& u, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self, const Decl* from,
+                               std::string* why) -> bool
+{
+  const Ty* of = u.base ? u.base : u.object;
+  if (!u.undestroyed && u.function)
+    return mayName(u.function, fn, context, classScopeOf(of), self, of, from, why, nullptr, isInstanceMember(u.function) ? u.object : nullptr);
+  if (!u.undestroyed && baseAccessibleAt(u.object, u.base, fn, context, self))
+    return true;
+  if (why)
+    *why = u.undestroyed ? "the destructor of " + classText(u.object) + " is deleted"
+                         : types.toString(u.base, &symbols) + " is a base of " + types.toString(u.object, &symbols) + " that is not accessible";
+  return false;
 }
 
 auto GlobalScope::Impl::usesEnumeration(Scope* cls, const Scope* enumeration, int depth) -> bool
@@ -902,12 +928,7 @@ auto GlobalScope::Impl::checkAccessUse(Decl* used, Node* at, Decl* d, FunctionDe
 {
   AccessDecision a = accessOf(used, fn, context, naming, self, namingType, d, object);
   // A member of a base that this code may not name: `d.count` of a Derived whose Base with the count is private, `d.Base::count` too.
-  Scope* objectScope = object ? classScopeOf(object) : nullptr;
-  const bool unreached = a.allowed &&
-                         ((namingType && naming && closesMembers(naming) && !reachesMember(namingType, used, fn, context, self, object)) ||
-                          (namingType && objectScope && objectScope != naming && closesMembers(objectScope) && isBaseClass(namingType, object) &&
-                           !baseAccessibleAt(object, namingType, fn, context, self))) &&
-                         !(fn && !fn->name.empty() && namePartText(fn->name.last()) == "debugValue" && owningClassOf(fn)); // (as in accessOf)
+  const bool unreached = a.allowed && !reachedThere(used, fn, context, naming, self, namingType, object);
   if (!unreached && (!a.member || ((a.byAudience || a.grantedBy) && !accessWarnings)))
     return {}; // (allowed, by a friend or an audience too, which --access-warnings alone tells of)
   Decl* member = a.member ? a.member : used;
@@ -986,7 +1007,7 @@ auto GlobalScope::Impl::arrowObject(const Ty* t, int depth) -> const Ty*
   return arrowObject(ft->inner, depth + 1);
 }
 
-auto GlobalScope::Impl::usedAt(Node* n, const NamingClasses& through, const Ty* self, const ProbedOperatorCalls* probed) -> NamedAt
+auto GlobalScope::Impl::usedAt(Node* n, const NamingClasses& through, const Ty* self) -> NamedAt
 {
   NamedAt at;
   auto qualified = [&]
@@ -1025,27 +1046,17 @@ auto GlobalScope::Impl::usedAt(Node* n, const NamingClasses& through, const Ty* 
   // checks as a named one's once overload resolution has chosen it ([over.match.oper], [class.access] 4), a member named
   // through its left operand's class. Until 2026-12-01 none was checked: `a = b` of a private operator= compiled, and a
   // requirement calling one was satisfied, std::isAssignable true where C++ answers false (an if constexpr on it taking
-  // its other branch, silently). A comparison C++ rewrites (`a != b` as `!(a == b)`, `a > b` as `(a <=> b) > 0`, `3 == id`
-  // as `id == 3`, its member named through the right operand's class) names the operator== or operator<=> it calls through
-  // in a requirement's probe, which keeps it (no walk records it on the node): until 2026-12-01 a requirement comparing
-  // through a private one was met.
+  // its other branch, silently). The function that a comparison C++ rewrites calls through (`a != b` as `!(a == b)`, `a > b` as
+  // `(a <=> b) > 0`, `3 == id` as `id == 3`) is among those used unnamed (Walker::noteOperands).
   if (n->kind == NodeKind::BinaryExpr || n->kind == NodeKind::UnaryExpr)
   {
     bool binary = n->kind == NodeKind::BinaryExpr;
     OperatorCall call = binary ? static_cast<BinaryExpr*>(n)->call : static_cast<UnaryExpr*>(n)->call;
     FunctionDecl* callee = binary ? static_cast<BinaryExpr*>(n)->callee : static_cast<UnaryExpr*>(n)->callee;
     bool member = binary ? static_cast<BinaryExpr*>(n)->calleeMember : static_cast<UnaryExpr*>(n)->calleeMember;
-    bool reversed = false;
     if (call != OperatorCall::Function || !callee)
-    {
-      auto it = probed ? probed->find(n) : ProbedOperatorCalls::const_iterator();
-      if (!probed || it == probed->end())
-        return at;
-      callee = it->second.function;
-      member = it->second.member;
-      reversed = it->second.reversed;
-    }
-    Expr* object = !binary ? static_cast<UnaryExpr*>(n)->operand : reversed ? static_cast<BinaryExpr*>(n)->rhs : static_cast<BinaryExpr*>(n)->lhs;
+      return at;
+    Expr* object = binary ? static_cast<BinaryExpr*>(n)->lhs : static_cast<UnaryExpr*>(n)->operand;
     if (member && object && object->ty && object->ty->isKnown())
       throughObject(types.unqualified(types.stripRef(object->ty)));
     at.used = callee;
@@ -1059,12 +1070,7 @@ auto GlobalScope::Impl::usedAt(Node* n, const NamingClasses& through, const Ty* 
     bool index = n->kind == NodeKind::IndexExpr;
     FunctionDecl* callee = index ? static_cast<IndexExpr*>(n)->callee : static_cast<CallExpr*>(n)->callOperator;
     if (!callee)
-    {
-      auto it = probed ? probed->find(n) : ProbedOperatorCalls::const_iterator();
-      if (!probed || it == probed->end())
-        return at;
-      callee = it->second.function;
-    }
+      return at;
     Expr* object = index ? static_cast<IndexExpr*>(n)->base : static_cast<CallExpr*>(n)->callee;
     if (object && object->ty && object->ty->isKnown())
       throughObject(types.unqualified(types.stripRef(object->ty)));
@@ -1113,31 +1119,6 @@ auto GlobalScope::Impl::thisClassIn(Decl* d, const Ty* self) -> const Ty*
   return self && self->decl == cls ? self : selfType(cls);
 }
 
-auto GlobalScope::Impl::namesOnlyAccessible(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self,
-                                            const NamingClasses& through, const ProbedOperatorCalls* probed, const Decl* from,
-                                            std::string* why) -> bool
-{
-  bool accessible = true;
-  Decl* code = fn ? fn : const_cast<Decl*>(from);
-  ObjectOfName alone{code ? thisClassIn(code, self) : nullptr};
-  forEachNode(n, [&](Node* node)
-  {
-    if (!accessible)
-      return;
-    if (auto it = through.others.find(node); it != through.others.end())
-      for (const NamingClasses::Part& part : it->second)
-        accessible = accessible && mayName(part.member, fn, context, part.through ? classScopeOf(part.through) : nullptr, self, part.through, from, why);
-    alone.visit(node);
-    NamedAt at = usedAt(node, through, self, probed);
-    alone.complete(node, throughUsing(at.used, 0), at);
-    if (accessible && at.used)
-      accessible = mayName(at.used, fn, context, at.naming, self, at.type, from, why, nullptr, at.object);
-    if (accessible)
-      accessible = convertsOnlyAccessibly(node, fn, context, self, probed);
-  });
-  return accessible;
-}
-
 auto GlobalScope::Impl::selfUnder(const TypeContext& ctx) -> const Ty*
 {
   Decl* cls = ctx.scope ? enclosingClassDecl(ctx.scope) : nullptr;
@@ -1151,7 +1132,7 @@ auto GlobalScope::Impl::expressionAccessible(Expr* e, Decl* code, const TypeCont
   std::string why = constWhy();
   Expr* typed = nullptr;
   NamingClasses through;
-  const Ty* t = typeOfSignatureExpression(e, ctx, &typed, nullptr, true, &through);
+  const Ty* t = typeOfSignatureExpression(e, ctx, &typed, nullptr, true, &through, type != nullptr);
   if (type)
     *type = t;
   constWhy() = why;
@@ -1160,7 +1141,7 @@ auto GlobalScope::Impl::expressionAccessible(Expr* e, Decl* code, const TypeCont
   std::vector<Scope*> context;
   accessContext(code, context);
   return namesOnlyAccessible(typed, code->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(code) : functionAround(code), context, selfUnder(ctx),
-                             through, nullptr, code, note ? &note->why : nullptr);
+                             through, code, note ? &note->why : nullptr);
 }
 
 auto GlobalScope::Impl::memberNamedAt(const QualifiedName& name, uint32_t token, size_t part, const TypeContext& ctx, int depth, const Ty*& through)
@@ -1280,7 +1261,7 @@ auto GlobalScope::Impl::constantAccessible(Node* value, const Ty* made, Decl* co
     if (!typed && !nameAccessible(name, x->token, code, nullptr, ctx, depth, note))
       return false;
   }
-  return !typed || names.empty() || expressionAccessible(e, code, ctx, note);
+  return !typed || expressionAccessible(e, code, ctx, note);
 }
 
 auto GlobalScope::Impl::baseAccessibleAt(const Ty* derived, const Ty* base, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self,
@@ -1450,10 +1431,14 @@ auto GlobalScope::Impl::closesUses(const Ty* t) -> bool
   return closesMembers(classScopeOf(t)) || (!pointer && closesObject(t));
 }
 
-auto GlobalScope::Impl::closesArguments(const Ty* fnTy, const std::vector<const Ty*>& given) -> bool
+auto GlobalScope::Impl::closesArguments(const Ty* fnTy, const std::vector<const Ty*>& given, const Subst& s) -> bool
 {
   auto closes = [&](const Ty* t) { return closesUses(t); };
-  return std::any_of(given.begin(), given.end(), closes) || std::any_of(fnTy->args.begin(), fnTy->args.end(), closes);
+  return std::any_of(given.begin(), given.end(), closes) || std::any_of(fnTy->args.begin(), fnTy->args.end(), [&](const Ty* p)
+  {
+    const Ty* t = types.isDependent(p) ? substitute(p, s) : p;
+    return t && t->kind == TyKind::Pack ? std::any_of(t->args.begin(), t->args.end(), closes) : closes(t);
+  });
 }
 
 auto GlobalScope::Impl::usedUnnamed(const Ty* given, const Ty* to, bool direct, std::vector<NamingClasses::Unnamed>& out, int depth) -> void
@@ -1599,205 +1584,58 @@ auto GlobalScope::Impl::closedPartOperator(FunctionDecl* f, const Ty* part, cons
   return reachesMember(part, f, fn, context, cls) ? std::string() : "an inaccessible";
 }
 
-auto GlobalScope::Impl::convertsOnlyAccessibly(Node* node, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self,
-                                              const ProbedOperatorCalls* probed) -> bool
+template<class Named, class UsedUnnamed>
+auto GlobalScope::Impl::forEachUse(Node* top, const NamingClasses& through, const Ty* self, ObjectOfName alone, std::unordered_set<const Node*> apart,
+                                   const Named& named, const UsedUnnamed& unnamed) -> void
 {
-  // The operator function node's walk chose: recorded on it, else kept by a requirement's probe (a rewritten comparison's
-  // there alone); whether a member, and whether it takes the operands reversed.
-  auto chosen = [&](FunctionDecl* recorded, bool member) -> ProbedOperator
+  auto skipped = [&](Node* n)
   {
-    if (recorded)
-      return {recorded, member, false};
-    if (auto it = probed ? probed->find(node) : ProbedOperatorCalls::const_iterator(); probed && it != probed->end())
-      return it->second;
-    return {};
+    return (!apart.empty() && apart.count(n)) || (n != top && n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->isClosure);
   };
-  auto classOf = [&](const Expr* e, bool throughPointer) -> const Ty*
+  forEachNodeExcept(top, [&](Node* n)
   {
-    const Ty* t = e && e->ty && e->ty->isKnown() ? types.unqualified(types.stripRef(e->ty)) : nullptr;
-    if (t && throughPointer && t->kind == TyKind::Pointer)
-      t = t->inner ? types.unqualified(t->inner) : nullptr;
-    return t && t->kind == TyKind::Class && !types.isDependent(t) ? t : nullptr;
-  };
-  // A value of type from given to type to (an argument to its parameter, an operand to an operator's, the right side of an
-  // assignment to the left's class): a derived object, or a pointer to one, for a base through an accessible base (C++
-  // checks the base's access after choosing the derived-to-base conversion, which is better than any conversion function);
-  // else a user-defined conversion by a function this code may call, the converting constructor or conversion operator it
-  // calls checked as a named member is ([class.access] 4), a base's conversion operator reached through an accessible base.
-  // Until 2026-12-01 that function was not checked: a requirement giving a Narrowing to an i32 parameter through its private
-  // `implicit operator i32()` was met, where C++ has it unmet.
-  auto converts = [&](const Ty* from, const Ty* to) -> bool
-  {
-    if (!from || !to || !from->isKnown() || !to->isKnown())
-      return true;
-    const Ty* a = types.unqualified(types.stripRef(from));
-    const Ty* p = types.unqualified(types.stripRef(to));
-    if (a->kind == TyKind::Pointer && p->kind == TyKind::Pointer && a->inner && p->inner)
-      a = types.unqualified(a->inner), p = types.unqualified(p->inner);
-    if (a->kind == TyKind::Class && p->kind == TyKind::Class && a != p && !types.isDependent(a) && !types.isDependent(p) && isBaseClass(p, a))
-      return baseAccessibleAt(a, p, fn, context, self);
-    FunctionDecl* f = userConversionFunction(from, to);
-    if (!f)
-      return true;
-    bool constructor = f->flags & DF_Constructor;
-    const Ty* object = types.unqualified(types.stripRef(constructor ? to : from));
-    if (object->kind != TyKind::Class || types.isDependent(object))
-      return true;
-    return accessOf(f, fn, context, classScopeOf(object), self, object).allowed && (constructor || reachesMember(object, f, fn, context, self));
-  };
-  // The object a member of a base is used through, as that base's class (reachesMember).
-  auto objectToOwner = [&](const Ty* object, Decl* member) -> bool { return reachesMember(object, member, fn, context, self); };
-  // The parameters of f as a call of it has them: a member of a class template's instance under the object's arguments,
-  // a function template's under the call's deduced ones. Null when not known.
-  auto parameters = [&](FunctionDecl* f, const Ty* object, const CallExpr* c) -> const Ty*
-  {
-    Subst s;
-    if (object && f->parent && f->parent->kind == NodeKind::ClassDecl && f->parent->ownScope)
-      s = memberSubst(object, f->parent->ownScope, 0);
-    if (!f->templateParams.empty())
-    {
-      if (!c || c->templateArgCount != f->templateParams.size())
-        return nullptr;
-      for (size_t i = 0; i < c->templateArgCount; ++i)
-        s.pairs.push_back({f->templateParams[i], c->templateArgs[i]});
-    }
-    const Ty* ft = declaredTypeOf(f, s.pairs.empty() ? nullptr : &s, 0);
-    return ft && ft->kind == TyKind::Function && !types.isDependent(ft) ? ft : nullptr;
-  };
-  auto packAt = [](FunctionDecl* f, size_t i)
-  {
-    return i >= f->params.size() || (f->params[i]->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(f->params[i])->isPack);
-  };
-  // Whether the arguments of a call of f, whose type is ft, convert so to its parameters: each element of a pack's expansion
-  // (`T::parse(std::declval<Args>()...)`) is an argument. Until 2026-12-22 the pack was one, which no conversion takes, so
-  // that a private constructor or conversion operator that an element needs was not seen, silently; and to ask whether a class
-  // with a constructor template takes the pack asked the constructor's traits for it, which nlohmann::json's push_back did
-  // without an end.
-  auto argumentsConvert = [&](const Span<Expr*>& args, FunctionDecl* f, const Ty* ft) -> bool
-  {
-    std::vector<const Ty*> given;
-    for (const Expr* a : args)
-      if (const Ty* t = a ? a->ty : nullptr; t && t->kind == TyKind::Pack)
-        given.insert(given.end(), t->args.begin(), t->args.end());
-      else
-        given.push_back(t);
-    for (size_t i = 0; ft && i < given.size() && i < ft->args.size() && !packAt(f, i); ++i)
-      if (!converts(given[i], ft->args[i]))
-        return false;
-    return true;
-  };
-  switch (node->kind)
-  {
-    case NodeKind::MemberExpr:
-    {
-      // `u.x` with x a member of a base: named in u's class, as public there only through public bases ([class.access.base]
-      // 5, 6), unless that class makes it public with a using-declaration. (Its own access accessOf decides.)
-      auto* m = static_cast<MemberExpr*>(node);
-      if (!m->resolved || m->dynamicMember || !m->base || m->resolved->access == Access::Private)
-        return true;
-      const Ty* object = m->base->ty && m->base->ty->isKnown() ? types.stripRef(m->base->ty) : nullptr;
-      if (object && m->op == P::Arrow)
-        object = arrowObject(object);
-      object = object ? types.unqualified(types.stripRef(object)) : nullptr;
-      if (!object || object->kind != TyKind::Class || types.isDependent(object) || m->member.empty())
-        return true;
-      return objectToOwner(object, m->resolved);
-    }
-    case NodeKind::IndexExpr:
-    {
-      // `box[1]` of a base's operator[]: the object to that base, and each index to its parameter.
-      auto* i = static_cast<IndexExpr*>(node);
-      FunctionDecl* f = chosen(i->callee, true).function;
-      if (!f)
-        return true;
-      const Ty* object = classOf(i->base, false);
-      if (!objectToOwner(object, f))
-        return false;
-      return argumentsConvert(i->args, f, parameters(f, object, nullptr));
-    }
-    case NodeKind::CallExpr:
-    {
-      auto* c = static_cast<CallExpr*>(node);
-      if (FunctionDecl* f = chosen(c->callOperator, true).function)
+    if (skipped(n))
+      return;
+    if (!through.unnamed.empty())
+      if (auto it = through.unnamed.find(n); it != through.unnamed.end())
+        for (const NamingClasses::Unnamed& u : it->second)
+          unnamed(n, u);
+    // An instance's copy keeps the names its template's walk resolved in the branch not taken, but none of its expressions has a
+    // type, so `this.elements.num()` had no naming class: TSet<..., true>'s (a multimap's) `if constexpr (!bAllowDuplicateKeys)`
+    // branch was "TSparseArrayBase::Num is protected, named in TSet::TryReplaceExisting" until 2026-11-29 (Unreal Engine).
+    if (n->kind == NodeKind::IfStmt)
+      if (auto* i = static_cast<IfStmt*>(n); i->isConstexpr && i->constexprKnown >= 0)
       {
-        // `box(2)` of a base's operator(): as a subscript
-        const Ty* object = classOf(c->callee, false);
-        if (!objectToOwner(object, f))
-          return false;
-        return argumentsConvert(c->args, f, parameters(f, object, c));
+        // (every branch a `for constexpr` element took, which constexprSeen gathers; constexprKnown is the last one's)
+        uint8_t taken = i->constexprSeen ? i->constexprSeen : uint8_t(i->constexprKnown ? 1 : 2);
+        if (!(taken & 1) && i->then)
+          apart.insert(i->then);
+        if (!(taken & 2) && i->else_)
+          apart.insert(i->else_);
       }
-      Expr* callee = c->callee;
-      while (callee && callee->kind == NodeKind::ParenExpr)
-        callee = static_cast<ParenExpr*>(callee)->inner;
-      auto* member = callee && callee->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(callee) : nullptr;
-      Decl* g = member ? member->resolved : callee && callee->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(callee)->resolved : nullptr;
-      if (!g || g->kind != NodeKind::FunctionDecl)
-        return true;
-      auto* f = static_cast<FunctionDecl*>(g);
-      return argumentsConvert(c->args, f, parameters(f, member ? classOf(member->base, member->op == P::Arrow) : nullptr, c));
-    }
-    case NodeKind::BinaryExpr:
-    {
-      auto* b = static_cast<BinaryExpr*>(node);
-      if (ProbedOperator op = chosen(b->call == OperatorCall::Function ? b->callee : nullptr, b->calleeMember); op.function)
-      {
-        // (a rewritten comparison's reversed candidate, `3 == id` as `id == 3`: the right operand first)
-        Expr* operands[2] = {op.reversed ? b->rhs : b->lhs, op.reversed ? b->lhs : b->rhs};
-        const Ty* object = op.member ? classOf(operands[0], false) : nullptr;
-        if (op.member && !objectToOwner(object, op.function))
-          return false;
-        const Ty* ft = parameters(op.function, object, nullptr);
-        for (size_t i = op.member ? 1 : 0, p = 0; ft && i < 2 && p < ft->args.size(); ++i, ++p)
-          if (!converts(operands[i] ? operands[i]->ty : nullptr, ft->args[p]))
-            return false;
-        return true;
-      }
-      // A class's implicit copy or move assignment takes a const reference to (or an rvalue of) its class. One the walk did
-      // not record (a requirement's probe records no operator's call) takes it too where every operator= the class declares
-      // takes its own class alone (`std::isAssignable<FCbFieldView, const FCbObjectView&>`, FCbFieldView declaring none).
-      if (P(b->op) != P::Assign || (b->call != OperatorCall::Builtin && b->call != OperatorCall::Undecided))
-        return true;
-      // A pointer's built-in assignment: a derived class's pointer to its base's (`std::isAssignable<Base*&, Hidden*>`, true
-      // until 2026-12-01 of a private base, silently).
-      if (const Ty* lt = b->lhs && b->lhs->ty && b->lhs->ty->isKnown() ? types.unqualified(types.stripRef(b->lhs->ty)) : nullptr;
-          lt && lt->kind == TyKind::Pointer)
-        return converts(b->rhs ? b->rhs->ty : nullptr, lt);
-      const Ty* l = classOf(b->lhs, false);
-      ClassDecl* def = l ? classDefinition(l) : nullptr;
-      if (!def)
-        return true;
-      if (b->call == OperatorCall::Undecided)
-      {
-        Subst s = substFor(l);
-        for (Decl* m : membersRead(def))
-        {
-          if (m && m->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(m)->name.empty() &&
-              static_cast<UsingNameDecl*>(m)->name.last().special == 2 && P(static_cast<UsingNameDecl*>(m)->name.last().opToken) == P::Assign)
-            return true; // (a base's operator=, which may take anything)
-          auto* f = m && m->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(m) : nullptr;
-          if (!f || f->name.empty() || f->name.last().special != 2 || P(f->name.last().opToken) != P::Assign)
-            continue;
-          const Ty* p = f->templateParams.empty() && f->params.size() == 1 ? declaredTypeOf(f->params[0], s.pairs.empty() ? nullptr : &s, 0) : nullptr;
-          if (!p || !p->isKnown() || types.unqualified(types.stripRef(p)) != l)
-            return true;
-        }
-      }
-      return converts(b->rhs ? b->rhs->ty : nullptr, l);
-    }
-    case NodeKind::UnaryExpr:
-    {
-      auto* u = static_cast<UnaryExpr*>(node);
-      ProbedOperator op = chosen(u->call == OperatorCall::Function ? u->callee : nullptr, u->calleeMember);
-      if (op.function && op.member)
-        return objectToOwner(classOf(u->operand, false), op.function);
-      if (op.function)
-        if (const Ty* ft = parameters(op.function, nullptr, nullptr); ft && !ft->args.empty())
-          return converts(u->operand ? u->operand->ty : nullptr, ft->args[0]);
-      return true;
-    }
-    default:
-      return true;
-  }
+    if (n->kind == NodeKind::NameExpr || n->kind == NodeKind::NamedType || n->kind == NodeKind::MemberExpr || n->kind == NodeKind::UsingNameDecl)
+      if (auto it = through.others.find(n); it != through.others.end())
+        for (const NamingClasses::Part& part : it->second)
+          if (!named(n, NamedAt{part.member, part.through ? classScopeOf(part.through) : nullptr, part.through, part.object}))
+            return;
+    alone.visit(n);
+    NamedAt at = usedAt(n, through, self);
+    alone.complete(n, throughUsing(at.used, 0), at);
+    if (at.used)
+      named(n, at);
+  }, skipped);
+}
+
+auto GlobalScope::Impl::namesOnlyAccessible(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self,
+                                            const NamingClasses& through, const Decl* from, std::string* why) -> bool
+{
+  bool accessible = true;
+  Decl* code = fn ? fn : const_cast<Decl*>(from);
+  forEachUse(n, through, self, ObjectOfName{code ? thisClassIn(code, self) : nullptr}, {},
+             [&](Node*, const NamedAt& at)
+             { return accessible = accessible && mayName(at.used, fn, context, at.naming, self, at.type, from, why, nullptr, at.object); },
+             [&](Node*, const NamingClasses::Unnamed& u) { accessible = accessible && mayUse(u, fn, context, self, from, why); });
+  return accessible;
 }
 
 auto GlobalScope::Impl::checkAccessIn(Decl* d, const NamingClasses& through, const Ty* self, Node* root, const std::vector<const Node*>& apart,
@@ -1808,13 +1646,8 @@ auto GlobalScope::Impl::checkAccessIn(Decl* d, const NamingClasses& through, con
   FunctionDecl* fn = own ? static_cast<FunctionDecl*>(d) : functionAround(d);
   std::vector<Scope*> context;
   accessContext(d, context);
-  // Not looked into: a local class (its members are checked as its own), and the branch of an if constexpr that the walk
-  // did not take, which is not checked, as in C++ ([stmt.if] 2: an instance's discarded statement is not instantiated).
-  // An instance's copy keeps the names its template's walk resolved there, but none of its expressions has a type, so
-  // `this.elements.num()` had no naming class: TSet<..., true>'s (a multimap's) `if constexpr (!bAllowDuplicateKeys)`
-  // branch was "TSparseArrayBase::Num is protected, named in TSet::TryReplaceExisting" until 2026-11-29 (Unreal Engine).
   std::unordered_set<const Node*> discarded(apart.begin(), apart.end());
-  // Nor what an explicit specialization's declaration names, `template<> void take<Shut::Hidden>(Shut::Hidden hidden)`: of a
+  // Not looked into: what an explicit specialization's declaration names, `template<> void take<Shut::Hidden>(Shut::Hidden hidden)`: of a
   // function its body and its default arguments are checked, of a variable its initializer ([temp.spec.general] 6).
   const auto* v = d->kind == NodeKind::VariableDecl ? static_cast<const VariableDecl*>(d) : nullptr;
   if ((own && own->isTemplate && own->templateParams.empty()) || (v && v->isTemplate && v->templateParams.empty()))
@@ -1829,10 +1662,6 @@ auto GlobalScope::Impl::checkAccessIn(Decl* d, const NamingClasses& through, con
       if (p->kind == NodeKind::ParamDecl)
         discarded.insert(static_cast<const ParamDecl*>(p)->type);
   }
-  auto skipped = [&](Node* n)
-  {
-    return (!discarded.empty() && discarded.count(n)) || (n != top && n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->isClosure);
-  };
   // A member named through a class of the template's parameters (`Set<W> s; s.storage`) is the primary template's in the walk of
   // the template itself. Where the class has specialisations, theirs is another one, of its own access, so the walk of each
   // instance checks the one it names ([temp.dep], as C++, which checks no dependent name before). Until 2026-12-22 the
@@ -1845,7 +1674,6 @@ auto GlobalScope::Impl::checkAccessIn(Decl* d, const NamingClasses& through, con
         return true;
     return false;
   };
-  ObjectOfName alone{thisClassIn(d, self)};
   std::unordered_set<std::string> said; // (once on a line: a variable and the value that it is made of end by one destructor)
   auto say = [&](Node* n, const std::string& denied)
   {
@@ -1856,14 +1684,14 @@ auto GlobalScope::Impl::checkAccessIn(Decl* d, const NamingClasses& through, con
     else
       reportCheckerError(d->file, n->token, denied); // (the walk's unit's: a walk again takes it back)
   };
-  // Whether the code may not name what n names so, which is said.
-  auto refused = [&](Node* n, const NamedAt& at)
+  // Whether the code may name what n names so; where not, that is said.
+  auto checkNamed = [&](Node* n, const NamedAt& at)
   {
-    if (!at.used || (at.type && types.isDependent(at.type) && ofSpecialized(at.used)))
-      return false;
+    if (at.type && types.isDependent(at.type) && ofSpecialized(at.used))
+      return true;
     const std::string denied = checkAccessUse(at.used, n, d, fn, context, at.naming, self, at.type, at.object);
     say(n, denied);
-    return !denied.empty();
+    return denied.empty();
   };
   // Whether what the conversions at n use unnamed is open to the code.
   auto checkUnnamed = [&](Node* n, const NamingClasses::Unnamed& u)
@@ -1879,34 +1707,7 @@ auto GlobalScope::Impl::checkAccessIn(Decl* d, const NamingClasses& through, con
     else if (!baseAccessibleAt(u.object, u.base, fn, context, self))
       say(n, types.toString(u.base, &symbols) + " is a base of " + types.toString(u.object, &symbols) + " that is not accessible, converted to in " + codeName(d));
   };
-  forEachNodeExcept(top, [&](Node* n)
-  {
-    if (skipped(n))
-      return;
-    if (!through.unnamed.empty())
-      if (auto it = through.unnamed.find(n); it != through.unnamed.end())
-        for (const NamingClasses::Unnamed& u : it->second)
-          checkUnnamed(n, u);
-    if (n->kind == NodeKind::IfStmt)
-      if (auto* i = static_cast<IfStmt*>(n); i->isConstexpr && i->constexprKnown >= 0)
-      {
-        // (every branch a `for constexpr` element took, which constexprSeen gathers; constexprKnown is the last one's)
-        uint8_t taken = i->constexprSeen ? i->constexprSeen : uint8_t(i->constexprKnown ? 1 : 2);
-        if (!(taken & 1) && i->then)
-          discarded.insert(i->then);
-        if (!(taken & 2) && i->else_)
-          discarded.insert(i->else_);
-      }
-    if (n->kind == NodeKind::NameExpr || n->kind == NodeKind::NamedType || n->kind == NodeKind::MemberExpr || n->kind == NodeKind::UsingNameDecl)
-      if (auto it = through.others.find(n); it != through.others.end())
-        for (const NamingClasses::Part& part : it->second)
-          if (refused(n, NamedAt{part.member, part.through ? classScopeOf(part.through) : nullptr, part.through, part.object}))
-            return;
-    alone.visit(n);
-    NamedAt at = usedAt(n, through, self);
-    alone.complete(n, throughUsing(at.used, 0), at);
-    refused(n, at);
-  }, skipped);
+  forEachUse(top, through, self, ObjectOfName{thisClassIn(d, self)}, std::move(discarded), checkNamed, checkUnnamed);
 }
 
 auto GlobalScope::Impl::declaresVirtual(ClassDecl* c, bool record) -> bool

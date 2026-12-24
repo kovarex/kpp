@@ -2464,14 +2464,14 @@ auto GlobalScope::Impl::constructibleFromItself(const Ty* t, bool move, TraitFor
   const GlobalScope::ObjectFrom made = objectFrom(own, given, false);
   if (made.by == GlobalScope::ObjectFrom::By::Object)
     return constructibleFromSelf(t, move, form);
-  const std::optional<bool> builds = makes(made, t, given, false, {}, 0);
+  const std::optional<bool> builds = makes(made, t, given, false, Reach::PublicOnly, 0);
   if (!builds || !*builds || form == TraitForm::Plain)
     return builds;
   const Subst args = argumentsOf(made.function, made.in ? made.in : own, {given});
   return form == TraitForm::Nothrow ? isNoexcept(made.function, args.empty() ? nullptr : &args) : std::optional<bool>(false);
 }
 
-auto GlobalScope::Impl::constructibleFrom(const Ty* t, GlobalScope::Given given, TraitForm form, int depth, const Ty* from, const WrittenIn* code)
+auto GlobalScope::Impl::constructibleFrom(const Ty* t, GlobalScope::Given given, TraitForm form, int depth, const Ty* from, Reach reach)
   -> std::optional<bool>
 {
   using By = GlobalScope::ObjectCopy::By;
@@ -2554,7 +2554,7 @@ auto GlobalScope::Impl::constructibleFrom(const Ty* t, GlobalScope::Given given,
     std::optional<bool> isAbstract = abstractClass(u, {});
     if (!isAbstract || *isAbstract)
       return isAbstract ? std::optional<bool>(false) : std::nullopt;
-    if (closesEnd(u))
+    if (mayDestroy(u, reach) == std::optional<bool>(false))
       return false;
   }
   const GlobalScope::ObjectCopy how = objectCopy(u, given, nullptr, nullptr, from, true, depth); // (from outside: a member's too)
@@ -2573,16 +2573,9 @@ auto GlobalScope::Impl::constructibleFrom(const Ty* t, GlobalScope::Given given,
     // private is out of reach of both, protected of the first, unless the class declares the class
     // whose implicit or defaulted one builds it its friend: Unreal's FArchiveState and FArchive.
     // Until 2026-12-01 a friend's too, and std::isConstructible of any archive false.)
-    // At depth 0, the code that copies t (initializes: a call's argument) reaches them in t's class, a class nested
-    // in it, or a friend class or function of t's class.
-    auto callerReaches = [&] {
-      return depth == 0 && code && code->classes &&
-             (openToOwnCode(Access::Private, def, u, *code->classes, code->self, code->fn) || grantingFriend(def, code->fn, *code->classes, u, code->self) ||
-              (code->fn && labelAudienceHolds(chosen, code->fn)));
-    };
     // (the class whose implicit one builds it: its friend, or a class of the audience of the constructor's label)
     if (chosen->access == Access::Private || (depth == 0 && chosen->access == Access::Protected))
-      if (!callerReaches() && !(from && classReaches(chosen, def, u, from)))
+      if (!(depth == 0 && reach != Reach::PublicOnly) && !(from && classReaches(chosen, def, u, from)))
         return false;
     if (!asImplicit(chosen, form == TraitForm::Nothrow))
       return declaredSpecial(chosen, form, u); // (objectCopy asked the parts of a defaulted one)
@@ -3604,7 +3597,7 @@ auto GlobalScope::Impl::triviallyCopyable(const Ty* t) -> std::optional<bool>
   return true;
 }
 
-auto GlobalScope::Impl::defaultConstructible(const Ty* t, int depth, const Ty* constructing, bool isBase) -> std::optional<bool>
+auto GlobalScope::Impl::defaultConstructible(const Ty* t, int depth, const Ty* constructing, bool isBase, Reach reach) -> std::optional<bool>
 {
   if (!t || !t->isKnown() || types.isDependent(t) || depth > maxNestedLevels)
     return std::nullopt;
@@ -3642,7 +3635,7 @@ auto GlobalScope::Impl::defaultConstructible(const Ty* t, int depth, const Ty* c
   {
     if (std::optional<bool> isAbstract = abstractClass(u, {}); !isAbstract || *isAbstract)
       return isAbstract ? std::optional<bool>(false) : std::nullopt;
-    if (closesEnd(u))
+    if (mayDestroy(u, reach) == std::optional<bool>(false))
       return false;
   }
   // A default constructor the class declares decides; with none (other constructors or not), the implicit one,
@@ -3670,7 +3663,7 @@ auto GlobalScope::Impl::defaultConstructible(const Ty* t, int depth, const Ty* c
       return false;
     // (one the class keeps private, or protected from all but its derived classes' own parts, unless it declares the
     // constructing class its friend: until 2026-11-22 none for a friend too, "FTask has no default constructor")
-    if (!partReaches(f, def, u, constructing, isBase))
+    if (!(depth == 0 && reach != Reach::PublicOnly) && !partReaches(f, def, u, constructing, isBase))
       return false;
     if (!defaultedWhereDeclared(f))
       return true; // a user-provided default constructor (one defaulted after its declaration too: never deleted, C++ rejects it)
@@ -4406,31 +4399,36 @@ auto GlobalScope::Impl::aggregateInitializerNothrow(const Ty* part, Span<Expr*> 
   return answer;
 }
 
-auto GlobalScope::Impl::mayCall(FunctionDecl* f, const Ty* of, const WrittenIn& code) -> bool
+auto GlobalScope::Impl::mayCall(FunctionDecl* f, const Ty* of, Reach reach) -> bool
 {
-  static const std::vector<Scope*> none;
-  const std::vector<Scope*>& classes = code.classes ? *code.classes : none;
-  return !(f->flags & DF_Delete) && accessOf(f, code.fn, classes, classScopeOf(of), code.self, of, code.from).allowed &&
-         ((f->flags & (DF_Constructor | DF_Destructor)) || reachesMember(of, f, code.fn, classes, code.self));
-}
-
-auto GlobalScope::Impl::mayConvertToBase(const Ty* derived, const Ty* base, const WrittenIn& code) -> std::optional<bool>
-{
-  if (types.unqualified(types.stripRef(derived)) == types.unqualified(types.stripRef(base)))
+  if (f->flags & DF_Delete)
+    return false;
+  if (reach != Reach::PublicOnly)
     return true;
-  return code.classes ? std::optional<bool>(baseAccessibleAt(derived, base, code.fn, *code.classes, code.self)) : publicBaseOf(derived, base, 0);
+  const std::vector<Scope*> none;
+  return accessOf(f, nullptr, none, classScopeOf(of), nullptr, of).allowed &&
+         ((f->flags & (DF_Constructor | DF_Destructor)) || reachesMember(of, f, nullptr, none));
 }
 
-auto GlobalScope::Impl::mayDestroy(const Ty* t, const WrittenIn& code) -> std::optional<bool>
+auto GlobalScope::Impl::mayConvertToBase(const Ty* derived, const Ty* base, Reach reach) -> std::optional<bool>
 {
+  if (reach != Reach::PublicOnly || types.unqualified(types.stripRef(derived)) == types.unqualified(types.stripRef(base)))
+    return true;
+  return publicBaseOf(derived, base, 0);
+}
+
+auto GlobalScope::Impl::mayDestroy(const Ty* t, Reach reach) -> std::optional<bool>
+{
+  if (reach == Reach::Kept)
+    return true;
   t = types.unqualified(t);
-  if (ClassDecl* def = code.classes && t->kind == TyKind::Class ? classDefinition(t) : nullptr)
+  if (ClassDecl* def = reach == Reach::All && t->kind == TyKind::Class ? classDefinition(t) : nullptr)
     if (FunctionDecl* f = eligibleDestructor(def, t); f && (f->access == Access::Private || f->access == Access::Protected))
-      return mayCall(f, t, code);
+      return mayCall(f, t, reach);
   return traitValue("isDestructible", {t});
 }
 
-auto GlobalScope::Impl::initializes(const Ty* to, const Ty* given, bool copyInit, const WrittenIn& code, int depth) -> std::optional<bool>
+auto GlobalScope::Impl::initializes(const Ty* to, const Ty* given, bool copyInit, Reach reach, int depth) -> std::optional<bool>
 {
   for (const Ty* t : {to, given})
     if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t) || t->kind == TyKind::Pack)
@@ -4447,9 +4445,9 @@ auto GlobalScope::Impl::initializes(const Ty* to, const Ty* given, bool copyInit
     // below.)
     const bool related = own == t || isBaseClass(t, own);
     if (own == t && !given->isReference() && !to->isReference())
-      return mayDestroy(t, code); // (the object itself, [dcl.init.general] 16.6.1)
+      return mayDestroy(t, reach); // (the object itself, [dcl.init.general] 16.6.1)
     if (to->isReference() ? !related && !def->isTypedUnion : related || !def->isTypedUnion)
-      return makes(to->isReference() ? referenceFrom(to, given, !copyInit) : objectFrom(t, given, copyInit), to, given, copyInit, code, depth);
+      return makes(to->isReference() ? referenceFrom(to, given, !copyInit) : objectFrom(t, given, copyInit), to, given, copyInit, reach, depth);
   }
   if (t->kind == TyKind::Lambda && !to->isReference() && (own == t || constSameLambda(own, t)))
     return given->isReference() ? constructibleFrom(t, GlobalScope::givenAs(given), TraitForm::Plain) : std::optional<bool>(true);
@@ -4458,14 +4456,14 @@ auto GlobalScope::Impl::initializes(const Ty* to, const Ty* given, bool copyInit
   {
     const GlobalScope::ObjectFrom from = referenceFrom(to, given, !copyInit);
     if (from.by != GlobalScope::ObjectFrom::By::Nothing)
-      return makes(from, to, given, copyInit, code, depth);
+      return makes(from, to, given, copyInit, reach, depth);
   }
   else if (converts)
   {
     bool ambiguous = false;
     FunctionDecl* f = chooseConversion(conversionObject(given), t, GlobalScope::ConversionKind::ToType, !copyInit, nullptr, nullptr, false, &ambiguous);
     if (f || ambiguous)
-      return f && mayCall(f, own, code);
+      return f && mayCall(f, own, reach);
   }
   if (conversionRank(given, to) >= NotViable)
     return own->isBraceList() ? to->kind != TyKind::LRef || to->inner->isConst ? listFillsMembers(t, own, depth) : false
@@ -4476,9 +4474,9 @@ auto GlobalScope::Impl::initializes(const Ty* to, const Ty* given, bool copyInit
   const Ty* derived = pointers ? types.unqualified(own->inner) : own;
   const Ty* base = pointers ? types.unqualified(t->inner) : t;
   if (derived != base && derived->kind == TyKind::Class && base->kind == TyKind::Class && isBaseClass(base, derived))
-    return mayConvertToBase(derived, base, code);
+    return mayConvertToBase(derived, base, reach);
   FunctionDecl* f = pointers ? nullptr : userConversionFunction(given, to);
-  return !f || mayCall(f, (f->flags & DF_Constructor) ? t : own, code);
+  return !f || mayCall(f, (f->flags & DF_Constructor) ? t : own, reach);
 }
 
 auto GlobalScope::Impl::listFillsMembers(const Ty* t, const Ty* list, int depth) -> bool
@@ -4489,7 +4487,7 @@ auto GlobalScope::Impl::listFillsMembers(const Ty* t, const Ty* list, int depth)
   const Ty* names = TypeTable::designatorsOf(list);
   if (t->kind == TyKind::Array && t->inner)
     return !names && (!t->count || elements.size() <= t->count) &&
-           std::all_of(elements.begin(), elements.end(), [&](const Ty* e) { return initializes(t->inner, e, true, {}, depth + 1).value_or(false); });
+           std::all_of(elements.begin(), elements.end(), [&](const Ty* e) { return initializes(t->inner, e, true, Reach::PublicOnly, depth + 1).value_or(false); });
   ClassDecl* def = t->kind == TyKind::Class && !t->isBraceList() ? classDefinition(t) : nullptr;
   if (!def || !memberwiseBesideConstructors(def))
     return false;
@@ -4500,31 +4498,31 @@ auto GlobalScope::Impl::listFillsMembers(const Ty* t, const Ty* list, int depth)
   {
     const DesignatedMember member = i < names->args.size() && names->args[i] ? designatedMember(def, s, uint32_t(names->args[i]->value)) : DesignatedMember{};
     const Ty* part = member.member ? declaredTypeOf(member.member, s.pairs.empty() ? nullptr : &s, 0) : nullptr;
-    if (!part || !initializes(part, elements[i], true, {}, depth + 1).value_or(false))
+    if (!part || !initializes(part, elements[i], true, Reach::PublicOnly, depth + 1).value_or(false))
       return false;
   }
   return true;
 }
 
-auto GlobalScope::Impl::makes(const GlobalScope::ObjectFrom& made, const Ty* to, const Ty* given, bool copyInit, const WrittenIn& code, int depth)
+auto GlobalScope::Impl::makes(const GlobalScope::ObjectFrom& made, const Ty* to, const Ty* given, bool copyInit, Reach reach, int depth)
   -> std::optional<bool>
 {
   using By = GlobalScope::ObjectFrom::By;
   const Ty* t = types.unqualified(types.stripRef(to));
   const Ty* own = types.unqualified(types.stripRef(given));
   if (made.by == By::Constructor)
-    return makesBy(made.function, made.in, t, {given}, nullptr, code, depth);
+    return makesBy(made.function, made.in, t, {given}, nullptr, reach, depth);
   if (made.by == By::Object)
   {
     // Its copy or move, by the object's part that is a t; an implicit constructor takes no volatile object.
     if (types.stripRef(given)->isVolatile)
       return false;
-    const std::optional<bool> reached = mayConvertToBase(own, t, code);
-    return reached && *reached ? constructibleFrom(t, GlobalScope::givenAs(given), TraitForm::Plain, 0, nullptr, &code) : reached;
+    const std::optional<bool> reached = mayConvertToBase(own, t, reach);
+    return reached && *reached ? constructibleFrom(t, GlobalScope::givenAs(given), TraitForm::Plain, 0, nullptr, reach) : reached;
   }
   if (made.by != By::Conversion || depth > maxNestedLevels)
     return made.by == By::Conversion ? std::nullopt : std::optional<bool>(false);
-  if (!mayCall(made.function, own, code))
+  if (!mayCall(made.function, own, reach))
     return false;
   if (t->kind != TyKind::Class)
     return true; // (a reference to a number, to what the function refers to or to a temporary)
@@ -4533,32 +4531,33 @@ auto GlobalScope::Impl::makes(const GlobalScope::ObjectFrom& made, const Ty* to,
   if (to->isReference() || (!result->isReference() && gives == t))
   {
     // What it gives is what the reference refers to, or the object made.
-    const std::optional<bool> reached = mayConvertToBase(gives, t, code);
-    return reached && *reached && !result->isReference() ? mayDestroy(gives, code) : reached;
+    const std::optional<bool> reached = mayConvertToBase(gives, t, reach);
+    return reached && *reached && !result->isReference() ? mayDestroy(gives, reach) : reached;
   }
-  return makes(conversionResultFrom(t, result, copyInit), t, result, false, code, depth + 1);
+  return makes(conversionResultFrom(t, result, copyInit), t, result, false, reach, depth + 1);
 }
 
 auto GlobalScope::Impl::makesBy(FunctionDecl* f, const Ty* in, const Ty* t, const std::vector<const Ty*>& args, const ArgumentsByType* byType,
-                                const WrittenIn& code, int depth) -> std::optional<bool>
+                                Reach reach, int depth) -> std::optional<bool>
 {
   const Ty* of = in ? in : t;
-  if (!mayCall(f, of, code))
+  if (!mayCall(f, of, reach))
     return false;
   if (std::optional<bool> isAbstract = abstractClass(t, {}); !isAbstract || *isAbstract)
     return isAbstract ? std::optional<bool>(false) : std::nullopt;
-  if (std::optional<bool> ends = mayDestroy(t, code); !ends || !*ends)
+  if (std::optional<bool> ends = mayDestroy(t, reach); !ends || !*ends)
     return ends;
   const Subst own = argumentsOf(f, of, args);
   const Ty* type = byType ? nullptr : declaredTypeOf(f, own.empty() ? nullptr : &own, 0);
   const size_t count = byType ? byType->params.size() : type && type->kind == TyKind::Function ? type->args.size() : 0;
+  const Reach ofParams = reach == Reach::Kept ? Reach::All : reach;
   for (size_t i = 0; i < count; ++i)
   {
     const Ty* param = byType ? byType->params[i] : type->args[i];
     const int32_t at = !byType ? int32_t(i) : i < byType->argumentOf.size() ? byType->argumentOf[i] : -1;
     if (at < 0 || size_t(at) >= args.size() || !param || isText(param))
       continue; // (one left to its default; a Text takes any pieces, design.md 14)
-    if (initializes(param, args[size_t(at)], true, code, depth + 1) == std::optional<bool>(false))
+    if (initializes(param, args[size_t(at)], true, ofParams, depth + 1) == std::optional<bool>(false))
       return false;
   }
   return true;
@@ -4576,24 +4575,17 @@ auto GlobalScope::Impl::argumentsOf(FunctionDecl* f, const Ty* of, const std::ve
   return s;
 }
 
-auto GlobalScope::Impl::constructible(const Ty* t, const std::vector<const Ty*>& args, const WrittenIn& code, int depth) -> std::optional<bool>
+auto GlobalScope::Impl::constructible(const Ty* t, const std::vector<const Ty*>& args, Reach reach, int depth) -> std::optional<bool>
 {
   if (args.empty())
-  {
-    const std::optional<bool> any = defaultConstructible(t); // (`int&` is not: a reference refers to something)
-    const Ty* u = types.unqualified(t);
-    if (!any || *any || !code.classes || u->kind != TyKind::Class || !classDefinition(u))
-      return any;
-    FunctionDecl* f = chooseConstructor(u, {}, nullptr, nullptr); // (one within that code's reach alone)
-    return f ? makesBy(f, nullptr, u, {}, nullptr, code, depth) : any;
-  }
+    return defaultConstructible(t, 0, nullptr, false, reach); // (`int&` is not: a reference refers to something)
   for (const Ty* a : args)
     if (!a || !a->isKnown() || types.isDependent(a) || a->kind == TyKind::Pack)
       return std::nullopt;
   if (!t->isKnown() || types.isDependent(t))
     return std::nullopt;
   if (t->isReference())
-    return args.size() == 1 ? initializes(t, args[0], false, code, depth) : false; // (`char (&)[4]` of a `char (&)[4]`)
+    return args.size() == 1 ? initializes(t, args[0], false, reach, depth) : false; // (`char (&)[4]` of a `char (&)[4]`)
   t = types.unqualified(t);
   const Ty* first = types.unqualified(types.stripRef(args[0]));
   switch (t->kind)
@@ -4607,9 +4599,9 @@ auto GlobalScope::Impl::constructible(const Ty* t, const std::vector<const Ty*>&
       if (t->count == 0 || args.size() > t->count)
         return false;
       for (const Ty* a : args)
-        if (std::optional<bool> taken = initializes(t->inner, a, true, code, depth + 1); !taken || !*taken)
+        if (std::optional<bool> taken = initializes(t->inner, a, true, reach, depth + 1); !taken || !*taken)
           return taken;
-      return args.size() == t->count || defaultConstructible(t->inner).value_or(false);
+      return args.size() == t->count || defaultConstructible(t->inner, 0, nullptr, false, reach).value_or(false);
     }
     case TyKind::Enum:
       // A kpp enum's or an explicit type's own constructor (`E(args)` that is no conversion of one number or enumeration
@@ -4617,13 +4609,13 @@ auto GlobalScope::Impl::constructible(const Ty* t, const std::vector<const Ty*>&
       if (enumWithConstructors(t) && !(args.size() == 1 && (first->isArithmetic() || first->kind == TyKind::Enum)))
         return chooseConstructor(t, args, nullptr, nullptr) != nullptr;
       break;
-    case TyKind::Class: return t->isBraceList() ? std::nullopt : classConstructible(t, args, code, depth);
+    case TyKind::Class: return t->isBraceList() ? std::nullopt : classConstructible(t, args, reach, depth);
     default: break;
   }
-  return args.size() == 1 ? initializes(t, args[0], false, code, depth) : false;
+  return args.size() == 1 ? initializes(t, args[0], false, reach, depth) : false;
 }
 
-auto GlobalScope::Impl::classConstructible(const Ty* t, const std::vector<const Ty*>& args, const WrittenIn& code, int depth) -> std::optional<bool>
+auto GlobalScope::Impl::classConstructible(const Ty* t, const std::vector<const Ty*>& args, Reach reach, int depth) -> std::optional<bool>
 {
   using By = GlobalScope::ObjectFrom::By;
   ClassDecl* def = classDefinition(t);
@@ -4631,7 +4623,7 @@ auto GlobalScope::Impl::classConstructible(const Ty* t, const std::vector<const 
     return false;
   const Ty* first = types.unqualified(types.stripRef(args[0]));
   if (args.size() == 1 && first == t)
-    return initializes(t, args[0], false, code, depth);
+    return initializes(t, args[0], false, reach, depth);
   if (def->isTypedUnion)
   {
     // A typed union (design.md 8.5) is built by a constructor of its own, from a value of exactly one alternative's type or
@@ -4639,7 +4631,7 @@ auto GlobalScope::Impl::classConstructible(const Ty* t, const std::vector<const 
     // value is no type's). A tag alone is not a value: a creator's constraint (`InputAction::AddPin(AddPinParameters::
     // Tag(n))`) fails at its call.
     if (FunctionDecl* f = chooseConstructor(t, args, nullptr, nullptr))
-      return makesBy(f, nullptr, t, args, nullptr, code, depth);
+      return makesBy(f, nullptr, t, args, nullptr, reach, depth);
     const Subst s = substFor(t);
     auto valueOf = [&](Decl* alternative)
     {
@@ -4670,10 +4662,10 @@ auto GlobalScope::Impl::classConstructible(const Ty* t, const std::vector<const 
   }
   const ArgumentsByType byType = std::exchange(lastArgumentsByType, std::move(kept));
   if (from.by == By::Constructor)
-    return makesBy(from.function, from.in, t, args, byType.chosen == from.function ? &byType : nullptr, code, depth);
+    return makesBy(from.function, from.in, t, args, byType.chosen == from.function ? &byType : nullptr, reach, depth);
   if (from.by != By::Nothing)
-    return makes(from, t, args[0], false, code, depth);
-  if (std::optional<bool> ends = mayDestroy(t, code); !ends || !*ends)
+    return makes(from, t, args[0], false, reach, depth);
+  if (std::optional<bool> ends = mayDestroy(t, reach); !ends || !*ends)
     return ends;
   if (aggregateTakes(t, def, args) || memberwiseTakes(t, def, args))
     return true;
@@ -4684,7 +4676,7 @@ auto GlobalScope::Impl::classConstructible(const Ty* t, const std::vector<const 
     return false;
   for (size_t i = 0; i < order->size(); ++i)
     if (const int32_t given = (*order)[i]; given >= 0)
-      if (std::optional<bool> taken = initializes(members[i], args[given], true, code, depth + 1); !taken || !*taken)
+      if (std::optional<bool> taken = initializes(members[i], args[given], true, reach == Reach::Kept ? Reach::All : reach, depth + 1); !taken || !*taken)
         return taken;
   return true;
 }
