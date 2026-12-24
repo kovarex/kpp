@@ -265,6 +265,17 @@ std::string linkFlags(const Options& options, bool wideEntry)
 // information for crash reports, the code unchanged): llvm-objcopy copies the DWARF out, then strips
 // it from the executable and leaves a .gnu_debuglink naming the file, where gdb, lldb and a crash
 // report's symbolizer look for it. A debug build keeps its DWARF in the executable.
+std::string linkTemporaryFolder(const Options& options)
+{
+  if (!options.target.msvc() || !hostTarget().windows())
+    return "";
+  std::error_code ec;
+  std::filesystem::path temp = std::filesystem::temp_directory_path(ec);
+  if (!ec && !temp.empty())
+    return "";
+  return "set \"TMP=" + std::filesystem::absolute(options.exe, ec).parent_path().string() + "\"&& ";
+}
+
 std::string splitDebugInfoCommand(const Options& options)
 {
   // (macOS keeps its DWARF in the module objects, which the executable's debug map names, as a Mac

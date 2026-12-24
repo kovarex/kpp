@@ -12,6 +12,13 @@
 
 
   std::string linkFlags(const Options& options, bool wideEntry);
+
+
+  // What precedes an MSVC link's command (`set "TMP=DIR"&& `) where the temporary folder does not exist: link.exe
+  // keeps its temporary files in TMP and fails without it (LNK1104), so it gets the executable's folder. Empty otherwise.
+  std::string linkTemporaryFolder(const Options& options);
+
+
   // Whether the link keeps every section of kpp's objects, so that a section of a function's own drops nothing there
   // (ModuleCompile's functionSections): an --incremental-link build's (link.exe's /OPT:NOREF) and an unoptimized ELF
   // build's (no --gc-sections: linkFlags).
