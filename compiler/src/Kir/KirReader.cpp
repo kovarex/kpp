@@ -1425,7 +1425,10 @@ namespace kir
         StructType*& entry = namedTypes.insert(name.text, name.hash, made);
         if (made)
           entry = types.namedStruct(name.text);
-        if (!entry->opaque || entry->count)
+        // (Taken out of the table: the body's types may add entries to it, which moves them. Until 2026-12-23 `entry` was read
+        // again after the body, in the table's old memory, which was freed when the body had made the table grow.)
+        StructType* const type = entry;
+        if (!type->opaque || type->count)
           fail(at, "redefinition of type '%" + std::string(name.text) + "'");
         if (eatWord("opaque"))
         {
@@ -1443,8 +1446,8 @@ namespace kir
         std::vector<Type*> elements = readStructBody();
         if (packed)
           need('>', "'>' after a packed struct");
-        types.setBody(entry, elements, packed);
-        definedTypes.push_back(entry);
+        types.setBody(type, elements, packed);
+        definedTypes.push_back(type);
         module.typeLines.push_back(std::string_view(at, size_t(p - at)));
       }
 
