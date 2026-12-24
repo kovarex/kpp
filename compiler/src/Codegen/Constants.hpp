@@ -268,6 +268,26 @@
         if (const Decl* around = functionAround(written))
           noteHeld(around);
     }
+    // While this emitter works on a thread: what the evaluator runs and reads outside its folds is noted with the function it emits or the
+    // constant data it makes (GlobalScope::CodeReads). Not the standard library's, which the constraints of most calls read.
+    struct NotesReads : GlobalScope::CodeReads
+    {
+      explicit NotesReads(Emitter& e) : CodeReads(note, &e) {}
+      static bool note(void* emitter, const Decl* read)
+      {
+        Emitter& e = *static_cast<Emitter*>(emitter);
+        if ((e.owner.empty() && !e.globalRan && !e.notesKept) || (read && read->file && read->file->isLibrary))
+          return false;
+        if (read && read->kind == NodeKind::FunctionDecl && static_cast<const FunctionDecl*>(read)->instanceMark) // (as foldHooks' ran)
+        {
+          e.useCopy(read);
+          e.noteAround(read);
+        }
+        else if (read)
+          e.noteInlined(read);
+        return true;
+      }
+    };
     // The code of the function being emitted uses a copy of a template instance's code (GlobalScope::copyUsed): what is wrong
     // in the copy counts, in a compile server's later builds while that function's definition stays.
     void useCopy(const void* copy)

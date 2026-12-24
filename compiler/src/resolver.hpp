@@ -1054,6 +1054,24 @@ public:
 
     std::vector<const Ty*>* saved;
   };
+  // While an emitter of codegen works on this thread: the bodies that the evaluator runs and the constants that it reads for the emitter
+  // outside any recorded unit and any fold go to note, which notes them with the code being emitted, as those of a fold are
+  // (ConstHooks::ran, read), and says whether there is any. So do those of a type that the code writes and codegen asks for again
+  // (typeOfAstIn), of a local's (`Num<LIMIT + sizeof(T)> num;`), of a call's constraints. The walk of the code has asked for them too, and
+  // recorded them. Until 2026-12-30 they were noted nowhere, and an edit of LIMIT or of level built the whole program from scratch once any
+  // code called `Num<LIMIT>::size()` or `Num<level(3)>::size()` (spec kpp/server_constant_in_the_type_a_call_names_is_incremental).
+  struct CodeReads
+  {
+    using Note = bool (*)(void* code, const Decl* read);
+    CodeReads(Note note, void* code);
+    ~CodeReads();
+    CodeReads(const CodeReads&) = delete;
+    CodeReads& operator=(const CodeReads&) = delete;
+
+    Note note;
+    void* code;
+    const CodeReads* around;
+  };
   // While codegen lays class key out on this thread (buildStruct), in a compile server: what it reads is recorded as the layout's
   // (the names, the declared types and the member lists that its members' types, `when` conditions and alignments ask for, for a
   // class template's instance through its arguments: `typename T::Count n;`), so that an edit finds the layouts that are others now

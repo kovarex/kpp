@@ -72,6 +72,18 @@ auto GlobalScope::Impl::constStaticData() -> bool
   return hooks && hooks->data && hooks->mode == ConstMode::Fold && !constRequired && cachedLevels == 0;
 }
 
+// (the emitter at work on this thread: GlobalScope::CodeReads)
+static thread_local const GlobalScope::CodeReads* codeReads = nullptr;
+
+GlobalScope::CodeReads::CodeReads(Note note, void* code) : note(note), code(code), around(codeReads) { codeReads = this; }
+GlobalScope::CodeReads::~CodeReads() { codeReads = around; }
+
+// Whether what the evaluator just ran or read (null: nothing to name) is recorded nowhere: in no unit, by no hook, with no code.
+auto GlobalScope::Impl::readOutside(const Decl* read) -> bool
+{
+  return !recordingInto && !constHooks() && !(codeReads && codeReads->note(codeReads->code, read));
+}
+
 auto GlobalScope::Impl::readUnder(const Decl* d, const Decl* ownFunction) -> void
 {
   if (!recordingDependencies || !usesCollector)
@@ -103,7 +115,7 @@ auto GlobalScope::Impl::ranBody(const FunctionDecl* def) -> void
   // an enumerator's kept value recorded none of what computed it: after compute's edit, main's `i32 values[Second]` kept its 5
   // elements where a build from scratch has 9, and `valueOf<E::B>()` its instance for the old value, silently
   // (kpp/server_enumerator_values_that_ran_an_edited_function_are_computed_again).
-  bool outside = !recordingInto && !constHooks();
+  const bool outside = readOutside(def);
   const bool enumeration = enumeratorValues || enumeratorsUnderWay;
   if ((outside || enumeration || layoutsUnderWay) && !notedOutside(def, outside, enumeration, layoutsUnderWay))
   {
@@ -122,7 +134,7 @@ auto GlobalScope::Impl::ranLambda(const LambdaExpr* copy) -> void
   if (!recordingDependencies)
     return;
   recordUse(USE_RanBody, static_cast<const Node*>(copy));
-  bool outside = !recordingInto && !constHooks();
+  bool outside = readOutside(nullptr); // (its maker ran in the same evaluation, and is noted)
   if (outside || enumeratorValues || layoutsUnderWay)
   {
     std::lock_guard lock(ranOutsideMutex);
@@ -219,7 +231,7 @@ auto GlobalScope::Impl::readInitializer(const VariableDecl* def) -> void
   readUnder(def);
   if (!recordingDependencies)
     return;
-  bool outside = !recordingInto && !constHooks();
+  const bool outside = readOutside(def);
   const bool enumeration = enumeratorValues || enumeratorsUnderWay;
   if ((outside || enumeration || layoutsUnderWay) && !notedOutside(def, outside, enumeration, layoutsUnderWay))
   {

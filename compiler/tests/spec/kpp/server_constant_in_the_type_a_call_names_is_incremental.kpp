@@ -1,0 +1,527 @@
+// spec: A constant, a constexpr function or a static constexpr member that code reads only in the template argument of a type it names (`Num<LIMIT>::size()`, `&sized<LIMIT>`, `types<Num<LIMIT>, Num<level(1)>>`, a template's local `Num<LIMIT + i32(sizeof(T))> num;`), or in the constraint of a constructor that it calls, can be edited in an incremental build. The code generator asks for such a type or an answer again, and until 2026-12-30 what the evaluator read for it then was noted with no code: each edit of LIMIT, of level's body or of MOST built the whole program from scratch.
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 3 7 30503 5 45 75
+// expect: 51 1 2 2
+//--- file: num.kpp
+template<i32 N>
+struct Num
+{
+  i32 v = N;
+  i32 get() const { return this.v * 10; }
+  static i32 size() { return N; }
+};
+template<i32 N>
+i32 sized() { return N; }
+//--- file: limits.kpp
+constexpr i32 LIMIT = 3;
+constexpr i32 level(i32 x)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < x; ++i)
+    sum += 2;
+  return sum;
+}
+struct Table
+{
+  static constexpr i32 MOST = 5;
+};
+//--- file: use.kpp
+i32 called() { return Num<LIMIT>::size(); }
+i32 GLOBAL = Num<level(2)>::size() + called();
+i32 through()
+{
+  i32 (*limit)() = &sized<LIMIT>;
+  i32 (*most)() = &Num<Table::MOST>::size;
+  Num<LIMIT> num;
+  return limit() + most() * 100 + num.Num<LIMIT>::get() * 1000;
+}
+i32 each()
+{
+  i32 sum = 0;
+  for constexpr (typename T : types<Num<LIMIT>, Num<level(1)>>)
+    sum += T::size();
+  return sum;
+}
+template<typename T>
+i32 inTemplate(T x)
+{
+  auto more = [](i32 y) { return Num<LIMIT + i32(sizeof(T))>::size() * y; };
+  return more(10) + Num<level(2)>::size() + i32(x);
+}
+template<typename T>
+i32 held(T x)
+{
+  Num<LIMIT + i32(sizeof(T))> num;
+  return num.get() + i32(x);
+}
+struct Chosen
+{
+  i32 v;
+  template<typename T>
+    requires (i32(sizeof(T)) < LIMIT)
+  Chosen(T) : v(1) {}
+  template<typename T>
+  Chosen(T) : v(2) {}
+};
+//--- file: show.kpp
+void show()
+{
+  std::println("", called(), " ", GLOBAL, " ", through(), " ", each(), " ", inTemplate(i8(1)), " ", inTemplate(1));
+  std::println("", held(i16(1)), " ", Chosen(i16(1)).v, " ", Chosen(1).v, " ", Chosen(i64(1)).v);
+}
+//--- step: the constant has another value
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 4 8 40504 6 55 85
+// expect: 61 1 2 2
+//--- file: num.kpp
+template<i32 N>
+struct Num
+{
+  i32 v = N;
+  i32 get() const { return this.v * 10; }
+  static i32 size() { return N; }
+};
+template<i32 N>
+i32 sized() { return N; }
+//--- file: limits.kpp
+constexpr i32 LIMIT = 4;
+constexpr i32 level(i32 x)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < x; ++i)
+    sum += 2;
+  return sum;
+}
+struct Table
+{
+  static constexpr i32 MOST = 5;
+};
+//--- file: use.kpp
+i32 called() { return Num<LIMIT>::size(); }
+i32 GLOBAL = Num<level(2)>::size() + called();
+i32 through()
+{
+  i32 (*limit)() = &sized<LIMIT>;
+  i32 (*most)() = &Num<Table::MOST>::size;
+  Num<LIMIT> num;
+  return limit() + most() * 100 + num.Num<LIMIT>::get() * 1000;
+}
+i32 each()
+{
+  i32 sum = 0;
+  for constexpr (typename T : types<Num<LIMIT>, Num<level(1)>>)
+    sum += T::size();
+  return sum;
+}
+template<typename T>
+i32 inTemplate(T x)
+{
+  auto more = [](i32 y) { return Num<LIMIT + i32(sizeof(T))>::size() * y; };
+  return more(10) + Num<level(2)>::size() + i32(x);
+}
+template<typename T>
+i32 held(T x)
+{
+  Num<LIMIT + i32(sizeof(T))> num;
+  return num.get() + i32(x);
+}
+struct Chosen
+{
+  i32 v;
+  template<typename T>
+    requires (i32(sizeof(T)) < LIMIT)
+  Chosen(T) : v(1) {}
+  template<typename T>
+  Chosen(T) : v(2) {}
+};
+//--- file: show.kpp
+void show()
+{
+  std::println("", called(), " ", GLOBAL, " ", through(), " ", each(), " ", inTemplate(i8(1)), " ", inTemplate(1));
+  std::println("", held(i16(1)), " ", Chosen(i16(1)).v, " ", Chosen(1).v, " ", Chosen(i64(1)).v);
+}
+//--- step: and another
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 6 10 60506 8 75 105
+// expect: 81 1 1 2
+//--- file: num.kpp
+template<i32 N>
+struct Num
+{
+  i32 v = N;
+  i32 get() const { return this.v * 10; }
+  static i32 size() { return N; }
+};
+template<i32 N>
+i32 sized() { return N; }
+//--- file: limits.kpp
+constexpr i32 LIMIT = 6;
+constexpr i32 level(i32 x)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < x; ++i)
+    sum += 2;
+  return sum;
+}
+struct Table
+{
+  static constexpr i32 MOST = 5;
+};
+//--- file: use.kpp
+i32 called() { return Num<LIMIT>::size(); }
+i32 GLOBAL = Num<level(2)>::size() + called();
+i32 through()
+{
+  i32 (*limit)() = &sized<LIMIT>;
+  i32 (*most)() = &Num<Table::MOST>::size;
+  Num<LIMIT> num;
+  return limit() + most() * 100 + num.Num<LIMIT>::get() * 1000;
+}
+i32 each()
+{
+  i32 sum = 0;
+  for constexpr (typename T : types<Num<LIMIT>, Num<level(1)>>)
+    sum += T::size();
+  return sum;
+}
+template<typename T>
+i32 inTemplate(T x)
+{
+  auto more = [](i32 y) { return Num<LIMIT + i32(sizeof(T))>::size() * y; };
+  return more(10) + Num<level(2)>::size() + i32(x);
+}
+template<typename T>
+i32 held(T x)
+{
+  Num<LIMIT + i32(sizeof(T))> num;
+  return num.get() + i32(x);
+}
+struct Chosen
+{
+  i32 v;
+  template<typename T>
+    requires (i32(sizeof(T)) < LIMIT)
+  Chosen(T) : v(1) {}
+  template<typename T>
+  Chosen(T) : v(2) {}
+};
+//--- file: show.kpp
+void show()
+{
+  std::println("", called(), " ", GLOBAL, " ", through(), " ", each(), " ", inTemplate(i8(1)), " ", inTemplate(1));
+  std::println("", held(i16(1)), " ", Chosen(i16(1)).v, " ", Chosen(1).v, " ", Chosen(i64(1)).v);
+}
+//--- step: the function that an argument calls has another body
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 6 12 60506 9 77 107
+// expect: 81 1 1 2
+//--- file: num.kpp
+template<i32 N>
+struct Num
+{
+  i32 v = N;
+  i32 get() const { return this.v * 10; }
+  static i32 size() { return N; }
+};
+template<i32 N>
+i32 sized() { return N; }
+//--- file: limits.kpp
+constexpr i32 LIMIT = 6;
+constexpr i32 level(i32 x)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < x; ++i)
+    sum += 3;
+  return sum;
+}
+struct Table
+{
+  static constexpr i32 MOST = 5;
+};
+//--- file: use.kpp
+i32 called() { return Num<LIMIT>::size(); }
+i32 GLOBAL = Num<level(2)>::size() + called();
+i32 through()
+{
+  i32 (*limit)() = &sized<LIMIT>;
+  i32 (*most)() = &Num<Table::MOST>::size;
+  Num<LIMIT> num;
+  return limit() + most() * 100 + num.Num<LIMIT>::get() * 1000;
+}
+i32 each()
+{
+  i32 sum = 0;
+  for constexpr (typename T : types<Num<LIMIT>, Num<level(1)>>)
+    sum += T::size();
+  return sum;
+}
+template<typename T>
+i32 inTemplate(T x)
+{
+  auto more = [](i32 y) { return Num<LIMIT + i32(sizeof(T))>::size() * y; };
+  return more(10) + Num<level(2)>::size() + i32(x);
+}
+template<typename T>
+i32 held(T x)
+{
+  Num<LIMIT + i32(sizeof(T))> num;
+  return num.get() + i32(x);
+}
+struct Chosen
+{
+  i32 v;
+  template<typename T>
+    requires (i32(sizeof(T)) < LIMIT)
+  Chosen(T) : v(1) {}
+  template<typename T>
+  Chosen(T) : v(2) {}
+};
+//--- file: show.kpp
+void show()
+{
+  std::println("", called(), " ", GLOBAL, " ", through(), " ", each(), " ", inTemplate(i8(1)), " ", inTemplate(1));
+  std::println("", held(i16(1)), " ", Chosen(i16(1)).v, " ", Chosen(1).v, " ", Chosen(i64(1)).v);
+}
+//--- step: and another
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 6 8 60506 7 73 103
+// expect: 81 1 1 2
+//--- file: num.kpp
+template<i32 N>
+struct Num
+{
+  i32 v = N;
+  i32 get() const { return this.v * 10; }
+  static i32 size() { return N; }
+};
+template<i32 N>
+i32 sized() { return N; }
+//--- file: limits.kpp
+constexpr i32 LIMIT = 6;
+constexpr i32 level(i32 x)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < x; ++i)
+    sum += 1;
+  return sum;
+}
+struct Table
+{
+  static constexpr i32 MOST = 5;
+};
+//--- file: use.kpp
+i32 called() { return Num<LIMIT>::size(); }
+i32 GLOBAL = Num<level(2)>::size() + called();
+i32 through()
+{
+  i32 (*limit)() = &sized<LIMIT>;
+  i32 (*most)() = &Num<Table::MOST>::size;
+  Num<LIMIT> num;
+  return limit() + most() * 100 + num.Num<LIMIT>::get() * 1000;
+}
+i32 each()
+{
+  i32 sum = 0;
+  for constexpr (typename T : types<Num<LIMIT>, Num<level(1)>>)
+    sum += T::size();
+  return sum;
+}
+template<typename T>
+i32 inTemplate(T x)
+{
+  auto more = [](i32 y) { return Num<LIMIT + i32(sizeof(T))>::size() * y; };
+  return more(10) + Num<level(2)>::size() + i32(x);
+}
+template<typename T>
+i32 held(T x)
+{
+  Num<LIMIT + i32(sizeof(T))> num;
+  return num.get() + i32(x);
+}
+struct Chosen
+{
+  i32 v;
+  template<typename T>
+    requires (i32(sizeof(T)) < LIMIT)
+  Chosen(T) : v(1) {}
+  template<typename T>
+  Chosen(T) : v(2) {}
+};
+//--- file: show.kpp
+void show()
+{
+  std::println("", called(), " ", GLOBAL, " ", through(), " ", each(), " ", inTemplate(i8(1)), " ", inTemplate(1));
+  std::println("", held(i16(1)), " ", Chosen(i16(1)).v, " ", Chosen(1).v, " ", Chosen(i64(1)).v);
+}
+//--- step: the static member has another value
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 6 8 60806 7 73 103
+// expect: 81 1 1 2
+//--- file: num.kpp
+template<i32 N>
+struct Num
+{
+  i32 v = N;
+  i32 get() const { return this.v * 10; }
+  static i32 size() { return N; }
+};
+template<i32 N>
+i32 sized() { return N; }
+//--- file: limits.kpp
+constexpr i32 LIMIT = 6;
+constexpr i32 level(i32 x)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < x; ++i)
+    sum += 1;
+  return sum;
+}
+struct Table
+{
+  static constexpr i32 MOST = 8;
+};
+//--- file: use.kpp
+i32 called() { return Num<LIMIT>::size(); }
+i32 GLOBAL = Num<level(2)>::size() + called();
+i32 through()
+{
+  i32 (*limit)() = &sized<LIMIT>;
+  i32 (*most)() = &Num<Table::MOST>::size;
+  Num<LIMIT> num;
+  return limit() + most() * 100 + num.Num<LIMIT>::get() * 1000;
+}
+i32 each()
+{
+  i32 sum = 0;
+  for constexpr (typename T : types<Num<LIMIT>, Num<level(1)>>)
+    sum += T::size();
+  return sum;
+}
+template<typename T>
+i32 inTemplate(T x)
+{
+  auto more = [](i32 y) { return Num<LIMIT + i32(sizeof(T))>::size() * y; };
+  return more(10) + Num<level(2)>::size() + i32(x);
+}
+template<typename T>
+i32 held(T x)
+{
+  Num<LIMIT + i32(sizeof(T))> num;
+  return num.get() + i32(x);
+}
+struct Chosen
+{
+  i32 v;
+  template<typename T>
+    requires (i32(sizeof(T)) < LIMIT)
+  Chosen(T) : v(1) {}
+  template<typename T>
+  Chosen(T) : v(2) {}
+};
+//--- file: show.kpp
+void show()
+{
+  std::println("", called(), " ", GLOBAL, " ", through(), " ", each(), " ", inTemplate(i8(1)), " ", inTemplate(1));
+  std::println("", held(i16(1)), " ", Chosen(i16(1)).v, " ", Chosen(1).v, " ", Chosen(i64(1)).v);
+}
+//--- step: all as they were
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 3 7 30503 5 45 75
+// expect: 51 1 2 2
+//--- file: num.kpp
+template<i32 N>
+struct Num
+{
+  i32 v = N;
+  i32 get() const { return this.v * 10; }
+  static i32 size() { return N; }
+};
+template<i32 N>
+i32 sized() { return N; }
+//--- file: limits.kpp
+constexpr i32 LIMIT = 3;
+constexpr i32 level(i32 x)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < x; ++i)
+    sum += 2;
+  return sum;
+}
+struct Table
+{
+  static constexpr i32 MOST = 5;
+};
+//--- file: use.kpp
+i32 called() { return Num<LIMIT>::size(); }
+i32 GLOBAL = Num<level(2)>::size() + called();
+i32 through()
+{
+  i32 (*limit)() = &sized<LIMIT>;
+  i32 (*most)() = &Num<Table::MOST>::size;
+  Num<LIMIT> num;
+  return limit() + most() * 100 + num.Num<LIMIT>::get() * 1000;
+}
+i32 each()
+{
+  i32 sum = 0;
+  for constexpr (typename T : types<Num<LIMIT>, Num<level(1)>>)
+    sum += T::size();
+  return sum;
+}
+template<typename T>
+i32 inTemplate(T x)
+{
+  auto more = [](i32 y) { return Num<LIMIT + i32(sizeof(T))>::size() * y; };
+  return more(10) + Num<level(2)>::size() + i32(x);
+}
+template<typename T>
+i32 held(T x)
+{
+  Num<LIMIT + i32(sizeof(T))> num;
+  return num.get() + i32(x);
+}
+struct Chosen
+{
+  i32 v;
+  template<typename T>
+    requires (i32(sizeof(T)) < LIMIT)
+  Chosen(T) : v(1) {}
+  template<typename T>
+  Chosen(T) : v(2) {}
+};
+//--- file: show.kpp
+void show()
+{
+  std::println("", called(), " ", GLOBAL, " ", through(), " ", each(), " ", inTemplate(i8(1)), " ", inTemplate(1));
+  std::println("", held(i16(1)), " ", Chosen(i16(1)).v, " ", Chosen(1).v, " ", Chosen(i64(1)).v);
+}

@@ -2747,7 +2747,11 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     each.push_back(em.get());
   sh.onEmitters = [each](const std::function<void(Emitter&)>& work)
   {
-    auto run = [&](unsigned i) { work(*each[i]); };
+    auto run = [&](unsigned i)
+    {
+      Emitter::NotesReads noted(*each[i]);
+      work(*each[i]);
+    };
     onThreads(unsigned(each.size()), run);
   };
   // The emitters' and the shared state are freed on a thread of their own once the result is
@@ -2782,6 +2786,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     CodegenSessionPtr* keep;
   } freeLater{shared, emitters, session, keep};
   Emitter& e = *emitters[0];
+  Emitter::NotesReads notedHere(e);
   // What the files define, each file's on one of the threads, then all in the files' order. Of the functions the long ones apart:
   // level 0 begins with them, the longest first, so that its end waits for none. (Until 2026-12-29 each had its file's place, and
   // the last 30 ms of the level in the game's debug build were two functions', on two of 32 threads.)
@@ -2797,6 +2802,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   forEachOnThreads(unsigned(std::min<size_t>(threads, files.size() / 16 + 1)), files.size(), [&](size_t i, unsigned thread)
   {
     Emitter& em = *emitters[thread];
+    Emitter::NotesReads noted(em);
     Defined& in = defined[i];
     em.collectFunctions(files[i]->decls, in.functions);
     std::erase_if(in.functions, [&](FunctionDecl* f)
@@ -2940,6 +2946,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
       {
         orOutOfMemory([&]
         {
+          Emitter::NotesReads noted(*emitters[i]);
           for (size_t k; !outOfMemory && (k = next++) < count;)
             if (k < startups)
               emitStartup(*emitters[i], k);
@@ -4301,6 +4308,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   sh.debugGlobalsRemade.clear();
   std::vector<std::unique_ptr<Emitter>>& emitters = session.emitters;
   Emitter& e = *emitters[0];
+  Emitter::NotesReads notedHere(e);
   // Work on each emitter's own answers, the emitters on threads (one pass over the game's 32 on one thread was 0.23 s of an
   // edit of ElectricNetworkValues::computeUsage, whose old local struct's member functions are released).
   auto onEachEmitter = [&](const auto& fn)
@@ -4309,7 +4317,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     auto work = [&](unsigned)
     {
       for (size_t i; (i = next++) < emitters.size();)
+      {
+        Emitter::NotesReads noted(*emitters[i]);
         fn(*emitters[i]);
+      }
     };
     onThreads(std::max(1u, std::min(session.threads, unsigned(emitters.size()))), work);
   };
@@ -7515,6 +7526,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     std::atomic<size_t> next{0};
     auto work = [&](unsigned i)
     {
+      Emitter::NotesReads noted(*emitters[i]);
       for (size_t k; (k = next++) < level.size();)
         emitInstantiation(*emitters[i], level[k]);
     };

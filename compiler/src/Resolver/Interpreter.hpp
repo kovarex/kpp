@@ -17,6 +17,7 @@
   static const ConstHooks*& constHooks();
   // The layouts that this thread notes (GlobalScope::MeasuredLayouts), null: none.
   static const void* measuring();
+  static bool readOutside(const Decl* read);
 
   // Set while what is evaluated is a constant that C++ requires, whoever asks for it: the initializer of a constexpr variable
   // or of a static const integral member in its class, a variable template's value, an enumerator's value, an array's bound, a

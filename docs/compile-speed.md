@@ -619,17 +619,18 @@ opens only the lists whose bits meet the change's, on all of the server's thread
 ### Codegen's kept session
 
 Codegen's session is kept with the program: each definition it emitted, with the names its text uses, the bodies it
-holds besides its own (the trivial callees inlined into it, the bodies the evaluator ran for its constants), the
-copies of instances' functions, initializers and default arguments that it uses (whose errors count by them, below),
-the constants whose values it folded, the source positions its code holds and the class layouts it used. An
-incremental build hands it what changed (`rebuildLLVM`), and it emits again only what that reaches: the functions
-whose bodies changed or whose record holds a changed body or constant, the functions added and the walks that read a
-changed name, the constructors of the globals whose initializers read a change or were edited (each from its
-initializer as it is now, a class template's static member's under its instance's arguments), what holds a position an
-edit moved, the layouts that changed and what used them. A layout holding a changed one is laid out again, and so is
-one whose members' types measured one without holding it (`Bytes<sizeof(T)> storage;` of a `Storage<Big>`, `u8
-raw[sizeof(T)]`, an `alignas(alignof(T))`): each layout keeps the types it measured, and one that codegen has not laid
-out counts as changed when the front end's layout of it is or holds a changed class. What the members' types of a
+holds besides its own (the trivial callees inlined into it, the bodies the evaluator ran for its constants, and for a
+type or a constraint in it that codegen asks the front end for again, `Num<count()>::size()`), the copies of
+instances' functions, initializers and default arguments that it uses (whose errors count by them, below), the
+constants whose values it folded or that such a type read, the source positions its code holds and the class layouts
+it used. An incremental build hands it what changed (`rebuildLLVM`), and it emits again only what that reaches: the
+functions whose bodies changed or whose record holds a changed body or constant, the functions added and the walks
+that read a changed name, the constructors of the globals whose initializers read a change or were edited (each from
+its initializer as it is now, a class template's static member's under its instance's arguments), what holds a
+position an edit moved, the layouts that changed and what used them. A layout holding a changed one is laid out again,
+and so is one whose members' types measured one without holding it (`Bytes<sizeof(T)> storage;` of a `Storage<Big>`,
+`u8 raw[sizeof(T)]`, an `alignas(alignof(T))`): each layout keeps the types it measured, and one that codegen has not
+laid out counts as changed when the front end's layout of it is or holds a changed class. What the members' types of a
 class template's instance read through its arguments (`decltype(T::make()) n;`, an alias or a trait of T, a
 requires-expression that asks for a function of T) is recorded with its layout too, and a change of any of it has the
 instance laid out again. A lambda's closure that holds a changed class by value is laid out again as a class is, with

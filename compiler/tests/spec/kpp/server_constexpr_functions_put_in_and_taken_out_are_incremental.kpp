@@ -1,0 +1,280 @@
+// spec: A constexpr function put into a file, a class or an enumeration that stays, changed or taken out is incremental: the constants, array bounds and template arguments that called it are computed again, wherever they are written. Until 2026-12-30 each such edit but one of the body alone was a build of the whole program from scratch.
+// steps: incremental
+//--- step: without them
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 2 1
+//--- file: level.kpp
+template<i32 N>
+struct Num
+{
+  static i32 size() { return N; }
+};
+struct Table
+{
+  i32 plain = 2;
+};
+enum class Kind : u8
+{
+  { Low, High }
+};
+//--- file: use.kpp
+void show()
+{
+  std::println("", Table().plain, " ", i32(Kind::High));
+}
+//--- step: put in and used
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 5 8 7 4 6
+// expect: 4 7 true false
+//--- file: level.kpp
+template<i32 N>
+struct Num
+{
+  static i32 size() { return N; }
+};
+constexpr i32 level(i32 x) { return x + 3; }
+struct Table
+{
+  i32 plain = 2;
+  constexpr i32 size() const { return this.plain * 2; }
+  static constexpr i32 most() { return 7; }
+};
+enum class Kind : u8
+{
+  { Low, High }
+  constexpr bool low() const { return this == Kind::Low; }
+};
+//--- file: use.kpp
+constexpr i32 KEPT = i32(level(2));
+i32 bytes()
+{
+  i8 room[level(1) + Table().size()];
+  return i32(sizeof(room));
+}
+void show()
+{
+  std::println("", KEPT, " ", bytes(), " ", level(4), " ", sizeof(level(4)), " ", Num<i32(level(3))>::size());
+  std::println("", Table().size(), " ", Num<Table::most()>::size(), " ", Kind::Low.low(), " ", Kind::High.low());
+}
+//--- step: other bodies, and an enumerator put in with a function that names it
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 8 10 16 4 12
+// expect: 6 8 true false
+// expect: true 3
+//--- file: level.kpp
+template<i32 N>
+struct Num
+{
+  static i32 size() { return N; }
+};
+constexpr i32 level(i32 x)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < x; ++i)
+    sum += 4;
+  return sum;
+}
+struct Table
+{
+  i32 plain = 2;
+  constexpr i32 size() const { return this.plain * 3; }
+  static constexpr i32 most() { return level(2); }
+};
+enum class Kind : u8
+{
+  { Low, High, Top }
+  constexpr bool low() const { return this != Kind::High; }
+  constexpr bool top() const { return this == Kind::Top; }
+};
+//--- file: use.kpp
+constexpr i32 KEPT = i32(level(2));
+i32 bytes()
+{
+  i8 room[level(1) + Table().size()];
+  return i32(sizeof(room));
+}
+void show()
+{
+  std::println("", KEPT, " ", bytes(), " ", level(4), " ", sizeof(level(4)), " ", Num<i32(level(3))>::size());
+  std::println("", Table().size(), " ", Num<Table::most()>::size(), " ", Kind::Low.low(), " ", Kind::High.low());
+  std::println("", Kind::Top.top(), " ", i32(Kind::count));
+}
+//--- step: one gives another type
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 10 11 20 8 15
+// expect: 6 10 true false
+// expect: false
+//--- file: level.kpp
+template<i32 N>
+struct Num
+{
+  static i32 size() { return N; }
+};
+constexpr i64 level(i32 x) { return i64(x) * 5; }
+struct Table
+{
+  i32 plain = 2;
+  constexpr i32 size() const { return this.plain * 3; }
+  static constexpr i32 most() { return i32(level(2)); }
+};
+enum class Kind : u8
+{
+  { Low, High, Top }
+  constexpr bool low() const { return this != Kind::High; }
+  constexpr bool top() const { return this == Kind::Top; }
+};
+//--- file: use.kpp
+constexpr i32 KEPT = i32(level(2));
+i32 bytes()
+{
+  i8 room[level(1) + Table().size()];
+  return i32(sizeof(room));
+}
+void show()
+{
+  std::println("", KEPT, " ", bytes(), " ", level(4), " ", sizeof(level(4)), " ", Num<i32(level(3))>::size());
+  std::println("", Table().size(), " ", Num<Table::most()>::size(), " ", Kind::Low.low(), " ", Kind::High.low());
+  std::println("", Kind::Low.top());
+}
+//--- step: no longer used
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 2 1
+//--- file: level.kpp
+template<i32 N>
+struct Num
+{
+  static i32 size() { return N; }
+};
+constexpr i64 level(i32 x) { return i64(x) * 5; }
+struct Table
+{
+  i32 plain = 2;
+  constexpr i32 size() const { return this.plain * 2; }
+  static constexpr i32 most() { return 7; }
+};
+enum class Kind : u8
+{
+  { Low, High }
+  constexpr bool low() const { return this == Kind::Low; }
+};
+//--- file: use.kpp
+void show()
+{
+  std::println("", Table().plain, " ", i32(Kind::High));
+}
+//--- step: taken out
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 2 1
+//--- file: level.kpp
+template<i32 N>
+struct Num
+{
+  static i32 size() { return N; }
+};
+struct Table
+{
+  i32 plain = 2;
+};
+enum class Kind : u8
+{
+  { Low, High }
+};
+//--- file: use.kpp
+void show()
+{
+  std::println("", Table().plain, " ", i32(Kind::High));
+}
+//--- step: put in again
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 8 8 16 4 12
+// expect: 4 7 true false
+//--- file: level.kpp
+template<i32 N>
+struct Num
+{
+  static i32 size() { return N; }
+};
+constexpr i32 level(i32 x)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < x; ++i)
+    sum += 4;
+  return sum;
+}
+struct Table
+{
+  i32 plain = 2;
+  constexpr i32 size() const { return this.plain * 2; }
+  static constexpr i32 most() { return 7; }
+};
+enum class Kind : u8
+{
+  { Low, High }
+  constexpr bool low() const { return this == Kind::Low; }
+};
+//--- file: use.kpp
+constexpr i32 KEPT = i32(level(2));
+i32 bytes()
+{
+  i8 room[level(1) + Table().size()];
+  return i32(sizeof(room));
+}
+void show()
+{
+  std::println("", KEPT, " ", bytes(), " ", level(4), " ", sizeof(level(4)), " ", Num<i32(level(3))>::size());
+  std::println("", Table().size(), " ", Num<Table::most()>::size(), " ", Kind::Low.low(), " ", Kind::High.low());
+}
+//--- step: taken out with their uses
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 2 1
+//--- file: level.kpp
+template<i32 N>
+struct Num
+{
+  static i32 size() { return N; }
+};
+struct Table
+{
+  i32 plain = 2;
+};
+enum class Kind : u8
+{
+  { Low, High }
+};
+//--- file: use.kpp
+void show()
+{
+  std::println("", Table().plain, " ", i32(Kind::High));
+}
