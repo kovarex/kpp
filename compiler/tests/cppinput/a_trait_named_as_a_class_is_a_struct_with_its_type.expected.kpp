@@ -1,0 +1,75 @@
+// cppinput: a trait of std's that gives a type, named as the class it is and not by its `::type`, is a struct with a member
+// `type`: as a base (abseil's ForwardT and Elem) and through an alias (Eigen's conj_expr_if, json's value_return_type). The
+// library's trait is the type itself: until 2026-12-22 `ForwardT<T>::type` was no member, or the chosen type's own `type`,
+// silently (Plain, Own).
+
+struct Given
+{
+  using type = char;
+  i32 x;
+};
+
+template <typename T>
+struct ForwardT { using type = std::Conditional<(sizeof(T) <= 4), T, T&&>; };
+
+template <typename Tuple, usize I>
+struct Elem;
+template <typename... B>
+struct Row {};
+template <typename... B, usize I>
+struct Elem<Row<B...>, I>
+    { using type = std::TupleElementType<I, std::Tuple<B...>>; };
+
+template <typename T>
+struct Bare { using type = std::RemoveCv<T>;
+  static const i32 size = 3;
+};
+
+struct Own { using type = std::Conditional<true, Given, i32>; };
+struct Plain { using type = std::Conditional<true, Given, i32>; };
+
+template <bool C, typename T>
+struct conj_expr_if { using type = std::Conditional<!C, const T&, T*>; };
+
+class Values
+{
+  template <typename T>
+  struct Returned { using type = std::Conditional<sizeof(T) == 1, Given, std::Decay<T>>; };
+
+public:
+  template <typename T>
+  static typename Returned<T>::type make(T value)
+  {
+    return typename Returned<T>::type{value};
+  }
+};
+
+template <typename Function, typename... Args>
+struct Caller;
+template <typename R, typename... Args>
+struct Caller<R(Args...)>
+{
+  using Invoker = R (*)(typename ForwardT<Args>::type...);
+  Invoker invoker;
+};
+
+i32 small(i32 a, char b) { return a - b; }
+
+i32 main()
+{
+  const i32 forwarded = std::isSame<ForwardT<i32>::type, i32> + 2 * std::isSame<ForwardT<f64>::type, f64&&>;
+  const i32 elements = std::isSame<Elem<Row<char, f64>, 1>::type, f64> + 2 * std::isSame<Elem<Row<Given, i32>, 0>::type, Given>;
+  const i32 bare = std::isSame<Bare<const volatile long>::type, long> + 2 * Bare<i32>::size;
+  std::print(forwarded, " ", elements, " ", bare, "\n");
+  const bool ofBase = std::isSame<Own::type, Given>, ofAlias = std::isSame<Plain::type, Given>;
+  const i32 chosen = std::isSame<conj_expr_if<true, i32>::type, i32*> + 2 * std::isSame<conj_expr_if<false, i32>::type, const i32&>;
+  std::print(i32(ofBase + 2 * ofAlias), " ", chosen, "\n");
+  Given made = Values::make('a');
+  f64 kept = Values::make(2.5);
+  std::print(made.x, " ", std::significant(kept, 6), "\n");
+  Caller<i32(i32, char)> caller{small};
+  Caller<i32(i32, Row<i32>, f64)> other{nullptr};
+  Elem<Row<i32, Given>, 0>::type first = 7;
+  std::print(i32(caller.invoker(9, 2)), " ", i32(other.invoker == nullptr), " ", i32(first), "\n");
+  return 0;
+}

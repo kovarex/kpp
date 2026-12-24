@@ -2380,6 +2380,41 @@
       }
       return false;
     }
+    // One of std's traits that give a type, named as the class it is and not by its `::type`, its name's first token i and the
+    // end of its arguments close: `struct ForwardT : std::conditional<c, T, T&&> {};` (abseil's function_ref.h), `template
+    // <bool C, typename T> using conj_expr_if = std::conditional<!C, const T&, T*>;` (Eigen), whose users write
+    // `ForwardT<T>::type` and `conj_expr_if<C, T>::type`. The library's trait is the type itself (std::Conditional<c, A, B> is
+    // A or B) or has another member (std::TupleElement's Type), so that `type` was no member there, or, silently, the chosen
+    // type's own, until 2026-12-22. A struct with that member is written, `struct ForwardT { using type =
+    // std::Conditional<c, T, T&&>; };`, for the base and for the alias. False, and nothing written, elsewhere.
+    bool traitClassAsStruct(uint32_t i, uint32_t close)
+    {
+      if (i == 0 || close + 1 >= toks.size())
+        return false;
+      const uint32_t before = i - 1;
+      if (before >= 2 && toks[before].is(P::Assign) && toks[before - 1].getKind() == TokenKind::Identifier && toks[before - 2].is(Kw::using_) &&
+          toks[close + 1].is(P::Semi))
+      {
+        replace(toks[before - 2].offset, endOffset(before - 2) - toks[before - 2].offset, "struct");
+        replace(toks[before].offset, endOffset(before) - toks[before].offset, "{ using type =");
+        insert(endOffset(close + 1), " };");
+        counts.add("aliases of a trait's class written as a struct with the trait's type");
+        return true;
+      }
+      const uint32_t colon = toks[before].is(Kw::public_) && before > 0 ? before - 1 : before;
+      if (!toks[colon].is(P::Colon) || !toks[close + 1].is(P::LBrace) || !baseSpecifierAt(i))
+        return false;
+      uint32_t head = colon;
+      while (head > 0 && !toks[head].is(Kw::struct_) && !toks[head].is(Kw::class_) && !toks[head].is(Kw::union_))
+        --head;
+      if (!toks[head].is(Kw::struct_))
+        return false;
+      replace(toks[colon].offset, endOffset(before) - toks[colon].offset, "{ using type =");
+      const bool empty = close + 2 < toks.size() && toks[close + 2].is(P::RBrace) && toks[close + 2].offset == endOffset(close + 1);
+      replace(endOffset(close), endOffset(close + 1) - endOffset(close), empty ? "; " : ";");
+      counts.add("structs derived from a trait's class given the trait's type");
+      return true;
+    }
     // A view class's first template argument from token j, written out by C++ as `std::ranges::ref_view<R>` (the view of
     // a container R by reference, which std::views::all makes of one): R without its const, which the library's view
     // class takes for its range and refers to (Views.kpp's ViewedRange), the type that `items | transformView(f)` has.
@@ -7068,6 +7103,13 @@
               it = alias;
               remove(toks[j + 1].offset, endOffset(j + 2) - toks[j + 1].offset);
               counts.add("trait class to its type");
+            }
+            // (enable_if, common_type, invoke_result and result_of may have no type: no member that is always there)
+            else if (j != UINT32_MAX && name != "enable_if" && name != "common_type" && name != "invoke_result" && name != "result_of" &&
+                     traitClassAsStruct(i, j))
+            {
+              to = alias->second;
+              it = alias;
             }
           }
           if (name.compare(0, 3, "is_") == 0 && variable != stdNames.end() && n + 1 < toks.size() && toks[n + 1].is(P::Less))
