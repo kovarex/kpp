@@ -6485,20 +6485,23 @@ namespace
     return out;
   }
 
-  // A walk's decisions (GlobalScope::Decisions): in the nodes its declaration's declared type is made from (an alias's or a
-  // variable's type, a function's return and parameter types and its conditions, a template's parameters, a class's bases,
-  // an enumeration's values), and in the others: a function's body, its member initializers and default arguments, a
+  // The nodes that a declaration's declared type is made from (an alias's or a variable's type, a data member's width and
+  // alignment, a function's return and parameter types and its conditions, a template's parameters, a class's bases and
+  // alignment, an enumeration's values), and the others: a function's body, its member initializers and default arguments, a
   // variable's initializer. A class's or an enumeration's members are walks of their own.
-  void walkDecisions(const Decl* d, std::vector<const void*>& declared, std::vector<const void*>& rest)
+  void nodesOfWalk(const Decl* d, std::vector<Node*>& typeNodes, std::vector<Node*>& restNodes)
   {
-    std::vector<Node*> typeNodes(d->templateParams.begin(), d->templateParams.end()), restNodes;
+    typeNodes.insert(typeNodes.end(), d->templateParams.begin(), d->templateParams.end());
     switch (d->kind)
     {
       case NodeKind::UsingAliasDecl: typeNodes.push_back(static_cast<const UsingAliasDecl*>(d)->type); break;
       case NodeKind::VariableDecl:
-        typeNodes.push_back(static_cast<const VariableDecl*>(d)->type);
-        restNodes.push_back(static_cast<const VariableDecl*>(d)->init);
+      {
+        auto* v = static_cast<const VariableDecl*>(d);
+        typeNodes.insert(typeNodes.end(), {v->type, v->bitfield, v->alignment});
+        restNodes.push_back(v->init);
         break;
+      }
       case NodeKind::FunctionDecl:
       {
         auto* f = static_cast<const FunctionDecl*>(d);
@@ -6518,6 +6521,7 @@ namespace
       case NodeKind::ClassDecl:
         for (const ClassDecl::Base& b : static_cast<const ClassDecl*>(d)->bases)
           typeNodes.push_back(b.type);
+        typeNodes.push_back(static_cast<const ClassDecl*>(d)->alignment);
         break;
       case NodeKind::EnumDecl:
         typeNodes.push_back(static_cast<const EnumDecl*>(d)->underlying);
@@ -6525,6 +6529,81 @@ namespace
         break;
       default: break;
     }
+  }
+
+  // What the classes and enumerations declared under the roots (in a function's body, a lambda's) are made from: what each is at
+  // namespace scope in walks of its own, its members' declared types among them, and what those name of the body's own, its
+  // aliases, constants and variables (`decltype(x)`). Not those of a generic lambda's body: each instance has its own, made
+  // anew when what it read changed.
+  struct Shapes
+  {
+    std::vector<Node*> nodes;
+    std::vector<VariableDecl*> variables; // (their types say what no node of theirs does: `auto x = make();`)
+  };
+
+  Shapes shapesUnder(const std::vector<Node*>& roots)
+  {
+    Shapes out;
+    std::vector<Node*> others;
+    std::unordered_set<const Decl*> own, taken;
+    std::unordered_set<const Node*> genericBodies;
+    auto take = [&](Decl* d)
+    {
+      if (!d || !taken.insert(d).second)
+        return;
+      nodesOfWalk(d, out.nodes, others);
+      if (d->kind == NodeKind::VariableDecl)
+      {
+        out.nodes.push_back(static_cast<VariableDecl*>(d)->init);
+        out.variables.push_back(static_cast<VariableDecl*>(d));
+      }
+    };
+    for (Node* root : roots)
+      if (root)
+        forEachNodeExcept(root, [&](Node* n)
+        {
+          if (n->kind == NodeKind::VariableDecl || n->kind == NodeKind::UsingAliasDecl)
+            own.insert(static_cast<Decl*>(n));
+          else if (n->kind == NodeKind::LambdaExpr && !static_cast<LambdaExpr*>(n)->templateParams.empty())
+            genericBodies.insert(static_cast<LambdaExpr*>(n)->body);
+          else if (n->kind == NodeKind::EnumDecl)
+            take(static_cast<Decl*>(n));
+          else if (n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->isClosure)
+          {
+            take(static_cast<Decl*>(n));
+            for (Decl* m : static_cast<ClassDecl*>(n)->members)
+              if (m && (m->kind == NodeKind::VariableDecl || m->kind == NodeKind::FunctionDecl))
+                take(m);
+          }
+        },
+        [&](Node* n) { return genericBodies.count(n) != 0; });
+    for (size_t i = 0; i < out.nodes.size(); ++i) // (which grows by what they name)
+      if (out.nodes[i])
+        forEachNode(out.nodes[i], [&](Node* n)
+        {
+          Decl* named = n->kind == NodeKind::NameExpr    ? static_cast<NameExpr*>(n)->resolved
+                        : n->kind == NodeKind::NamedType ? static_cast<NamedType*>(n)->resolved
+                                                         : nullptr;
+          if (own.count(named))
+            take(named);
+        });
+    return out;
+  }
+
+  bool inTemplate(const Decl* d)
+  {
+    for (; d; d = d->parent)
+      if (!d->templateParams.empty())
+        return true;
+    return false;
+  }
+
+  // A walk's decisions (GlobalScope::Decisions), in the nodes of nodesOfWalk. typeOf: a variable's declared type.
+  void walkDecisions(const Decl* d, std::vector<const void*>& declared, std::vector<const void*>& rest, std::vector<const void*>& shapes,
+                     const std::function<const Ty*(VariableDecl*)>& typeOf)
+  {
+    std::vector<Node*> typeNodes, restNodes;
+    nodesOfWalk(d, typeNodes, restNodes);
     auto under = [](const std::vector<Node*>& nodes)
     {
       std::vector<const void*> out;
@@ -6538,6 +6617,13 @@ namespace
     };
     declared = under(typeNodes);
     rest = under(restNodes);
+    if (inTemplate(d)) // (as a generic lambda's: its instances' copies)
+      return;
+    typeNodes.insert(typeNodes.end(), restNodes.begin(), restNodes.end());
+    const Shapes made = shapesUnder(typeNodes);
+    shapes = under(made.nodes);
+    for (VariableDecl* v : made.variables)
+      shapes.push_back(typeOf(v));
   }
 
   // Whether a decision an old walk made (not null) is not the one made now: what read it without a lookup of its own read
@@ -6570,7 +6656,7 @@ GlobalScope::Decisions GlobalScope::decisionsOf(const std::vector<const Decl*>& 
       continue;
     Decisions::Unit u;
     u.walk = d;
-    walkDecisions(d, u.declared, u.rest);
+    walkDecisions(d, u.declared, u.rest, u.shapes, [](VariableDecl* v) { return v->cachedType.load(std::memory_order_acquire); });
     // What the evaluator's runs record: a function's body (its definition's), and a constant's initializer, read through its
     // declared type (constValueOfDecl).
     if (d->kind == NodeKind::FunctionDecl && static_cast<const FunctionDecl*>(d)->body)
@@ -6620,22 +6706,39 @@ bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
   // A declared type that read a decision made anew: what its readers have may be the old one's (a type its readers' walks
   // got before the declaration's walk was done again, or kept when no name it recorded changed).
   const Decl* declaredAnew = nullptr;
+  // A walk whose classes or enumerations are made from something else now: the class is the same declaration, whose bases, layout
+  // and values are kept as they were made. (Until 2026-12-24 no one asked: after `make` was edited to return an i64,
+  // `struct In { decltype(make()) v = 1; };` in another file's function had the 4 bytes it had before, silently, where one at
+  // namespace scope made the program from scratch.)
+  const Decl* shapedAnew = nullptr;
   std::unordered_map<const void*, const Decl*> ran; // a body or a constant whose decisions changed -> its walk's declaration
   for (const Decisions::Unit& u : before.units)
   {
-    std::vector<const void*> declared, rest;
+    std::vector<const void*> declared, rest, shapes;
     if (u.walk)
-      walkDecisions(u.walk, declared, rest);
+      walkDecisions(u.walk, declared, rest, shapes, [&](VariableDecl* v)
+      {
+        // (a data member's type is made when it is asked for, a local's by the walk)
+        const Ty* walked = v->cachedType.load(std::memory_order_acquire);
+        return walked || !v->parent || v->parent->kind != NodeKind::ClassDecl ? walked : impl->declaredTypeOf(v, nullptr, 0);
+      });
     else if (Node* copy = instanceCopy(static_cast<const Impl::InstanceRecord*>(u.instance)))
       rest = decisionsUnder({copy});
     if (u.walk && decidedAnew(u.declared, declared) && (!declaredAnew || at(u.walk) < at(declaredAnew)))
       declaredAnew = u.walk;
+    if (u.walk && decidedAnew(u.shapes, shapes) && (!shapedAnew || at(u.walk) < at(shapedAnew)))
+      shapedAnew = u.walk;
     if (u.ran && decidedAnew(u.rest, rest))
       ran.emplace(u.ran, u.walk ? u.walk : static_cast<const Impl::InstanceRecord*>(u.instance)->of);
   }
   if (declaredAnew)
   {
     why = named(declaredAnew) + " decided anew what its declared type evaluates (a name in an array bound or a constant template argument)";
+    return false;
+  }
+  if (shapedAnew)
+  {
+    why = named(shapedAnew) + " decided anew what a class or an enumeration that it declares is made from (a member's type, a base, a value)";
     return false;
   }
   if (ran.empty())

@@ -21915,6 +21915,13 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       if (c->ownScope && c->ownScope->parent)
         scope = c->ownScope->parent;
       const bool savedInBaseClause = std::exchange(inBaseClause, true);
+      // What its base clause and its alignment name is read in the class's own walk, the unit of its checks below: a compile
+      // server's edit of that walks the file again and compares what they decide (GlobalScope::decisionsStand). (Until 2026-12-24
+      // in none: `struct In : std::Conditional<sizeof(make()) == 4, Small, Large> {};` and `struct alignas(sizeof(make())) In`
+      // stayed as they were when another file's `make` returned another type, silently.)
+      std::optional<RecordInto> clauses;
+      if (!recordingInto && !activeSubst)
+        clauses.emplace(recordingDependencies ? impl.dependenciesOf(c, Impl::UNIT_Walk) : nullptr);
       for (const ClassDecl::Base& b : c->bases)
       {
         walkType(b.type);
@@ -21959,13 +21966,14 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
             walkTemplateArgument(a);
             checkDeclaredAccess(c->parent, a);
           }
+      clauses.reset();
       // The class's own checks below (a struct's polymorphic base, its destructor's exception specification against its
       // bases' and members', a typed union's special members, its final bases) read the member lists of its bases and of its
       // members' classes. Outside any other unit they are a unit of their own, the class's walk: a compile server's edit of
       // such a class's members finds them and walks their file again, and they hold no code, only errors (BodyGraft.cpp).
-      // Not its bases' and alignment's walks before them, nor its members, which are units each. (Until 2026-12-07 they
-      // were in no unit, and a data member added to any class one of them had read, 1,313 of OpenTTD's with Vehicle
-      // among them, built the program from scratch: "a changed class's member list was read outside any recorded unit".)
+      // Not its members, which are units each. (Until 2026-12-07 they were in no unit, and a data member added to any class
+      // one of them had read, 1,313 of OpenTTD's with Vehicle among them, built the program from scratch: "a changed class's
+      // member list was read outside any recorded unit".)
       std::optional<RecordInto> checks;
       if (!recordingInto && !activeSubst)
         checks.emplace(recordingDependencies ? impl.dependenciesOf(c, Impl::UNIT_Walk) : nullptr);
