@@ -3920,6 +3920,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::deque<LexResult> cppMacroDeclarationTokens;
   std::deque<ParsedFile> cppMacroDeclarationFiles;
   std::set<std::string, std::less<>> externByMacros; // (the names that such uses declare `extern`, collectOwnConstants)
+  std::set<std::string> macroNamespaceFunctions; // (the functions they declare in a namespace: FileConverter::macroNamespaceFunctions)
   for (const ConvertInput& in : inputs)
     if (in.parsed && !in.parsed->isImported)
     {
@@ -3951,6 +3952,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             if (auto* v = static_cast<VariableDecl*>(d);
                 d->kind == NodeKind::VariableDecl && (d->flags & DF_Extern) && !v->name.empty() && v->name.last().symbol != UINT32_MAX)
               externByMacros.insert(std::string(symbols.name(v->name.last().symbol)));
+          for (Decl* d : file.decls)
+            if (auto* f = static_cast<FunctionDecl*>(d); !key.empty() && d->kind == NodeKind::FunctionDecl && !f->params.empty() &&
+                                                         f->name.parts.size() == 1 && f->name.last().symbol != UINT32_MAX)
+              macroNamespaceFunctions.insert(key + std::string(symbols.name(f->name.last().symbol)));
           for (Decl* d : file.decls) // (the global namespace's functions, which ScopeNames leave out)
             if (auto* f = static_cast<FunctionDecl*>(d);
                 key.empty() && d->kind == NodeKind::FunctionDecl && f->name.parts.size() == 1 && f->name.last().symbol != UINT32_MAX)
@@ -4805,6 +4810,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     for (const auto& [name, declarations] : namespaceFunctionDecls)
       if (std::any_of(declarations.begin(), declarations.end(), takesClass))
         argumentFunctionNames.insert(lastComponent(name));
+    for (const std::string& name : macroNamespaceFunctions)
+      argumentFunctionNames.insert(lastComponent(name));
     for (const auto& [name, declarations] : classesByName)
       for (const Decl* c : declarations)
         if (c->kind == NodeKind::ClassDecl)
@@ -5381,6 +5388,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.globalFunctionFiles = &globalFunctionFiles;
     fc.inputOfParsed = &inputOfParsed;
     fc.namespaceFunctionDecls = &namespaceFunctionDecls;
+    fc.macroNamespaceFunctions = &macroNamespaceFunctions;
     fc.inlineNamespaces = &inlineNamespaces;
     fc.variableTemplateNames = &variableTemplateNames;
     fc.fmtFormatFunctions = &fmtFormatFunctions;

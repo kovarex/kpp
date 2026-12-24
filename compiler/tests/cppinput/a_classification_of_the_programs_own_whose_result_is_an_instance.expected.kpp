@@ -1,0 +1,39 @@
+// cppinput: a program's own isnan, isinf and isfinite whose result is a template's instance, `Mask<T> isnan(const Array<T>& x)`,
+// written out or by a macro that has the name in parentheses (Eigen's GlobalFunctions.h), keep their names: until 2026-12-23 each
+// was declared `std::isnan`, inside the program's namespace
+
+namespace vectors
+{
+template<typename T>
+struct Array
+{
+  T first, second;
+};
+template<typename T>
+struct Mask
+{
+  bool first, second;
+};
+template<typename T>
+Mask<T> isnan(const Array<T>& x)
+{
+  return Mask<T>{std::isnan(x.first), std::isnan(x.second)};
+}
+template<typename T> inline Mask<T> isinf(const Array<T>& x) { return Mask<T>{std::isinf(x.first), std::isinf(x.second)}; }
+template<typename T> inline Mask<T> isfinite(const Array<T>& x) { return Mask<T>{std::isfinite(x.first), std::isfinite(x.second)}; }
+}
+
+template<typename T>
+i32 countOf(const vectors::Mask<T>& mask) { return (mask.first ? 1 : 0) + (mask.second ? 1 : 0); }
+
+i32 main()
+{
+  using std::isinf;
+  using std::isfinite;
+  f64 zero = 0;
+  const vectors::Array<f64> values = {1.0, 1.0 / zero};
+  const vectors::Array<f64> others = {zero / zero, 2.0};
+  i32 found = countOf(isnan(others)) * 100 + countOf(isinf(values)) * 10 + countOf(isfinite(values));
+  std::print(found, " ", countOf(vectors::isnan(values)), "\n");
+  return 0;
+}
