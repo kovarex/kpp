@@ -6660,11 +6660,13 @@ auto GlobalScope::Impl::Walker::notePlainEnumUses(Expr* e) -> void
 // give another result in kpp. The walk says each one, at the char, for a fix by hand (unsigned char, u8); it changes none.
 // What keeps the char's low 8 bits (an 8-bit result, a store into a char, ==, != of chars or with a constant of 0 to 127,
 // + - * | ^ << of the int it widens to until that is used, & with a constant of 0 to 255) is the same either way.
-auto GlobalScope::Impl::Walker::plainCharTyped(const Expr* e) -> bool
+auto GlobalScope::Impl::Walker::plainChar(const Ty* t) -> bool
 {
-  const Ty* t = e && e->ty && e->ty->isKnown() ? types.unqualified(types.stripRef(e->ty)) : nullptr;
+  t = t && t->isKnown() ? types.unqualified(types.stripRef(t)) : nullptr;
   return t && t->kind == TyKind::Char && t->bits == 8 && !t->isUnsigned && !t->isWchar();
 }
+
+auto GlobalScope::Impl::Walker::plainCharTyped(const Expr* e) -> bool { return e && plainChar(e->ty); }
 
 auto GlobalScope::Impl::Walker::charSignBare(Expr* e) -> bool
 {
@@ -6836,11 +6838,22 @@ auto GlobalScope::Impl::Walker::noteCharSignConversion(Expr* e, const Ty* target
 {
   if (!e || !charSignsSaid() || !target || !target->isKnown())
     return;
+  if (plainChar(target))
+    return noteFloatAsChar(e);
   const Ty* t = types.unqualified(types.stripRef(target));
   if (types.isDependent(t) || !(((t->kind == TyKind::Int || t->kind == TyKind::Char) && t->bits > 8) || t->kind == TyKind::Float))
     return;
   if (Expr* o = charSignOf(e))
     noteCharSign(o, "its conversion to " + types.toString(t, &symbols));
+}
+
+auto GlobalScope::Impl::Walker::noteFloatAsChar(Expr* e) -> void
+{
+  // ([conv.fpint] 1: a value that the integer type does not have has no defined result)
+  if (e->ty && e->ty->isKnown() && types.unqualified(types.stripRef(e->ty))->kind == TyKind::Float)
+    noteCharSignWarning(Impl::locationOf(file, e->token) + ": warning: a floating value of 128 to 255 converts to no char in kpp, whose "
+                        "char is signed, and to one in this build, whose char is unsigned (-funsigned-char): convert it to unsigned "
+                        "char (u8) where it reaches 128");
 }
 
 auto GlobalScope::Impl::Walker::flushCharCompares() -> void
@@ -7017,7 +7030,7 @@ auto GlobalScope::Impl::Walker::noteCharSignUses(Expr* e) -> void
           break;
         case P::Assign: case P::PlusAssign: case P::MinusAssign: case P::StarAssign: case P::AmpAssign: case P::PipeAssign:
         case P::CaretAssign: case P::ShlAssign:
-          if (wide(b->lhs->ty))
+          if (wide(b->lhs->ty) || plainCharTyped(b->lhs))
             noteCharSignConversion(b->rhs, b->lhs->ty);
           break;
         case P::SlashAssign: case P::PercentAssign: case P::ShrAssign:
@@ -7040,10 +7053,15 @@ auto GlobalScope::Impl::Walker::noteCharSignUses(Expr* e) -> void
             noteCharSign(o, "its use as an index");
       break;
     case NodeKind::CastExpr: case NodeKind::NamedCastExpr: case NodeKind::FunctionalCastExpr: case NodeKind::CallExpr:
-      // (a cast to a float is said here; one to a wider integer where that integer is used, charSignOf)
-      if (Expr* operand = charSignCastOperand(e); operand && types.unqualified(e->ty)->kind == TyKind::Float)
-        if (Expr* o = charSignOf(operand))
+      // (a cast to a float is said here, and one of a float to a char; one to a wider integer where that integer is used,
+      // charSignOf)
+      if (Expr* operand = charSignCastOperand(e))
+      {
+        if (plainCharTyped(e))
+          noteFloatAsChar(operand);
+        else if (Expr* o = types.unqualified(e->ty)->kind == TyKind::Float ? charSignOf(operand) : nullptr)
           noteCharSign(o, "its conversion to " + types.toString(types.unqualified(e->ty), &symbols));
+      }
       break;
     default:
       break;

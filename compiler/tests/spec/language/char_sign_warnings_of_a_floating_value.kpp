@@ -1,0 +1,32 @@
+// spec: --char-sign-warnings: a floating value converted to a plain char (an initializer, an assignment, an argument, a return, a cast) is a warning, as an unsigned char has the values 128 to 255 and a signed one does not, where the conversion has no defined result ([conv.fpint] 1); one that is converted to an unsigned char or a wider integer first is none
+// found by Blender's colors, whose bytes C++ writes as char(value * 255.0f) in a build with -funsigned-char
+// kpp: --char-sign-warnings
+// warning: char_sign_warnings_of_a_floating_value.kpp:14: warning: a floating value of 128 to 255 converts to no char in kpp, whose char is signed, and to one in this build, whose char is unsigned (-funsigned-char): convert it to unsigned char (u8) where it reaches 128
+// warning: char_sign_warnings_of_a_floating_value.kpp:20: warning: a floating value of 128 to 255 converts to no char in kpp
+// warning: char_sign_warnings_of_a_floating_value.kpp:22: warning: a floating value of 128 to 255 converts to no char in kpp
+// warning: char_sign_warnings_of_a_floating_value.kpp:23: warning: a floating value of 128 to 255 converts to no char in kpp
+// warning: char_sign_warnings_of_a_floating_value.kpp:25: warning: a floating value of 128 to 255 converts to no char in kpp
+// no-warning: char_sign_warnings_of_a_floating_value.kpp:26:
+// no-warning: char_sign_warnings_of_a_floating_value.kpp:27:
+// no-warning: char_sign_warnings_of_a_floating_value.kpp:28:
+char half(f32 value)
+{
+  return value * 0.5f;
+}
+i32 low(char c) { return c & 0x7F; }
+i32 main()
+{
+  f32 level = 0.25f;
+  char first = level * 200.0f;
+  char second = 0;
+  second = level * 100.0f;
+  i32 sum = low(level * 80.0f);
+  u8 pixel[2];
+  pixel[0] = char(level * 160.0f);
+  pixel[1] = u8(level * 1000.0f);
+  char third = char(i32(level * 1000.0f));
+  char fourth = char(u8(level * 1000.0f));
+  std::println(i32(first), " ", i32(second), " ", sum, " ", i32(half(42.0f)), " ", pixel[0], " ", pixel[1]);
+  std::println(third == fourth);
+  return 0;
+}
