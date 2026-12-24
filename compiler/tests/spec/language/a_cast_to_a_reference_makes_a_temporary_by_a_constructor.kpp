@@ -1,0 +1,74 @@
+// spec: static_cast<const T&>(x) and (const T&)x where T is made of x by a constructor or a conversion function: a temporary, initialized as a parameter is ([expr.static.cast] 4, [dcl.init.ref] 5.4.1), which a reference bound to the cast keeps; clang prints the same (g++ ends the ones of a base's and a member's references with their declaration)
+// found by Blender's abseil (str_cat.cc: static_cast<const AlphaNum&>(...)), and the C cast, which read the bytes of x as a T
+struct Alone
+{
+  i32 c = 3;
+};
+
+struct Base
+{
+  i32 b = 1;
+};
+
+struct Made : Base
+{
+  i32 m = 5;
+
+  implicit Made(const Alone &from) : m(from.c * 10) { this.b = this.m + 1; }
+  implicit Made(i32 from) : m(from * 100) { this.b = this.m + 1; }
+  ~Made() { std::println("gone ", this.m); }
+
+  i32 get() const { return this.m; }
+};
+
+i32 seen(const Made &made) { return made.m; }
+i32 taken(Made &&made) { return made.m; }
+i32 valued(Made made) { return made.m; }
+i32 at(const Made *made) { return made->m; }
+
+template<typename T, typename U>
+i32 through(const U &given) { return static_cast<const T &>(given).get(); }
+
+const Made &lasting()
+{
+  static const Made &made = static_cast<const Made &>(6);
+  return made;
+}
+
+const Base &lastingBase()
+{
+  static const Base &base = static_cast<const Made &>(7);
+  return base;
+}
+
+i32 main()
+{
+  Alone alone;
+  i32 five = 5;
+  std::println("static ", static_cast<const Made &>(alone).m);
+  std::println("called ", static_cast<const Made &>(five).get());
+  std::println("seen ", seen(static_cast<const Made &>(alone)));
+  std::println("taken ", taken(static_cast<Made &&>(alone)));
+  i32 copied = valued(static_cast<const Made &>(1)); // (a parameter ends with the call or with its full expression)
+  std::println("valued ", copied);
+  std::println("C's ", ((const Made &)alone).m);
+  std::println("C's rvalue ", ((Made &&)five).m);
+  std::println("address ", at(&(const Made &)alone));
+  std::println("through ", through<Made>(alone));
+  std::println("through ", through<Made>(9));
+  {
+    const Made &kept = static_cast<const Made &>(alone);
+    Made &&moved = static_cast<Made &&>(2);
+    std::println("kept ", kept.m, " ", moved.m);
+  }
+  {
+    // (as clang keeps them; g++ ends these two temporaries with their declarations)
+    const Base &base = static_cast<const Made &>(4);
+    const i32 &part = static_cast<const Made &>(8).m;
+    std::println("kept for a part ", base.b, " ", part);
+  }
+  std::println("lasting ", lasting().m);
+  std::println("again ", lasting().m, " ", lastingBase().b);
+  std::println(static_cast<const std::String &>("a text").size(), " ", static_cast<const std::Function<i32()> &>([] { return 4; })());
+  return 0;
+}
