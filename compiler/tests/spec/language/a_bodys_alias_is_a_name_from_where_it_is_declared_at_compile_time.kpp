@@ -1,0 +1,47 @@
+// spec: an alias that a function's body declares is a name from there to its block's end, not in the parameters, the result or the lines before it, in a constant as at run time ([basic.scope.pdecl], [basic.scope.block])
+// found by reading how the evaluator runs an explicit specialization's body: every alias of a body held for all of it, silently
+using Unit = u8;
+constexpr i32 above(i32 x) { Unit a = Unit(x); using Unit = i64; Unit b = Unit(x); return i32(a) * 1000 + i32(b); }
+constexpr i32 sizes() { i32 before = sizeof(Unit); using Unit = i64; return before * 10 + i32(sizeof(Unit)); }
+constexpr Unit narrowed(Unit x) { using Unit = i64; Unit y = 1; return u8(x + (y - 1)); }
+constexpr i32 blocks(i32 x)
+{
+  i32 sum = 0;
+  {
+    using Unit = i64;
+    Unit wide = x;
+    sum += i32(wide);
+  }
+  Unit narrow = Unit(x);
+  return sum * 1000 + narrow;
+}
+constexpr i32 loop(i32 x)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+  {
+    Unit narrow = Unit(x);
+    using Unit = i64;
+    Unit wide = x;
+    sum = sum * 1000 + narrow + i32(wide);
+  }
+  return sum;
+}
+
+struct Box
+{
+  using Unit = u8;
+  Unit v = 0;
+  constexpr Box(i32 x) : v(Unit(x + 300)) { using Unit = i64; Unit more = x; this.v += u8(more); }
+  constexpr i32 get(i32 x) const { Unit a = Unit(x); using Unit = i64; Unit b = x; return i32(a) * 1000 + i32(b) + this.v; }
+  static constexpr i32 size() { using Unit = i64; return sizeof(Unit) + sizeof(Box::Unit); }
+};
+
+constexpr i32 a = above(299), b = sizes(), c = narrowed(43), d = blocks(299), e = loop(299), f = Box(1).v, g = Box(1).get(299), h = Box::size();
+
+i32 main()
+{
+  std::println(a, " ", b, " ", c, " ", d, " ", e, " ", f, " ", g, " ", h);
+  std::println(above(299), " ", sizes(), " ", i32(narrowed(43)), " ", blocks(299), " ", loop(299), " ", i32(Box(1).v), " ", Box(1).get(299), " ", Box::size());
+  return 0;
+}

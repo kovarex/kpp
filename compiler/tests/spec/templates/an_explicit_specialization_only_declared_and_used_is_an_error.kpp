@@ -1,0 +1,26 @@
+// spec: an explicit specialization that is declared stands for the template with its arguments, also where the program has no body of it: a use is an error, never the template's own body ([temp.expl.spec] 7, [basic.def.odr])
+// found by reading how the evaluator finds a specialization's body: the template's own ran, silently
+// error: an_explicit_specialization_only_declared_and_used_is_an_error.kpp:22: error: the constexpr variable inConstant is no constant: a call to width, whose body the program does not have
+// error: an_explicit_specialization_only_declared_and_used_is_an_error.kpp:10: error: width is used, but no definition of it was found
+// error: an_explicit_specialization_only_declared_and_used_is_an_error.kpp:12: error: depth is used, but no definition of it was found
+// error: an_explicit_specialization_only_declared_and_used_is_an_error.kpp:14: error: Plain::value is used, but no definition of it was found
+// error: an_explicit_specialization_only_declared_and_used_is_an_error.kpp:20: error: Box::value is used, but no definition of it was found
+// error: an_explicit_specialization_only_declared_and_used_is_an_error.kpp:21: error: Box::other is used, but no definition of it was found
+template<typename T> constexpr i32 width() { return 1; }
+template<> constexpr i32 width<i32>();
+template<typename T> i32 depth() { return 1; }
+template<> i32 depth<i32>();
+struct Plain { template<typename T> static i32 value() { return 1; } };
+template<> i32 Plain::value<i32>();
+template<typename T> struct Box
+{
+  static i32 value() { return 1; }
+  template<typename U> static i32 other() { return 1; }
+};
+template<> i32 Box<i32>::value();
+template<> template<> i32 Box<i32>::other<f64>();
+constexpr i32 inConstant = width<i32>();
+i32 main()
+{
+  return width<i32>() + depth<i32>() + Plain::value<i32>() + Box<i32>::value() + Box<i32>::other<f64>() + inConstant;
+}

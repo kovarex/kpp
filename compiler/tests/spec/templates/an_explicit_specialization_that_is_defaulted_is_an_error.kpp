@@ -1,0 +1,14 @@
+// spec: `template<> Gauge<i32>::Gauge() = default;` defaults that instance's constructor alone, which kpp does not do yet: an error at it, never every instance's
+// found by reading how the evaluator finds a specialization's body: the f64's constructor was defaulted too, silently
+// error: an_explicit_specialization_that_is_defaulted_is_an_error.kpp:10: error: an explicit specialization of Gauge::Gauge that is defaulted is not supported yet: write its body
+template<typename T> struct Gauge
+{
+  i32 value = 1;
+  Gauge();
+};
+template<typename T> Gauge<T>::Gauge() : value(5) {}
+template<> Gauge<i32>::Gauge() = default;
+i32 main()
+{
+  return Gauge<f64>().value;
+}

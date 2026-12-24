@@ -457,9 +457,12 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
           objectCandidates.push_back({f, scope}); // `Pair<int, Mode> five(a, m);`: decided by finishIndex
         }
       }
-      else if (f->name.parts.size() > 1 && (f->body || (f->flags & (DF_Default | DF_Delete))))
+      else if (f->name.parts.size() > 1 && (f->body || (f->flags & (DF_Default | DF_Delete)) ||
+                                            ((f->flags & DF_Specialization) && f->isTemplate && f->templateParams.empty() && f->objectArgs.empty())))
       {
-        // An out-of-line definition, `Flow::~Flow() = default;` included: attached to its class by finishIndex.
+        // An out-of-line definition, `Flow::~Flow() = default;` included, or an explicit specialization that is only declared,
+        // in whose place the template's member never runs (`template<> i32 Box<i32>::size();`, defined nowhere: until
+        // 2026-12-23 it was, silently): attached to its class by finishIndex.
         std::lock_guard lock(deferredMutex);
         deferredFunctions.push_back({f, scope});
       }

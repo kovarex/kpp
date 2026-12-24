@@ -1,0 +1,31 @@
+// spec: a call that an explicit specialization declared `= delete` stands for is an error, and one that another instance's stands for is not ([dcl.fct.def.delete], [temp.expl.spec])
+// found by reading how the evaluator finds a specialization's body: the template's own ran, silently
+// error: a_call_to_a_deleted_explicit_specialization_is_an_error.kpp:22: error: codegen does not support a call to the deleted function Box::Box yet (in constructed())
+// error: a_call_to_a_deleted_explicit_specialization_is_an_error.kpp:23: error: codegen does not support a call to the deleted function Box::get yet (in member())
+// error: a_call_to_a_deleted_explicit_specialization_is_an_error.kpp:24: error: codegen does not support a call to the deleted function Box::value yet (in ofClass())
+// error: a_call_to_a_deleted_explicit_specialization_is_an_error.kpp:25: error: codegen does not support a call to the deleted function Box::other yet (in ofTemplate())
+// error: a_call_to_a_deleted_explicit_specialization_is_an_error.kpp:26: error: codegen does not support a call to the deleted function depth yet (in free())
+template<typename T> struct Box
+{
+  i32 x;
+  Box() : x(1) {}
+  i32 get() { return 1; }
+  static i32 value() { return 2; }
+  template<typename U> i32 other() { return 3; }
+};
+template<> Box<i32>::Box() = delete;
+template<> i32 Box<i64>::get() = delete;
+template<> i32 Box<i64>::value() = delete;
+template<> template<> i32 Box<i64>::other<i32>() = delete;
+template<typename T> i32 depth() { return 4; }
+template<> i32 depth<i32>() = delete;
+i32 constructed() { Box<i32> b; return b.x; }
+i32 member() { Box<i64> b; return b.get(); }
+i32 ofClass() { return Box<i64>::value(); }
+i32 ofTemplate() { Box<i64> b; return b.other<i32>(); }
+i32 free() { return depth<i32>(); }
+i32 main()
+{
+  Box<f32> b;
+  return constructed() + member() + ofClass() + ofTemplate() + free() + b.get() + Box<f32>::value() + b.other<i32>() + Box<i64>().other<u8>() + depth<u8>();
+}

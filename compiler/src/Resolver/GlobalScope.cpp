@@ -753,7 +753,22 @@ void GlobalScope::finishIndex()
         }
       }
     if (Impl::isMemberSpecialization(f) || f->name.last().hasTemplateArgs || ((f->flags & DF_Specialization) && f->templateParams.empty()))
-      continue; // `template<> R Button<RecipeID>::f()`, `template<> T* Pool::get()`: matched by their arguments
+    {
+      // `template<> R Button<RecipeID>::f()`, `template<> T* Pool::get()`: matched by their arguments
+      // (a member defaulted for one instance alone: which members of a class are defaulted is asked of its declarations. Until
+      // 2026-12-23 every instance's was, silently: `template<> Gauge<i32>::Gauge() = default;` took the f64's constructor.)
+      if ((f->flags & DF_Default) && !f->body)
+      {
+        Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
+        impl->reportCheckerError(f->file, f->token, "an explicit specialization of " + writtenName(f) + " that is defaulted is not supported yet: write its body");
+      }
+      // (until 2026-12-23 one of no member was dropped, silently: every instance ran the class template's own)
+      else if (Impl::isExplicitSpecialization(f) && !impl->specializesMember(f))
+        impl->reportCheckerError(f->file, f->token,
+                                 "an explicit specialization of " + writtenName(f) + " (`template<>`), but no member of " + writtenName(impl->owningClassOf(f)) +
+                                   " has its name and its type");
+      continue;
+    }
     Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
     if (impl->declarationOfDefinition(f))
       continue;
@@ -2480,10 +2495,12 @@ Decl* GlobalScope::definitionOf(Decl* d, const TemplateArgs& classArgs)
     for (auto& [p, t] : classArgs.pairs)
       s.pairs.push_back({p, t});
     const Ty* ft = nullptr;
-    FunctionDecl* declared = nullptr; // a specialisation declared without its body (`template<> void Buffer<Update>::f();`)
+    FunctionDecl* declared = nullptr; // a specialisation without a body: only declared (`template<> void Buffer<Update>::f();`), or deleted
     for (FunctionDecl* candidate : cls->ownScope->outOfLineMembers)
     {
-      if (!Impl::isMemberSpecialization(candidate) || impl->functionSymbol(candidate->name) != symbol)
+      // (of the function for the same objects: until 2026-12-23 the specialization of `at() const` ran for `at()` too, and
+      // one of `to() &&` for `to() &`, silently)
+      if (!Impl::isMemberSpecialization(candidate) || impl->functionSymbol(candidate->name) != symbol || !Impl::sameObjects(candidate, f))
         continue;
       Impl::TokenScope tokenScope(candidate->file ? candidate->file->tokens : nullptr, candidate->file ? candidate->file->text : std::string_view());
       const Ty* written = impl->specializedClassOf(candidate);
@@ -2496,7 +2513,7 @@ Decl* GlobalScope::definitionOf(Decl* d, const TemplateArgs& classArgs)
       if (!same)
         continue;
       if (!ft)
-        ft = impl->substitute(impl->declaredTypeOf(f, nullptr, 0), s);
+        ft = impl->declaredTypeOf(f, &s, 0); // (its text under the arguments: a `Conditional<sizeof(T) == 4, u32, u64>` is decided)
       // Its type read for the instance it specialises (`Nanoseconds Item::*` with the class's
       // `using Item = T;`), as the template's member's is.
       if (impl->declaredTypeOf(candidate, &ws, 0) != ft && impl->declaredTypeOf(candidate, nullptr, 0) != ft)
@@ -2617,7 +2634,8 @@ Decl* GlobalScope::definitionOf(Decl* d)
           const Ty* type = impl->declaredTypeOf(f, &args, 0);
           for (FunctionDecl* candidate : cls->ownScope->outOfLineMembers)
           {
-            if (!candidate->body || !Impl::isMemberSpecialization(candidate) || impl->functionSymbol(candidate->name) != symbol)
+            if (!candidate->body || !Impl::isMemberSpecialization(candidate) || impl->functionSymbol(candidate->name) != symbol ||
+                !Impl::sameObjects(candidate, f))
               continue;
             Impl::TokenScope candidateTokens(candidate->file ? candidate->file->tokens : nullptr, candidate->file ? candidate->file->text : std::string_view());
             if (impl->specializedClassOf(candidate) == instance && impl->declaredTypeOf(candidate, &args, 0) == type)
@@ -2631,8 +2649,8 @@ Decl* GlobalScope::definitionOf(Decl* d)
       // the parameters and the method's constness decide.
       auto matches = [&](FunctionDecl* candidate)
       {
-        if (candidate->refQualifier != f->refQualifier || (candidate->flags & (DF_Const | DF_Volatile)) != (f->flags & (DF_Const | DF_Volatile)))
-          return false; // (`int Box::out() &` and `int Box::out() &&`: two functions, as with const and volatile)
+        if (!Impl::sameObjects(candidate, f))
+          return false;
         const Ty* ct = impl->typeAs(candidate, f);
         if (ct == ft)
           return impl->definesDeclaration(candidate, f, cls);
@@ -3052,7 +3070,7 @@ static auto inExpressionContext(Impl* impl, Expr* e, ParsedFile* file, Decl* con
   if (impl->instanceSubstOf(context))
     s = impl->withInstanceSubst(context, &s);
   for (const Subst::Pair& p : s.pairs)
-    if (p.param && p.param->kind == NodeKind::TemplateParamDecl && !dc.params.find(static_cast<TemplateParamDecl*>(p.param)->name))
+    if (Impl::namedIn(p.param, context) && !dc.params.find(static_cast<TemplateParamDecl*>(p.param)->name))
       dc.params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
   if (inContext)
     impl->collectLambdaBodyAliases(context, e->token, dc.params); // (in a lambda's body, the closure as the context)
@@ -3193,7 +3211,7 @@ auto GlobalScope::withTypeContextOf(Node* t, Decl* context, const TemplateArgs& 
   // A parameter args binds that context does not declare: a for constexpr variable
   // (`sizeof(E)` in `for constexpr (typename E : types<A, B>)`), found by its name too.
   for (const Subst::Pair& p : s.pairs)
-    if (p.param && p.param->kind == NodeKind::TemplateParamDecl && !dc.params.find(static_cast<TemplateParamDecl*>(p.param)->name))
+    if (Impl::namedIn(p.param, context) && !dc.params.find(static_cast<TemplateParamDecl*>(p.param)->name))
       dc.params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
   if (t)
     impl->collectLambdaBodyAliases(context, t->token, dc.params); // innermost: they hide the function's

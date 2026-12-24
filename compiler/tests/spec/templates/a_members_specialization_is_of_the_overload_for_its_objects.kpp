@@ -1,0 +1,30 @@
+// spec: an explicit specialization of a member function is the one of the overload with its const, volatile and ref-qualifier ([temp.expl.spec] 17, [over.load] 2)
+// found by reading definitionOf for fast_float's members: the specialization of at() const ran for at() too, silently
+template<typename T> struct B
+{
+  constexpr i32 at() { return 1; }
+  constexpr i32 at() const { return 2; }
+  constexpr i32 to() & { return 3; }
+  constexpr i32 to() && { return 4; }
+  template<typename U> constexpr i32 m() { return 5; }
+  template<typename U> constexpr i32 m() const { return 6; }
+};
+template<> constexpr i32 B<i32>::at() const { return 20; }
+template<> constexpr i32 B<i32>::to() && { return 40; }
+template<> template<> constexpr i32 B<i32>::m<f32>() const { return 60; }
+template<typename T> constexpr i32 all()
+{
+  B<T> b;
+  const B<T> c;
+  return b.at() * 1000000 + c.at() * 10000 + b.to() * 1000 + B<T>().to() * 10 + b.template m<f32>();
+}
+constexpr i32 s = all<i32>(), t = all<f32>();
+i32 main()
+{
+  B<i32> b;
+  const B<i32> c;
+  std::println(b.at(), " ", c.at(), " ", b.to(), " ", B<i32>().to(), " ", b.m<f32>(), " ", c.m<f32>());
+  std::println(s, " ", all<i32>());
+  std::println(t, " ", all<f32>());
+  return 0;
+}

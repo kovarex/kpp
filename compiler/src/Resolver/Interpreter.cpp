@@ -718,24 +718,6 @@ auto GlobalScope::Impl::constCondition(Expr* e, const TypeContext& ctx, int dept
   return constTruthOf(e, ctx, depth);
 }
 
-// A function body's own aliases, `using Checker = TCheckFormatString<CharType, Ts...>;` and `typedef int T;` among its
-// statements: names of the context its body runs in, where a qualified name finds them (`Checker::Check(...)`, Unreal's
-// format check; the class's arguments were lost and the call no constant).
-static void pushLocalAliases(const Stmt* body, LocalStack& names)
-{
-  if (!body || body->kind != NodeKind::BlockStmt)
-    return;
-  for (const Stmt* s : static_cast<const BlockStmt*>(body)->stmts)
-    if (s && s->kind == NodeKind::DeclStmt)
-      for (Decl* d : static_cast<const DeclStmt*>(s)->decls)
-      {
-        if (d->kind == NodeKind::UsingAliasDecl)
-          names.push(static_cast<UsingAliasDecl*>(d)->name, d);
-        else if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef) && static_cast<VariableDecl*>(d)->name.parts.size() == 1)
-          names.push(static_cast<VariableDecl*>(d)->name.last().symbol, d);
-      }
-}
-
 auto GlobalScope::Impl::constConverted(std::optional<ConstValue> v, const Ty* t) -> std::optional<ConstValue>
 {
   if (!v || !t)
@@ -3920,7 +3902,6 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   for (Decl* p : effectiveParams(f->parent && f->parent->kind == NodeKind::ClassDecl ? f->parent : nullptr))
     if (!bound.find(p))
       return std::nullopt; // a member of a class template named with no instance
-  pushLocalAliases(f->body ? f->body : (constDefinition(f) ? constDefinition(f)->body : nullptr), params);
   TypeContext fctx = contextOf(f, params, bound.empty() ? nullptr : &bound);
   // `size()` called in a member function: on the same object, whose changes stay.
   std::optional<ConstPlace> self = f->parent && f->parent->kind == NodeKind::ClassDecl && !(f->flags & (DF_Static | DF_Constructor)) ? constThisPlace(ctx)
@@ -4201,7 +4182,6 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
     }
   if (!f->templateParams.empty() && !constBindTemplate(f, given, c, values, ctx, depth, bound, params, &categories, &elementTypes))
     return std::nullopt; // a member function template (`emplace_back(Args&&...)`, `value_or(U&&)`): its own parameters deduced
-  pushLocalAliases(f->body ? f->body : (constDefinition(f) ? constDefinition(f)->body : nullptr), params);
   TypeContext fctx = contextOf(f, params, bound.empty() ? nullptr : &bound);
   if (held && !held->isObject())
     held.reset();
@@ -4588,7 +4568,9 @@ auto GlobalScope::Impl::constNoBody(FunctionDecl* f) -> std::optional<ConstValue
 {
   if (constWhy().empty() && f && !f->name.empty())
     constWhy() = "a call to " + std::string(symbols.name(functionSymbol(f->name))) +
-                 ((f->file && f->file->isImported) || (f->flags & DF_ExternC) ? ", a C function, which has no body to run at compile time" : ", whose body the program does not have");
+                 ((f->file && f->file->isImported) || (f->flags & DF_ExternC) ? ", a C function, which has no body to run at compile time"
+                  : f->flags & DF_Delete                                      ? ", which is deleted"
+                                                                              : ", whose body the program does not have");
   return std::nullopt;
 }
 
@@ -4599,22 +4581,43 @@ auto GlobalScope::Impl::constDefinition(FunctionDecl* f) -> FunctionDecl*
   Decl* cls = f->parent && f->parent->kind == NodeKind::ClassDecl ? f->parent : nullptr;
   if (f->name.empty() || (f->flags & DF_Delete) || (f->file && f->file->isImported))
     return nullptr;
+  const uint32_t symbol = functionSymbol(f->name);
   if (!cls)
   {
     // A free function declared before the declaration with its body (abseil's `constexpr Duration FromInt64(int64_t v,
     // std::ratio<60>);`; until 2026-12-22 a call of one was no constant, "whose body the program does not have").
     Decl* def = outer->definitionOf(f);
-    return def && def->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(def)->body ? static_cast<FunctionDecl*>(def) : nullptr;
+    if (def && def->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(def)->body)
+      return static_cast<FunctionDecl*>(def);
   }
-  if (!cls->ownScope)
-    return nullptr;
-  uint32_t symbol = functionSymbol(f->name);
-  const Ty* ft = matchedType(f);
-  for (FunctionDecl* candidate : cls->ownScope->outOfLineMembers)
-    if (candidate->body && functionSymbol(candidate->name) == symbol && !isMemberSpecialization(candidate) &&
-        isFunctionSpecialization(candidate) == isFunctionSpecialization(f) && typeAs(candidate, f) == ft && definesDeclaration(candidate, f, cls))
-      return candidate;
-  return nullptr;
+  else if (cls->ownScope)
+  {
+    const Ty* ft = matchedType(f);
+    for (FunctionDecl* candidate : cls->ownScope->outOfLineMembers)
+      if (candidate->body && functionSymbol(candidate->name) == symbol && !isMemberSpecialization(candidate) &&
+          isFunctionSpecialization(candidate) == isFunctionSpecialization(f) && typeAs(candidate, f) == ft && definesDeclaration(candidate, f, cls))
+        return candidate;
+  }
+  // Defined by explicit specializations alone, each for its arguments: `static constexpr i32 bits();` of a class template beside
+  // `template<> constexpr i32 Format<f32>::bits() { return 23; }`. Until 2026-12-23 a call of one was no constant (fast_float's
+  // binary_format: "a call to mantissa_explicit_bits, whose body the program does not have").
+  FunctionDecl* specialized = nullptr;
+  auto consider = [&](Decl* d)
+  {
+    auto* g = d && d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
+    if (!specialized && g && g->body && functionSymbol(g->name) == symbol && withinAudienceOf(f, g) &&
+        (f->templateParams.empty() ? isMemberSpecialization(g) : isFunctionSpecialization(g)))
+      specialized = g;
+  };
+  if (!isExplicitSpecialization(f))
+  {
+    if (!f->templateParams.empty())
+      forEachDeclarationOf(f, symbol, consider);
+    if (cls && cls->ownScope)
+      for (FunctionDecl* m : cls->ownScope->outOfLineMembers)
+        consider(m);
+  }
+  return specialized;
 }
 
 auto GlobalScope::Impl::constNameDefinitionParameters(FunctionDecl* f, FunctionDecl* def, TypeContext& fctx, std::optional<LocalStack>& locals, Subst& arguments) -> void
@@ -4637,6 +4640,17 @@ auto GlobalScope::Impl::constNameDefinitionParameters(FunctionDecl* f, FunctionD
   }
   fctx.locals = &*locals;
   fctx.subst = &arguments;
+}
+
+auto GlobalScope::Impl::constNamesOfSpecialization(FunctionDecl* spec, TypeContext& fctx, std::optional<LocalStack>& locals) -> void
+{
+  locals = namesAround(spec);
+  fctx.locals = &*locals;
+  if (spec->file)
+  {
+    fctx.tokens = spec->file->tokens;
+    fctx.text = spec->file->text;
+  }
 }
 
 auto GlobalScope::Impl::constCallOn(FunctionDecl* f, const Subst& subst, const std::vector<ConstValue>& args, std::optional<ConstValue>* self, int depth, const ConstPlace* selfPlace, const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories, std::optional<ConstPlace>* returnPlace) -> std::optional<ConstValue>
@@ -6395,8 +6409,11 @@ auto GlobalScope::Impl::constEmpty(const Ty* t, bool zero, int depth, const Cons
     if (!element)
       return std::nullopt;
     std::vector<ConstValue> elements(t->count, *element);
-    // (each has temporaries of its own that its members refer to: `Holder list[2]{};` of a `const Text& text = Text(1);`)
-    for (size_t i = 1; i < elements.size() && constTempCount() != temporaries; ++i)
+    // (one run makes them all, but where an element holds memory of the evaluation or has temporaries that its members refer
+    // to, which are each one's own: until 2026-12-23 the elements of `String names[2];` shared one block, "memory freed twice";
+    // `Holder list[2]{};` of a `const Text& text = Text(1);`)
+    const bool eachOwn = constTempCount() != temporaries || constHeldStorage(*element);
+    for (size_t i = 1; eachOwn && i < elements.size(); ++i)
     {
       element = constKeeping(told, [&] { return constEmpty(t->inner, zero, depth + 1); });
       if (!element)
@@ -10728,7 +10745,6 @@ auto GlobalScope::Impl::constCallThrough(const ConstValue& fn, CallExpr* c, cons
   LocalStack params = namesAround(f);
   for (const Subst::Pair& p : bound.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
-  pushLocalAliases(f->body ? f->body : (constDefinition(f) ? constDefinition(f)->body : nullptr), params);
   TypeContext fctx = contextOf(f, params, bound.empty() ? nullptr : &bound);
   return constRun(f, values, fctx, depth, nullptr, &places, &categories, nullptr, returnPlace);
 }
@@ -10984,7 +11000,7 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
     // Declared in the class, defined after it (`Rectangle::Rectangle(int x, ...)`): that body;
     // defined nowhere the evaluator sees, no constant (never the members' defaults).
     FunctionDecl* def = constDefinition(ctor);
-    if (!def || def->params.size() != ctor->params.size())
+    if (!def || (def->params.size() != ctor->params.size() && !isExplicitSpecialization(def)))
       return std::nullopt;
     return constRunConstructor(def, t, args, depth, own, ctor, places, target, categories);
   }
@@ -11010,21 +11026,29 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
   LocalStack params = namesAround(declared ? declared : ctor);
   for (const Subst::Pair& p : subst.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
-  pushLocalAliases(ctor->body, params);
   TypeContext fctx = contextOf(declared ? declared : ctor, params, subst.empty() ? nullptr : &subst, ctor);
   LocalStack declaredParams = params;
   TypeContext declaredCtx = contextOf(declared ? declared : ctor, declaredParams, fctx.subst); // (the default arguments written in the class)
   // A class template's constructor: its instance's (constInstanceBody; as constRunCall asks for it).
   FunctionDecl* const definition = ctor;
-  FunctionDecl* const asked = declared && !declared->templateParams.empty() ? declared : ctor;
-  if (FunctionDecl* instance = constInstanceBody(asked, fctx.subst); instance != asked)
+  const bool specialized = declared && isExplicitSpecialization(ctor); // (as in constRunCall)
+  FunctionDecl* const asked = declared && (!declared->templateParams.empty() || specialized) ? declared : ctor;
+  FunctionDecl* const instance = constInstanceBody(asked, fctx.subst);
+  if (!instance || (specialized && instance == asked))
   {
-    ranBody(definition);
+    FunctionDecl* none = fctx.subst ? specializationRun(asked, *fctx.subst, nullptr) : nullptr;
+    return constNoBody(none ? none : asked);
+  }
+  if (instance != asked)
+  {
+    ranBody(specialized ? instance : definition);
     ctor = instance;
   }
   std::optional<LocalStack> ofDefinition;
   Subst definitionArguments;
-  if (declared)
+  if (!isExplicitSpecialization(asked) && isExplicitSpecialization(ctor))
+    constNamesOfSpecialization(ctor, fctx, ofDefinition);
+  else if (declared)
     constNameDefinitionParameters(declared, definition, fctx, ofDefinition, definitionArguments);
   std::vector<ConstBinding> env;
   ConstFrame frame(&env);
@@ -11035,7 +11059,9 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
   for (size_t i = 0; i < ctor->params.size(); ++i)
   {
     auto* p = static_cast<ParamDecl*>(ctor->params[i]);
-    Expr* defaultValue = p->defaultValue ? p->defaultValue : declared ? static_cast<ParamDecl*>(declared->params[i])->defaultValue : nullptr;
+    Expr* defaultValue = p->defaultValue                         ? p->defaultValue
+                         : declared && i < declared->params.size() ? static_cast<ParamDecl*>(declared->params[i])->defaultValue
+                                                                   : nullptr;
     if (p->isPack)
     {
       // `Holder(int, Args&&... args)`: the arguments from here on, as constRun binds them.
@@ -15146,22 +15172,33 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
   // A member function declared in the class and defined after it, and a free one declared before it is defined: the
   // definition's body and parameters, the declaration's default arguments.
   FunctionDecl* def = constDefinition(f);
-  if (!def || def->params.size() != f->params.size())
+  // (specialized: by explicit specializations alone, of which that is one, not the one for these arguments)
+  const bool specialized = def && !isExplicitSpecialization(f) && isExplicitSpecialization(def);
+  if (!def || (!specialized && def->params.size() != f->params.size()))
     return std::nullopt;
-  ranBody(def);
+  if (!specialized)
+    ranBody(def);
   // A template's function: its instance's, which runs too (ranBody: code generation's folding counts it as emitted, its
   // errors with it, as a constructor's instance's are in constRunBody; until 2026-12-01 a namespace-scope
   // `i32 g = narrowed<i32>(7);` folded built silently, `i8 s{y};` in its body unreported).
   // (a template so declared is asked for by the declaration, whose parameters the call's arguments are of: Walker's
   // instantiateFunction gives the definition's instance)
   FunctionDecl* const definition = def;
-  FunctionDecl* const written = f->templateParams.empty() ? def : f;
+  FunctionDecl* const written = f->templateParams.empty() && !specialized ? def : f;
   const Subst* const given = fctx.subst;
-  if (FunctionDecl* instance = constInstanceBody(written, given); instance != written)
+  FunctionDecl* const instance = constInstanceBody(written, given);
+  if (!instance || (specialized && instance == written))
+  {
+    // An explicit specialization for these arguments that is only declared, or deleted, or none where only others are defined.
+    FunctionDecl* none = given ? specializationRun(f, *given, nullptr) : nullptr;
+    return constNoBody(none ? none : f);
+  }
+  if (instance != written)
   {
     ranBody(instance);
     def = instance;
   }
+  const bool ofSpecialization = !isExplicitSpecialization(f) && isExplicitSpecialization(def);
   // The types of its parameters and of its result: an instance's are the same each time it runs (KnownInstanceBody).
   KnownInstanceBody::Signature signature;
   auto knownBody = [&]
@@ -15196,20 +15233,26 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
   // than its declaration's: the result's type and the default arguments written there are that one's.
   const TypeContext declared = fctx;
   std::optional<LocalStack> ofDefinition;
-  if (def->file && def->file != f->file)
-  {
-    ofDefinition = localsOf(fctx);
-    ofDefinition->writtenIn = def->file;
-    fctx.locals = &*ofDefinition;
-    fctx.tokens = def->file->tokens;
-    fctx.text = def->file->text;
-  }
   Subst definitionArguments;
-  constNameDefinitionParameters(f, definition, fctx, ofDefinition, definitionArguments);
+  if (ofSpecialization)
+    constNamesOfSpecialization(def, fctx, ofDefinition);
+  else
+  {
+    if (def->file && def->file != f->file)
+    {
+      ofDefinition = localsOf(fctx);
+      ofDefinition->writtenIn = def->file;
+      fctx.locals = &*ofDefinition;
+      fctx.tokens = def->file->tokens;
+      fctx.text = def->file->text;
+    }
+    constNameDefinitionParameters(f, definition, fctx, ofDefinition, definitionArguments);
+  }
   for (size_t i = 0; i < def->params.size(); ++i)
   {
     auto* p = static_cast<ParamDecl*>(def->params[i]);
-    Expr* defaultValue = p->defaultValue ? p->defaultValue : static_cast<ParamDecl*>(f->params[i])->defaultValue;
+    // (a specialization's parameters may be more than its template's, whose pack is several of them)
+    Expr* defaultValue = p->defaultValue ? p->defaultValue : i < f->params.size() ? static_cast<ParamDecl*>(f->params[i])->defaultValue : nullptr;
     if (p->isPack)
     {
       // `Args&&... args`: the arguments from here on, each converted to its element's type.
