@@ -1,0 +1,13 @@
+// cppinput: a C library's header without an extern "C" of its own, which its C++ includers read inside theirs, one of them in a namespace: its declarations keep C's linkage and stand in an extern "C" block of its own text (Blender's curve_fit_nd.h, whose functions were kpp's, which nothing defines)
+
+extern "C" {
+}
+
+i32 main()
+{
+  Word word = {4, 2.0f};
+  f32 measured = 0;
+  std::print(sorted::order("abc", "abd"), " ", sorted::order("b", "a"), " ", word_order("same", "same"), "\n");
+  std::print(word_weight(word, WORD_SHORT), " ", sorted::weighed(7), " ", i32(word_measure(word.length, &measured) + i32(measured)), "\n");
+  return 0;
+}

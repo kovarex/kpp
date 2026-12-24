@@ -3320,18 +3320,20 @@ namespace
   // as written and whether it is written <header>; the namespaces' names, outermost first (an inline one's after
   // `inline `); not known (known false) in a function's or a class's braces, in an unnamed namespace, in a linkage
   // block inside a namespace, or in a text whose braces do not add up, each #if group's branches leaving them alike.
+  // cLinkage: whether the innermost linkage block around it, in whatever namespaces, is `extern "C" {`; none without one.
   struct NamespacedInclude
   {
     std::string name;
     bool angled = false;
     std::vector<std::string> namespaces;
     bool known = true;
+    std::optional<bool> cLinkage;
   };
 
   std::vector<NamespacedInclude> namespacedIncludes(const std::string& text)
   {
-    // (the braces open: a namespace's, with its names, a linkage block's, `extern "C" {`, another block's, an unnamed
-    // namespace's)
+    // (the braces open: a namespace's, with its names, a linkage block's, `extern "C" {`, with its literal, another
+    // block's, an unnamed namespace's)
     enum class Brace
     {
       Namespace,
@@ -3357,6 +3359,7 @@ namespace
     bool namespaceNext = false, inlineNext = false, previousInline = false;
     std::vector<std::string> names; // (a namespace's, read after `namespace`)
     int externNext = 0;             // (`extern` read, 1, and its string literal, 2)
+    std::string linkage;            // (that literal)
     bool lineStart = true;
     CToken token;
     for (size_t i = 0; cppNextTextToken(text, i, lineStart, token);)
@@ -3398,15 +3401,16 @@ namespace
             NamespacedInclude include;
             include.name = line.substr(start + 1, close - start - 1);
             include.angled = line[start] == '<';
-            bool linkage = false;
             for (const Open& o : open)
               if (o.brace == Brace::Namespace)
                 include.namespaces.insert(include.namespaces.end(), o.names.begin(), o.names.end());
               else if (o.brace == Brace::Linkage)
-                linkage = true;
+                include.cLinkage = o.names.front() == "\"C\"";
               else
                 include.known = false;
-            if (linkage && !include.namespaces.empty())
+            if (!include.known)
+              include.cLinkage = false;
+            else if (include.cLinkage && !include.namespaces.empty())
               include.known = false;
             includes.push_back(std::move(include));
           }
@@ -3448,10 +3452,16 @@ namespace
       if (word == "extern")
         externNext = 1;
       else if (externNext == 1 && token.kind == CToken::Kind::Literal)
+      {
         externNext = 2;
+        linkage = text.substr(token.begin, token.end - token.begin);
+      }
       else if (c == '{')
       {
-        open.push_back({externNext == 2 ? Brace::Linkage : Brace::Block, {}});
+        if (externNext == 2)
+          open.push_back({Brace::Linkage, {linkage}});
+        else
+          open.push_back({Brace::Block, {}});
         externNext = 0;
       }
       else
@@ -3468,7 +3478,10 @@ namespace
     }
     if (!balanced || !open.empty() || !groups.empty())
       for (NamespacedInclude& include : includes)
+      {
         include.known = false;
+        include.cLinkage = false;
+      }
     return includes;
   }
 
@@ -3548,27 +3561,29 @@ namespace
 // that no text includes, or not known (namespacedIncludes), or names the header ambiguously (by its spelling, from its
 // text's directory, or the one text whose path ends with it; a line that names several texts is each one's, not known).
 // The namespace opens on a line of its own where the header's code starts (after its include guard's #define or its
-// `#pragma once`) and closes on one where the code ends (before its guard's #endif). Returns how many headers it wrote
-// so.
-int writeHeadersInTheirIncludersNamespace(const std::vector<std::filesystem::path>& paths, const std::vector<std::string*>& texts)
+// `#pragma once`) and closes on one where the code ends (before its guard's #endif).
+// So too the headers that every #include line of them reads inside a linkage block, `extern "C" {`, whatever namespaces are
+// around it: a C library's that knows nothing of C++, curve_fit_nd.h, whose functions were kpp's by their names until
+// 2026-12-23, "used, but no definition of it was found". Returns how many headers it wrote so.
+int writeHeadersInTheirIncludersBlocks(const std::vector<std::filesystem::path>& paths, const std::vector<std::string*>& texts)
 {
   size_t count = texts.size();
-  // (the texts' #include lines: first those of the texts that name a namespace, and the others' only where one of
-  // those is inside one)
+  // (the texts' #include lines: first those of the texts that name a namespace or C's linkage, and the others' only where
+  // one of those is inside one)
   std::vector<std::vector<NamespacedInclude>> includes(count);
+  auto mayOpenBlocks = [&](size_t k) { return texts[k]->find("namespace") != std::string::npos || texts[k]->find("\"C\"") != std::string::npos; };
   bool anyInside = false;
   for (size_t k = 0; k < count; ++k)
-    if (texts[k]->find("namespace") != std::string::npos && texts[k]->find("include") != std::string::npos)
+    if (mayOpenBlocks(k) && texts[k]->find("include") != std::string::npos)
     {
       includes[k] = namespacedIncludes(*texts[k]);
       for (const NamespacedInclude& include : includes[k])
-        anyInside = anyInside || !include.namespaces.empty();
+        anyInside = anyInside || !include.namespaces.empty() || include.cLinkage.value_or(false);
     }
   if (!anyInside)
     return 0;
   for (size_t k = 0; k < count; ++k)
-    if (texts[k]->find("namespace") == std::string::npos &&
-        (texts[k]->find("include") != std::string::npos || texts[k]->find("import") != std::string::npos))
+    if (!mayOpenBlocks(k) && (texts[k]->find("include") != std::string::npos || texts[k]->find("import") != std::string::npos))
       includes[k] = namespacedIncludes(*texts[k]);
   // (each #include line's texts: from its text's directory, else those whose path ends with it)
   std::map<std::string, size_t> byKey;
@@ -3587,7 +3602,7 @@ int writeHeadersInTheirIncludersNamespace(const std::vector<std::filesystem::pat
   {
     size_t includer;
     const NamespacedInclude* include;
-    bool known;
+    bool named; // (the line names this text alone)
   };
   std::vector<std::vector<Site>> sites(count);
   for (size_t k = 0; k < count; ++k)
@@ -3597,7 +3612,7 @@ int writeHeadersInTheirIncludersNamespace(const std::vector<std::filesystem::pat
         if (auto own = byKey.find(pathKeyOf(paths[k].parent_path() / include.name)); own != byKey.end())
         {
           if (own->second != k)
-            sites[own->second].push_back({k, &include, include.known});
+            sites[own->second].push_back({k, &include, true});
           continue;
         }
       std::string spelled = std::filesystem::path(include.name).lexically_normal().generic_string();
@@ -3615,7 +3630,7 @@ int writeHeadersInTheirIncludersNamespace(const std::vector<std::filesystem::pat
           found.push_back(j);
       for (size_t j : found)
         if (j != k)
-          sites[j].push_back({k, &include, include.known && found.size() == 1});
+          sites[j].push_back({k, &include, found.size() == 1});
     }
   // (each text's namespace, as its #include lines give it: none where no text includes it; not known, nullopt, where
   // they differ or one is not known, or where an include cycle reaches it again)
@@ -3635,7 +3650,7 @@ int writeHeadersInTheirIncludersNamespace(const std::vector<std::filesystem::pat
     bool first = true;
     for (const Site& site : sites[h])
     {
-      if (!site.known)
+      if (!site.named || !site.include->known)
       {
         found.reset();
         break;
@@ -3661,25 +3676,47 @@ int writeHeadersInTheirIncludersNamespace(const std::vector<std::filesystem::pat
     state[h] = 2;
     return namespaceOf[h];
   };
+  // (and whether every #include line of a text gives it C's linkage: not where no text includes it, or an include cycle
+  // reaches it again)
+  std::vector<std::optional<bool>> linkageOf(count);
+  std::function<bool(size_t)> cLinkage = [&](size_t h)
+  {
+    if (linkageOf[h])
+      return *linkageOf[h];
+    linkageOf[h] = false;
+    linkageOf[h] = !sites[h].empty() && std::all_of(sites[h].begin(), sites[h].end(), [&](const Site& site)
+    {
+      return site.named && (site.include->cLinkage ? *site.include->cLinkage : cLinkage(site.includer));
+    });
+    return *linkageOf[h];
+  };
   int written = 0;
   for (size_t h = 0; h < count; ++h)
   {
     if (sites[h].empty())
       continue;
     const std::optional<std::vector<std::string>>& names = find(h);
-    if (!names || names->empty())
+    const bool linkage = cLinkage(h);
+    if (!linkage && (!names || names->empty()))
       continue;
     std::string& text = *texts[h];
     std::string lineEnd = text.find("\r\n") != std::string::npos ? "\r\n" : "\n";
-    std::string opening, closing, qualified;
-    for (const std::string& name : *names)
+    std::string opening, closing, of;
+    if (names)
+      for (const std::string& name : *names)
+      {
+        opening += (opening.empty() ? "" : " ") + std::string(name.rfind("inline ", 0) == 0 ? "inline namespace " + name.substr(7) : "namespace " + name) + " {";
+        closing += closing.empty() ? "}" : " }";
+        of += (of.empty() ? "namespace " : "::") + (name.rfind("inline ", 0) == 0 ? name.substr(7) : name);
+      }
+    if (linkage)
     {
-      opening += (opening.empty() ? "" : " ") + std::string(name.rfind("inline ", 0) == 0 ? "inline namespace " + name.substr(7) : "namespace " + name) + " {";
+      opening += std::string(opening.empty() ? "" : " ") + "extern \"C\" {";
       closing += closing.empty() ? "}" : " }";
-      qualified += (qualified.empty() ? "" : "::") + (name.rfind("inline ", 0) == 0 ? name.substr(7) : name);
+      of = "extern \"C\"" + (of.empty() ? of : ", " + of);
     }
     auto [from, to] = headerCodeLines(text);
-    std::string closeLine = closing + "  // namespace " + qualified + lineEnd;
+    std::string closeLine = closing + "  // " + of + lineEnd;
     if (to > 0 && to == text.size() && text[to - 1] != '\n')
       closeLine = lineEnd + closeLine;
     text.insert(to, closeLine);
