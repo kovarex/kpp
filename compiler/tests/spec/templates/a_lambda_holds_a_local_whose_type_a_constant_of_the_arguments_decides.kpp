@@ -1,0 +1,54 @@
+// spec: a lambda that captures a local of a template's instance or of a generic lambda holds it with the type that a constant of the arguments decides (`using Kind = std::Conditional<sizeof(value) == 4, Whole, Real>;`), whatever a template elsewhere names its parameters
+// found by Blender's calculate_average_color ("codegen does not support sizeof <unknown> yet" with debug information)
+// kpp: --debug-info
+struct Whole { using Sum = i32; };
+struct Real { using Sum = f64; };
+template<typename T> struct SumOf;
+template<> struct SumOf<Whole> { using type = Whole; };
+template<> struct SumOf<Real> { using type = Real; };
+template<typename T> using TraitsOf = typename SumOf<T>::type;
+
+template<typename Kind, typename Traits>
+Traits::Sum twice(Kind x)
+{
+  return Traits::Sum(x + x);
+}
+
+template<typename F>
+void each(const F& f)
+{
+  for (i32 i = 0; i < 3; ++i)
+    f(i);
+}
+
+template<typename T>
+void ofTemplate(T value)
+{
+  using Kind = std::Conditional<sizeof(value) == 4, Whole, Real>;
+  using Traits = TraitsOf<Kind>;
+  using Sum = Traits::Sum;
+  Sum sums[3] = {0};
+  each([&](i32 i) { sums[i] += Sum(value) + Sum(i) / 2; });
+  const auto kept = [sums] { return sums[0] + sums[1] + sums[2]; };
+  std::println(kept(), " ", sizeof(kept));
+}
+
+i32 main()
+{
+  ofTemplate(1.5f);
+  ofTemplate(1.5);
+  const auto ofLambda = [](auto value)
+  {
+    using Kind = std::Conditional<sizeof(value) == 4, Whole, Real>;
+    using Traits = TraitsOf<Kind>;
+    using Sum = Traits::Sum;
+    Sum sums[3] = {0};
+    each([&](i32 i) { sums[i] += Sum(value) + Sum(i) / 2; });
+    const auto kept = [sums] { return sums[0] + sums[1] + sums[2]; };
+    std::println(kept(), " ", sizeof(kept));
+  };
+  ofLambda(2.5f);
+  ofLambda(2.5);
+  std::println(twice<f32, Whole>(1.75f), " ", twice<f32, Real>(1.75f));
+  return 0;
+}

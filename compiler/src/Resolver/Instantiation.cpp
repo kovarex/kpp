@@ -5029,18 +5029,18 @@ auto GlobalScope::Impl::containsAuto(const Ty* t) const -> bool
   return false;
 }
 
-auto GlobalScope::Impl::mentionsUnknown(const Ty* t, int depth) -> bool
+auto GlobalScope::Impl::mentionsUnknown(const Ty* t, int depth, bool drafts) -> bool
 {
   if (!t || depth > 16)
     return false;
-  if (!t->isKnown() || (t->kind == TyKind::Class && t->decl && (t->decl->attributes & ATTR_Draft)))
+  if (!t->isKnown() || (drafts && t->kind == TyKind::Class && t->decl && (t->decl->attributes & ATTR_Draft)))
     return true;
   if (t->isBraceList() && t->inner && t->inner->args.empty())
     return false; // (`{}`: a list of no elements, whose element's type is none)
-  if (mentionsUnknown(t->inner, depth + 1))
+  if (mentionsUnknown(t->inner, depth + 1, drafts))
     return true;
   for (const Ty* a : t->args)
-    if (mentionsUnknown(a, depth + 1))
+    if (mentionsUnknown(a, depth + 1, drafts))
       return true;
   return false;
 }
