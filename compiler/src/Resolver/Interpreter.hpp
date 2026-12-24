@@ -449,7 +449,7 @@
   // as one the expansion had two lengths).
   static bool constCallerArgumentStays(const Decl* param, const FunctionDecl* f);
   // pattern typed for element k of elementPacks (ctx.subst binding them whole), with runLocals in scope, as the code
-  // generator retypes it: a copy, the template's nodes untouched. pattern itself when the copy is not typed, null for one with a lambda.
+  // generator retypes it: a copy, the template's nodes untouched. Null, with a reason in constWhy, where it has no type.
   Expr* constPatternFor(Expr* pattern, const TypeContext& ctx, const LocalStack& runLocals, const std::vector<Decl*>& elementPacks, uint32_t k);
 
   // The types of what the arguments of a call initialize, one for each argument, a pack's elements too, where the function is known

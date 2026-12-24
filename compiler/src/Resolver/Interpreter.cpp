@@ -3022,11 +3022,13 @@ auto GlobalScope::Impl::constPatternFor(Expr* pattern, const TypeContext& ctx, c
     object = self->readOnly ? types.qualified(self->type, true, self->type->isVolatile) : self->type;
   Expr* typed = nullptr;
   const Ty* t = typeOfSignatureExpression(pattern, pctx, &typed, object);
-  if (t && t->isKnown() && typed)
+  // (Braces have no type of their own: `Pair all[] = {{P::made(), 7}...}`. Until 2026-12-24 they were then taken as the walk
+  // had left them, with the function of one element's P for every element, silently.)
+  if (typed && (pattern->kind == NodeKind::BraceInitExpr || (t && t->isKnown())))
     return typed;
-  bool lambda = false; // (whose nodes hold the last element's types: no constant, never that one's value)
-  forEachNode(pattern, [&](Node* n) { lambda = lambda || n->kind == NodeKind::LambdaExpr; });
-  return lambda ? nullptr : pattern;
+  if (constWhy().empty())
+    constWhy() = "the pattern of an expansion has no known type for one of its elements";
+  return nullptr;
 }
 
 auto GlobalScope::Impl::constOrderTells(Span<Expr*> args) -> bool
