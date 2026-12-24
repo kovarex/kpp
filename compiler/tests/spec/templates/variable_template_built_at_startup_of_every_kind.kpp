@@ -1,0 +1,83 @@
+// spec: a variable template built at the program's start may be an enumeration, a pointer to a function, a string, a vector, an object with virtual functions, an array of arrays, one in a namespace, one private to its file and a member of a plain class; one that is a reference refers to what its initializer gave
+i32 calls = 0;
+i32 next() { return ++calls; }
+
+// a class with virtual functions: its bytes are no constant data, its value is one
+class Shape
+{
+public:
+  constexpr Shape(i32 sides) : sides(sides) { }
+  virtual ~Shape() = default;
+  virtual i32 area() const { return this.sides * 10; }
+
+  i32 sides;
+};
+class Square : public Shape
+{
+public:
+  constexpr Square() : Shape(4) { }
+  i32 area() const override { return 16; }
+};
+class Plain
+{
+public:
+  constexpr Plain(i32 number) : number(number) { }
+  virtual i32 area() const { return this.number; }
+
+  i32 number;
+};
+template<typename T> Shape shape{i32(sizeof(T))};
+template<typename T> const Square square;
+template<typename T> Plain plain{i32(sizeof(T)) + 100};
+template<typename T> const Plain late{next()};
+template<typename T> const Shape* list[2] = {&shape<T>, &square<T>};
+
+// kinds
+enum class Color { red, green };
+Color pick() { return next() > 0 ? Color::green : Color::red; }
+template<typename T> Color color = pick();
+template<typename T> const Color fixedColor = Color::green;
+i32 twice(i32 x) { return x * 2; }
+i32 thrice(i32 x) { return x * 3; }
+i32 (*choose())(i32) { return next() > 0 ? thrice : twice; }
+template<typename T> i32 (*function)(i32) = choose();
+template<typename T> std::String text = std::String("text of ") << i32(sizeof(T));
+template<typename T> std::Vector<T> numbers = {T(1), T(2), T(3)};
+template<typename T> i32 none;
+template<typename T> i32 many[3];
+
+struct Counted
+{
+  Counted() : number(next()) { }
+
+  i32 number;
+};
+template<typename T> Counted counted[2][2];
+
+// one in a namespace, one private to this file, a member of a plain class
+namespace lib { template<typename T> i32 inside = next() * 0 + i32(sizeof(T)); }
+private template<typename T> i32 ownOne = next() * 0 + 3;
+struct Plainly { template<typename T> static inline i32 member = next() * 0 + 7; };
+
+template<typename T> i32& refer()
+{
+  static i32 kept = 20;
+  return kept;
+}
+template<typename T> i32& bound = refer<T>();
+
+template<typename T> i32 useAll()
+{
+  return shape<T>.area() + square<T>.area() + plain<T>.area();
+}
+
+i32 main()
+{
+  std::println(useAll<i32>(), " ", useAll<i64>(), " ", list<i8>[1]->area(), " ", list<i8>[0]->area(), " ", 0 < late<i32>.area());
+  std::println(color<i32> == Color::green, " ", fixedColor<i32> == Color::green, " ", function<i32>(5), " ", text<i64>, " ", numbers<i32>.size());
+  std::println(none<i32>, " ", many<i64>[2]);
+  std::println(0 < counted<i32>[1][1].number, " ", counted<i32>[0][1].number != counted<i32>[1][0].number);
+  std::println(lib::inside<i16>, " ", ownOne<i32>, " ", Plainly::member<i32>);
+  bound<i32> += 5;
+  std::println(refer<i32>(), " ", refer<i64>(), " ", &bound<i64> == &refer<i64>());
+}

@@ -84,6 +84,22 @@
     bool constantHasVptr = false;
 
     std::map<std::pair<Decl*, const Ty*>, std::string> globalCache; // globalFor's answers this emitter had
+    // How many globals of templates' instances, one inside the other, are being defined (globalForOnce, variableInstanceGlobal).
+    static inline thread_local int nestedInstanceGlobals = 0;
+    static constexpr int maxNestedInstanceGlobals = 1024;
+    struct InstanceNesting
+    {
+      explicit InstanceNesting(bool counts) : counted(counts), tooDeep(counts && nestedInstanceGlobals >= maxNestedInstanceGlobals)
+      {
+        nestedInstanceGlobals += counted;
+      }
+      ~InstanceNesting() { nestedInstanceGlobals -= counted; }
+      InstanceNesting(const InstanceNesting&) = delete;
+      InstanceNesting& operator=(const InstanceNesting&) = delete;
+
+      bool counted;
+      bool tooDeep;
+    };
     // A global's initializer evaluated before globalFor takes the shared lock (preEvaluateGlobal): the
     // values globalForOnce would compute, so that the evaluator, nearly all of a global's definition,
     // runs while the other emitters go on (it held the lock 6 of codegen's 9 s). Taken only for the

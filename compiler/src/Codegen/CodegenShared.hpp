@@ -319,6 +319,8 @@ namespace codegen
       std::optional<Startup> startupAt;
       GlobalBuild build;
       const Ty* classTy = nullptr; // (a class template's static member: the instance it is one of)
+      // (a variable template's object, v what defines it: the arguments that its type and its initializer have)
+      std::vector<std::pair<Decl*, const Ty*>> args;
     };
     // Folding's keys (foldInstances): 128 bits of a hash.
     struct FoldKey
@@ -576,13 +578,15 @@ namespace codegen
     std::unordered_map<const Ty*, NameWritten> namesWritten;
     // A variable template's object for some arguments (Emitter::variableTemplateObject: `@"isSmall<Holder>"`, defined in the
     // shared declarations by its first use), by its IR name: the variable template as it was named, the value's key in
-    // variableValues (empty: its fold took none), the type its definition gives it and the one its value is converted to, the
-    // types its name holds (its arguments, the class it is a member of: made for a lambda's closure, it goes with that,
-    // globalsGone), and its definition's text around the value. A server's build makes its definition again with the value
-    // asked again, and puts it in the kept one's place where it changed (rebuildModules, constantLines).
+    // variableValues (empty: its fold took none), the type its definition gives it and the one its value is converted to (null:
+    // zero, built at startup or by each thread, globalInits), the types its name holds (its arguments, the class it is a member
+    // of: made for a lambda's closure, it goes with that, globalsGone), and its definition's text around the value. A server's
+    // build makes its definition again with the value asked again, and puts it in the kept one's place where it changed
+    // (rebuildModules, constantLines).
     struct VariableObject
     {
       VariableDecl* v = nullptr;
+      VariableDecl* source = nullptr; // (what defines it: v, or a specialization)
       std::vector<const void*> key;
       const Ty* type = nullptr;
       const Ty* valueType = nullptr;

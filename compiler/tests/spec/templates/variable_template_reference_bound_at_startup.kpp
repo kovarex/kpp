@@ -1,0 +1,55 @@
+// spec: a variable template that is a reference is bound at the program's start where what it refers to is no constant (a function's result), and is that object; a variable template may name its own address in its initializer (a node that points at itself), in a constant and where it is built at the start
+// found writing templates/variable_template_built_at_startup: until 2026-12-23 the first was "codegen does not support a variable template built at startup", and `template<typename T> constexpr const void* self = &self<T>;` crashed the compiler, its definition inside itself without end
+i32 made = 0;
+
+i32& slot(i32 which)
+{
+  static i32 slots[3] = {7, 8, 9};
+  ++made;
+  return slots[which];
+}
+
+struct Big
+{
+  i32 value = 4;
+  i64 rest[4] = {1, 2, 3, 4};
+};
+
+const Big& stored()
+{
+  static const Big big;
+  return big;
+}
+
+template<typename T> const T& give()
+{
+  static const T kept = T(41);
+  return kept;
+}
+
+// references bound at startup
+template<i32 N> i32& bound = slot(N);
+template<typename T> const Big& big = stored();
+template<typename T> const T& given = give<T>();
+template<typename T> const Big& copied = Big();
+
+// one that holds its own address, in a constant and one built at startup
+template<typename T> constexpr const void* self = &self<T>;
+struct Node
+{
+  const Node* next;
+  i32 value;
+};
+template<typename T> constexpr Node ring = {&ring<T>, i32(sizeof(T))};
+template<typename T> Node loop = {&loop<T>, i32(sizeof(T))};
+template<typename T> Node late = {&late<T>, i32(sizeof(T)) + slot(0)};
+
+i32 main()
+{
+  bound<1> = 80;
+  std::println(slot(1), " ", bound<1>, " ", &bound<1> == &slot(1), " ", bound<2>);
+  std::println(&big<i32> == &stored(), " ", big<i32>.value, " ", big<i64>.rest[3]);
+  std::println(given<i32>, " ", &given<i64> == &give<i64>(), " ", copied<i32>.rest[2]);
+  std::println(self<i32> == &self<i32>, " ", ring<i64>.next->next->value, " ", loop<u8>.next->value);
+  std::println(late<i16>.next == &late<i16>, " ", late<i16>.value);
+}

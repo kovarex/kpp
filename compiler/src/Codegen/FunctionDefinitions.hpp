@@ -41,10 +41,9 @@
     void considerStartupGlobal(VariableDecl* v, std::vector<VariableDecl*>& out);
     // Whether d is the explicit specialization of a variable template (`template <> i32 counter<i64> = 5;`).
     static bool specializesVariableTemplate(const Decl* d);
-    // An error where the initializer of v, one, is no constant: a variable template built at startup is not supported yet,
-    // which where the code names one variableTemplateObject says. Until 2026-12-22 one that nothing named was never built,
-    // silently.
-    void requireConstantSpecialization(VariableDecl* v);
+    // Defines the object of v, one, where the program builds it at startup or destroys it at its end, whether anything names it
+    // or not, as any other global's.
+    void buildSpecialization(VariableDecl* v);
 
     // The static data members of class instance cls, and of the classes nested in it, that an explicit instantiation builds
     // at startup (`template struct Registry<int>;`, as C++ instantiates every member): those with an initializer that is no

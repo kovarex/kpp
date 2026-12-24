@@ -1,0 +1,59 @@
+// spec: a compile server's build after an edit that makes a variable template's initializer a constant, or one that was a constant none, prints what a build from scratch prints: its object is constant data, or built at the program's start
+//--- step: the program
+i32 calls = 0;
+
+i32 seed(i32 value)
+{
+  ++calls;
+  return value * 2;
+}
+
+template<typename T> i32 counter = seed(i32(sizeof(T)));
+template<typename T> i32 later = 10 + seed(i32(sizeof(T)));
+
+i32 main()
+{
+  counter<i32> += 1;
+  std::println(counter<i32>, " ", counter<i64>, " ", later<i8>, " ", calls);
+  return 0;
+}
+// expect: 9 16 12 3
+//--- step: the function that the initializers call is constant
+i32 calls = 0;
+
+i32 seed(i32 value)
+{
+  return value * 2;
+}
+
+template<typename T> i32 counter = seed(i32(sizeof(T)));
+template<typename T> i32 later = 10 + seed(i32(sizeof(T)));
+
+i32 main()
+{
+  counter<i32> += 1;
+  std::println(counter<i32>, " ", counter<i64>, " ", later<i8>, " ", calls);
+  return 0;
+}
+// expect: 9 16 12 0
+// log: is built at startup, and its initializer is a constant now), the program generated in full
+//--- step: and is none again
+i32 calls = 0;
+
+i32 seed(i32 value)
+{
+  ++calls;
+  return value * 2;
+}
+
+template<typename T> i32 counter = seed(i32(sizeof(T)));
+template<typename T> i32 later = 10 + seed(i32(sizeof(T)));
+
+i32 main()
+{
+  counter<i32> += 1;
+  std::println(counter<i32>, " ", counter<i64>, " ", later<i8>, " ", calls);
+  return 0;
+}
+// expect: 9 16 12 3
+// log: which cannot be made again), the program generated in full

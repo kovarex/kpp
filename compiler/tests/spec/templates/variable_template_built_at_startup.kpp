@@ -1,0 +1,63 @@
+// spec: a variable template whose initializer is no constant is built at the program's start, one object for each arguments, const or not, a number, a class object, an array, one that its class's or its elements' constructors make, a member of a class template: before main, once, whichever code names it, and destroyed at the end
+// found by Blender's blenlib: `template<typename T> inline const AnyTypeInfo info_for_inline = {.type = lookUp<T>()};` was "codegen does not support a variable template built at startup (counter) yet" until 2026-12-23, and `template<typename T> Loud pair[2];` of a class with a constructor was left zero, silently
+i32 calls = 0;
+
+i32 next(i32 value)
+{
+  ++calls;
+  return value;
+}
+
+i32 alive = 0;
+
+struct Loud
+{
+  Loud(i32 value) : value(next(value)) { ++alive; }
+  Loud() : Loud(9) { }
+  ~Loud()
+  {
+    if (--alive == 0)
+      std::println("the last one is gone");
+  }
+
+  i32 value;
+};
+
+struct Pair
+{
+  i32 first;
+  i32 second = 4;
+};
+
+template<typename T> i32 counter = next(i32(sizeof(T)));
+template<typename T> const i32 LIMIT = next(i32(sizeof(T))) * 100;
+template<typename T> auto deduced = next(3) * 1.5;
+template<typename T> Loud object{i32(sizeof(T))};
+template<typename T> const Loud fixed = Loud(i32(sizeof(T)) + 1);
+template<typename T> Loud plain;
+template<typename T> Loud pair[2];
+template<typename T> Pair braces = {next(i32(sizeof(T)))};
+template<typename T> i32 table[3] = {1, next(i32(sizeof(T))), 3};
+template<typename T> alignas(64) i32 aligned = next(5);
+
+template<typename T> struct Holder
+{
+  template<typename U> static inline i32 held = next(i32(sizeof(T) * 10 + sizeof(U)));
+};
+
+template<typename T> i32 sum()
+{
+  return (counter<T>) + LIMIT<T>;
+}
+
+i32 main()
+{
+  std::println(calls, " calls, ", alive, " objects");
+  std::println(counter<i32>, " ", counter<i64>, " ", LIMIT<i8>, " ", deduced<i32>);
+  counter<i32> += 50;
+  std::println(counter<i32>, " ", counter<i64>, " ", &counter<i32> == &counter<i32>, " ", &counter<i32> == &counter<i64>);
+  std::println(object<i32>.value, " ", fixed<i32>.value, " ", plain<i32>.value, " ", pair<i32>[0].value, " ", pair<i32>[1].value);
+  std::println(braces<i8>.first, " ", braces<i8>.second, " ", table<i16>[0], table<i16>[1], table<i16>[2]);
+  std::println(Holder<i32>::held<i8>, " ", Holder<i8>::held<i8>, " ", usize(&aligned<i32>) % 64);
+  std::println(sum<i8>(), " ", sum<i32>());
+}

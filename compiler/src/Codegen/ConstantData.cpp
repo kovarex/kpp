@@ -606,8 +606,13 @@ auto codegen::Emitter::addressConstant(const ConstTarget& target, Node* at) -> s
     TemplateArgs own;
     own.pairs = target.args;
     const VariableInstance of = variableInstance(var, std::move(own), target.owner ? canonicalClass(target.owner, at) : nullptr);
+    if (of.source->flags & DF_ThreadLocal)
+      return std::nullopt; // (one for each thread)
     type = global.typeOfDeclIn(of.source, of.args);
-    name = variableInstanceObject(var, of, types.unqualified(types.stripRef(type)), at);
+    const VariableGlobal object = variableInstanceGlobal(var, of, types.unqualified(types.stripRef(type)), at);
+    if (object.pointer)
+      return std::nullopt; // (a reference bound at startup)
+    name = object.name;
   }
   else
   {
@@ -1310,17 +1315,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
   // C++ bounds nested instantiations (clang's "recursive template instantiation exceeded maximum depth of 1024"): past 1024
   // such globals, one inside the other, the next is an error, and is not built (spec
   // templates/constant_recursion_with_no_end_is_an_error_in_a_build_too).
-  static thread_local int nestedInstanceGlobals = 0;
-  bool pastNesting = classTy && nestedInstanceGlobals >= 1024;
-  struct Nesting
-  {
-    ~Nesting() { if (counted) --nested; }
-
-    int& nested;
-    bool counted;
-  } nesting{nestedInstanceGlobals, classTy != nullptr};
-  if (classTy)
-    ++nestedInstanceGlobals;
+  InstanceNesting nesting(classTy != nullptr);
   // The global's initializer under its own arguments and class, not those of the function that
   // happened to use it first.
   ArgsScope argsScope(*this, classTy ? &classArgs : nullptr);
@@ -1543,7 +1538,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
       builtFirst = evaluated && constantHasVptr;
     }
   }
-  if (pastNesting && constructed)
+  if (nesting.tooDeep && constructed)
   {
     error(def, "static members of class templates' instances nested more than 1024 deep (each one's initializer naming the next "
                "one's, as a template recursion with no end does): " + sym(def->name.last().symbol) + " of " +

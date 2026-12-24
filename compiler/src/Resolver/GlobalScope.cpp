@@ -4097,6 +4097,20 @@ VariableDecl* GlobalScope::variableTemplateFor(VariableDecl* primary, const Temp
   return source;
 }
 
+VariableDecl* GlobalScope::specializedVariableTemplate(VariableDecl* v)
+{
+  Impl::TokenScope tokenScope(v->file ? v->file->tokens : nullptr, v->file ? v->file->text : std::string_view());
+  Lookup l;
+  if (v->name.qualified())
+  {
+    LocalStack own(v);
+    l = impl->lookupQualified(v->name, impl->lexicalScopeOf(v), &own, 1, nullptr);
+  }
+  else
+    impl->lookupAtDeclaration(v, v->name.last().symbol, l, 0, true);
+  return Impl::primaryVariableTemplate(l);
+}
+
 const Ty* GlobalScope::lambdaInstance(const Ty* lambdaTy, const TemplateArgs& own, TemplateArgs* fullArgs, LambdaExpr** body)
 {
   Subst s = toSubst(own), full;
