@@ -131,33 +131,20 @@ auto codegen::Emitter::builtAlternative(ClassDecl* c, const Ty* t, size_t index,
   boxesBuilding.pop_back();
 }
 
-auto codegen::Emitter::buildAlternativeFrom(ClassDecl* c, const Ty* t, const std::string& dst, const std::string& src, size_t index, bool move,
+auto codegen::Emitter::buildAlternativeFrom(ClassDecl* c, const Ty* t, const std::string& dst, const std::string& src, size_t index, Given given,
                                             Node* at) -> void
 {
   const Ty* altTy = alternativeType(c, t, index, at);
-  auto build = [&](const std::string& to, const std::string& from)
-  {
-    if (isClass(altTy))
-    {
-      if (move)
-        moveConstruct(to, from, altTy, at);
-      else
-        copyConstruct(to, from, altTy, at);
-    }
-    else if (altTy->kind == TyKind::Array)
-      transferArray(to, from, altTy, at, move, false);
-    else
-      copyBytes(to, from, altTy, at);
-  };
   if (!boxedAlternative(c, t, index, at))
   {
-    build(alternativeSlot(c, t, dst, index, at), alternativeSlot(c, t, src, index, at));
+    std::string to = alternativeSlot(c, t, dst, index, at), from = alternativeSlot(c, t, src, index, at);
+    transferPart(to, from, altTy, at, given);
     return;
   }
   std::string toSlot = alternativeSlot(c, t, dst, index, at), fromSlot = alternativeSlot(c, t, src, index, at);
   std::string from = newTemp();
   append(fn, "  ", from, " = load ptr, ptr ", fromSlot, "\n");
-  if (move)
+  if (given == Given::Ending)
   {
     // The allocation changes hands; the source holds none (reading it stops on the check).
     append(fn, "  store ptr ", from, ", ptr ", toSlot, "\n");
@@ -174,7 +161,7 @@ auto codegen::Emitter::buildAlternativeFrom(ClassDecl* c, const Ty* t, const std
   emitBranch(doneL);
   startBlock(copyL);
   std::string to = placeForAlternative(c, t, dst, index, at);
-  build(to, from);
+  transferPart(to, from, altTy, at, given);
   builtAlternative(c, t, index, at);
   emitBranch(doneL);
   startBlock(doneL);
@@ -438,7 +425,7 @@ auto codegen::Emitter::defaultConstructTypedUnion(ClassDecl* c, const Ty* t, con
   });
 }
 
-auto codegen::Emitter::copyTypedUnion(ClassDecl* c, const Ty* t, const std::string& dst, const std::string& src, bool move, Node* at) -> void
+auto codegen::Emitter::copyTypedUnion(ClassDecl* c, const Ty* t, const std::string& dst, const std::string& src, Given given, Node* at) -> void
 {
   // In layout order, as memberwiseConstruct: the members, each destroyed if a later part's copy
   // throws, then the alternative (a valueless source copies as valueless).
@@ -448,19 +435,10 @@ auto codegen::Emitter::copyTypedUnion(ClassDecl* c, const Ty* t, const std::stri
   {
     const Ty* ft = info.fieldTypes[index];
     std::string to = gep(info.name, dst, index), from = gep(info.name, src, index);
-    if (isClass(ft) && move)
-      moveConstruct(to, from, ft, at);
-    else if (isClass(ft))
-      copyConstruct(to, from, ft, at);
-    else if (isLambda(ft))
-      copyClosure(to, from, ft, at, move);
-    else if (ft->kind == TyKind::Array)
-      transferArray(to, from, ft, at, move, false);
-    else
-      copyBytes(to, from, ft, at);
+    transferPart(to, from, ft, at, GlobalScope::partGiven(given, false, d->flags & DF_Mutable));
     parts.built(to, ft);
   }
-  copyAlternative(c, t, dst, src, move, at);
+  copyAlternative(c, t, dst, src, given, at);
 }
 
 auto codegen::Emitter::assignTypedUnion(ClassDecl* c, const Ty* t, const std::string& dst, const std::string& src, bool move, Node* at) -> void
@@ -484,7 +462,7 @@ auto codegen::Emitter::assignTypedUnion(ClassDecl* c, const Ty* t, const std::st
   if (move)
   {
     destroyAlternative(c, t, dst, at);
-    copyAlternative(c, t, dst, src, true, at);
+    copyAlternative(c, t, dst, src, Given::Ending, at);
   }
   else
     copyOverAlternative(c, t, dst, src, at);
@@ -494,12 +472,14 @@ auto codegen::Emitter::assignTypedUnion(ClassDecl* c, const Ty* t, const std::st
 
 auto codegen::Emitter::typedUnionThroughHelper(ClassDecl* c, const Ty* t, Node* at) -> bool
 {
-  return c->alternatives.size() > 2 && memberwiseCalls(t, at) != copiedInline;
+  return c->alternatives.size() > 2 && mayHaveHelper(memberwiseCalls(t, at));
 }
 
-auto codegen::Emitter::copyHelper(const Ty* t, bool move, bool assign, Node* at) -> std::string
+auto codegen::Emitter::copyHelper(const Ty* t, Given given, bool assign, Node* at) -> std::string
 {
-  std::string name = std::string(assign ? (move ? "@kpp.moveassign." : "@kpp.assign.") : (move ? "@kpp.move." : "@kpp.copy.")) +
+  const bool move = given == Given::Ending;
+  std::string name = std::string(assign ? (move ? "@kpp.moveassign." : "@kpp.assign.") :
+                                 move ? "@kpp.move." : given == Given::Lvalue ? "@kpp.copynonconst." : "@kpp.copy.") +
                      structFor(t, at).name.substr(8);
   auto lock = sharedLock(); // its name claimed (claimSharedHelper, which says when the lock is held over its emission)
   if (!claimSharedHelper(name, lock))
@@ -518,9 +498,9 @@ auto codegen::Emitter::copyHelper(const Ty* t, bool move, bool assign, Node* at)
     else if (assign)
       memberwiseAssign("%dst", "%src", t, at, move);
     else if (c->isTypedUnion)
-      copyTypedUnion(c, t, "%dst", "%src", move, at);
+      copyTypedUnion(c, t, "%dst", "%src", given, at);
     else
-      memberwiseConstruct("%dst", "%src", t, at, move);
+      memberwiseConstruct("%dst", "%src", t, at, given);
     fn += "  ret void\n";
     shared += sharedComdat(name) + "define linkonce_odr void " + name + "(ptr %dst, ptr %src) comdat " +
               (usesEH ? "personality ptr " + personality() + " " : std::string()) + "{\nentry:\n" + allocas + fn + ehBlocks + "}\n";
@@ -555,24 +535,18 @@ auto codegen::Emitter::assignOwnMembers(ClassDecl* c, const Ty* t, const std::st
   const StructInfo& info = structFor(t, at);
   for (auto& [index, d] : ownMembers(c, t, at))
   {
-    const Ty* ft = info.fieldTypes[index];
     std::string to = gep(info.name, dst, index), from = gep(info.name, src, index);
-    if (isClass(ft))
-      assignObject(to, from, ft, at, move);
-    else if (ft->kind == TyKind::Array)
-      transferArray(to, from, ft, at, move, true);
-    else
-      copyBytes(to, from, ft, at);
+    transferPart(to, from, info.fieldTypes[index], at, move ? Given::Ending : Given::ConstLvalue, true);
   }
 }
 
-auto codegen::Emitter::copyAlternative(ClassDecl* c, const Ty* t, const std::string& dst, const std::string& src, bool move, Node* at) -> void
+auto codegen::Emitter::copyAlternative(ClassDecl* c, const Ty* t, const std::string& dst, const std::string& src, Given given, Node* at) -> void
 {
   // (dst holds none, valueless, until the copy is built: a copy that throws leaves dst nothing to
   // destroy, as constructAlternative; a valueless src copies as valueless.)
   std::string tag = loadTag(c, t, src, at);
   setTag(c, t, dst, c->alternatives.size(), at);
-  forHeldAlternative(c, t, src, at, [&](size_t) { return true; }, [&](size_t i) { buildAlternativeFrom(c, t, dst, src, i, move, at); });
+  forHeldAlternative(c, t, src, at, [&](size_t) { return true; }, [&](size_t i) { buildAlternativeFrom(c, t, dst, src, i, given, at); });
   fn += "  store " + llType(tagType(c), at) + " " + tag + ", ptr " + tagAddress(c, t, dst, at) + "\n";
 }
 
@@ -583,8 +557,8 @@ auto codegen::Emitter::copyOverAlternative(ClassDecl* c, const Ty* t, const std:
   auto copiedFirst = [&](size_t i)
   {
     const Ty* altTy = alternativeType(c, t, i, at);
-    return !boxedAlternative(c, t, i, at) && isClass(altTy) && global.constructsWithoutThrowing(altTy, true) &&
-           !global.constructsWithoutThrowing(altTy, false); // (a boxed one's copy is a new allocation: buildAlternativeFrom)
+    return !boxedAlternative(c, t, i, at) && isClass(altTy) && global.constructsWithoutThrowing(altTy, Given::Ending) &&
+           !global.constructsWithoutThrowing(altTy, Given::ConstLvalue); // (a boxed one's copy is a new allocation: buildAlternativeFrom)
   };
   bool any = false;
   for (size_t i = 0; i < c->alternatives.size(); ++i)
@@ -592,7 +566,7 @@ auto codegen::Emitter::copyOverAlternative(ClassDecl* c, const Ty* t, const std:
   if (!any)
   {
     destroyAlternative(c, t, dst, at);
-    copyAlternative(c, t, dst, src, false, at);
+    copyAlternative(c, t, dst, src, Given::ConstLvalue, at);
     return;
   }
   // The copy: a union holding none, unless src's alternative is one of those. Only its alternative
@@ -604,7 +578,8 @@ auto codegen::Emitter::copyOverAlternative(ClassDecl* c, const Ty* t, const std:
   setTag(c, t, copy, c->alternatives.size(), at);
   forHeldAlternative(c, t, src, at, copiedFirst, [&](size_t i)
   {
-    copyConstruct(alternativeAddress(c, t, copy, i, at), alternativeAddress(c, t, src, i, at), alternativeType(c, t, i, at), at);
+    std::string to = alternativeAddress(c, t, copy, i, at), from = alternativeAddress(c, t, src, i, at);
+    transferPart(to, from, alternativeType(c, t, i, at), at, Given::ConstLvalue);
     setTag(c, t, copy, i, at);
   });
   destroyAlternative(c, t, dst, at);
@@ -612,10 +587,13 @@ auto codegen::Emitter::copyOverAlternative(ClassDecl* c, const Ty* t, const std:
   setTag(c, t, dst, c->alternatives.size(), at);
   forHeldAlternative(c, t, src, at, [&](size_t) { return true; }, [&](size_t i)
   {
-    if (copiedFirst(i))
-      moveConstruct(alternativeAddress(c, t, dst, i, at), alternativeAddress(c, t, copy, i, at), alternativeType(c, t, i, at), at);
-    else
-      buildAlternativeFrom(c, t, dst, src, i, false, at);
+    if (!copiedFirst(i))
+    {
+      buildAlternativeFrom(c, t, dst, src, i, Given::ConstLvalue, at);
+      return;
+    }
+    std::string to = alternativeAddress(c, t, dst, i, at), from = alternativeAddress(c, t, copy, i, at);
+    transferPart(to, from, alternativeType(c, t, i, at), at, Given::Ending);
   });
   fn += "  store " + llType(tagType(c), at) + " " + tag + ", ptr " + tagAddress(c, t, dst, at) + "\n";
   destroyAlternative(c, t, copy, at);
@@ -679,7 +657,7 @@ auto codegen::Emitter::setAlternative(ClassDecl* c, const Ty* t, const std::stri
     std::string value = newObjectSlot(altTy, at);
     initializeFrom(value, altTy, rhs, at);
     temporary(value);
-    replaceBy([&] { transferArray(addr, value, altTy, at, true, false); });
+    replaceBy([&] { transferArray(addr, value, altTy, at, Given::Ending, false); });
     return load(addr, altTy, at);
   }
   const Ty* rhsTy = rhs->ty && rhs->ty->isKnown() ? types.stripRef(rhs->ty) : nullptr;
@@ -724,7 +702,7 @@ auto codegen::Emitter::setAlternative(ClassDecl* c, const Ty* t, const std::stri
     temporary(value);
     replaceBy([&] { moveConstruct(addr, value, altTy, at); });
   };
-  bool moveCanThrow = !global.constructsWithoutThrowing(altTy, true);
+  bool moveCanThrow = !global.constructsWithoutThrowing(altTy, Given::Ending);
   if (!ownClass && !list)
   {
     // A value of another type, evaluated once: the alternative held takes it by the class's
@@ -765,18 +743,25 @@ auto codegen::Emitter::setAlternative(ClassDecl* c, const Ty* t, const std::stri
     // An object: a move goes to the place itself, as a copy does where it cannot throw or the
     // class's move can; any other copy comes first, so that its throw leaves the union as it was.
     std::string from = lvalue(rhs);
-    bool move = movable(rhs);
+    const Given given = givenBy(rhs);
+    auto build = [&](const std::string& to)
+    {
+      if (given == Given::Lvalue || given == Given::ConstLvalue)
+        constructFromPlace(to, altTy, from, types.stripRef(givenType(altTy, given)), at, true);
+      else if (given == Given::Ending)
+        moveConstruct(to, from, altTy, at);
+      else
+        constructFrom(to, from, altTy, given, at);
+    };
     branchOnHeld();
     if (assignable)
-      branch(assignL, [&] { assignObject(addr, from, altTy, at, move); });
+      branch(assignL, [&] { assignObject(addr, from, altTy, at, given == Given::Ending); });
     branch(otherL, [&]
     {
-      if (move)
-        replaceBy([&] { moveConstruct(addr, from, altTy, at); });
-      else if (moveCanThrow || global.constructsWithoutThrowing(altTy, false))
-        replaceBy([&] { copyConstruct(addr, from, altTy, at); });
+      if (given == Given::Ending || moveCanThrow || global.constructsWithoutThrowing(altTy, given))
+        replaceBy([&] { build(addr); });
       else
-        throughTemporary([&](const std::string& to) { copyConstruct(to, from, altTy, at); });
+        throughTemporary(build);
     });
     startBlock(doneL);
     return Value{addr, altTy, false};
@@ -811,15 +796,6 @@ auto codegen::Emitter::setBoxedAlternative(ClassDecl* c, const Ty* t, const std:
   initializeFrom(value, altTy, rhs, at);
   if (needsDestruction(altTy, at))
     statementTemps.push_back({value, altTy});
-  auto moveInto = [&](const std::string& to)
-  {
-    if (isClass(altTy))
-      moveConstruct(to, value, altTy, at);
-    else if (altTy->kind == TyKind::Array)
-      transferArray(to, value, altTy, at, true, false);
-    else
-      copyBytes(to, value, altTy, at);
-  };
   std::string held = newTemp(), p = newTemp(), some = newTemp(), both = newTemp();
   std::string assignL = newLabel("boxed.assign"), otherL = newLabel("boxed.other"), doneL = newLabel("boxed.done");
   append(fn, "  ", held, " = icmp eq ", llType(tagType(c), at), " ", loadTag(c, t, obj, at), ", ", decimal(index), "\n");
@@ -829,23 +805,16 @@ auto codegen::Emitter::setBoxedAlternative(ClassDecl* c, const Ty* t, const std:
   append(fn, "  br i1 ", both, ", label %", assignL, ", label %", otherL, "\n");
   blockTerminated = true;
   startBlock(assignL);
-  if (alternativeAssignable(altTy, at))
-    assignObject(p, value, altTy, at, true);
-  else if (altTy->kind == TyKind::Array)
-    transferArray(p, value, altTy, at, true, true);
-  else if (isClass(altTy))
-  {
+  const bool replaced = isClass(altTy) && !alternativeAssignable(altTy, at);
+  if (replaced)
     destroy(p, altTy, at); // (no operator= to call: the value moves to its place)
-    moveInto(p);
-  }
-  else
-    copyBytes(p, value, altTy, at);
+  transferPart(p, value, altTy, at, Given::Ending, !replaced);
   emitBranch(doneL);
   startBlock(otherL);
   destroyAlternative(c, t, obj, at);
   setTag(c, t, obj, c->alternatives.size(), at);
   std::string place = placeForAlternative(c, t, obj, index, at);
-  moveInto(place);
+  transferPart(place, value, altTy, at, Given::Ending);
   builtAlternative(c, t, index, at);
   setTag(c, t, obj, index, at);
   emitBranch(doneL);
@@ -896,7 +865,7 @@ auto codegen::Emitter::assignHeldAlternative(ClassDecl* c, const Ty* t, const st
       if (move)
       {
         destroyBoxed(c, t, dst, i, at);
-        buildAlternativeFrom(c, t, dst, src, i, true, at);
+        buildAlternativeFrom(c, t, dst, src, i, Given::Ending, at);
         return;
       }
       std::string toSome = newTemp(), fromSome = newTemp(), both = newTemp(), assignL = newLabel("boxed.assign"), replaceL = newLabel("boxed.replace"),
@@ -907,39 +876,27 @@ auto codegen::Emitter::assignHeldAlternative(ClassDecl* c, const Ty* t, const st
       append(fn, "  br i1 ", both, ", label %", assignL, ", label %", replaceL, "\n");
       blockTerminated = true;
       startBlock(assignL);
-      if (isClass(altTy))
-        assignObject(to, from, altTy, at, false);
-      else if (altTy->kind == TyKind::Array)
-        transferArray(to, from, altTy, at, false, true);
-      else
-        copyBytes(to, from, altTy, at);
+      transferPart(to, from, altTy, at, Given::ConstLvalue, true);
       emitBranch(doneL);
       startBlock(replaceL);
       destroyBoxed(c, t, dst, i, at);
-      buildAlternativeFrom(c, t, dst, src, i, false, at);
+      buildAlternativeFrom(c, t, dst, src, i, Given::ConstLvalue, at);
       emitBranch(doneL);
       startBlock(doneL);
       return;
     }
     std::string from = alternativeAddress(c, t, src, i, at), to = alternativeAddress(c, t, dst, i, at);
-    if (alternativeAssignable(altTy, at))
-      assignObject(to, from, altTy, at, move);
-    else if (isClass(altTy))
+    if (!isClass(altTy) || alternativeAssignable(altTy, at))
     {
-      // (no operator= to call: as for another alternative, the union holding none meanwhile)
-      std::string tag = loadTag(c, t, dst, at);
-      destroy(to, altTy, at);
-      setTag(c, t, dst, c->alternatives.size(), at);
-      if (move)
-        moveConstruct(to, from, altTy, at);
-      else
-        copyConstruct(to, from, altTy, at);
-      fn += "  store " + llType(tagType(c), at) + " " + tag + ", ptr " + tagAddress(c, t, dst, at) + "\n";
+      transferPart(to, from, altTy, at, move ? Given::Ending : Given::ConstLvalue, true);
+      return;
     }
-    else if (altTy->kind == TyKind::Array && needsDestruction(altTy, at))
-      transferArray(to, from, altTy, at, move, true);
-    else
-      copyBytes(to, from, altTy, at);
+    // (no operator= to call: as for another alternative, the union holding none meanwhile)
+    std::string tag = loadTag(c, t, dst, at);
+    destroy(to, altTy, at);
+    setTag(c, t, dst, c->alternatives.size(), at);
+    transferPart(to, from, altTy, at, move ? Given::Ending : Given::ConstLvalue);
+    fn += "  store " + llType(tagType(c), at) + " " + tag + ", ptr " + tagAddress(c, t, dst, at) + "\n";
   });
 }
 

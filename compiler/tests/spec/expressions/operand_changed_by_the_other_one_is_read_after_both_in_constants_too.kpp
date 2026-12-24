@@ -1,0 +1,115 @@
+// spec: a comparison or an assignment that is `= default` or implicit takes its operands by reference and reads them after both were evaluated, in constants as in the program: `one == bump(one)` compares `one` with itself, `(bump(two), one) = two` assigns the changed `two`; an argument given to a reference parameter is read as it is after every argument, while a list between braces copies each element before the next is evaluated ([class.compare.default], [expr.assign] 1, [dcl.init.list] 4)
+// factorio: none; until 2026-12-22 a constant read the operand as it was before the other one ran, silently
+struct Counted
+{
+  constexpr Counted(i32 count) : count(count) {}
+  constexpr bool operator==(const Counted&) const = default;
+  constexpr auto operator<=>(const Counted&) const = default;
+
+  i32 count = 0;
+};
+
+struct Holder
+{
+  constexpr Holder(i32 count) : counted(count) {}
+
+  Counted counted;
+};
+
+struct Plain
+{
+  i32 count = 0;
+  i32 more = 1;
+};
+
+struct Two
+{
+  Plain a;
+  Plain b;
+};
+
+constexpr Counted& bump(Counted& a)
+{
+  ++a.count;
+  return a;
+}
+
+constexpr Holder& bump(Holder& a)
+{
+  ++a.counted.count;
+  return a;
+}
+
+constexpr Plain& bump(Plain& a)
+{
+  ++a.count;
+  return a;
+}
+
+constexpr i32 sum(const Plain& a, Plain b) { return a.count * 100 + b.count; }
+
+constexpr i32 made(i32 way)
+{
+  Counted first(5);
+  Counted second(7);
+  Holder holder(5);
+  Holder other(7);
+  Plain one{5};
+  Plain two{7};
+  switch (way)
+  {
+    case 0:
+      return first == bump(first) ? 1 : 2;
+    case 1:
+      return bump(first) == first ? 1 : 2;
+    case 2:
+      return first != bump(first) ? 1 : 2;
+    case 3:
+      return first < bump(first) ? 1 : 2;
+    case 4:
+      return (first <=> bump(first)) == 0 ? 1 : 2;
+    case 5:
+      (bump(second), first) = second;
+      return first.count;
+    case 6:
+      (bump(other), holder) = other;
+      return holder.counted.count;
+    case 7:
+      (bump(two), one) = two;
+      return one.count;
+    case 8:
+      return (one = bump(one)).count;
+    case 9:
+      return sum(one, bump(one));
+    case 10:
+      return std::max(first, bump(first)).count;
+    case 11:
+      auto total = [](auto&&... each) { return (each.count + ...); };
+      return total(one, bump(one), one);
+    case 12:
+      Two both{one, bump(one)};
+      return both.a.count * 100 + both.b.count;
+    case 13:
+      Two both(one, bump(one));
+      return both.a.count * 100 + both.b.count;
+    default:
+      Plain list[3] = {one, bump(one), one};
+      return list[0].count * 10000 + list[1].count * 100 + list[2].count;
+  }
+}
+
+template<i32 way>
+void show()
+{
+  constexpr i32 CONSTANT = made(way);
+  std::println(way, " ", CONSTANT, " ", made(way));
+}
+
+template<i32... ways>
+void showAll(std::IntegerSequence<i32, ways...>) { (show<ways>(), ...); }
+
+i32 main()
+{
+  showAll(std::MakeIntegerSequence<i32, 15>());
+  return 0;
+}

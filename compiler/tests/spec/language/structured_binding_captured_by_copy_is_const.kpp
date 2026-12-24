@@ -1,0 +1,81 @@
+// spec: a lambda's copy of a structured binding is a member of its closure as any copy is, const in the body of a lambda that is not `mutable` ([expr.prim.lambda.closure] 13, [expr.prim.id.unqual] 3), as g++ has it, and each binding of one object is held on its own, by copy or by reference
+// factorio: none; until 2026-12-22 it was seen as not const, silently
+struct Text
+{
+  i32 length = 3;
+};
+
+struct Pair
+{
+  Text first;
+  i32 second = 4;
+};
+
+constexpr i32 kindOf(Text&) { return 1; }
+constexpr i32 kindOf(const Text&) { return 2; }
+constexpr i32 kindOf(i32&) { return 3; }
+constexpr i32 kindOf(const i32&) { return 4; }
+
+constexpr i32 seen(i32 way)
+{
+  Pair pair;
+  const Pair fixed;
+  auto [x, y] = pair;
+  const auto [cx, cy] = pair;
+  auto& [rx, ry] = pair;
+  const auto& [kx, ky] = fixed;
+  switch (way)
+  {
+    case 0:
+      return [x, y] { return kindOf(x) * 10 + kindOf(y); }();
+    case 1:
+      return [x, y]() mutable { return kindOf(x) * 10 + kindOf(y); }();
+    case 2:
+      return [=] { return kindOf(x) * 10 + kindOf(y); }();
+    case 3:
+      return [&] { return kindOf(x) * 10 + kindOf(y); }();
+    case 4:
+      return [cx, cy]() mutable { return kindOf(cx) * 10 + kindOf(cy); }();
+    case 5:
+      return [rx, ry] { return kindOf(rx) * 10 + kindOf(ry); }();
+    case 6:
+      return [&rx, &ry] { return kindOf(rx) * 10 + kindOf(ry); }();
+    case 7:
+      return [&kx, ky]() mutable { return kindOf(kx) * 10 + kindOf(ky); }();
+    case 8:
+      const i32 kinds = [x, &y]
+      {
+        y = 9;
+        return kindOf(x) * 10 + kindOf(y);
+      }();
+      return kinds * 10 + y;
+    case 9:
+      const i32 kinds = [&x, y]
+      {
+        x.length = 8;
+        return kindOf(x) * 10 + kindOf(y);
+      }();
+      return kinds * 10 + x.length;
+    default:
+      return [x](auto) { return kindOf(x); }(0);
+  }
+}
+
+constexpr i32 WAYS = 11;
+
+constexpr std::Array<i32, WAYS> all()
+{
+  std::Array<i32, WAYS> made;
+  for (i32 way = 0; way < WAYS; ++way)
+    made[usize(way)] = seen(way);
+  return made;
+}
+
+constexpr std::Array<i32, WAYS> CONSTANTS = all();
+
+i32 main()
+{
+  for (i32 way = 0; way < WAYS; ++way)
+    std::println(way, " ", seen(way), " ", CONSTANTS[usize(way)]);
+  return 0;
+}

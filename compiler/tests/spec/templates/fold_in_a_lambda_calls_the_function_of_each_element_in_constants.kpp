@@ -1,0 +1,98 @@
+// spec: an expansion in the body of a lambda written in a function template is instantiated for each element of the pack ([temp.variadic] 8), so a call in it takes the overload of that element's type, in a constant expression as in the program, whoever calls the lambda
+// factorio: none; until 2026-12-22 a constant expression called for every element the function of the last one, silently where that one takes them all
+constexpr i32 kindOf(i32) { return 1; }
+constexpr i32 kindOf(f64) { return 2; }
+constexpr i32 kindOf(bool) { return 3; }
+constexpr i32 kindOf(const char*) { return 4; }
+
+template<typename T>
+struct Sized
+{
+  static constexpr i32 size = i32(sizeof(T));
+};
+
+template<typename... Ts>
+constexpr i32 byReference(Ts... values)
+{
+  i32 digest = 0;
+  auto add = [&] { ((digest = digest * 10 + kindOf(values)), ...); };
+  add();
+  return digest;
+}
+
+template<typename... Ts>
+constexpr i32 byCopy(Ts... values)
+{
+  auto kinds = [=]
+  {
+    i32 digest = 0;
+    ((digest = digest * 10 + kindOf(values)), ...);
+    return digest;
+  };
+  return kinds();
+}
+
+template<typename... Ts>
+constexpr i32 ofTypes()
+{
+  return []
+  {
+    i32 digest = 0;
+    ((digest = digest * 10 + Sized<Ts>::size), ...);
+    return digest;
+  }();
+}
+
+template<typename F>
+constexpr i32 call(F f) { return f(); }
+
+template<typename... Ts>
+constexpr i32 calledElsewhere(Ts... values)
+{
+  return call([&]
+  {
+    i32 digest = 0;
+    ((digest = digest * 10 + kindOf(values)), ...);
+    return digest;
+  });
+}
+
+template<typename... Ts>
+constexpr i32 inside(Ts... values)
+{
+  return [&]
+  {
+    return [&]
+    {
+      i32 digest = 0;
+      ((digest = digest * 10 + kindOf(values)), ...);
+      return digest;
+    }();
+  }();
+}
+
+template<typename... Ts>
+constexpr i32 ofParameters(Ts... values)
+{
+  auto kinds = [](auto... given)
+  {
+    i32 digest = 0;
+    ((digest = digest * 10 + kindOf(given)), ...);
+    return digest;
+  };
+  return kinds(values...) * 10 + kinds(true);
+}
+
+i32 main()
+{
+  constexpr i32 BY_REFERENCE = byReference(1, 2.5, true, "a");
+  constexpr i32 BY_COPY = byCopy(true, "a", 1);
+  constexpr i32 OF_TYPES = ofTypes<i8, i32, i16>();
+  constexpr i32 CALLED_ELSEWHERE = calledElsewhere(2.5, true, 1);
+  constexpr i32 INSIDE = inside("a", 1, 2.5);
+  constexpr i32 OF_PARAMETERS = ofParameters(1, 2.5, "a");
+  std::println(BY_REFERENCE, " ", BY_COPY, " ", OF_TYPES, " ", CALLED_ELSEWHERE, " ", INSIDE, " ", OF_PARAMETERS);
+  std::println(byReference(1, 2.5, true, "a"), " ", byCopy(true, "a", 1), " ", ofTypes<i8, i32, i16>(), " ",
+               calledElsewhere(2.5, true, 1), " ", inside("a", 1, 2.5), " ", ofParameters(1, 2.5, "a"));
+  return 0;
+}

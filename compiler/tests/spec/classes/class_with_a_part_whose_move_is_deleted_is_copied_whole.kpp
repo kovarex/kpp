@@ -1,0 +1,78 @@
+// spec: an implicit or defaulted move constructor that a part's deleted one deletes is no candidate ([over.match.funcs.general] 8, [class.copy.ctor] 10), so an object that ends is copied whole: its other parts are copied too, not moved
+// factorio: none; until 2026-12-22 each part was moved where it could be, silently
+struct Part
+{
+  constexpr Part(i32 number) : number(number) {}
+  constexpr Part(const Part& other) : number(other.number + 100) {}
+
+  constexpr Part(Part&& other) : number(other.number + 300) { other.number = 0; }
+
+  i32 number = 0;
+};
+
+struct Fixed
+{
+  constexpr Fixed(i32 number) : number(number) {}
+  constexpr Fixed(const Fixed& other) : number(other.number + 10) {}
+  Fixed(Fixed&&) = delete;
+
+  i32 number = 0;
+};
+
+struct Implicit
+{
+  Part part;
+  Fixed fixed;
+};
+
+struct Said
+{
+  constexpr Said(i32 number) : part(number), fixed(number) {}
+  constexpr Said(const Said&) = default;
+  Said(Said&&) = default;
+
+  Part part;
+  Fixed fixed;
+};
+
+struct Based : Fixed
+{
+  constexpr Based(i32 number) : Fixed(number), part(number) {}
+
+  Part part;
+};
+
+struct Row
+{
+  Part part;
+  Fixed fixed[2];
+};
+
+template<typename T>
+constexpr i32 numberOf(T object) { return object.part.number; }
+template<typename T>
+constexpr T movedOf(T& object) { return std::move(object); }
+
+template<typename T>
+constexpr i32 taken(T object)
+{
+  T moved = std::move(object);
+  const i32 left = object.part.number;
+  T back = movedOf<T>(object);
+  return moved.part.number * 1000000 + left * 1000 + back.part.number - numberOf<T>(std::move(object));
+}
+
+constexpr i32 IMPLICIT = taken<Implicit>(Implicit{Part(1), Fixed(2)});
+constexpr i32 SAID = taken<Said>(Said(3));
+constexpr i32 BASED = taken<Based>(Based(4));
+constexpr i32 ROW = taken<Row>(Row{Part(5), {Fixed(6), Fixed(7)}});
+
+i32 main()
+{
+  std::println(IMPLICIT, " ", SAID, " ", BASED, " ", ROW);
+  std::println(taken<Implicit>(Implicit{Part(1), Fixed(2)}), " ", taken<Said>(Said(3)), " ", taken<Based>(Based(4)), " ",
+               taken<Row>(Row{Part(5), {Fixed(6), Fixed(7)}}));
+  std::println(std::isMoveConstructible<Implicit>, " ", std::isMoveConstructible<Said>, " ", std::isMoveConstructible<Row>, " ",
+               std::isMoveConstructible<Fixed>);
+  return 0;
+}

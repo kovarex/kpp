@@ -1,0 +1,262 @@
+// spec: an edit of a constructor template that takes a part of the object moved: given a second parameter with a default, another default, the line that moves as default, taken away, is followed by every function that moves the object, and so is a line written above one of them
+// factorio: none
+//--- step: the program
+i32 main()
+{
+  Wide wide;
+  std::println(moved(wide), " ", movedAgain(wide));
+  return 0;
+}
+
+// expect: 1 1
+//--- file: use.kpp
+i32 moved(Wide wide)
+{
+  Wide other = std::move(wide);
+  return other.watched.value;
+}
+//--- file: again.kpp
+i32 movedAgain(Wide wide)
+{
+  Wide other = std::move(wide);
+  return other.watched.value;
+}
+//--- file: wide.kpp
+struct Wide
+{
+  std::String texts[9];
+  Watched watched;
+};
+//--- file: watched.kpp
+struct Watched
+{
+  Watched() = default;
+  Watched(const Watched& other) = default;
+  template<typename T> requires (std::isSame<std::RemoveCvRef<T>, Watched>)
+  Watched(T&& other) : value(other.value + 1) {}
+
+  i32 value = 0;
+};
+//--- step: a second parameter with a default
+i32 main()
+{
+  Wide wide;
+  std::println(moved(wide), " ", movedAgain(wide));
+  return 0;
+}
+
+// expect: 7 7
+//--- file: use.kpp
+i32 moved(Wide wide)
+{
+  Wide other = std::move(wide);
+  return other.watched.value;
+}
+//--- file: again.kpp
+i32 movedAgain(Wide wide)
+{
+  Wide other = std::move(wide);
+  return other.watched.value;
+}
+//--- file: wide.kpp
+struct Wide
+{
+  std::String texts[9];
+  Watched watched;
+};
+//--- file: watched.kpp
+struct Watched
+{
+  Watched() = default;
+  Watched(const Watched& other) = default;
+  template<typename T> requires (std::isSame<std::RemoveCvRef<T>, Watched>)
+  Watched(T&& other, i32 more = 7) : value(other.value + more) {}
+
+  i32 value = 0;
+};
+//--- step: another default
+i32 main()
+{
+  Wide wide;
+  std::println(moved(wide), " ", movedAgain(wide));
+  return 0;
+}
+
+// expect: 9 9
+//--- file: use.kpp
+i32 moved(Wide wide)
+{
+  Wide other = std::move(wide);
+  return other.watched.value;
+}
+//--- file: again.kpp
+i32 movedAgain(Wide wide)
+{
+  Wide other = std::move(wide);
+  return other.watched.value;
+}
+//--- file: wide.kpp
+struct Wide
+{
+  std::String texts[9];
+  Watched watched;
+};
+//--- file: watched.kpp
+struct Watched
+{
+  Watched() = default;
+  Watched(const Watched& other) = default;
+  template<typename T> requires (std::isSame<std::RemoveCvRef<T>, Watched>)
+  Watched(T&& other, i32 more = 9) : value(other.value + more) {}
+
+  i32 value = 0;
+};
+//--- step: the line that moves
+i32 main()
+{
+  Wide wide;
+  std::println(moved(wide), " ", movedAgain(wide));
+  return 0;
+}
+
+// expect: 3 3
+//--- file: use.kpp
+i32 moved(Wide wide)
+{
+  Wide other = std::move(wide);
+  return other.watched.value;
+}
+//--- file: again.kpp
+i32 movedAgain(Wide wide)
+{
+  Wide other = std::move(wide);
+  return other.watched.value;
+}
+//--- file: wide.kpp
+struct Wide
+{
+  std::String texts[9];
+  Watched watched;
+};
+//--- file: watched.kpp
+struct Watched
+{
+  Watched() = default;
+  Watched(const Watched& other) = default;
+  template<typename T> requires (std::isSame<std::RemoveCvRef<T>, Watched>)
+  Watched(T&& other, std::CallerLocation here = caller) : value(other.value + i32(here.line())) {}
+
+  i32 value = 0;
+};
+//--- step: a line before one of them
+i32 main()
+{
+  Wide wide;
+  std::println(moved(wide), " ", movedAgain(wide));
+  return 0;
+}
+
+// expect: 3 4
+//--- file: use.kpp
+i32 moved(Wide wide)
+{
+  Wide other = std::move(wide);
+  return other.watched.value;
+}
+//--- file: again.kpp
+// a line more
+i32 movedAgain(Wide wide)
+{
+  Wide other = std::move(wide);
+  return other.watched.value;
+}
+//--- file: wide.kpp
+struct Wide
+{
+  std::String texts[9];
+  Watched watched;
+};
+//--- file: watched.kpp
+struct Watched
+{
+  Watched() = default;
+  Watched(const Watched& other) = default;
+  template<typename T> requires (std::isSame<std::RemoveCvRef<T>, Watched>)
+  Watched(T&& other, std::CallerLocation here = caller) : value(other.value + i32(here.line())) {}
+
+  i32 value = 0;
+};
+//--- step: one parameter again
+i32 main()
+{
+  Wide wide;
+  std::println(moved(wide), " ", movedAgain(wide));
+  return 0;
+}
+
+// expect: 2 2
+//--- file: use.kpp
+i32 moved(Wide wide)
+{
+  Wide other = std::move(wide);
+  return other.watched.value;
+}
+//--- file: again.kpp
+// a line more
+i32 movedAgain(Wide wide)
+{
+  Wide other = std::move(wide);
+  return other.watched.value;
+}
+//--- file: wide.kpp
+struct Wide
+{
+  std::String texts[9];
+  Watched watched;
+};
+//--- file: watched.kpp
+struct Watched
+{
+  Watched() = default;
+  Watched(const Watched& other) = default;
+  template<typename T> requires (std::isSame<std::RemoveCvRef<T>, Watched>)
+  Watched(T&& other) : value(other.value + 2) {}
+
+  i32 value = 0;
+};
+//--- step: none
+i32 main()
+{
+  Wide wide;
+  std::println(moved(wide), " ", movedAgain(wide));
+  return 0;
+}
+
+// expect: 0 0
+//--- file: use.kpp
+i32 moved(Wide wide)
+{
+  Wide other = std::move(wide);
+  return other.watched.value;
+}
+//--- file: again.kpp
+// a line more
+i32 movedAgain(Wide wide)
+{
+  Wide other = std::move(wide);
+  return other.watched.value;
+}
+//--- file: wide.kpp
+struct Wide
+{
+  std::String texts[9];
+  Watched watched;
+};
+//--- file: watched.kpp
+struct Watched
+{
+  Watched() = default;
+  Watched(const Watched& other) = default;
+
+  i32 value = 0;
+};

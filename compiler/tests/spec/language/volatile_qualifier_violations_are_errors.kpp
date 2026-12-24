@@ -32,8 +32,8 @@
 // error: volatile_qualifier_violations_are_errors.kpp:106: error: the member function vget is not const, and its object is a const volatile S
 // error: volatile_qualifier_violations_are_errors.kpp:108: error: the member function get is not volatile, and its object is a volatile S
 // error: volatile_qualifier_violations_are_errors.kpp:110: error: the member function get is not volatile, and its object is a volatile S
-// error: volatile_qualifier_violations_are_errors.kpp:111: error: the member function operator( is not volatile, and its object is a volatile O
-// error: volatile_qualifier_violations_are_errors.kpp:112: error: the member function operator[ is not volatile, and its object is a volatile O
+// error: volatile_qualifier_violations_are_errors.kpp:111: error: the member function operator() is not volatile, and its object is a volatile O
+// error: volatile_qualifier_violations_are_errors.kpp:112: error: the member function operator[] is not volatile, and its object is a volatile O
 // error: volatile_qualifier_violations_are_errors.kpp:113: error: the member function operator+ is not volatile, and its object is a volatile O
 // error: volatile_qualifier_violations_are_errors.kpp:114: error: e (int32&) is bound to a volatile object (volatile int32): a reference to a non-volatile object binds no volatile one, only a reference to volatile does ([dcl.init.ref] 5)
 struct S

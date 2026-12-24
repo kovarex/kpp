@@ -1,0 +1,106 @@
+// spec: an `operator++` or `operator--` declared in an enum is called for `++d` and `d++` as a class's is ([over.inc]): the postfix one is that with a parameter, given 0, each runs on the object the operand names, evaluated once, at run time and in constants, and its result is what it returns
+// factorio: none
+enum class Direction : u8
+{
+  { North, East, South, West }
+
+  constexpr Direction& operator++()
+  {
+    this = Direction((u8(this) + 1) % 4);
+    return this;
+  }
+
+  constexpr Direction operator++(int)
+  {
+    Direction before = this;
+    ++this;
+    return before;
+  }
+
+  constexpr Direction& operator--()
+  {
+    this = Direction((u8(this) + 3) % 4);
+    return this;
+  }
+
+  constexpr void operator--(int) { this = North; }
+};
+
+struct Belt
+{
+  constexpr Direction& facing()
+  {
+    ++this.asked;
+    return this.direction;
+  }
+
+  Direction direction = Direction::South;
+  i32 asked = 0;
+};
+
+constexpr void turnBack(Direction& direction) { direction = Direction((u8(direction) + 2) % 4); }
+
+constexpr i32 made(i32 way)
+{
+  Direction one = Direction::West;
+  Direction several[3] = {Direction::North, Direction::East, Direction::West};
+  Belt belt;
+  i32 at = 0;
+  i32 result = 0;
+  switch (way)
+  {
+    case 0:
+      result = u8(++one);
+    case 1:
+      result = u8(one++);
+    case 2:
+      ++ ++one;
+      result = u8(--one);
+    case 3:
+      turnBack(++one);
+      one--;
+    case 4:
+      ++several[at++];
+      several[at++]++;
+      --several[at];
+    case 5:
+      ++belt.facing();
+      result = u8(belt.facing()++);
+      result = result * 10 + belt.asked;
+    case 6:
+      Direction* it = &several[0];
+      ++*it++;
+      result = u8((*it)++);
+      result = result * 10 + u8(++*it);
+    case 7:
+      Direction& refers = ++one;
+      refers = Direction::South;
+      Direction copy = one++;
+      result = u8(copy);
+    case 8:
+      for (Direction each = Direction::East; each != Direction::North; ++each)
+        result = result * 10 + u8(each);
+    default:
+      (way > 0 ? one : several[0])++;
+      result = u8((++one, one));
+  }
+  for (Direction each : {one, several[0], several[1], several[2], belt.direction})
+    result = result * 4 + u8(each);
+  return result * 10 + at;
+}
+
+template<i32 way>
+void show()
+{
+  constexpr i32 CONSTANT = made(way);
+  std::println(way, " ", CONSTANT, " ", made(way));
+}
+
+template<i32... ways>
+void showAll(std::IntegerSequence<i32, ways...>) { (show<ways>(), ...); }
+
+i32 main()
+{
+  showAll(std::MakeIntegerSequence<i32, 10>());
+  return 0;
+}

@@ -1,0 +1,81 @@
+// spec: an implicit or defaulted copy or move constructor direct-initializes each base and member from the other's ([class.copy.ctor] 14), so by a constructor template of its class where overload resolution prefers it to the copy and move constructors
+// factorio: none; until 2026-12-22 the copy or move constructor was run, or the bytes copied, silently
+struct Taking
+{
+  constexpr Taking(i32 number) : number(number) {}
+  constexpr Taking(const Taking& other) : number(other.number + 100) {}
+
+  template<typename U>
+    requires std::isSame<std::RemoveCvRef<U>, Taking>
+  implicit constexpr Taking(U&& other) : number(other.number + (std::isSame<U, Taking&> ? 200 : 400)) {}
+
+  i32 number = 0;
+};
+
+struct Plain
+{
+  constexpr Plain(i32 number) : number(number) {}
+
+  template<typename U>
+    requires std::isSame<U, Plain>
+  implicit constexpr Plain(U& other) : number(other.number + 200) {}
+
+  i32 number = 0;
+};
+
+struct Implicit
+{
+  Taking taking;
+  Plain plain;
+};
+
+struct Said
+{
+  constexpr Said(i32 number) : taking(number), plain(number + 1) {}
+  constexpr Said(const Said&) = default;
+  Said(Said&&) = default;
+
+  Taking taking;
+  Plain plain;
+};
+
+struct Based : Taking
+{
+  constexpr Based(i32 number) : Taking(number), plain(number + 1) {}
+
+  mutable Plain plain;
+};
+
+constexpr i32 digestOf(const Implicit& object) { return object.taking.number * 1000 + object.plain.number; }
+constexpr i32 digestOf(const Said& object) { return object.taking.number * 1000 + object.plain.number; }
+constexpr i32 digestOf(const Based& object) { return object.number * 1000 + object.plain.number; }
+
+template<typename T>
+constexpr i32 run(i32 way, T object)
+{
+  const T& fixed = object;
+  switch (way)
+  {
+    case 0:
+      T copy = object;
+      return digestOf(copy);
+    case 1:
+      T copy(fixed);
+      return digestOf(copy);
+    default:
+      T moved{std::move(object)};
+      return digestOf(moved);
+  }
+}
+
+constexpr i32 IMPLICIT = run<Implicit>(0, Implicit{Taking(1), Plain(2)}) + run<Implicit>(1, Implicit{Taking(1), Plain(2)}) * 3 +
+                         run<Implicit>(2, Implicit{Taking(1), Plain(2)}) * 7;
+constexpr i32 SAID = run<Said>(0, Said(1)) + run<Said>(1, Said(1)) * 3 + run<Said>(2, Said(1)) * 7;
+
+i32 main()
+{
+  for (i32 way = 0; way < 3; ++way)
+    std::println(run<Implicit>(way, Implicit{Taking(1), Plain(2)}), " ", run<Said>(way, Said(1)), " ", run<Based>(way, Based(1)));
+  std::println(IMPLICIT, " ", SAID);
+  return 0;
+}
