@@ -4240,6 +4240,42 @@
       return std::string::npos;
     }
 
+    // Whether the `>` at close of text ends a template's arguments: its `<` stands right after a name, `Box<T> isnan(...)`.
+    static bool closesTemplateArguments(const std::string& text, size_t close)
+    {
+      int angles = 0, parens = 0;
+      for (size_t k = close + 1; k-- > 0;)
+      {
+        const char c = text[k];
+        if (c == ')' || c == ']')
+          ++parens;
+        else if (c == '(' || c == '[')
+        {
+          if (--parens < 0)
+            return false;
+        }
+        else if (c == ';' || c == '{' || c == '}')
+          return false;
+        else if (parens > 0)
+          continue;
+        else if (c == '>' && k > 0 && text[k - 1] == '-')
+          --k;
+        else if (c == '>')
+          ++angles;
+        else if (c == '<' && --angles == 0)
+          return k > 0 && isIdentChar(text[k - 1]);
+        else if ((c == '&' || c == '|') && k > 0 && text[k - 1] == c)
+        {
+          // (`a < b && c > d` compares, `Box<T&&>` does not)
+          const size_t next = text.find_first_not_of(" \t\r\n", k + 1);
+          if (c == '|' || next == std::string::npos || (text[next] != '>' && text[next] != ','))
+            return false;
+          --k;
+        }
+      }
+      return false;
+    }
+
     // C's <math.h> classifications, whose bare calls cMathNames writes `std::` before.
     static bool cMathClassification(std::string_view name)
     {
@@ -4308,8 +4344,12 @@
         size_t wordStart = last;
         while (wordStart != std::string::npos && wordStart > 0 && isIdentChar(out[wordStart - 1]))
           --wordStart;
-        bool declared = last != std::string::npos && isIdentChar(out[last]) && out.compare(wordStart, last + 1 - wordStart, "return") != 0 &&
-                        out.compare(wordStart, last + 1 - wordStart, "else") != 0 && out.compare(wordStart, last + 1 - wordStart, "case") != 0;
+        // (after a template's arguments too, `template<typename T> Mask<T> isnan(const Array<T>& x)`: until 2026-12-23 that
+        // was `std::isnan`, for Eigen's arrays inside namespace Eigen)
+        bool declared = last != std::string::npos &&
+                        ((isIdentChar(out[last]) && out.compare(wordStart, last + 1 - wordStart, "return") != 0 &&
+                          out.compare(wordStart, last + 1 - wordStart, "else") != 0 && out.compare(wordStart, last + 1 - wordStart, "case") != 0) ||
+                         (out[last] == '>' && closesTemplateArguments(out, last)));
         if (!member && !declared && after != std::string::npos && text[after] == '(' && cMathClassification(word))
           out += "std::";
         out += word;
@@ -4726,6 +4766,9 @@
     // The functions the converted C++ files declare at a namespace's scope, by their qualified name (namespaceFunctions),
     // their declarations: argumentFoundFunction's parameters.
     const std::map<std::string, std::vector<const FunctionDecl*>>* namespaceFunctionDecls = nullptr;
+    // Those that function-like macros declare there (cppNamespaceMacroDeclarations), by their qualified name. The conversion
+    // does not know what they take, so a call that an argument may find one by is left to its arguments (typeKnownFor).
+    const std::set<std::string>* macroNamespaceFunctions = nullptr;
     const std::set<std::string>* libraryTypes = nullptr; // the library's global classes and aliases (libraryTypeNames)
     const ProgramNames* programNames = nullptr; // what the program's types name (convertToKpp)
     const std::set<std::string>* callerLocations = nullptr; // the program's aliases of std::source_location (callerLocationAliases)
@@ -5579,7 +5622,7 @@
             if (!d)
               return !exactIntegerName(named).empty() || (librarys && (librarysAt != SIZE_MAX || !stdNames.count(name)));
             if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl)
-              return true;
+              return !macroFunctionBeside(name, d);
             if (d->kind == NodeKind::UsingAliasDecl)
               t = static_cast<UsingAliasDecl*>(d)->type;
             else if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
@@ -5590,6 +5633,17 @@
           }
           default: return false;
         }
+      return false;
+    }
+    // Whether a macro declares a function of the name in a namespace around class or enumeration d.
+    bool macroFunctionBeside(const std::string& name, Decl* d) const
+    {
+      if (!macroNamespaceFunctions || macroNamespaceFunctions->empty())
+        return false;
+      const std::string qualified = global.qualifiedName(d);
+      for (size_t cut = qualified.rfind("::"); cut != std::string::npos; cut = cut ? qualified.rfind("::", cut - 1) : std::string::npos)
+        if (macroNamespaceFunctions->count(qualified.substr(0, cut + 2) + name))
+          return true;
       return false;
     }
     // Whether the namespace of a type's class or enumeration declares a function of the name.
@@ -5603,6 +5657,8 @@
       Decl* d = t && t->kind == NodeKind::NamedType ? global.throughUsing(static_cast<NamedType*>(t)->resolved) : nullptr;
       if (!d || !namespaceFunctionDecls)
         return false;
+      if (macroFunctionBeside(name, d))
+        return true;
       std::string qualified = global.qualifiedName(d);
       for (size_t cut = qualified.rfind("::"); cut != std::string::npos; cut = cut ? qualified.rfind("::", cut - 1) : std::string::npos)
         if (namespaceFunctionDecls->count(qualified.substr(0, cut + 2) + name))
