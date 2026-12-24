@@ -1,0 +1,64 @@
+// spec: a type that a class template takes by using Base::Type; from a base known for an instance alone, the primary having no definition: as a parameter, a result, a member's type and what a call makes; clang and g++ print the same with typename
+// found by Blender's BLI_normalized_int_types.hh (using IntPacked::IntVecT;)
+template<typename T, i32 N>
+struct Vec
+{
+  T x;
+  T y;
+};
+
+template<typename T, i32 Len, i32... Bits>
+struct Packed;
+
+template<typename T, i32 X, i32 Y>
+struct Packed<T, 2, X, Y>
+{
+  using VecT = Vec<f32, 2>;
+  using IntVecT = Vec<T, 2>;
+  using Held = T;
+
+  T x : X;
+  T y : Y;
+
+  Packed() = default;
+  implicit constexpr Packed(IntVecT value) : x(value.x), y(value.y) {}
+  implicit operator IntVecT() const { return IntVecT{this.x, this.y}; }
+};
+
+// (Packed has no general definition: what these using-declarations name is known for an instance alone)
+template<typename T, i32 Len, i32... Bits>
+struct Normalized : Packed<T, Len, Bits...>
+{
+  using IntPacked = Packed<T, Len, Bits...>;
+  using IntPacked::IntVecT;
+  using IntPacked::VecT;
+  using IntPacked::Held;
+
+  Normalized() = default;
+  implicit Normalized(IntVecT value) : IntPacked(value) {}
+  implicit Normalized(VecT val) : IntPacked(IntVecT{T(val.x * 10), T(val.y * 10)}) {}
+
+  implicit operator VecT() const
+  {
+    const IntVecT v = IntVecT(this);
+    return VecT{f32(v.x), f32(v.y)};
+  }
+
+  Held sum() const
+  {
+    Held held = Held(this.x);
+    return held + Held{this.y};
+  }
+};
+
+using Norm = Normalized<i32, 2, 16, 16>;
+
+i32 main()
+{
+  Norm n = Vec<f32, 2>{1.5f, 2.0f};
+  Vec<f32, 2> back = n;
+  Norm other(Vec<i32, 2>{3, 4});
+  Vec<f32, 2> two = other;
+  std::println(back.x, " ", back.y, " ", two.x, " ", two.y, " ", n.sum(), " ", other.sum(), " ", sizeof(Norm));
+  return 0;
+}

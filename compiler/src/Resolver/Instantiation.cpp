@@ -1227,6 +1227,11 @@ auto GlobalScope::Impl::qualifierSubst(const QualifiedName& name, const TypeCont
   if (l.decl->kind != NodeKind::ClassDecl && l.decl->kind != NodeKind::UsingAliasDecl && l.decl->kind != NodeKind::EnumDecl &&
       !(l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef)) && !usingName)
     return s;
+  // (`namespace OCIO = OpenColorIO_v2_5;`: no type. Until 2026-12-23 one of an unknown type, and `OCIO::BIT_DEPTH_UINT8` no
+  // constant: "a case label that is not a constant", "the bound of the array held is no constant".)
+  if (l.decl->kind == NodeKind::UsingAliasDecl && l.decl->templateParams.empty())
+    if (const Scope* named = l.scope ? l.scope : scopeOfEntry(Entry{l.decl, nullptr}, depth + 1); named && named->kind == ScopeKind::Namespace)
+      return s;
   const Ty* qualifier = nullptr;
   if ((prefix.parts.size() > 1 && !typeTraitPart(prefix, ctx.scope, ctx.locals, depth + 1)) || l.found == Found::Member || usingName) // (`std::Conditional<...>::Type`: the class, not the trait's choice)
   {
@@ -3327,17 +3332,22 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
     case NodeKind::UsingNameDecl:
     {
       Lookup inner = usingTarget(static_cast<UsingNameDecl*>(d), depth + 1);
+      auto* u = static_cast<UsingNameDecl*>(d);
+      const LocalStack ofDeclaration = namesAround(d);
+      auto asWritten = [&]
+      {
+        NamedType written{};
+        written.kind = NodeKind::NamedType;
+        written.name = u->name;
+        return convertType(&written, TypeContext{lexicalScopeOf(d), &ofDeclaration, ctx.subst}, depth + 1);
+      };
+      // `using Packed = Bits<T, N>; using Packed::Value;` where the template Bits is only declared, or has no Value: the one of
+      // the partial specialization that the instance's arguments pick. (Until 2026-12-23 a type unknown to every instance:
+      // Blender's NormalizedIntVecBase.)
+      if (!inner.decl && !lastPart.hasTemplateArgs && d->parent && d->parent->kind == NodeKind::ClassDecl && u->name.parts.size() > 1)
+        return asWritten();
       if (inner.decl && inner.decl != d)
       {
-        auto* u = static_cast<UsingNameDecl*>(d);
-        const LocalStack ofDeclaration = namesAround(d);
-        auto asWritten = [&]
-        {
-          NamedType written{};
-          written.kind = NodeKind::NamedType;
-          written.name = u->name;
-          return convertType(&written, TypeContext{lexicalScopeOf(d), &ofDeclaration, ctx.subst}, depth + 1);
-        };
         // `using typename T::Kind;` in a class template that derives from its parameter: the type of T's class. (Until 2026-12-23
         // a type unknown to every instance, "the member kind has an unknown type".)
         if (inner.found == Found::Dependent && !lastPart.hasTemplateArgs && d->parent && d->parent->kind == NodeKind::ClassDecl && u->name.parts.size() > 1)
