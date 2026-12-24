@@ -73,14 +73,8 @@
     // expansion statements let a lambda capture it; kpp's is a template parameter of the body).
     bool forConstexprVariable(LambdaExpr* l, uint32_t symbol);
 
-    // The type a captured variable has in the closure (references stripped): in a closure of one
-    // element the one recorded for it (names.held), else the variable's declared type where the
-    // declaration alone gives it, an init-capture's as its initializer deduces it, else as the
-    // lambda's body first names it (names.useTypes: an instantiation's local of a dependent type,
-    // typed in place).
-    static bool mentionsAuto(const Ty* t, int depth = 0);
-
-    const Ty* captureType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names, LambdaExpr* l);
+    // The type closure type t's closure holds a captured variable as (GlobalScope::capturedType), or an error.
+    const Ty* captureType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names, LambdaExpr* l, const Ty* t);
 
     // The closure of a lambda type, created from its capture list in the current function.
     // The IR name of a lambda's closure struct: known as soon as the type is mentioned (a slot
@@ -115,11 +109,11 @@
     // the closure copy, move and destroy one by one (a capture by reference, and `this`, is a pointer).
     std::vector<std::pair<uint32_t, const Ty*>> closureValueFields(const Ty* t, Node* at);
 
-    // Copies (move: moves) the closure at src into dst capture by capture, each through its own copy
+    // Copies or moves (given: how it presents itself) the closure at src into dst capture by capture, each through its own copy
     // or move constructor: EntityWithOwner's `[entity = Targeter<EntityWithOwner>(this)]` copied
     // bitwise into a load helper left the copy out of the entity's targeters and the stack's closure
     // in them, never destroyed.
-    void copyClosure(const std::string& dst, const std::string& src, const Ty* t, Node* at, bool move);
+    void copyClosure(const std::string& dst, const std::string& src, const Ty* t, Node* at, Given given);
 
     // Initialises the closure at addr from init, a closure value: a lambda expression is built in
     // place, a temporary moved from (and destroyed with the statement), anything else copied (moved

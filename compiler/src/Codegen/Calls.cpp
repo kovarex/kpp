@@ -1364,7 +1364,6 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   // A parameter's default argument, evaluated at the call site (the expression's literals belong to the callee's file; a
   // `caller` location to this one). A template's are the ones of the callee's own instantiation, typed under its
   // arguments (`ScrollBar(const Style* s = &Policy::defaultStyle)` with Policy = VerticalPolicy).
-  ParsedFile* callerFile = currentFile;
   FunctionDecl* instance = nullptr;
   auto defaultArgument = [&](size_t i, const Ty* pt) -> std::string
   {
@@ -1379,20 +1378,11 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
       unsupported(at, "the default argument of " + writtenName(f) + " missing from its instantiation");
     if (instance != f)
       global.defaultArgumentUsed(static_cast<ParamDecl*>(instance->params[i])); // (its errors, which the instance's walk found, count)
-    if (value->kind == NodeKind::CallerExpr)
-      return "ptr " + (callerSiteAt ? callerSiteLocation(pt) : callerLocation(pt, at)); // (in another call's default: that call's)
-    // `caller` in it (`u32 line = caller.line()`), and in the defaults of calls in it, is this call's location.
-    Restore<Node*> siteRestore(callerSiteAt);
-    Restore<ParsedFile*> siteFileRestore(callerSiteFile);
-    if (!callerSiteAt)
-    {
-      callerSiteAt = at;
-      callerSiteFile = callerFile;
-    }
     // Emitted from the callee's declaration: its own node (and file) for what it reports,
     // not the caller's token read in the callee's file.
-    Restore<ParsedFile*> fileRestore(currentFile, callerFile);
-    currentFile = f->file;
+    DefaultArgumentScope scope(*this, at, f->file);
+    if (value->kind == NodeKind::CallerExpr)
+      return "ptr " + callerSiteLocation(pt);
     // Names in it are the callee's (`Limits<ModifierValueType>::max()` with the class's
     // `using ModifierValueType = double;`), not those of the caller's scope.
     Restore<Decl*> contextRestore(initializerOf);
@@ -1624,13 +1614,13 @@ auto codegen::Emitter::defaultedCall(FunctionDecl* f, const Ty* classTy, const s
 
 auto codegen::Emitter::defaultedOperation(FunctionDecl* f, const Ty* t, const std::string& thisArg, const std::string& src, Node* at) -> Value
 {
-  bool move = false;
+  Given given = Given::ConstLvalue;
   if (!f->params.empty())
   {
     TemplateArgs cargs = global.classArgsOf(canonicalClass(t, at));
     ArgsScope scope(*this, &cargs);
-    const Ty* pt = declType(f->params[0]);
-    move = pt && pt->kind == TyKind::RRef;
+    if (const Ty* pt = declType(f->params[0]))
+      given = GlobalScope::givenAs(pt);
   }
   if (f->flags & DF_Constructor)
   {
@@ -1640,7 +1630,7 @@ auto codegen::Emitter::defaultedOperation(FunctionDecl* f, const Ty* t, const st
       initializeMembers(thisArg, t, {}, at);
       return {"", types.voidType(), false};
     }
-    memberwiseConstruct(thisArg, src, t, at, move);
+    memberwiseConstruct(thisArg, src, t, at, given);
     return {"", types.voidType(), false};
   }
   if (f->flags & DF_Destructor)
@@ -1653,7 +1643,7 @@ auto codegen::Emitter::defaultedOperation(FunctionDecl* f, const Ty* t, const st
     P op = P(f->name.last().opToken);
     if (op == P::Assign)
     {
-      memberwiseAssign(thisArg, src, t, at, move);
+      memberwiseAssign(thisArg, src, t, at, given == Given::Ending);
       return {thisArg, types.lref(t), false};
     }
     if (op == P::EqEq || op == P::NotEq)
@@ -1974,13 +1964,13 @@ auto codegen::Emitter::argumentsNeverPassed() -> void
       }
 }
 
-auto codegen::Emitter::argumentCopy(const Ty* pt, const std::string& addr, Node* at) -> std::string
+auto codegen::Emitter::argumentCopy(const Ty* pt, const std::string& addr, Node* at, Given given) -> std::string
 {
   if (!pt || pt->isReference() || !isClass(types.unqualified(pt)))
     return addr;
   const Ty* t = types.unqualified(pt);
   std::string copy = newObjectSlot(t, at);
-  copyConstruct(copy, addr, t, at);
+  constructFrom(copy, addr, t, given, at);
   return copy;
 }
 
@@ -2220,24 +2210,27 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
         constructInto(copy, pt, Span<Expr*>{&one, 1}, at, false, true); // (an argument copy-initializes its parameter)
       return parameter(copy);
     }
-    if (templateTakesObject(pt, arg, at, true))
+    if (constructorTakesObject(pt, arg, at, true))
     {
       // An object of the class or of a derived class that a constructor template takes better than the copy or move
       // constructor (`take(a)` with a forwarding `template<typename T> implicit W(T&&)`, of a non-const a or of any object of
-      // a class derived from W): that template makes the parameter, as `W c(a)` runs it (templateTakesObject).
+      // a class derived from W): that constructor makes the parameter, as `W c(a)` runs it (constructorTakesObject).
       std::string copy = newObjectSlot(pt, at);
       Expr* one = arg;
       constructInto(copy, pt, Span<Expr*>{&one, 1}, at, false, true);
       return parameter(copy);
     }
-    if (argTy && isClass(pt) && classKey(argTy) != classKey(pt) && movableObject(arg) && !typedUnionOf(pt, at))
+    if (argTy && isClass(argTy) && isClass(pt) && classKey(argTy) != classKey(pt))
     {
-      // An object that ends, of a derived class (`take(makePage())`: its base part is moved) or of one with a conversion
-      // function, whose result alone says whether it is moved: `take(move(holder))` copies what an
-      // `operator const Text&()` refers to, as `Text t = move(holder);` does.
+      // An object of a derived class, its base's part copied (`take(makePage())`, one that ends: moved), or of one with a
+      // conversion function, whose result alone says which: `take(move(holder))` copies what an `operator const Text&()`
+      // refers to, as `Text t = move(holder);` does.
       std::string copy = newObjectSlot(pt, at);
       Expr* one = arg;
-      constructInto(copy, pt, Span<Expr*>{&one, 1}, at, false, true);
+      if (typedUnionOf(pt, at))
+        constructFromConversion(copy, pt, arg, false, at);
+      else
+        constructInto(copy, pt, Span<Expr*>{&one, 1}, at, false, true);
       return parameter(copy);
     }
     Value v = rvalue(arg);
@@ -2260,33 +2253,17 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
       unsupported(at, "passing a non-class to a class parameter");
     }
     if (isClass(v.ty) && isClass(pt) && classKey(v.ty) != classKey(pt))
-      v = convert(v, types.unqualified(pt), at); // a base, or a conversion operator
-    if (isClass(v.ty) && isLambda(pt))
-    {
-      // A class derived from the closure type: its base's copy, never the derived object's first bytes, and never the
-      // derived temporary itself as the parameter (it is destroyed as a whole).
-      v = convert(v, types.unqualified(pt), at);
-      v.isTemporary = false;
-    }
-    if (isLambda(pt))
+      v = convert(v, types.unqualified(pt), at); // (of a type the checker left open)
+    if (isLambda(pt) && !isClass(v.ty))
       requireSameClosure(v.ty, pt, false, at); // (`take(l2)` with `take(decltype(l1))`: an error, never l2's bytes as l1's)
-    if (isLambda(pt) && v.isTemporary)
+    if (isLambda(pt) && !isClass(v.ty) && v.isTemporary)
       return temporaryParameter(v.text); // the closure the lambda expression built is the parameter (the callee destroys it)
     std::string copy = newObjectSlot(pt, at);
-    if (isLambda(pt))
-      copyClosure(copy, v.text, pt, at, movable(arg));
-    else if (v.isTemporary && isClass(v.ty) && classKey(v.ty) == classKey(pt) && !isLambda(pt))
-    {
-      // `byValue(Tracker(5))`, `f(makeT())`: the temporary is the parameter, not moved (C++17
-      // builds the prvalue in the parameter); the callee destroys it.
+    // `byValue(Tracker(5))`, `f(makeT())`: the temporary is the parameter, not moved (C++17
+    // builds the prvalue in the parameter); the callee destroys it.
+    if (v.isTemporary && isClass(pt))
       return temporaryParameter(v.text);
-    }
-    else if (v.isTemporary)
-      moveTemporary(copy, v, pt, at);
-    else if (movable(arg))
-      moveConstruct(copy, v.text, pt, at); // `f(move(ptr))` with `f(UniquePtr<T> ptr)`
-    else
-      copyConstruct(copy, v.text, pt, at);
+    constructFromValue(copy, v, arg, pt, at); // `f(move(ptr))` with `f(UniquePtr<T> ptr)`; a class derived from a closure's type
     return parameter(copy);
   }
   if (arg->kind == NodeKind::BraceInitExpr && pt)
@@ -2327,7 +2304,7 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
     // (PlatformBackdropCloud's `ssprintf("\"%s\" is unknown ...", input)` with a StringView:
     // a wrong argument on the game's error path, which MSVC compiles).
     std::string copy = newObjectSlot(a.ty, at);
-    copyConstruct(copy, a.text, a.ty, at);
+    constructFromValue(copy, a, arg, a.ty, at);
     if (needsDestruction(a.ty, at))
       statementTemps.push_back({copy, a.ty});
     // (Off Windows the copy goes to lowerCArguments, which passes it as the target's C does.)

@@ -1,0 +1,65 @@
+// spec: a copy a lambda holds has the type of the variable captured ([expr.prim.lambda.capture] 10), so of a const one it is const in a `mutable` lambda too, also of a parameter and in a lambda inside another, whose own copy is taken from the outer one's; an init-capture's has its `auto`-deduced type and is not
+// factorio: none; until 2026-12-22 a parameter's, a pack's and an inner lambda's were not const there, silently
+struct Text
+{
+  i32 length = 3;
+};
+
+constexpr i32 kindOf(Text&) { return 1; }
+constexpr i32 kindOf(const Text&) { return 2; }
+
+template<typename... Ts>
+constexpr i32 kindsOf(const Ts... values)
+{
+  const i32 ofPack = [values...]() mutable { return ((kindOf(values) * 10) + ...); }();
+  return ofPack * 100 + [... held = values]() mutable { return (kindOf(held) + ...); }();
+}
+
+constexpr i32 seen(i32 way, const Text parameter)
+{
+  const Text fixed;
+  Text changing;
+  const Text& named = changing;
+  switch (way)
+  {
+    case 0:
+      return [fixed]() mutable { return kindOf(fixed); }();
+    case 1:
+      return [parameter]() mutable { return kindOf(parameter); }();
+    case 2:
+      return [=]() mutable { return kindOf(fixed) * 10 + kindOf(changing); }();
+    case 3:
+      return [named]() mutable { return kindOf(named); }();
+    case 4:
+      return [held = fixed]() mutable { return kindOf(held); }();
+    case 5:
+      return [changing] { return [changing]() mutable { return kindOf(changing); }(); }();
+    case 6:
+      return [fixed]() mutable { return [fixed]() mutable { return kindOf(fixed); }(); }();
+    case 7:
+      return [&changing] { return [changing]() mutable { return kindOf(changing); }(); }();
+    case 8:
+      return [&fixed]() mutable { return kindOf(fixed); }();
+    default:
+      return kindsOf(changing, fixed);
+  }
+}
+
+constexpr i32 WAYS = 10;
+
+constexpr std::Array<i32, WAYS> all()
+{
+  std::Array<i32, WAYS> made;
+  for (i32 way = 0; way < WAYS; ++way)
+    made[usize(way)] = seen(way, Text());
+  return made;
+}
+
+constexpr std::Array<i32, WAYS> CONSTANTS = all();
+
+i32 main()
+{
+  for (i32 way = 0; way < WAYS; ++way)
+    std::println(way, " ", seen(way, Text()), " ", CONSTANTS[usize(way)]);
+  return 0;
+}

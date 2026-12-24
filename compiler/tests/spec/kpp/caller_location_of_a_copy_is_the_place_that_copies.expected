@@ -1,0 +1,18 @@
+copy 123 main
+moved 125 main
+few 128 main
+many 90 ofMany
+many again 132 main, 132 main
+many moved 96 ofManyMoved
+derived 136 main
+holder 102 ofHolder
+holder again 140 main
+holder assigned 109 ofHolderAssigned
+held 143 main
+held again 145 main
+kept 148 main, 148 main
+several 151 main
+row assigned 116 ofRowAssigned
+row assigned again 157 main
+wide 160 main
+wide again 162 main

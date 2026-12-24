@@ -4,7 +4,7 @@
 // change.
 #include "Emitter.hpp"
 
-auto codegen::Emitter::constructorFor(const Ty* classTy, Span<Expr*> args, Node* at, bool implicitOnly) -> FunctionDecl*
+auto codegen::Emitter::constructorFor(const Ty* classTy, Span<Expr*> args, Node* at, bool implicitOnly, bool* ambiguous) -> FunctionDecl*
 {
   std::vector<bool> nulls;
   bool anyNull = false;
@@ -17,31 +17,37 @@ auto codegen::Emitter::constructorFor(const Ty* classTy, Span<Expr*> args, Node*
   for (Expr* a : args)
   {
     if (a && isPackExpansion(a))
-      return noted(findConstructor(classTy, argTypesOf(args), at, {}, implicitOnly)); // (the elements are no literals)
+      return noted(findConstructor(classTy, argTypesOf(args), at, {}, implicitOnly, ambiguous)); // (the elements are no literals)
     nulls.push_back(nullPointerConstant(a));
     anyNull = anyNull || nulls.back();
   }
-  return noted(findConstructor(classTy, argTypesOf(args), at, anyNull ? nulls : std::vector<bool>{}, implicitOnly));
+  return noted(findConstructor(classTy, argTypesOf(args), at, anyNull ? nulls : std::vector<bool>{}, implicitOnly, ambiguous));
 }
 
 auto codegen::Emitter::findConstructor(const Ty* classTy, const std::vector<const Ty*>& argTypes, Node* at, const std::vector<bool>& nulls,
-                                       bool implicitOnly) -> FunctionDecl*
+                                       bool implicitOnly, bool* ambiguous) -> FunctionDecl*
 {
   const Ty* canonical = canonicalClass(classTy, at);
   ConstructorKey key{canonical, argTypes, nulls, implicitOnly};
+  auto answer = [&](const ChosenConstructor& kept)
+  {
+    if (ambiguous)
+      *ambiguous = kept.ambiguous;
+    return kept.f;
+  };
   if (auto it = constructors.find(key); it != constructors.end())
-    return it->second;
+    return answer(it->second);
   // The one rule (design.md 24, GlobalScope::chooseConstructor), for the interpreter and the checker
   // to follow as well: the class's own constructors and those it inherits by `using
   // Base::Base;`. When an inherited one wins, null: constructInto builds that base from the
   // arguments (`MoveOnly direct("abc")` takes Text(const char*), not the move constructor through
   // a conversion by it).
   const Ty* inheritedFrom = nullptr;
-  FunctionDecl* chosen = global.chooseConstructor(canonical, argTypes, nulls.empty() ? nullptr : &nulls, &inheritedFrom, implicitOnly);
+  ChosenConstructor chosen;
+  chosen.f = global.chooseConstructor(canonical, argTypes, nulls.empty() ? nullptr : &nulls, &inheritedFrom, implicitOnly, &chosen.ambiguous);
   if (inheritedFrom)
-    chosen = nullptr;
-  constructors.emplace(std::move(key), chosen);
-  return chosen;
+    chosen.f = nullptr;
+  return answer(constructors.emplace(std::move(key), chosen).first->second);
 }
 
 auto codegen::Emitter::argTypesOf(Span<Expr*> args) -> std::vector<const Ty*>
@@ -427,21 +433,11 @@ auto codegen::Emitter::findDestructor(ClassDecl* c, const Ty* t, Node* at) -> Fu
   // (until 2026-11-30 the first one written, whatever its constraint: `~Opt() requires (!trivial<T>) { ... }` beside
   // `~Opt() requires trivial<T> = default` ran for an Opt<int> too, silently; spec
   // classes/constrained_special_members_of_a_class_template)
-  std::optional<TemplateArgs> args;
+  bool declared = false;
   for (Decl* m : c->members)
-    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor) && !(m->flags & DF_Default))
-    {
-      auto* f = static_cast<FunctionDecl*>(m);
-      if (f->requiresClause)
-      {
-        if (!args)
-          args = global.classArgsOf(canonicalClass(t, at));
-        if (!memberHolds(f, *args))
-          continue;
-      }
-      return f;
-    }
-  return nullptr;
+    declared = declared || (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor));
+  FunctionDecl* f = declared ? global.destructorOf(canonicalClass(t, at)) : nullptr;
+  return f && !(f->flags & DF_Default) ? f : nullptr;
 }
 
 auto codegen::Emitter::memberHolds(FunctionDecl* f, const TemplateArgs& args) -> bool
@@ -1843,11 +1839,7 @@ auto codegen::Emitter::directInitialize(const std::string& addr, const Ty* t, Sp
     }
     if (target)
     {
-      Value converted = convert(rvalue(arg), target, at, true);
-      if (converted.isTemporary)
-        moveTemporary(addr, converted, value, at);
-      else
-        copyConstruct(addr, converted.text, value, at);
+      constructFromConversion(addr, value, arg, true, at);
       return;
     }
   }
@@ -2066,31 +2058,27 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
   bool designated = false;
   for (uint32_t d : designators)
     designated = designated || d != UINT32_MAX;
-  FunctionDecl* ctor = designated && memberwiseBesideConstructors(c) ? nullptr : constructorFor(t, args, at, copyInit);
-  if (ctor && firstTy && isClass(types.stripRef(firstTy)) && classKey(firstTy) == classKey(t) && !ctor->params.empty())
+  bool ambiguous = false;
+  FunctionDecl* ctor = designated && memberwiseBesideConstructors(c) ? nullptr : constructorFor(t, args, at, copyInit, &ambiguous);
+  if (ctor && firstTy && isClass(types.stripRef(firstTy)) && classKey(firstTy) == classKey(t))
   {
-    // The same class: a copy, unless the chosen constructor is a copy constructor itself (a
-    // converting one, deleted or not, reached through a conversion of the class, loses to
-    // the implicit copy: `Ref(const int&&) = delete` beside Ref's `operator const int&()`;
+    // The same class: a copy or a move, below (constructFrom), unless the chosen constructor is a template that takes the
+    // object better than the copy and move constructors (a converting one, deleted or not, reached through a conversion of the
+    // class, loses to them: `Ref(const int&&) = delete` beside Ref's `operator const int&()`;
     // `ConvertingElement(const Tree&, uint32_t index = 0)` beside Tree's converting template).
-    TemplateArgs classArgs = global.classArgsOf(canonicalClass(t, at));
-    std::vector<const Ty*> given = argTypesOf(args);
-    if (!ctor->templateParams.empty())
-      global.deduceArgs(ctor, given, classArgs); // `template<typename... Args> Str(Args&&...)` as Str(Str&): as deduced
-    const Ty* pt;
-    {
-      ArgsScope scope(*this, &classArgs);
-      pt = declType(ctor->params[0]);
-    }
-    if (pt && pt->kind == TyKind::Pack)
-      pt = pt->args.empty() ? nullptr : pt->args[0];
-    if (!pt || !isClass(types.stripRef(pt)) || classKey(pt) != classKey(t))
-      ctor = nullptr; // a converting constructor of another class: not for a copy
-    else if (!ctor->templateParams.empty() && implicitCopyOrMoveTakes(c, t, pt, given.size() == 1 ? given[0] : firstTy, at))
-      ctor = nullptr; // as good as the implicit copy or move constructor, which wins as no template
+    TemplateArgs templateArgs;
+    if (ctor->templateParams.empty() || !constructorTakingObject(t, argumentType(args[0], withCurrentArgs(firstTy), types), at, copyInit, templateArgs))
+      ctor = nullptr;
   }
-  if (ctor && (ctor->flags & DF_Delete))
-    unsupported(at, "constructing " + types.toString(t, &symbols) + " with a deleted constructor (copying a move-only object?)");
+  if (ctor && ambiguous && !converts)
+  {
+    std::string given;
+    for (const Ty* a : argTypesOf(args))
+      given += (given.empty() ? "" : ", ") + (a ? types.toString(a, &symbols) : std::string("?"));
+    // (it goes on with the first of them: the checker reports the same where it types the construction, in an instance once this
+    // emission named it, and the instances the rest of the function names are checked then too)
+    failAndGoOn(at, "the construction of " + types.toString(t, &symbols) + " from (" + given + ") " + std::string(ambiguousConstruction));
+  }
   if (firstTy && isClass(types.stripRef(firstTy)) && classKey(firstTy) != classKey(t) && ((ctor && !ctor->params.empty()) || converts))
   {
     const Ty* pt = nullptr;
@@ -2100,6 +2088,8 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
       ArgsScope scope(*this, &classArgs);
       pt = declType(ctor->params[0]);
     }
+    // (a copy or move constructor of its own: no template, its one argument bound to a reference to the class itself)
+    bool copies = ctor && ctor->templateParams.empty() && pt && pt->isReference() && isClass(types.stripRef(pt)) && classKey(types.stripRef(pt)) == classKey(t);
     // A copy-initialization's converting constructor takes no user-defined conversion of its
     // argument ([over.best.ics] 4): `A x = b;` with `A(int)` beside b's `operator int()` and
     // `operator A()` is the conversion function's, never b made an int (until 2026-11-08 two
@@ -2115,52 +2105,21 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
       std::vector<std::pair<std::string, uint32_t>> through;
       secondConversion = !types.isDependent(a) && !(p && isClass(p) && (classKey(p) == classKey(a) || basePath(a, p, through, at)));
     }
-    if ((pt && ctor->params.size() == 1 && isClass(types.stripRef(pt)) && classKey(pt) == classKey(t)) || secondConversion)
+    if (copies || secondConversion)
     {
       // The copy constructor, chosen for a value of another class: that class converts to t
       // first (a base, or its conversion operator), the constructor is not called with it.
-      // A conversion function giving t itself, a prvalue, builds the object where it is
-      // (`A x = b;`, `A x{b}` with `operator A()`: C++17's guaranteed elision; until 2026-11-08 a
-      // temporary moved or copied from).
       std::vector<std::pair<std::string, uint32_t>> path;
       const Ty* fromTy = withCurrentArgs(types.stripRef(firstTy));
-      const Ty* owner = nullptr;
-      TemplateArgs opArgs;
       if (!types.isDependent(fromTy) && !basePath(types.unqualified(fromTy), t, path, at))
-      {
-        Value object = rvalue(args[0]);
-        bool move = false; // (what the function's `T&&` refers to, never what its `const T&` does, whatever it is called on)
-        if (FunctionDecl* op = conversionOperator(conversionObject(object), types.unqualified(t), at, &owner, !copyInit, &opArgs))
-        {
-          const Ty* result = conversionReturns(op, owner, &opArgs);
-          if (result && !result->isReference() && isClass(result) && classKey(result) == classKey(t) && returnsInMemory(types.unqualified(t)))
-          {
-            Value made = callConversion(op, object.ty, owner, object.text, at, &opArgs, false, addr);
-            if (made.text != addr)
-              unsupported(at, "a conversion function's " + types.toString(t, &symbols) + " result built somewhere else than the object it initializes");
-            return;
-          }
-          move = result && result->kind == TyKind::RRef && !result->inner->isConst;
-        }
-        Value src = convert(object, types.unqualified(t), at, !copyInit);
-        if (src.isTemporary)
-          moveTemporary(addr, src, t, at);
-        else if (move)
-          moveConstruct(addr, src.text, t, at);
-        else
-          copyConstruct(addr, src.text, t, at);
-        return;
-      }
-      Value src = convert(rvalue(args[0]), types.unqualified(t), at);
-      if (src.isTemporary)
-        moveTemporary(addr, src, t, at);
-      else if (movableObject(args[0]))
-        moveConstruct(addr, src.text, t, at);
+        constructFromConversion(addr, t, args[0], !copyInit, at);
       else
-        copyConstruct(addr, src.text, t, at);
+        constructFromValue(addr, rvalue(args[0]), args[0], t, at);
       return;
     }
   }
+  if (ctor && (ctor->flags & DF_Delete))
+    unsupported(at, "constructing " + types.toString(t, &symbols) + " with a deleted constructor (copying a move-only object?)");
   if (ctor)
   {
     TemplateArgs ctorArgs = global.classArgsOf(canonicalClass(t, at));
@@ -2177,11 +2136,7 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
     std::vector<std::pair<std::string, uint32_t>> path;
     if (const Ty* from = withCurrentArgs(types.unqualified(types.stripRef(firstTy))); !types.isDependent(from) && basePath(from, t, path, at))
     {
-      Value src = convert(rvalue(args[0]), types.unqualified(t), at);
-      if (movableObject(args[0]))
-        moveConstruct(addr, src.text, t, at);
-      else
-        copyConstruct(addr, src.text, t, at);
+      constructFromValue(addr, rvalue(args[0]), args[0], t, at);
       return;
     }
   }
@@ -2190,11 +2145,7 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
   {
     // No constructor of t takes the value, its class converts to t: `ProtoID copy = connector;`
     // and `h.chosen = connector;` through IDConnector's `implicit operator IDType()`.
-    Value src = convert(rvalue(args[0]), types.unqualified(t), at);
-    if (src.isTemporary)
-      moveTemporary(addr, src, t, at);
-    else
-      copyConstruct(addr, src.text, t, at);
+    constructFromConversion(addr, t, args[0], false, at);
     return;
   }
   if (args.size() == 1 && firstTy && isClass(types.stripRef(firstTy)) && classKey(firstTy) == classKey(t))
@@ -2205,21 +2156,11 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
       // as `T x = f();` is; a Map moved bitwise afterwards kept its header pointing at the dead
       // temporary.
       Value v = callValue(static_cast<CallExpr*>(args[0]), addr);
-      if (!isClass(v.ty) || v.text == addr)
-        return;
-      if (v.isTemporary)
-        moveTemporary(addr, v, t, at);
-      else
-        copyConstruct(addr, v.text, t, at);
+      if (isClass(v.ty) && v.text != addr)
+        constructFromValue(addr, v, args[0], t, at);
       return;
     }
-    Value src = rvalue(args[0]);
-    if (src.isTemporary)
-      moveTemporary(addr, src, t, at);
-    else if (movable(args[0]))
-      moveConstruct(addr, src.text, t, at);
-    else
-      copyConstruct(addr, src.text, t, at);
+    constructFromValue(addr, rvalue(args[0]), args[0], t, at);
     return;
   }
   if (!hasUserConstructors(c) || (memberwiseBesideConstructors(c) && (designated || !constructorsTake(c, t, args, at, copyInit))))
@@ -3051,6 +2992,13 @@ auto codegen::Emitter::elementIsOwnerRead(const Ty* elementTy, const Ty* vt) -> 
 
 auto codegen::Emitter::constructFromPlace(const std::string& dst, const Ty* cls, const std::string& addr, const Ty* objectTy, Node* at, bool copyInit) -> void
 {
+  cls = types.unqualified(types.stripRef(cls));
+  const Ty* given = types.lref(types.stripRef(objectTy));
+  if (TemplateArgs args; !constructorTakingObject(cls, given, at, copyInit, args))
+  {
+    constructFrom(dst, addr, cls, GlobalScope::givenAs(given), at);
+    return;
+  }
   VariableDecl object{};
   object.kind = NodeKind::VariableDecl;
   object.token = at->token;
@@ -3062,7 +3010,7 @@ auto codegen::Emitter::constructFromPlace(const std::string& dst, const Ty* cls,
   locals[&object] = {addr, types.stripRef(objectTy), false};
   struct Forget { ~Forget() { locals.erase(d); } std::unordered_map<Decl*, Local>& locals; Decl* d; } forget{locals, &object};
   Expr* one = &name;
-  constructInto(dst, types.unqualified(types.stripRef(cls)), Span<Expr*>{&one, 1}, at, false, copyInit);
+  constructInto(dst, cls, Span<Expr*>{&one, 1}, at, false, copyInit);
 }
 
 auto codegen::Emitter::constructFromVector(const std::string& addr, const Ty* cls, Value v, bool copyInit, Node* at) -> void
@@ -3104,18 +3052,16 @@ auto codegen::Emitter::implicitlyMovableLocal(Expr* e, const Ty*& cls) -> Decl*
   if (capturedLocals.count(d))
     return nullptr; // `[m]() { return m; }`: the closure's member, copied
   auto it = locals.find(d);
-  if (it == locals.end() || !isClass(types.stripRef(it->second.ty)))
+  if (it == locals.end() || !isAggregate(types.stripRef(it->second.ty)))
     return nullptr;
   // An rvalue reference is moved from as its object is (`M f(M&& m) { return m; }`; until 2026-11-08
   // a copy, where C++20 moves), an lvalue reference never.
   const Ty* declared = declType(d);
   if (it->second.isRef && (!declared || declared->kind != TyKind::RRef))
     return nullptr;
-  // A const one is copied (`const T t; return t;`: the implicit move's `const T&&` binds the copy
-  // constructor, never the move constructor).
-  if (declared && types.stripRef(declared)->isConst)
+  if (declared && types.stripRef(declared)->isVolatile)
     return nullptr;
-  cls = types.unqualified(types.stripRef(it->second.ty));
+  cls = types.qualified(types.unqualified(types.stripRef(it->second.ty)), declared && types.stripRef(declared)->isConst, false);
   return d;
 }
 
@@ -3135,10 +3081,7 @@ auto codegen::Emitter::returnTakesRvalue(const Ty* local, Node* at) -> bool
   // template binding a non-const lvalue, `template<class K, i32 N> F(F<K, N>& other)`, ran where C++ slices, silently.)
   const Ty* t = types.unqualified(types.stripRef(currentReturn));
   ClassDecl* c = isClass(t) ? classDef(t->decl, at) : nullptr;
-  if (!c || c->isTypedUnion || !isOrDerivesFrom(local, t, at))
-    return false;
-  const Ty* moved = types.rref(local);
-  return implicitCopyOrMoveTakes(c, t, types.lref(types.qualified(t, true, false)), moved, at) || implicitCopyOrMoveTakes(c, t, types.rref(t), moved, at);
+  return c && !c->isTypedUnion && isOrDerivesFrom(types.unqualified(local), t, at) && !objectCopyOf(t, GlobalScope::givenAs(types.rref(local)), at).how.none;
 }
 
 auto codegen::Emitter::returnedLocalObject(Expr* e) -> Decl*
@@ -3155,7 +3098,7 @@ auto codegen::Emitter::builtInResult(VariableDecl* v, Node* at) -> VariableDecl*
   if (!v || sretAddr.empty())
     return nullptr;
   const Ty* t = localType(v);
-  if (!t || !t->isKnown() || types.isDependent(t) || t->isReference() || !isClass(types.unqualified(t)) || !currentReturn ||
+  if (!t || !t->isKnown() || types.isDependent(t) || t->isReference() || !isAggregate(types.unqualified(t)) || !currentReturn ||
       classKey(types.unqualified(t)) != classKey(types.unqualified(currentReturn)))
   {
     fail(at, "the named return " + (v->name.empty() ? std::string("?") : sym(v->name.last().symbol)) + " is a " +
@@ -3372,7 +3315,8 @@ auto codegen::Emitter::implicitCopyOrMoveTakes(ClassDecl* c, const Ty* t, const 
 {
   if (!pt || !pt->isReference() || !isClass(types.stripRef(pt)) || classKey(types.stripRef(pt)) != classKey(t))
     return false;
-  bool copyCtor = false, moveCtor = false, assignment = false, destructor = false;
+  bool assignment = false, destructor = false;
+  const GlobalScope::CopyConstructors own = global.copyConstructorsOf(canonicalClass(t, at));
   TemplateArgs args = global.classArgsOf(canonicalClass(t, at));
   ArgsScope scope(*this, &args);
   for (Decl* m : c->members)
@@ -3388,60 +3332,121 @@ auto codegen::Emitter::implicitCopyOrMoveTakes(ClassDecl* c, const Ty* t, const 
       const Ty* q = f->params.size() == 1 ? declType(f->params[0]) : nullptr;
       assignment = assignment || (q && isClass(types.stripRef(q)) && classKey(types.stripRef(q)) == classKey(t));
     }
-    else if ((f->flags & DF_Constructor) && f->templateParams.empty() && f->params.size() == 1)
-    {
-      const Ty* q = declType(f->params[0]);
-      if (q && q->isReference() && isClass(types.stripRef(q)) && classKey(types.stripRef(q)) == classKey(t))
-        (q->kind == TyKind::RRef ? moveCtor : copyCtor) = true;
-    }
   }
   // (A non-const rvalue goes to the implicit move constructor, whose T&& binds it as well as a template's T&& and better than
   // a const T&& ([over.ics.rank] 3.2.6); a const one to a template's const T&&, which binds it better than the copy's const
   // T& (3.2.3) and which no move constructor takes: `W c(std::move(constant))` with a forwarding template, until 2026-12-02
   // a copy.)
   if (pt->kind == TyKind::RRef)
-    return !types.stripRef(given)->isConst && !copyCtor && !moveCtor && !assignment && !destructor;
-  return !copyCtor && types.stripRef(pt)->isConst; // `const T&`; a non-const T& binds better than the copy's
+    return !types.stripRef(given)->isConst && !own.copyDeclared && !own.moveDeclared && !assignment && !destructor;
+  return !own.copyDeclared && types.stripRef(pt)->isConst; // `const T&`; a non-const T& binds better than the copy's
 }
 
-auto codegen::Emitter::templateTakesObject(const Ty* t, Expr* source, Node* at, bool copyInit) -> bool
+auto codegen::Emitter::callCopyOrMove(FunctionDecl* f, const TemplateArgs& args, const std::string& dst, const std::string& src, const Ty* t, Node* at) -> void
+{
+  if (f->flags & DF_Delete)
+    fail(at, "making " + types.toString(types.unqualified(t), &symbols) + " from another one by its deleted constructor template");
+  const Ty* cls = canonicalClass(t, at);
+  if (f->params.size() > 1)
+  {
+    callFunction(f, args, cls, dst, "", {}, at, "", {"ptr " + src});
+    return;
+  }
+  noteTestCall(f, args, at);
+  emitCall("", "void " + useFunction(f, args, cls) + "(ptr " + dst + ", ptr " + src + ")", callMayThrow(f, args, false));
+}
+
+auto codegen::Emitter::givenBy(Expr* e, bool temporary) -> Given
+{
+  const Ty* t = e && e->ty ? withCurrentArgs(e->ty) : nullptr;
+  const Ty* given = t && t->isKnown() ? argumentType(e, t, types) : nullptr;
+  if (given && (temporary || given->isReference()))
+    return GlobalScope::givenAs(given);
+  return temporary ? Given::Ending : Given::ConstLvalue;
+}
+
+auto codegen::Emitter::givenType(const Ty* t, Given given) -> const Ty*
+{
+  const Ty* object = types.qualified(types.unqualified(t), given == Given::ConstLvalue || given == Given::ConstEnding, false);
+  return given == Given::Ending || given == Given::ConstEnding ? types.rref(object) : types.lref(object);
+}
+
+auto codegen::Emitter::objectCopyOf(const Ty* t, Given given, Node* at) -> const ObjectCopyAnswer&
+{
+  t = types.unqualified(types.stripRef(t));
+  while (t->kind == TyKind::Array && t->inner)
+    t = types.unqualified(t->inner);
+  std::unique_ptr<ObjectCopyAnswer>& kept = objectCopies[t][size_t(given)];
+  if (!kept)
+  {
+    ObjectCopyAnswer answer;
+    std::vector<const Ty*> classes;
+    answer.how = global.objectCopy(isClass(t) ? types.unqualified(canonicalClass(t, at)) : t, given, &answer.why, &classes);
+    if (answer.how.by == GlobalScope::ObjectCopy::By::Unknown)
+    {
+      // (what a closure among its parts holds: each part is asked as it is made)
+      const bool ends = given == Given::Ending;
+      answer.how = {ends ? GlobalScope::ObjectCopy::By::Move : GlobalScope::ObjectCopy::By::Copy, nullptr, ends ? Given::Ending : Given::ConstLvalue};
+    }
+    for (const Ty* c : classes)
+      answer.layouts.push_back(canonicalClass(c, at));
+    std::sort(answer.layouts.begin(), answer.layouts.end());
+    answer.layouts.erase(std::unique(answer.layouts.begin(), answer.layouts.end()), answer.layouts.end());
+    kept = std::make_unique<ObjectCopyAnswer>(std::move(answer));
+  }
+  for (const Ty* layout : kept->layouts)
+    noteLayout(layout);
+  return *kept;
+}
+
+auto codegen::Emitter::requireObjectCopy(const Ty* t, Given given, Node* at) -> GlobalScope::ObjectCopy
+{
+  const ObjectCopyAnswer& answer = objectCopyOf(t, given, at);
+  if (answer.how.by != GlobalScope::ObjectCopy::By::Refused)
+    return answer.how;
+  const bool ends = given == Given::Ending || given == Given::ConstEnding;
+  t = types.unqualified(types.stripRef(t));
+  while (t->kind == TyKind::Array && t->inner)
+    t = types.unqualified(t->inner);
+  fail(at, std::string(ends ? "moving " : "copying ") + (given == Given::ConstEnding ? "a const " : "") + (isLambda(t) ? "a closure" : types.toString(t, &symbols)) +
+             ", " + answer.why + (!ends && answer.why == "whose copy constructor is deleted" ? " (move it instead)" : ""));
+}
+
+auto codegen::Emitter::constructorTakesObject(const Ty* t, Expr* source, Node* at, bool copyInit) -> bool
 {
   // (Until 2026-12-02 only a direct-initialization, `W c(a)`, chose among the constructors: every other initialization
   // from an object of the class copied or moved it, and one from an object of a derived class sliced it, where C++ runs
   // the template, silently.)
   if (!source || !source->ty || !source->ty->isKnown())
     return false;
-  return templateTakesObjectOf(t, argumentType(source, withCurrentArgs(source->ty), types), at, copyInit);
+  TemplateArgs args;
+  return constructorTakingObject(t, argumentType(source, withCurrentArgs(source->ty), types), at, copyInit, args) != nullptr;
 }
 
-auto codegen::Emitter::templateTakesObjectOf(const Ty* t, const Ty* given, Node* at, bool copyInit) -> bool
+auto codegen::Emitter::constructorTakingObject(const Ty* t, const Ty* given, Node* at, bool copyInit, TemplateArgs& args) -> FunctionDecl*
 {
   t = t ? types.unqualified(types.stripRef(t)) : nullptr;
-  if (!t || !isClass(t) || isLambda(t) || !given || !given->isKnown() || types.isDependent(given))
-    return false;
+  if (!t || !isClass(t) || !given || !given->isKnown() || types.isDependent(given))
+    return nullptr;
   const Ty* object = types.unqualified(types.stripRef(given));
-  if (!isClass(object) || isLambda(object))
-    return false;
-  bool same = classKey(object) == classKey(t);
-  if ((same && !given->isReference()) || (!same && !isOrDerivesFrom(object, t, at)))
-    return false; // (a prvalue of t is the object itself, guaranteed elision; another class converts, constructInto)
+  if (!isClass(object))
+    return nullptr;
   ClassDecl* c = classDef(t->decl, at);
-  if (!c || c->isTypedUnion)
-    return false;
-  bool templates = false;
-  for (Decl* m : c->members)
-    templates = templates || (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !static_cast<FunctionDecl*>(m)->templateParams.empty());
-  if (!templates)
-    return false;
+  if (!c || c->isTypedUnion || std::none_of(c->members.begin(), c->members.end(), [](Decl* m)
+      { return m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !static_cast<FunctionDecl*>(m)->templateParams.empty(); }))
+    return nullptr;
+  const bool same = classKey(object) == classKey(t);
+  if ((same && !given->isReference()) || (!same && !isOrDerivesFrom(object, t, at)))
+    return nullptr; // (a prvalue of t is the object itself, guaranteed elision; another class converts, constructInto)
   FunctionDecl* f = findConstructor(t, {given}, at, {}, copyInit);
-  if (!f || f->templateParams.empty() || (f->flags & DF_Delete))
-    return false;
-  TemplateArgs args = global.classArgsOf(canonicalClass(t, at));
+  if (!f || f->templateParams.empty())
+    return nullptr;
+  args = global.classArgsOf(canonicalClass(t, at));
   global.deduceArgs(f, {given}, args);
   if (copyInit && global.isExplicit(f, args))
-    return false; // (`explicit(cond)` true for this argument)
+    return nullptr; // (`explicit(cond)` true for this argument)
   if (!same)
-    return true; // (chooseConstructor weighed it against the implicit copy and move constructors, which take a derived object too)
+    return f; // (chooseConstructor weighed it against the implicit copy and move constructors, which take a derived object too)
   const Ty* pt;
   {
     ArgsScope scope(*this, &args);
@@ -3451,167 +3456,128 @@ auto codegen::Emitter::templateTakesObjectOf(const Ty* t, const Ty* given, Node*
     pt = pt->args.size() == 1 ? pt->args[0] : nullptr;
   // A parameter that is a reference to t binds the object as the copy or move constructor's does, where the implicit one, as
   // good, wins as no template (implicitCopyOrMoveTakes: a const lvalue, a movable xvalue); any other takes it worse.
-  bool toT = pt && pt->isReference() && isClass(types.stripRef(pt)) && classKey(types.stripRef(pt)) == classKey(t);
-  return toT && !implicitCopyOrMoveTakes(c, t, pt, given, at);
+  const bool toT = pt && pt->isReference() && isClass(types.stripRef(pt)) && classKey(types.stripRef(pt)) == classKey(t);
+  if (!toT)
+    return nullptr;
+  if (!implicitCopyOrMoveTakes(c, t, pt, given, at))
+    return f;
+  // (an implicit move constructor that is deleted, as a part's class has none that moves it, is no candidate)
+  return pt->kind == TyKind::RRef && objectCopyOf(t, Given::Ending, at).how.by != GlobalScope::ObjectCopy::By::Move ? f : nullptr;
 }
 
 auto codegen::Emitter::moveConstruct(const std::string& dst, const std::string& src, const Ty* t, Node* at) -> void
 {
-  ClassDecl* c = classDef(t->decl, at);
-  TemplateArgs args = global.classArgsOf(canonicalClass(t, at));
-  FunctionDecl* move = nullptr;
-  bool defaultedMove = false;
-  {
-    ArgsScope scope(*this, &args);
-    for (Decl* m : c->members)
-    {
-      if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor))
-        continue;
-      auto* f = static_cast<FunctionDecl*>(m);
-      if (f->params.size() != 1 || !memberHolds(f, args))
-        continue; // (one whose constraint fails is not this class's: memberHolds)
-      const Ty* pt = declType(f->params[0]);
-      bool ownMove = pt && pt->kind == TyKind::RRef && isClass(pt->inner) && classKey(pt->inner) == classKey(t);
-      if (f->flags & DF_Default)
-      {
-        defaultedMove = defaultedMove || ownMove; // `T(T&&) = default`: the memberwise move below
-        continue;
-      }
-      if (ownMove)
-        move = f;
-    }
-  }
-  if (move && !(move->flags & DF_Delete))
-  {
-    emitCall("", "void " + useFunction(move, args, canonicalClass(t, at)) + "(ptr " + dst + ", ptr " + src + ")", callMayThrow(move, args, false));
-    return;
-  }
-  if (!move && !defaultedMove && !implicitCopyOrMoveTakes(c, t, types.rref(types.unqualified(t)), types.rref(types.unqualified(t)), at))
-  {
-    // No move constructor, not even an implicit one: a constructor template taking the rvalue
-    // as a T&& is the one C++ chooses, over a copy constructor's const T& (`template<typename...
-    // Args> Str(Args&&...)` beside an explicit copy constructor: ImmutableStringTemplate's moves
-    // were copies).
-    const Ty* rvalueTy = types.rref(types.unqualified(t));
-    FunctionDecl* chosen = findConstructor(t, {rvalueTy}, at);
-    if (chosen && !chosen->templateParams.empty() && !(chosen->flags & DF_Delete) && !global.isExplicit(chosen, args))
-    {
-      TemplateArgs ctorArgs = args;
-      global.deduceArgs(chosen, {rvalueTy}, ctorArgs);
-      const Ty* pt;
-      {
-        ArgsScope scope(*this, &ctorArgs);
-        pt = declType(chosen->params[0]);
-      }
-      if (pt && pt->kind == TyKind::Pack)
-        pt = pt->args.size() == 1 ? pt->args[0] : nullptr;
-      if (pt && pt->kind == TyKind::RRef && isClass(pt->inner) && classKey(pt->inner) == classKey(t))
-      {
-        emitCall("", "void " + useFunction(chosen, ctorArgs, canonicalClass(t, at)) + "(ptr " + dst + ", ptr " + src + ")",
-                 callMayThrow(chosen, ctorArgs, false));
-        return;
-      }
-    }
-  }
-  if (defaultedMove && !c->isTypedUnion)
-  {
-    // `explicit Animation(Animation&&) = default` beside a deleted copy constructor: the
-    // members moved, the copy constructor not looked at (a move is no copy).
-    if (size_t calls = memberwiseCalls(t, at); calls > 8 && calls != copiedInline)
-    {
-      const Ty* u = types.unqualified(types.stripRef(t));
-      emitCall("", "void " + copyHelper(u, true, false, at) + "(ptr " + dst + ", ptr " + src + ")", !global.constructsWithoutThrowing(u, true));
-      return;
-    }
-    memberwiseConstruct(dst, src, t, at, true);
-    return;
-  }
-  // The user copy constructor if any, else memberwise: moves where the class has its implicit move
-  // constructor, copies where it has none, its source left as it is (a destructor, copy
-  // constructor or copy assignment of its own, [class.copy.ctor] 8).
-  copyConstruct(dst, src, t, at, c->isTypedUnion || implicitCopyOrMoveTakes(c, t, types.rref(types.unqualified(t)), types.rref(types.unqualified(t)), at));
+  t = types.unqualified(types.stripRef(t));
+  TemplateArgs args;
+  if (FunctionDecl* f = constructorTakingObject(t, types.rref(t), at, true, args))
+    callCopyOrMove(f, args, dst, src, t, at);
+  else
+    constructFrom(dst, src, t, Given::Ending, at);
 }
 
-auto codegen::Emitter::copyConstruct(const std::string& dst, const std::string& src, const Ty* t, Node* at, bool move) -> void
+auto codegen::Emitter::constructFromLocal(const std::string& dst, Expr* local, const Ty* t, Node* at) -> void
 {
-  ClassDecl* c = classDef(t->decl, at);
-  if (c->isTypedUnion)
+  t = types.unqualified(types.stripRef(t));
+  const Ty* object = nullptr;
+  const bool constant = implicitlyMovableLocal(local, object) && object->isConst;
+  Given given = constant ? Given::ConstEnding : Given::Ending;
+  TemplateArgs args;
+  FunctionDecl* f = constructorTakingObject(t, givenType(t, given), at, true, args);
+  if (!f && objectCopyOf(t, given, at).how.none)
   {
-    // Through its helper (copyHelper), the switch over its alternatives spelled out once there, not at each copy:
-    // InputAction's (a union enum of 120 alternatives) was 0.29 MB of IR at each of its 21 copies in the game's tests and
-    // 0.24 MB at each of its 17 moves (factorio-test debug, 2026-11-23).
-    const Ty* u = types.unqualified(types.stripRef(t));
-    if (typedUnionThroughHelper(c, u, at))
-    {
-      emitCall("", "void " + copyHelper(u, move, false, at) + "(ptr " + dst + ", ptr " + src + ")", !global.constructsWithoutThrowing(u, move));
-      return;
-    }
-    copyTypedUnion(c, u, dst, src, move, at);
+    given = constant ? Given::ConstLvalue : Given::Lvalue;
+    f = constructorTakingObject(t, givenType(t, given), at, true, args);
+  }
+  const std::string src = lvalue(local);
+  if (f)
+    callCopyOrMove(f, args, dst, src, t, at);
+  else
+    constructFrom(dst, src, t, given, at);
+}
+
+auto codegen::Emitter::constructFrom(const std::string& dst, const std::string& src, const Ty* t, Given given, Node* at) -> void
+{
+  t = types.unqualified(types.stripRef(t));
+  if (isLambda(t))
+  {
+    copyClosure(dst, src, t, at, given);
     return;
   }
-  TemplateArgs args = global.classArgsOf(canonicalClass(t, at));
-  FunctionDecl* copy = nullptr;
-  bool hasMove = false, defaultedCopy = false;
+  const GlobalScope::ObjectCopy how = requireObjectCopy(t, given, at);
+  if (how.by == GlobalScope::ObjectCopy::By::Constructor)
   {
-    ArgsScope scope(*this, &args);
-    for (Decl* m : c->members)
-    {
-      if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor))
-        continue;
-      auto* f = static_cast<FunctionDecl*>(m);
-      // (one whose constraint fails is not this class's, memberHolds: until 2026-11-30 the last one written was called,
-      // whatever its constraint, TOptional<FText>'s deleted one an error and an Opt<int>'s written one a silent wrong
-      // answer, spec classes/constrained_special_members_of_a_class_template)
-      if (f->params.size() != 1 || !memberHolds(f, args))
-        continue;
-      const Ty* pt = declType(f->params[0]);
-      if (!pt || !pt->isReference() || !isClass(pt->inner) || classKey(pt->inner) != classKey(t))
-        continue;
-      if (f->flags & DF_Default)
-      {
-        // `T(const T&) = default`: the memberwise copy below, whatever else the class declares
-        // (BuildResult: a move constructor and a destructor of its own besides).
-        defaultedCopy = defaultedCopy || pt->kind == TyKind::LRef;
-        continue;
-      }
-      if (pt->kind == TyKind::LRef)
-        copy = f; // `T(const T&)`; the move constructor `T(T&&)` would empty the source
-      else
-        hasMove = true;
-    }
-  }
-  if (copy && (copy->flags & DF_Delete))
-    fail(at, "copying " + types.toString(types.unqualified(t), &symbols) + ", whose copy constructor is deleted (move it instead)"); // (the program's mistake, no gap: as errors print it, `Item^`)
-  if (!copy && hasMove && !defaultedCopy)
-    fail(at, "copying " + types.toString(types.unqualified(t), &symbols) + ", which has a move constructor but no copy constructor");
-  if (copy)
-  {
-    emitCall("", "void " + useFunction(copy, args, canonicalClass(t, at)) + "(ptr " + dst + ", ptr " + src + ")", callMayThrow(copy, args, false));
+    callCopyOrMove(how.constructor, global.classArgsOf(canonicalClass(t, at)), dst, src, t, at);
     return;
   }
-  // A destructor of its own leaves the class its implicit copy constructor (C++ only deprecates
-  // it): the members copied (Achievement's `new Achievement(*this)`, InputAction's ActionData).
-  // A declared move assignment deletes it; and a union with a destructor of its own manages its
-  // member's lifetime (an Optional's storage), whose bytes a copy would share.
-  if (!defaultedCopy && declaresMoveMember(c, t, true, at))
-    unsupported(at, "copying " + writtenName(c) + ", which declares a move assignment but no copy constructor");
-  if (!defaultedCopy && c->keyword == Kw::union_ && findDestructor(c, t, at))
-    unsupported(at, "copying " + writtenName(c) + ", a union with a destructor but no copy constructor");
-  // A base's or member's copy constructor deleted deletes this class's implicit one (or a defaulted
-  // one) as C++ does: no copy of its bytes (until 2026-11-05 `U b = a;` copied a member T whose
-  // `T(const T&) = delete` refused a copy of T alone).
-  if (!move)
-    if (std::string why = implicitCopyDeletedBy(t, at); !why.empty())
-      fail(at, "copying " + types.toString(types.unqualified(t), &symbols) + ", whose implicit copy constructor is deleted: " + why);
   // Through its helper (copyHelper) where the member-wise copy spells out more than a few calls, as its destruction does:
-  // the game's ElementImageSet was 26 KB of IR at each of its 54 copies, MapSettings 36 KB at each of 17 (2026-11-23).
-  if (size_t calls = memberwiseCalls(t, at); calls > 8 && calls != copiedInline)
+  // the game's ElementImageSet was 26 KB of IR at each of its 54 copies, MapSettings 36 KB at each of 17 (2026-11-23). And a
+  // typed union's, the switch over its alternatives spelled out once there, not at each copy: InputAction's (a union enum of
+  // 120 alternatives) was 0.29 MB of IR at each of its 21 copies in the game's tests and 0.24 MB at each of its 17 moves
+  // (factorio-test debug, 2026-11-23).
+  ClassDecl* c = classDef(t->decl, at);
+  if (c->isTypedUnion ? typedUnionThroughHelper(c, t, at) : throughHelper(memberwiseCalls(t, at)))
+    emitCall("", "void " + copyHelper(t, how.parts, false, at) + "(ptr " + dst + ", ptr " + src + ")", !global.constructsWithoutThrowing(t, given));
+  else if (c->isTypedUnion)
+    copyTypedUnion(c, t, dst, src, how.parts, at);
+  else
+    memberwiseConstruct(dst, src, t, at, how.parts);
+}
+
+auto codegen::Emitter::constructFromValue(const std::string& addr, Value v, Expr* e, const Ty* t, Node* at) -> void
+{
+  t = types.unqualified(types.stripRef(t));
+  if (e && e->ty && e->ty->isReference())
+    v.isTemporary = false; // (`static_cast<const T&>(make())`: an lvalue, whose object ends with the full expression)
+  const Given given = givenBy(e, v.isTemporary);
+  if (isClass(v.ty) && (isLambda(t) || classKey(v.ty) != classKey(t)))
+    constructFrom(addr, convert(v, t, at).text, t, given, at); // (its base's part; the statement destroys the temporary whole)
+  else if (v.isTemporary)
+    moveTemporary(addr, v, t, at);
+  else
+    constructFrom(addr, v.text, t, given, at);
+}
+
+auto codegen::Emitter::constructFromConversion(const std::string& addr, const Ty* t, Expr* e, bool explicitToo, Node* at) -> void
+{
+  t = types.unqualified(types.stripRef(t));
+  Value object = rvalue(e);
+  const Ty* owner = nullptr;
+  const Ty* target = t;
+  TemplateArgs args;
+  FunctionDecl* op = conversionOperator(conversionObject(object), t, at, &owner, explicitToo, &args);
+  if (!op) // (`operator const Constant&()`: the copy constructor's argument)
+    if (const Ty* reference = types.lref(types.qualified(t, true, false)); (op = conversionOperator(conversionObject(object), reference, at, &owner, explicitToo, &args)))
+      target = reference;
+  const Ty* result = op ? conversionReturns(op, owner, &args) : nullptr;
+  // One giving t itself, a prvalue, builds the object where it is (`A x = b;`, `A x{b}` with `operator A()`: C++17's
+  // guaranteed elision; until 2026-11-08 a temporary moved or copied from).
+  if (result && !result->isReference() && isClass(result) && classKey(result) == classKey(t) && returnsInMemory(t))
   {
-    const Ty* u = types.unqualified(types.stripRef(t));
-    emitCall("", "void " + copyHelper(u, move, false, at) + "(ptr " + dst + ", ptr " + src + ")", !global.constructsWithoutThrowing(u, move));
+    if (callConversion(op, object.ty, owner, object.text, at, &args, false, addr).text != addr)
+      unsupported(at, "a conversion function's " + types.toString(t, &symbols) + " result built somewhere else than the object it initializes");
     return;
   }
-  memberwiseConstruct(dst, src, t, at, move);
+  // (what the function's `T&&` refers to is moved from, never what its `const T&` does, whatever it is called on)
+  Value made = convert(object, target, at, explicitToo);
+  if (made.isTemporary)
+    moveTemporary(addr, made, t, at);
+  else
+    constructFrom(addr, made.text, t, result && result->isReference() ? GlobalScope::givenAs(result) : Given::ConstLvalue, at);
+}
+
+auto codegen::Emitter::takesItsPlace(const FunctionDecl* f) -> bool
+{
+  if (!f || (f->flags & (DF_Default | DF_Delete)) || f->params.empty())
+    return false;
+  bool defaults = false;
+  for (size_t i = 1; i < f->params.size(); ++i)
+  {
+    const auto* p = static_cast<const ParamDecl*>(f->params[i]);
+    if (!p->defaultValue && !p->isPack)
+      return false; // (a constructor template that an object alone never calls)
+    defaults = defaults || p->defaultValue;
+  }
+  return defaults || f->testCode;
 }
 
 auto codegen::Emitter::memberwiseCalls(const Ty* t, Node* at, int depth) -> size_t
@@ -3635,55 +3601,53 @@ auto codegen::Emitter::memberwiseCalls(const Ty* t, Node* at, int depth) -> size
   } recording{*this, memberwiseLayouts};
   memberwiseLayouts = &layouts;
   size_t n = 0;
-  if (t->kind == TyKind::Array)
-    n = std::min<size_t>(1000, size_t(t->count) * memberwiseCalls(t->inner, at, depth + 1));
+  bool polymorphic = false, atItsPlace = false;
+  auto count = [&](const Ty* part, size_t times = 1)
+  {
+    if (part->isReference())
+      return;
+    const size_t calls = memberwiseCalls(part, at, depth + 1);
+    polymorphic = polymorphic || calls == copiedInline;
+    atItsPlace = atItsPlace || calls == copiedAtItsPlace;
+    if (mayHaveHelper(calls))
+      n = std::min<size_t>(1000, n + times * calls);
+  };
+  if (t->kind == TyKind::Array && t->count)
+    count(t->inner, t->count);
   else if (isLambda(t))
+  {
+    for (auto& [index, ft] : closureValueFields(t, at))
+      count(ft);
     n = 1;
-  else if (isClass(t) && !(!needsDestruction(t, at) && relocatesBitwise(t, at)))
+  }
+  else if (isClass(t))
   {
     ClassDecl* c = classDef(t->decl, at);
-    bool own = false;
-    {
-      TemplateArgs args = global.classArgsOf(canonicalClass(t, at));
-      ArgsScope scope(*this, &args);
-      for (Decl* m : c->members)
-        if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !(m->flags & DF_Default) &&
-            static_cast<FunctionDecl*>(m)->params.size() == 1 && memberHolds(static_cast<FunctionDecl*>(m), args))
-          if (const Ty* pt = declType(static_cast<FunctionDecl*>(m)->params[0]); pt && pt->isReference() && isClass(pt->inner) &&
-                                                                                 classKey(pt->inner) == classKey(t))
-            own = true; // a copy or move constructor written for it: one call
-    }
-    if (own)
-      n = 1;
-    else if (c->isTypedUnion)
-    {
-      // Its helper's call, or its switch where the copy of one of its parts stores a vtable pointer.
-      n = 1;
-      for (size_t i = 0; i < c->alternatives.size() && n != copiedInline; ++i)
-        if (!static_cast<VariableDecl*>(c->alternatives[i])->voidAlternative &&
-            memberwiseCalls(alternativeType(c, t, i, at), at, depth + 1) == copiedInline)
-          n = copiedInline;
-      for (const Ty* ft : structFor(t, at).fieldTypes)
-        if (n != copiedInline && !ft->isReference() && memberwiseCalls(ft, at, depth + 1) == copiedInline)
-          n = copiedInline;
-    }
+    const GlobalScope::CopyConstructors own = global.copyConstructorsOf(canonicalClass(t, at));
+    if (c->isTypedUnion)
+      for (size_t i = 0; i < c->alternatives.size(); ++i)
+        if (!static_cast<VariableDecl*>(c->alternatives[i])->voidAlternative)
+          count(alternativeType(c, t, i, at));
+    for (const Ty* ft : structFor(t, at).fieldTypes)
+      count(ft);
+    auto written = [](FunctionDecl* f) { return f && !(f->flags & DF_Default); };
+    const bool bytes = !needsDestruction(t, at) && relocatesBitwise(t, at);
+    const bool ownConstructor = !bytes && (written(own.copy) || written(own.copyNonConst) || written(own.move));
+    if (bytes || ownConstructor)
+      polymorphic = false; // (and what its parts would be copied by)
     else if (structFor(t, at).polymorphic)
-      n = copiedInline;
-    else
-      for (const Ty* ft : structFor(t, at).fieldTypes)
-        if (!ft->isReference())
-        {
-          size_t part = memberwiseCalls(ft, at, depth + 1);
-          if (part == copiedInline)
-          {
-            n = copiedInline;
-            break;
-          }
-          n += part;
-        }
+      polymorphic = true;
+    if (bytes)
+      n = 0;
+    else if (ownConstructor || c->isTypedUnion)
+      n = 1; // (a typed union's helper, or its switch where the copy of one of its parts stores a vtable pointer)
+    for (FunctionDecl* f : {own.copy, own.copyNonConst, own.move, own.moveConst})
+      atItsPlace = atItsPlace || takesItsPlace(f);
+    for (Decl* m : c->members)
+      if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !static_cast<FunctionDecl*>(m)->templateParams.empty())
+        atItsPlace = atItsPlace || takesItsPlace(static_cast<FunctionDecl*>(m));
   }
-  if (n != copiedInline)
-    n = std::min<size_t>(n, 1000);
+  n = atItsPlace ? copiedAtItsPlace : polymorphic ? copiedInline : n;
   std::sort(layouts.begin(), layouts.end());
   layouts.erase(std::unique(layouts.begin(), layouts.end()), layouts.end());
   if (recording.outer)
@@ -3692,60 +3656,10 @@ auto codegen::Emitter::memberwiseCalls(const Ty* t, Node* at, int depth) -> size
   return n;
 }
 
-auto codegen::Emitter::implicitCopyDeletedBy(const Ty* t, Node* at, int depth) -> std::string
-{
-  t = types.unqualified(types.stripRef(t));
-  if (!isClass(t) || isLambda(t) || depth > maxClassNesting)
-    return "";
-  const StructInfo& info = structFor(t, at);
-  auto ofPart = [&](const Ty* pt, const std::string& what) -> std::string
-  {
-    if (pt->isReference())
-      return ""; // (a reference member copies the reference, never the object it refers to)
-    pt = types.unqualified(pt);
-    while (pt->kind == TyKind::Array && pt->inner)
-      pt = types.unqualified(pt->inner);
-    if (!isClass(pt) || isLambda(pt))
-      return "";
-    ClassDecl* pc = classDef(pt->decl, at);
-    if (pc->isTypedUnion)
-      return "";
-    TemplateArgs args = global.classArgsOf(canonicalClass(pt, at));
-    ArgsScope scope(*this, &args);
-    bool written = false;
-    for (Decl* m : pc->members)
-    {
-      if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor) || !m->templateParams.empty() || static_cast<FunctionDecl*>(m)->params.size() != 1 ||
-          !memberHolds(static_cast<FunctionDecl*>(m), args))
-        continue; // (TOptional's `= delete` one for a type that cannot be copied is not a copyable type's)
-      const Ty* param = declType(static_cast<FunctionDecl*>(m)->params[0]);
-      if (!param || param->kind != TyKind::LRef || !isClass(param->inner) || classKey(param->inner) != classKey(pt))
-        continue;
-      if (m->flags & DF_Delete)
-        return what + " of type " + types.toString(pt, &symbols) + ", whose copy constructor is deleted";
-      if (!(m->flags & DF_Default))
-        written = true;
-    }
-    if (written)
-      return "";
-    std::string inner = implicitCopyDeletedBy(pt, at, depth + 1);
-    return inner.empty() ? "" : what + " of type " + types.toString(pt, &symbols) + ", " + inner;
-  };
-  for (auto& [baseDef, index] : info.bases)
-    if (std::string why = ofPart(info.fieldTypes[index], "its base"); !why.empty())
-      return why;
-  if (info.isUnion)
-    return "";
-  for (Decl* d : info.fieldDecls)
-    if (d->kind == NodeKind::VariableDecl && !(global.typeOfDecl(d) && global.typeOfDecl(d)->isReference()))
-      if (std::string why = ofPart(info.fieldTypes[fieldIndexOf(info, d)], "its member " + (static_cast<VariableDecl*>(d)->name.empty() ? std::string("?") : sym(static_cast<VariableDecl*>(d)->name.last().symbol)));
-          !why.empty())
-        return why;
-  return "";
-}
-
 auto codegen::Emitter::declaresMoveMember(ClassDecl* c, const Ty* t, bool assignment, Node* at) -> bool
 {
+  if (!assignment)
+    return global.copyConstructorsOf(canonicalClass(t, at)).moveDeclared;
   TemplateArgs args = global.classArgsOf(canonicalClass(t, at));
   ArgsScope scope(*this, &args);
   for (Decl* m : c->members)
@@ -3754,21 +3668,19 @@ auto codegen::Emitter::declaresMoveMember(ClassDecl* c, const Ty* t, bool assign
       continue;
     auto* f = static_cast<FunctionDecl*>(m);
     bool isAssignment = !f->name.empty() && f->name.last().special == 2 && P(f->name.last().opToken) == P::Assign;
-    if ((assignment ? !isAssignment : !(f->flags & DF_Constructor)) || f->params.size() != 1)
-      continue;
-    const Ty* pt = declType(f->params[0]);
+    const Ty* pt = isAssignment && f->params.size() == 1 ? declType(f->params[0]) : nullptr;
     if (pt && pt->kind == TyKind::RRef && isClass(pt->inner) && classKey(pt->inner) == classKey(t))
       return true;
   }
   return false;
 }
 
-auto codegen::Emitter::memberwiseConstruct(const std::string& dst, const std::string& src, const Ty* t, Node* at, bool move) -> void
+auto codegen::Emitter::memberwiseConstruct(const std::string& dst, const std::string& src, const Ty* t, Node* at, Given given) -> void
 {
   // Bitwise when nothing needs destruction and no base or member has a copy or move constructor
   // of its own (agui::GenericTargetable's copy targets nothing: a widget copied bitwise shared
   // the original's targeters).
-  if (!needsDestruction(t, at) && relocatesBitwise(t, at))
+  if (!needsDestruction(t, at) && relocatesBitwise(t, at) && !templateTakesPart(t, given, at))
   {
     if (isClass(t) && structFor(t, at).empty)
       return; // no bytes to copy (and as a base, none of its own: its byte is the next member's)
@@ -3783,10 +3695,8 @@ auto codegen::Emitter::memberwiseConstruct(const std::string& dst, const std::st
   InlineParts parts(*this, at);
   for (auto& [baseDef, index] : info.bases)
   {
-    if (move)
-      moveConstruct(gep(info.name, dst, index), gep(info.name, src, index), info.fieldTypes[index], at);
-    else
-      copyConstruct(gep(info.name, dst, index), gep(info.name, src, index), info.fieldTypes[index], at);
+    std::string to = gep(info.name, dst, index), from = gep(info.name, src, index);
+    transferPart(to, from, info.fieldTypes[index], at, given);
     parts.built(gep(info.name, dst, index), info.fieldTypes[index]);
   }
   storeVptrs(dst, info); // after the bases, whose constructors pointed it at theirs
@@ -3795,27 +3705,83 @@ auto codegen::Emitter::memberwiseConstruct(const std::string& dst, const std::st
     uint32_t index = fieldIndexOf(info, d);
     const Ty* ft = info.fieldTypes[index];
     std::string to = gep(info.name, dst, index), from = gep(info.name, src, index);
-    if (isClass(ft) && move)
-      moveConstruct(to, from, ft, at);
-    else if (isClass(ft))
-      copyConstruct(to, from, ft, at);
-    else if (isLambda(ft))
-      copyClosure(to, from, ft, at, move); // FunctionImpl<F>'s `F f`
-    else if (ft->kind == TyKind::Array)
-      transferArray(to, from, ft, at, move, false);
-    else
-    {
-      copyBytes(to, from, ft, at);
-    }
+    transferPart(to, from, ft, at, GlobalScope::partGiven(given, false, d->flags & DF_Mutable));
     if (!info.isUnion)
       parts.built(to, ft);
   }
 }
 
-auto codegen::Emitter::transferArray(const std::string& dst, const std::string& src, const Ty* t, Node* at, bool move, bool assign) -> void
+auto codegen::Emitter::templateTakes(const Ty* t, Given given, Node* at) -> bool
+{
+  bool constant = t->isConst;
+  for (; t->kind == TyKind::Array && t->inner; constant = constant || t->isConst)
+    t = t->inner;
+  given = GlobalScope::partGiven(given, constant);
+  if (given == Given::ConstLvalue || !isAggregate(t))
+    return false; // (a copy constructor takes a const lvalue as well as any template, and is none)
+  if (TemplateArgs args; constructorTakingObject(t, givenType(t, given), at, false, args))
+    return true;
+  const GlobalScope::ObjectCopy how = objectCopyOf(t, given, at).how;
+  return (how.by == GlobalScope::ObjectCopy::By::Copy || how.by == GlobalScope::ObjectCopy::By::Move) && templateTakesPart(t, how.parts, at);
+}
+
+auto codegen::Emitter::templateTakesPart(const Ty* t, Given given, Node* at) -> bool
+{
+  if (given == Given::ConstLvalue)
+    return false;
+  t = types.unqualified(types.stripRef(t));
+  objectCopyOf(t, given, at); // (its layouts noted)
+  if (const std::optional<bool>& kept = objectCopies[t][size_t(given)]->templateTakesPart)
+    return *kept;
+  bool taken = false;
+  if (isLambda(t))
+    for (auto& [index, ft] : closureValueFields(t, at))
+      taken = taken || templateTakes(ft, given, at);
+  else if (!typedUnionOf(t, at))
+  {
+    const StructInfo& info = structFor(t, at);
+    for (auto& [baseDef, index] : info.bases)
+      taken = taken || templateTakes(info.fieldTypes[index], given, at);
+    for (Decl* d : info.fieldDecls)
+      if (const Ty* ft = info.fieldTypes[fieldIndexOf(info, d)]; !ft->isReference())
+        taken = taken || templateTakes(ft, GlobalScope::partGiven(given, false, d->flags & DF_Mutable), at);
+  }
+  objectCopies[t][size_t(given)]->templateTakesPart = taken;
+  return taken;
+}
+
+auto codegen::Emitter::transferPart(const std::string& dst, const std::string& src, const Ty* t, Node* at, Given given, bool assign) -> void
+{
+  size_t temps = statementTemps.size();
+  // A const part of an object that is moved (`const Text name;`): no `T&&` binds it, so it is copied, but by a `T(const T&&)`.
+  // Until 2026-12-22 it was moved out of, silently.
+  if (!assign)
+    given = GlobalScope::partGiven(given, t->isConst);
+  TemplateArgs args;
+  if (t->kind == TyKind::Array)
+    transferArray(dst, src, t, at, given, assign);
+  else if (isClass(t) && assign)
+    assignObject(dst, src, t, at, given == Given::Ending);
+  else if (FunctionDecl* f = isClass(t) ? constructorTakingObject(t, givenType(t, given), at, false, args) : nullptr)
+    callCopyOrMove(f, args, dst, src, t, at);
+  else if (isClass(t) || (isLambda(t) && !assign))
+    constructFrom(dst, src, t, given, at); // (a closure: FunctionImpl<F>'s `F f`)
+  else
+    copyBytes(dst, src, t, at);
+  destroyTempsFrom(temps);
+}
+
+auto codegen::Emitter::transferArray(const std::string& dst, const std::string& src, const Ty* t, Node* at, Given given, bool assign) -> void
 {
   t = types.unqualified(t);
-  if ((!needsDestruction(t, at) && (assign ? assignsBitwise(t, at) : relocatesBitwise(t, at))) || t->count == 0)
+  if (!assign)
+  {
+    Given element = given;
+    for (const Ty* e = t->inner; e; e = e->kind == TyKind::Array ? e->inner : nullptr)
+      element = GlobalScope::partGiven(element, e->isConst);
+    requireObjectCopy(t, element, at);
+  }
+  if ((!needsDestruction(t, at) && (assign ? assignsBitwise(t, at) : relocatesBitwise(t, at) && !templateTakes(t, given, at))) || t->count == 0)
   {
     copyBytes(dst, src, t, at);
     return;
@@ -3826,15 +3792,7 @@ auto codegen::Emitter::transferArray(const std::string& dst, const std::string& 
     std::string to = newTemp(), from = newTemp();
     append(fn, "  ", to, " = getelementptr inbounds ", llType(t, at), ", ptr ", dst, ", i64 0, i64 ", index, "\n");
     append(fn, "  ", from, " = getelementptr inbounds ", llType(t, at), ", ptr ", src, ", i64 0, i64 ", index, "\n");
-    const Ty* element = types.unqualified(t->inner);
-    if (element->kind == TyKind::Array)
-      transferArray(to, from, element, at, move, assign);
-    else if (assign)
-      assignObject(to, from, element, at, move);
-    else if (move)
-      moveConstruct(to, from, element, at);
-    else
-      copyConstruct(to, from, element, at);
+    transferPart(to, from, t->inner, at, given, assign);
     return to;
   };
   if (t->count <= 8)
@@ -3877,7 +3835,7 @@ auto codegen::Emitter::assignObject(const std::string& dst, const std::string& s
     const Ty* u = types.unqualified(types.stripRef(t));
     if (typedUnionThroughHelper(c, u, at))
     {
-      emitCall("", "void " + copyHelper(u, move, true, at) + "(ptr " + dst + ", ptr " + src + ")");
+      emitCall("", "void " + copyHelper(u, move ? Given::Ending : Given::ConstLvalue, true, at) + "(ptr " + dst + ", ptr " + src + ")");
       return;
     }
     assignTypedUnion(c, u, dst, src, move, at);
@@ -3935,7 +3893,7 @@ auto codegen::Emitter::assignObject(const std::string& dst, const std::string& s
         if (move)
           moveConstruct(source, src, types.unqualified(pt), at);
         else
-          copyConstruct(source, src, types.unqualified(pt), at);
+          constructFrom(source, src, types.unqualified(pt), Given::ConstLvalue, at);
       }
     }
     bool mayThrow = callMayThrow(op, global.classArgsOf(foundIn), false);
@@ -3970,9 +3928,9 @@ auto codegen::Emitter::assignObject(const std::string& dst, const std::string& s
   if (!defaulted && classDef(t->decl, at)->keyword == Kw::union_ && findDestructor(classDef(t->decl, at), t, at))
     unsupported(at, "assignment to " + writtenName(t->decl) + ", a union with a destructor but no operator=");
   // Through its helper (copyHelper) where the member-wise assignment spells out more than a few calls, as its copy.
-  if (size_t calls = memberwiseCalls(t, at); calls > 8 && calls != copiedInline)
+  if (throughHelper(memberwiseCalls(t, at)))
   {
-    emitCall("", "void " + copyHelper(types.unqualified(types.stripRef(t)), move, true, at) + "(ptr " + dst + ", ptr " + src + ")");
+    emitCall("", "void " + copyHelper(types.unqualified(types.stripRef(t)), move ? Given::Ending : Given::ConstLvalue, true, at) + "(ptr " + dst + ", ptr " + src + ")");
     return;
   }
   memberwiseAssign(dst, src, t, at, move);
@@ -4054,20 +4012,15 @@ auto codegen::Emitter::memberwiseAssign(const std::string& dst, const std::strin
 {
   const StructInfo& info = structFor(t, at);
   for (auto& [baseDef, index] : info.bases)
-    assignObject(gep(info.name, dst, index), gep(info.name, src, index), info.fieldTypes[index], at, move);
+  {
+    std::string to = gep(info.name, dst, index), from = gep(info.name, src, index);
+    transferPart(to, from, info.fieldTypes[index], at, move ? Given::Ending : Given::ConstLvalue, true);
+  }
   for (Decl* d : info.fieldDecls)
   {
     uint32_t index = fieldIndexOf(info, d);
-    const Ty* ft = info.fieldTypes[index];
     std::string to = gep(info.name, dst, index), from = gep(info.name, src, index);
-    if (isClass(ft))
-      assignObject(to, from, ft, at, move);
-    else if (ft->kind == TyKind::Array)
-      transferArray(to, from, ft, at, move, true);
-    else
-    {
-      copyBytes(to, from, ft, at);
-    }
+    transferPart(to, from, info.fieldTypes[index], at, move ? Given::Ending : Given::ConstLvalue, true);
   }
 }
 
@@ -4292,8 +4245,8 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
     }
     // An object of the class that a constructor template takes better than the copy or move constructor (`W c = a;` of a
     // non-const a with a forwarding `template<typename T> implicit W(T&&)`): that template, as `W c(a)` runs it
-    // (templateTakesObject).
-    if (!evaluated && sameClass && templateTakesObject(t, init, at, copyInit))
+    // (constructorTakesObject); or by its copy constructor `W(W&)`.
+    if (!evaluated && sameClass && constructorTakesObject(t, init, at, copyInit))
     {
       Expr* one = init;
       constructInto(addr, t, Span<Expr*>{&one, 1}, at, false, copyInit);
@@ -4329,12 +4282,7 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
       unsupported(at, "initialising a class from a non-class value");
     if (canonicalClass(src.ty, at) != canonicalClass(t, at))
       unsupported(at, "initialising a " + types.toString(t, &symbols) + " from a " + types.toString(src.ty, &symbols) + " whose type the checker left open");
-    if (src.isTemporary)
-      moveTemporary(addr, src, t, at);
-    else if (movable(init))
-      moveConstruct(addr, src.text, t, at); // `T tmp = move(a);`
-    else
-      copyConstruct(addr, src.text, t, at);
+    constructFromValue(addr, src, init, t, at);
     return;
   }
   // `char text[16] = "edit me"` (also in braces or parentheses), `wchar_t name[8] = L"x"`: the
@@ -4380,7 +4328,9 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
     const Ty* from = init->ty ? types.unqualified(types.stripRef(withCurrentArgs(init->ty))) : nullptr;
     if (!from || from->kind != TyKind::Array || from->count != t->count || types.unqualified(from->inner) != types.unqualified(t->inner))
       unsupported(at, "an array of " + types.toString(t, &symbols) + " initialised from " + (from ? types.toString(from, &symbols) : std::string("an expression of unknown type")));
-    transferArray(addr, lvalue(init), t, at, movable(init), false);
+    const Given given = givenBy(init);
+    requireObjectCopy(t, given, at);
+    transferArray(addr, lvalue(init), t, at, given, false);
     return;
   }
   if (init->kind == NodeKind::BraceInitExpr)
@@ -4502,17 +4452,9 @@ auto codegen::Emitter::relocatesBitwise(const Ty* t, Node* at, int depth) -> boo
   bool bitwise = !c->isTypedUnion;
   if (bitwise)
   {
-    TemplateArgs args = global.classArgsOf(key);
-    ArgsScope scope(*this, &args);
-    for (Decl* m : c->members)
-    {
-      if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor) || (m->flags & (DF_Default | DF_Delete)) ||
-          !m->templateParams.empty() || static_cast<FunctionDecl*>(m)->params.size() != 1 || !memberHolds(static_cast<FunctionDecl*>(m), args))
-        continue;
-      const Ty* pt = declType(static_cast<FunctionDecl*>(m)->params[0]);
-      if (pt && pt->isReference() && isClass(pt->inner) && classKey(pt->inner) == classKey(key))
-        bitwise = false; // `IDConnector(IDConnector&& other)`, `T(const T&)` of its own
-    }
+    const GlobalScope::CopyConstructors own = global.copyConstructorsOf(key);
+    auto written = [](FunctionDecl* f) { return f && !(f->flags & (DF_Default | DF_Delete)); };
+    bitwise = !written(own.copy) && !written(own.copyNonConst) && !written(own.move); // `IDConnector(IDConnector&& other)`, `T(const T&)` of its own
   }
   if (bitwise)
   {
@@ -4571,26 +4513,6 @@ auto codegen::Emitter::assignsBitwise(const Ty* t, Node* at, int depth) -> bool
   }
   bitwiseAssignment[key] = bitwise;
   return bitwise;
-}
-
-auto codegen::Emitter::movableByConstructor(const Ty* t, Node* at) -> bool
-{
-  ClassDecl* c = classDef(t->decl, at);
-  TemplateArgs args = global.classArgsOf(canonicalClass(t, at));
-  ArgsScope scope(*this, &args);
-  bool declared = false, usable = false;
-  for (Decl* m : c->members)
-  {
-    if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor) || !m->templateParams.empty() ||
-        static_cast<FunctionDecl*>(m)->params.size() != 1 || !memberHolds(static_cast<FunctionDecl*>(m), args))
-      continue;
-    const Ty* pt = declType(static_cast<FunctionDecl*>(m)->params[0]);
-    if (!pt || !pt->isReference() || !isClass(pt->inner) || classKey(pt->inner) != classKey(t))
-      continue;
-    declared = true;
-    usable = usable || !(m->flags & DF_Delete);
-  }
-  return !declared || usable;
 }
 
 auto codegen::Emitter::moveTemporary(const std::string& dst, Value src, const Ty* t, Node* at) -> void

@@ -1598,6 +1598,19 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       Span<Expr*> enumValues = n->args.size() == 1 && n->args[0]->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(n->args[0])->args : n->args;
       bool enumConstructor = !isClass(t) && enumConstructs(t, enumValues);
       bool closureCopy = isLambda(t) && n->args.size() == 1; // `new F(callable)` with F a lambda type: the closure, copied
+      auto copyClosure = [&]
+      {
+        // (`new (p) F(forward<Args>(args)...)`: from the pack's one element)
+        if (!isPackExpansion(n->args[0]))
+          return initializeFrom(r, t, n->args[0], e);
+        Expr* pattern = static_cast<UnaryExpr*>(n->args[0])->operand;
+        const size_t count = packElementCount(pattern, e);
+        if (count > 1)
+          unsupported(e, "a closure built from a pack of several elements");
+        if (count == 0)
+          return storeZero(t, r, e);
+        forEachPackElement(pattern, e, [&](size_t) { initializeFrom(r, t, pattern, e); });
+      };
       if ((isClass(t) || enumConstructor || closureCopy) && (n->placement.empty() || n->deallocator))
       {
         // A constructor that throws gives the memory back, as C++'s new does: freed while the
@@ -1629,7 +1642,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         if (enumConstructor)
           constructEnum(r, t, enumValues, e);
         else if (closureCopy)
-          initializeFrom(r, t, n->args[0], e);
+          copyClosure();
         else
           constructInto(r, t, n->args, e, !n->braced && parenthesizedListIsAnArgument(t, e)); // `new Pick({1, 4})`
         statementTemps.erase(statementTemps.begin() + at);
@@ -1639,7 +1652,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       else if (enumConstructor)
         constructEnum(r, t, enumValues, e); // `new (p) Dir(args...)`
       else if (closureCopy)
-        initializeFrom(r, t, n->args[0], e); // `new (p) F(callable)`
+        copyClosure(); // `new (p) F(callable)`
       else if (n->args.size() == 1 && isPackExpansion(n->args[0]))
       {
         // `new (p) T(forward<Args>(args)...)` with a scalar T: the pack's one element.
@@ -2791,7 +2804,18 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
         chosen = global.findFreeOperator(uint32_t(op), argumentType(u->operand, u->operand->ty, types), u->postfix ? types.intType(32) : nullptr, currentFunction);
         verifyOperatorCall(u, chosen ? OperatorCall::Function : OperatorCall::Builtin, chosen, false);
       }
-      if (chosen && !u->calleeMember)
+      if (chosen && u->calleeMember)
+      {
+        // A kpp enum's own (`Dir& operator++()`, `Dir operator++(i32)`): on the operand's place, a postfix one given 0.
+        const Ty* number = types.intType(32);
+        const std::string zero = u->postfix ? newObjectSlot(number, u) : "";
+        if (u->postfix)
+          append(fn, "  store i32 0, ptr ", zero, "\n");
+        PlaceName given(*this, zero, number, u->token);
+        Expr* operands[2] = {u->operand, &given.name};
+        return callChosenOperator(u, chosen, true, Span<Expr*>{operands, u->postfix ? 2u : 1u});
+      }
+      if (chosen)
       {
         Expr* operand = u->operand;
         if (!u->postfix)
@@ -3175,7 +3199,16 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     evaluatedFirst = evaluated.standIn;
     BinaryExpr assignment = *b;
     assignment.rhs = evaluated.standIn;
+    // (what asks for b's result: the object it initializes, where a reference its operator function returns refers to)
+    Restore restoreOperator(inPlaceOperator);
+    if (inPlaceOperator == b)
+      inPlaceOperator = &assignment;
+    const bool watched = operatorWatch && operatorWatch->step == b;
+    if (watched)
+      operatorWatch->step = &assignment;
     Value assigned = binary(&assignment);
+    if (watched)
+      operatorWatch->step = b;
     if (assignedAt == &assignment)
       assignedAt = b;
     return assigned;

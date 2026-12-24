@@ -1,0 +1,72 @@
+// spec: a `mutable` lambda changes the copies it holds of a pack's elements, each on its own, and keeps them for its next call; `[&... held = values]` changes the variables ([expr.prim.lambda.capture] 10, 17), in a constant expression as in the program
+// factorio: none; until 2026-12-22 no constant: "a mutable lambda's captured parameter pack"
+struct Text
+{
+  constexpr Text(i32 length) : length(length) {}
+  constexpr Text(const Text& other) : length(other.length + 100) {}
+
+  i32 length = 0;
+};
+
+constexpr i32 lengthOf(const Text& text) { return text.length; }
+constexpr i32 lengthOf(i32 number) { return number; }
+constexpr void grow(Text& text) { ++text.length; }
+constexpr void grow(i32& number) { ++number; }
+
+template<typename... Ts>
+constexpr i32 copies(Ts... values)
+{
+  auto f = [values...]() mutable
+  {
+    (grow(values), ...);
+    return (lengthOf(values) + ... + 0);
+  };
+  const i32 first = f();
+  auto g = f;
+  return (first * 1000 + f()) * 1000 + g() - (lengthOf(values) + ... + 0);
+}
+
+template<typename... Ts>
+constexpr i32 initialized(Ts... values)
+{
+  auto f = [... held = values](auto more) mutable
+  {
+    (grow(held), ...);
+    return (lengthOf(held) + ... + more);
+  };
+  return (f(1) * 1000 + f(2)) * 1000 + (lengthOf(values) + ... + 0);
+}
+
+template<typename... Ts>
+constexpr i32 references(Ts... values)
+{
+  auto f = [&... held = values] { (grow(held), ...); };
+  f();
+  f();
+  return (lengthOf(values) + ... + 0);
+}
+
+template<typename... Ts>
+constexpr i32 byDefault(Ts... values)
+{
+  auto f = [=]() mutable
+  {
+    (grow(values), ...);
+    return (lengthOf(values) + ... + 0);
+  };
+  f();
+  return f() * 1000 + (lengthOf(values) + ... + 0);
+}
+
+constexpr i32 COPIES = copies(1, Text(2), 3);
+constexpr i32 INITIALIZED = initialized(1, Text(2), 3);
+constexpr i32 REFERENCES = references(1, Text(2), 3);
+constexpr i32 BY_DEFAULT = byDefault(1, Text(2), 3);
+
+i32 main()
+{
+  std::println(COPIES, " ", INITIALIZED, " ", REFERENCES, " ", BY_DEFAULT);
+  std::println(copies(1, Text(2), 3), " ", initialized(1, Text(2), 3), " ", references(1, Text(2), 3), " ",
+               byDefault(1, Text(2), 3));
+  return 0;
+}

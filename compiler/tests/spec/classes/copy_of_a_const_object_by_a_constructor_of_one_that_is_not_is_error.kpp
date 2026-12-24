@@ -1,0 +1,128 @@
+// spec: a class whose only copy constructor is `T(T&)` makes no copy of a const object, of an object that ends or of the base part of a const one, and the implicit copy constructor of a class around it takes no const object either ([class.copy.ctor] 7)
+// factorio: none; until 2026-12-22 each of them copied the object, silently
+// error: copy_of_a_const_object_by_a_constructor_of_one_that_is_not_is_error.kpp:117: error: copying Ticket, whose copy constructor `Ticket(Ticket&)` takes no const object (in converted(const Ticket&))
+// error: copy_of_a_const_object_by_a_constructor_of_one_that_is_not_is_error.kpp:39: error: copying Ticket, whose copy constructor `Ticket(Ticket&)` takes no const object (in Holder::Holder(const Ticket&))
+// error: copy_of_a_const_object_by_a_constructor_of_one_that_is_not_is_error.kpp:45: error: copying Ticket, whose copy constructor `Ticket(Ticket&)` takes no const object (in copyOf(const Ticket&))
+// error: copy_of_a_const_object_by_a_constructor_of_one_that_is_not_is_error.kpp:49: error: copying Ticket, whose copy constructor `Ticket(Ticket&)` takes no const object (in variable(const Ticket&))
+// error: copy_of_a_const_object_by_a_constructor_of_one_that_is_not_is_error.kpp:55: error: copying Ticket, whose copy constructor `Ticket(Ticket&)` takes no const object (in inParentheses(const Ticket&))
+// error: copy_of_a_const_object_by_a_constructor_of_one_that_is_not_is_error.kpp:61: error: moving Ticket, whose copy constructor `Ticket(Ticket&)` takes no object that ends (in inBraces(Ticket&))
+// error: copy_of_a_const_object_by_a_constructor_of_one_that_is_not_is_error.kpp:65: error: copying Ticket, whose copy constructor `Ticket(Ticket&)` takes no const object (in argument(const Ticket&))
+// error: copy_of_a_const_object_by_a_constructor_of_one_that_is_not_is_error.kpp:69: error: copying Pair, whose implicit copy constructor takes no const object: its member first of type Ticket, whose copy constructor `Ticket(Ticket&)` takes no const object (in pair(const Pair&))
+// error: copy_of_a_const_object_by_a_constructor_of_one_that_is_not_is_error.kpp:75: error: moving Pair, whose implicit copy constructor takes no object that ends: its member first of type Ticket, whose copy constructor `Ticket(Ticket&)` takes no const object (in pairThatEnds(Pair&))
+// error: copy_of_a_const_object_by_a_constructor_of_one_that_is_not_is_error.kpp:81: error: copying Ticket, whose copy constructor `Ticket(Ticket&)` takes no const object (in member(const Ticket&))
+// error: copy_of_a_const_object_by_a_constructor_of_one_that_is_not_is_error.kpp:87: error: copying Ticket, whose copy constructor `Ticket(Ticket&)` takes no const object (in basePart(const Marked&))
+// error: copy_of_a_const_object_by_a_constructor_of_one_that_is_not_is_error.kpp:93: error: copying Ticket, whose copy constructor `Ticket(Ticket&)` takes no const object (in captured(const Ticket&))
+// error: copy_of_a_const_object_by_a_constructor_of_one_that_is_not_is_error.kpp:99: error: copying Ticket, whose copy constructor `Ticket(Ticket&)` takes no const object (in allocated(const Ticket&))
+// error: copy_of_a_const_object_by_a_constructor_of_one_that_is_not_is_error.kpp:107: error: copying Ticket, whose copy constructor `Ticket(Ticket&)` takes no const object (in element(const Ticket&))
+// error: copy_of_a_const_object_by_a_constructor_of_one_that_is_not_is_error.kpp:113: error: copying Ticket, whose copy constructor `Ticket(Ticket&)` takes no const object (in chosen(const Ticket&, bool))
+struct Ticket
+{
+  Ticket(i32 number) : number(number) {}
+  Ticket(Ticket& other) : number(other.number) { other.number = 0; }
+
+  i32 number = 0;
+};
+
+struct Pair
+{
+  Ticket first;
+  Ticket second;
+};
+
+struct Marked : Ticket
+{
+  Marked(i32 number) : Ticket(number) {}
+};
+
+struct Holder
+{
+  Holder(const Ticket& ticket) : held(ticket) {}
+
+  Ticket held;
+};
+
+i32 numberOf(Ticket ticket) { return ticket.number; }
+Ticket copyOf(const Ticket& ticket) { return ticket; }
+
+i32 variable(const Ticket& fixed)
+{
+  Ticket t = fixed;
+  return t.number;
+}
+
+i32 inParentheses(const Ticket& fixed)
+{
+  Ticket t(fixed);
+  return t.number;
+}
+
+i32 inBraces(Ticket& ticket)
+{
+  Ticket t{std::move(ticket)};
+  return t.number;
+}
+
+i32 argument(const Ticket& fixed) { return numberOf(fixed); }
+
+i32 pair(const Pair& fixed)
+{
+  Pair t = fixed;
+  return t.first.number;
+}
+
+i32 pairThatEnds(Pair& ticket)
+{
+  Pair t = std::move(ticket);
+  return t.first.number;
+}
+
+i32 member(const Ticket& fixed)
+{
+  Pair t{fixed, Ticket(1)};
+  return t.first.number;
+}
+
+i32 basePart(const Marked& fixed)
+{
+  Ticket t = fixed;
+  return t.number;
+}
+
+i32 captured(const Ticket& fixed)
+{
+  auto f = [fixed] { return fixed.number; };
+  return f();
+}
+
+i32 allocated(const Ticket& fixed)
+{
+  auto* t = new Ticket(fixed);
+  const i32 number = t->number;
+  delete t;
+  return number;
+}
+
+i32 element(const Ticket& fixed)
+{
+  Ticket t[2] = {Ticket(1), fixed};
+  return t[1].number;
+}
+
+i32 chosen(const Ticket& fixed, bool first)
+{
+  Ticket t = first ? fixed : Ticket(2);
+  return t.number;
+}
+
+i32 converted(const Ticket& fixed) { return static_cast<Ticket>(fixed).number; }
+
+i32 main()
+{
+  Ticket ticket(1);
+  Pair two{Ticket(2), Ticket(3)};
+  Marked marked(4);
+  std::println(variable(ticket), inParentheses(ticket), inBraces(ticket), argument(ticket), pair(two), pairThatEnds(two));
+  std::println(member(ticket), basePart(marked), captured(ticket), allocated(ticket), element(ticket), chosen(ticket, true));
+  std::println(converted(ticket), copyOf(ticket).number, Holder(ticket).held.number);
+  return 0;
+}

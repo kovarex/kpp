@@ -1,0 +1,85 @@
+// spec: a declared move constructor or move assignment operator, defaulted or not, deletes the implicit copy constructor ([class.copy.ctor] 6), so an object of the class, one of a class around it and a closure that holds it are moved, never copied
+// factorio: none; until 2026-12-22 one that declares a move constructor was copied member by member, silently
+// error: copy_of_a_class_that_declares_a_move_alone_is_error.kpp:44: error: copying Moved, which has a move constructor but no copy constructor (in variable(Moved&))
+// error: copy_of_a_class_that_declares_a_move_alone_is_error.kpp:50: error: moving Assigned, which declares a move assignment but no copy constructor (in ofAssigned(Assigned&))
+// error: copy_of_a_class_that_declares_a_move_alone_is_error.kpp:54: error: copying Moved, which has a move constructor but no copy constructor (in argument(Moved&))
+// error: copy_of_a_class_that_declares_a_move_alone_is_error.kpp:55: error: copying Assigned, which declares a move assignment but no copy constructor (in argumentAssigned(Assigned&))
+// error: copy_of_a_class_that_declares_a_move_alone_is_error.kpp:59: error: copying Around, whose implicit copy constructor is deleted: its member held of type Moved, which has a move constructor but no copy constructor (in around(const Around&))
+// error: copy_of_a_class_that_declares_a_move_alone_is_error.kpp:66: error: copying Moved, which has a move constructor but no copy constructor (in captured<Moved>(Moved&), requested by main())
+// error: copy_of_a_class_that_declares_a_move_alone_is_error.kpp:73: error: copying a closure, whose implicit copy constructor is deleted: its capture of type Moved, which has a move constructor but no copy constructor (in closure(Moved&))
+struct Moved
+{
+  constexpr Moved(i32 number) : number(number) {}
+  Moved(Moved&&) = default;
+
+  i32 number = 0;
+};
+
+struct Assigned
+{
+  constexpr Assigned(i32 number) : number(number) {}
+  constexpr Assigned& operator=(Assigned&& other)
+  {
+    this.number = other.number;
+    return this;
+  }
+
+  i32 number = 0;
+};
+
+struct Around
+{
+  Moved held;
+};
+
+static_assert(!std::isCopyConstructible<Moved> && std::isMoveConstructible<Moved>);
+static_assert(!std::isCopyConstructible<Assigned> && !std::isMoveConstructible<Assigned>);
+static_assert(!std::isCopyConstructible<Around> && std::isMoveConstructible<Around>);
+
+i32 numberOf(Moved moved) { return moved.number; }
+i32 numberOf(Assigned assigned) { return assigned.number; }
+
+i32 variable(Moved& moved)
+{
+  Moved t = moved;
+  return t.number;
+}
+
+i32 ofAssigned(Assigned& assigned)
+{
+  Assigned t = std::move(assigned);
+  return t.number;
+}
+
+i32 argument(Moved& moved) { return numberOf(moved); }
+i32 argumentAssigned(Assigned& assigned) { return numberOf(assigned); }
+
+i32 around(const Around& object)
+{
+  Around t = object;
+  return t.held.number;
+}
+
+template<typename T>
+i32 captured(T& object)
+{
+  auto f = [object] { return object.number; };
+  return f();
+}
+
+i32 closure(Moved& moved)
+{
+  auto f = [held = std::move(moved)] { return held.number; };
+  auto g = f;
+  return g();
+}
+
+i32 main()
+{
+  Moved moved(1);
+  Assigned assigned(2);
+  const Around object{Moved(3)};
+  std::println(numberOf(std::move(moved)), argument(moved), argumentAssigned(assigned), variable(moved), ofAssigned(assigned));
+  std::println(around(object), captured(moved), closure(moved));
+  return 0;
+}

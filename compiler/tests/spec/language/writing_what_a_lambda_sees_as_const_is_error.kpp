@@ -1,0 +1,56 @@
+// spec: what a lambda sees as const is not assigned: a copy in one that is not `mutable`, a structured binding's too, a copy of a const variable in a `mutable` one, and what `[&held = value]` of a const object refers to
+// factorio: none; until 2026-12-22 the copies of a generic lambda, of structured bindings and of a pack were written, and a const object through the reference, silently
+// error: writing_what_a_lambda_sees_as_const_is_error.kpp:24: error: assignment to changing, a capture by copy of a lambda that is not mutable (its copies are const)
+// error: writing_what_a_lambda_sees_as_const_is_error.kpp:25: error: assignment to value, a capture by copy of a lambda that is not mutable (its copies are const)
+// error: writing_what_a_lambda_sees_as_const_is_error.kpp:26: error: assignment to value, a capture by copy of a lambda that is not mutable (its copies are const) (in __auto_0 = int32)
+// error: writing_what_a_lambda_sees_as_const_is_error.kpp:27: error: assignment to x, a capture by copy of a lambda that is not mutable (its copies are const)
+// error: writing_what_a_lambda_sees_as_const_is_error.kpp:28: error: increment of y, a capture by copy of a lambda that is not mutable (its copies are const)
+// error: writing_what_a_lambda_sees_as_const_is_error.kpp:29: error: assignment to a const value (const int32)
+// error: writing_what_a_lambda_sees_as_const_is_error.kpp:30: error: assignment to a const value (const int32)
+// error: writing_what_a_lambda_sees_as_const_is_error.kpp:31: error: assignment to a const value (const int32)
+// error: writing_what_a_lambda_sees_as_const_is_error.kpp:32: error: assignment to a const value (const int32)
+// error: writing_what_a_lambda_sees_as_const_is_error.kpp:47: error: assignment to values, a capture by copy of a lambda that is not mutable (its copies are const) (in Ts = int32, int32)
+struct Point
+{
+  i32 x = 1;
+  i32 y = 2;
+};
+
+void run(const i32 parameter)
+{
+  i32 changing = 3;
+  const i32 fixed = 4;
+  auto [x, y] = Point();
+  auto copy = [changing] { changing = 5; };
+  auto held = [value = changing] { value = 5; };
+  auto generic = [value = changing](auto) { value = 5; };
+  auto binding = [x] { x = 5; };
+  auto bindings = [=] { ++y; };
+  auto ofConst = [fixed]() mutable { fixed = 5; };
+  auto ofParameter = [parameter]() mutable { parameter = 5; };
+  auto byReference = [&value = fixed] { value = 5; };
+  auto ofBoth = [changing] { return [&value = changing] { value = 5; }; };
+  copy();
+  held();
+  generic(0);
+  binding();
+  bindings();
+  ofConst();
+  ofParameter();
+  byReference();
+  ofBoth()();
+}
+
+template<typename... Ts>
+void write(Ts... values)
+{
+  auto each = [values...] { ((values = 5), ...); };
+  each();
+}
+
+i32 main()
+{
+  run(1);
+  write(1, 2);
+  return 0;
+}
