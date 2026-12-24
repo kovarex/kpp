@@ -2920,6 +2920,12 @@ auto codegen::Emitter::localObjectOfOtherClass(Expr* e) -> const Ty*
 
 auto codegen::Emitter::returnTakesRvalue(const Ty* local, Node* at) -> bool
 {
+  // (A typed union's alternative of the local's type is made of it, design.md 8.5, as a std::variant's constructor takes it.
+  // Until 2026-12-23 it was copied there: `return result;` of a struct that holds a UniquePtr, in a function returning a typed
+  // union, Blender's StaticMeshInfoOrDeformingMeshInfo, was an error, and a copy where C++ moves for any other.)
+  const Ty* t = types.unqualified(types.stripRef(currentReturn));
+  if (ClassDecl* c = typedUnionOf(t, at); c && setsAlternative(c, t, local, at))
+    return true;
   const Ty* given = types.rref(local);
   using By = GlobalScope::ObjectFrom::By;
   const By by = objectFromOf(currentReturn, given, true, at).by;

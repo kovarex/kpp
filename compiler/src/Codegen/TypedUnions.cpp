@@ -201,6 +201,15 @@ auto codegen::Emitter::alternativeForValue(ClassDecl* c, const Ty* t, const Ty* 
   return found[0];
 }
 
+auto codegen::Emitter::setsAlternative(ClassDecl* c, const Ty* t, const Ty* valueTy, Node* at) -> bool
+{
+  const Ty* v = types.typedUnionValueType(valueTy);
+  size_t found = 0;
+  for (size_t i = 0; i < c->alternatives.size(); ++i)
+    found += types.unqualified(alternativeType(c, t, i, at)) == v ? 1 : 0;
+  return found == 1;
+}
+
 auto codegen::Emitter::constantTag(ClassDecl* c, Expr* e) -> std::optional<int64_t>
 {
   Expr* x = e;

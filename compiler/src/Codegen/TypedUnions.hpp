@@ -19,6 +19,8 @@
     // the one whose type is valueTy without references and const. None, or two of that type, is
     // a compile error (two: set it by name, `u[Text] = x`).
     size_t alternativeForValue(ClassDecl* c, const Ty* t, const Ty* valueTy, Node* at);
+    // Whether a value of that type sets an alternative of the typed union: one of them alone has the type.
+    bool setsAlternative(ClassDecl* c, const Ty* t, const Ty* valueTy, Node* at);
     // The alternative a constant tag names: an enumerator of U::Tag (`U::Text`), a constant of it, or
     // the tag of a descriptor of `alternatives(U)` in a `for constexpr` body (`a.tag`).
     std::optional<int64_t> constantTag(ClassDecl* c, Expr* e);

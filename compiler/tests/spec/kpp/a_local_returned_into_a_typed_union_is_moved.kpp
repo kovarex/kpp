@@ -1,0 +1,78 @@
+// spec: return local; of a function whose result is a typed union with an alternative of the local's type moves the local into it, as std::variant's constructor does; a reference to const is copied; g++ and clang with std::variant print the same
+// found by Blender's node_geo_xpbd_solver.cc (StaticMeshInfoOrDeformingMeshInfo make_collider_mesh_info), whose struct holds a unique_ptr
+struct Held
+{
+  i32 id;
+
+  Held(i32 given) : id(given) {}
+  Held(const Held &other) : id(other.id) { std::println("copied ", this.id); }
+  Held(Held &&other) : id(other.id)
+  {
+    std::println("moved ", this.id);
+    other.id = 0;
+  }
+};
+
+struct Tree
+{
+  std::UniquePtr<i32> owned;
+  i32 depth = 2;
+};
+
+struct Mesh
+{
+  i32 faces = 6;
+};
+
+union enum Collider : u8
+{
+  {
+    {Boxed, Held},
+    {Traced, Tree},
+    {Plain, Mesh},
+  }
+};
+
+Collider boxed(i32 id)
+{
+  Held held(id);
+  return held;
+}
+
+Collider given(Held held) { return held; }
+
+Collider named(const Held &held) { return held; }
+
+Collider traced(i32 value)
+{
+  Tree tree;
+  tree.owned = std::makeUnique<i32>(value);
+  return tree;
+}
+
+Collider either(bool first)
+{
+  Mesh mesh;
+  if (first)
+    return mesh;
+  Held held(8);
+  return held;
+}
+
+i32 main()
+{
+  Collider a = boxed(3);
+  std::println("boxed ", a[Collider::Boxed].id);
+  Collider b = given(Held(4));
+  std::println("given ", b[Collider::Boxed].id);
+  Held kept(5);
+  Collider c = named(kept);
+  std::println("named ", c[Collider::Boxed].id, " ", kept.id);
+  Collider d = traced(7);
+  std::println("traced ", *d[Collider::Traced].owned, " ", d[Collider::Traced].depth);
+  Collider e = either(true);
+  std::println("plain ", e[Collider::Plain].faces);
+  Collider f = either(false);
+  std::println("boxed ", f[Collider::Boxed].id);
+  return 0;
+}
