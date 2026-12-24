@@ -162,6 +162,7 @@ struct LambdaExpr : Expr
   Decl* closure = nullptr;    // Synthetic ClassDecl giving this lambda an identity and a name.
   bool isMutable = false;     // `mutable`: its captures by copy may change (else they are const in its body)
   bool isNoexcept = false;    // `noexcept`, `noexcept(cond)`: its call operator's (FunctionDecl::noexceptCondition)
+  bool inForConstexpr = false; // in the body of a `for constexpr`: a closure type for each element, whose walks type these nodes in turn
   Expr* noexceptCondition = nullptr;
   Expr* requiresClause = nullptr; // its call operator's constraint, the clause after the template parameters and the one after the parameters
   // One written outside any function (a global's or a static member's initializer, a data member's default, a default

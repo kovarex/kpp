@@ -9878,6 +9878,7 @@ namespace
       if (!v->isType && v->name != UINT32_MAX)
         descriptorNames.push_back(v->name);
       declareLocal(v);
+      ++forConstexprsAround;
       s->body = parseStatement();
       if (s->body && (s->body->kind == NodeKind::CaseStmt || s->body->kind == NodeKind::DefaultStmt))
       {
@@ -9891,6 +9892,7 @@ namespace
         block->stmts = makeSpanOf(stmts);
         s->body = block;
       }
+      --forConstexprsAround;
       if (!v->isType && v->name != UINT32_MAX)
         descriptorNames.pop_back();
       return s;
@@ -11689,6 +11691,7 @@ namespace
       const MarksOfItsOwn marks(*this);
       GreaterAllowed greater(noGreater);
       LambdaExpr* l = node<LambdaExpr>(start);
+      l->inForConstexpr = forConstexprsAround > 0;
       expect(P::LBracket, "expected '['");
       std::vector<LambdaCapture> captures;
       while (!at(P::RBracket) && !at(TokenKind::End))
@@ -12138,6 +12141,7 @@ namespace
     uint32_t kwTest, kwCheck, kwRequire, kwMain, kwCBool, kwGnuThread, kwTestSuite, kwFile, kwLibrary, kwPackage, kwDepends, kwTags, kwKppText, kwTextSlot, kwGenerate, kwFail, kwRequireThrows, kwCheckThrows;
     bool inTest = false;      // In a test's body: check(...) and require(...) are statements.
     uint32_t forConstexprs = 0; // The `for constexpr` loops made so far (BlockStmt::noForConstexpr).
+    uint32_t forConstexprsAround = 0; // Those whose body is being parsed (LambdaExpr::inForConstexpr).
     bool inDefaultArgument = false; // In a parameter's default argument: `caller.line()` is the call site's.
     ParamDecl* defaultArgumentOf = nullptr; // The parameter whose default argument is being parsed.
     // The functions of the lambdas outside any function in default arguments (LambdaExpr::ownFunction), each with its

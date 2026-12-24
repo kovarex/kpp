@@ -1069,11 +1069,13 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
   {
     // A generic lambda's call operator that expands a pack, or has a `for constexpr`, is emitted
     // from a private copy of its instance's body, retyped per element (retypeForElement) where no
-    // other thread reads it (a caller reads the instance's own copy: its default arguments), and so is that of a lambda
-    // written outside any function that is emitted on its own (emitOwnCallOperator). One
-    // emitted on its own (a generic lambda's, one on demand) retypes nothing of its caller's.
+    // other thread reads it (a caller reads the instance's own copy: its default arguments), and so is that of a lambda that
+    // is emitted on its own (emitOwnCallOperator, emitCallOperatorOnDemand), whose nodes are the ones of the function as
+    // written; written in a `for constexpr`, they have the types of the element typed last, the copy those of its closure's.
+    // (Until 2026-12-24 one on demand had them: `constexpr i32 (*p)(i32) = [](i32 v) { return pick(X(v)); };` in a loop over
+    // types called the last one's pick for each, silently.) One emitted on its own retypes nothing of its caller's.
     retyped = {};
-    if (l->templateParams.empty() ? l->ownFunction && retypedPerElement(l->body, *args) : genericLambdaRetypedPerElement(l))
+    if (l->templateParams.empty() ? l->inForConstexpr || retypedPerElement(l->body, *args) : genericLambdaRetypedPerElement(l))
     {
       LambdaExpr* own = global.privateLambdaInstance(t, l, *args);
       if (!own)
@@ -1375,8 +1377,10 @@ auto codegen::Emitter::emitCallOperatorOnDemand(const Ty* t, const Ty* callTy, c
     currentModule = lambdaHome(l, name);
   owner = functionName(writerFunction, {}, nullptr);
   onDemandNow = {name, t, callTy, writerFunction};
-  TemplateArgs none;
-  emitLambda(l, t, callTy, name, &none);
+  TemplateArgs args; // (none, but in a `for constexpr`: the elements that its closure was made for)
+  if (const Ty* enclosing = nullptr; l->inForConstexpr && !global.closurePlace(t, args, enclosing))
+    unsupported(l, "a lambda in a `for constexpr` whose environment is not known");
+  emitLambda(l, t, callTy, name, &args);
 }
 
 auto codegen::Emitter::lambdaThunk(const Ty* t, const Ty* fnTy, Node* at) -> std::string
