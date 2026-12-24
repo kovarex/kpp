@@ -2646,9 +2646,7 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
   // The class's arguments from what d deduced: what it does not say takes its default, a pack is empty.
   auto argumentsFrom = [&](Subst& d, std::vector<const Ty*>& args)
   {
-    LocalStack own(cls); // the parameters by name, for defaults that name earlier ones
-    for (Decl* p : cls->templateParams)
-      own.push(static_cast<TemplateParamDecl*>(p)->name, p);
+    LocalStack own(cls); // the parameters by name, for defaults that name earlier ones: each once its default is made
     bool all = true;
     for (Decl* p : cls->templateParams)
     {
@@ -2673,6 +2671,7 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
         all = false;
       else if (!spliceIfPack(t, args)) // `Box(M&... values)`: Box<int, double>, its elements
         args.push_back(t);
+      own.push(static_cast<TemplateParamDecl*>(p)->name, p);
     }
     return all;
   };
@@ -3235,20 +3234,23 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         // A member alias template's defaults and type: the class's arguments, its packs whole, its own arguments written in
         // the pattern. (Until 2026-12-02 the defaults had none, `template <typename U, typename V = T> using With =
         // Pair<U, V>;` was Pair<U, T> with T unbound, codegen's "a class not instantiated yet": spec
-        // templates/member_alias_template_default_names_the_class_parameter.)
+        // templates/member_alias_template_default_names_the_class_parameter.) Not the arguments of another use of the alias that
+        // this one stands in: until 2026-12-24 a default was taken from there, SILENTLY (spec
+        // templates/alias_template_s_default_argument_in_its_own_use).
         Subst whole;
-        s.addAround(classPacksWhole(whole));
-        LocalStack own(u); // the alias's parameters, found by name while its defaults and type are converted
-        for (Decl* p : params)
-          own.push(static_cast<TemplateParamDecl*>(p)->name, p);
-        for (size_t i = args.size(); i < params.size(); ++i)
+        s.addAround(classPacksWhole(whole), params);
+        LocalStack own(u); // the alias's parameters, found by name while its type is converted, by a default those before it
+        for (Decl* written : params)
         {
-          auto* p = static_cast<TemplateParamDecl*>(params[i]);
-          if (!p->defaultArg)
-            break;
-          TypeContext dctx = contextOf(u, own, &s);
-          args.push_back(defaultArgument(p, u, dctx, depth + 1)); // `= Less<K>`: K is an earlier parameter, bound in s
-          s.pairs.push_back({params[i], args.back()});
+          auto* p = static_cast<TemplateParamDecl*>(written);
+          if (args.size() < params.size() && params[args.size()] == p && (p->defaultArg || p->isPack))
+          {
+            // `= Less<K>`: K is an earlier parameter, bound in s. (A pack behind a default that was taken has no elements.)
+            TypeContext dctx = contextOf(u, own, &s);
+            args.push_back(p->isPack ? types.pack(Span<const Ty*>{}) : defaultArgument(p, u, dctx, depth + 1));
+            s.pairs.push_back({p, args.back()});
+          }
+          own.push(p->name, p);
         }
         TypeContext actx = contextOf(u, own, &s);
         // An argument that does not form, the arguments otherwise known, leaves the alias none, though its type may not

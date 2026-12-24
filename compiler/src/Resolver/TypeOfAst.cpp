@@ -362,8 +362,14 @@ auto GlobalScope::Impl::aliasForms(NamedType* named, size_t part, UsingAliasDecl
     TypeContext inside = contextOf(u, own, &use.subst);
     FormingNote why;
     Formed formed = depth > 32 ? Formed::Undecided : writtenForms(u->type, u, &names, inside, depth + 1, why.asked(note));
-    for (size_t i = named->name.parts[part].templateArgs.size(); i < u->templateParams.size() && formed != Formed::No; ++i)
-      formed = std::min(formed, writtenForms(static_cast<TemplateParamDecl*>(u->templateParams[i])->defaultArg, u, &names, inside, depth + 1, &why));
+    LocalStack before(u); // (a default sees the parameters before it)
+    for (size_t i = 0; i < u->templateParams.size() && formed != Formed::No; ++i)
+    {
+      auto* p = static_cast<TemplateParamDecl*>(u->templateParams[i]);
+      if (i >= named->name.parts[part].templateArgs.size())
+        formed = std::min(formed, writtenForms(p->defaultArg, u, &names, contextOf(u, before, &use.subst), depth + 1, &why));
+      before.push(p->name, p);
+    }
     if (formed != Formed::Yes)
     {
       if (note)

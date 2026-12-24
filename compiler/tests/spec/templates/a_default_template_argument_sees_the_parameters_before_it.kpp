@@ -1,0 +1,107 @@
+// spec: a default template argument that names its own parameter or a later one finds the outer entity of that name ([basic.scope.temp] 2): of a class, a function, an alias, a variable and a concept; clang and g++ print the same
+// found by Blender's Eigen (Transpositions and the storage indices)
+template<typename T>
+struct flag
+{
+  static constexpr bool value = sizeof(T) == 4;
+};
+
+template<typename T, bool flag = flag<T>::value>
+struct Pick
+{
+  static i32 run() { return 1; }
+};
+
+template<typename T>
+struct Pick<T, true>
+{
+  static i32 run() { return 2; }
+};
+
+template<typename T>
+constexpr i32 width = i32(sizeof(T)) * 3;
+
+template<typename T, i32 width = width<T>>
+i32 wide() { return width; }
+
+template<typename T, i32 width = width<T>>
+struct Wide
+{
+  static constexpr i32 value = width;
+};
+
+template<typename T, i32 width = width<T>>
+using Twice = Wide<T, width * 2>;
+
+template<typename T, i32 width = width<T>>
+constexpr i32 half = width / 2;
+
+template<typename T, i32 width = width<T>>
+concept Wider = width > 6;
+
+template<typename T, i32 first = width<T>, i32 width = 100>
+struct Later
+{
+  static constexpr i32 value = first + width;
+};
+
+struct Item
+{
+  i32 v = 3;
+};
+
+template<typename Item = Item>
+i32 item()
+{
+  Item made;
+  return made.v;
+}
+
+template<typename Item = Item>
+struct Box
+{
+  Item held;
+};
+
+constexpr i32 count = 6;
+
+template<i32 count = count>
+i32 counted() { return count; }
+
+template<i32 count = count * 2>
+struct Counted
+{
+  static constexpr i32 value = count;
+};
+
+template<typename T, i32 width = width<T>>
+struct Made
+{
+  T held;
+
+  Made(T given) : held(given) {}
+
+  static constexpr i32 value = width;
+};
+
+template<typename T>
+struct Outer
+{
+  template<i32 width = width<T>>
+  struct Inner
+  {
+    static constexpr i32 value = width;
+  };
+
+  template<i32 width = width<T>>
+  static i32 get() { return width; }
+};
+
+i32 main()
+{
+  std::println(Pick<i32>::run(), " ", Pick<i64>::run(), " ", wide<i32>(), " ", Wide<i16>::value, " ", Twice<i8>::value, " ", half<i32>);
+  std::println(Wider<i32>, " ", Wider<i16>, " ", Later<i16>::value, " ", item<>(), " ", Box<>().held.v, " ", counted<>(), " ", Counted<>::value);
+  Made made(i16(5));
+  std::println(made.value, " ", Outer<i32>::Inner<>::value, " ", Outer<i16>::get<>());
+  return 0;
+}
