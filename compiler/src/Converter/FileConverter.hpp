@@ -4895,6 +4895,8 @@
     const std::set<std::string>* siblingIncludes = nullptr;
     // The offsets of this file's #include lines that name an input of the conversion, beside it or not.
     const std::set<uint32_t>* inputIncludes = nullptr;
+    // And those of its #include lines that name a file which is there, no header by its extension, and no input.
+    const std::set<uint32_t>* unreadIncludes = nullptr;
     // C: its includes of an interface header that the import spells otherwise (ConvertToKpp's importSpellings)
     const std::map<std::string, std::string>* cImportSpellings = nullptr;
     // C: the system headers the library's C build finds (system-macros-PLATFORM.txt's): an include of one is imported

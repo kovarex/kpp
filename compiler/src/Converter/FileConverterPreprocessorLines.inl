@@ -1372,6 +1372,11 @@
           if (open != std::string::npos && rest[open] == '"' && inputIncludes && !inputIncludes->count(offset) && insideCodeBraces(offset))
             error(offset, "#include" + rest + " inside braces that are no namespace's: the file is none of the conversion's input, and its code is "
                           "missing here");
+          // (outside them too, where it is no header, which might be another library's: until 2026-12-23 OpenImageIO's table
+          // of blue noise, a definition in `bluenoise.inc`, was left out without a word, and only the link missed it)
+          else if (unreadIncludes && unreadIncludes->count(offset))
+            error(offset, "#include" + rest + ": the file is none of the conversion's input, and its code is missing here (in-place-includes.txt "
+                          "writes it here)");
           counts.add("includes removed");
         }
         else if (word == "pragma" || word == "undef" || word == "error" || word == "warning")
