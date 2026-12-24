@@ -99,7 +99,8 @@
       const Stmt* outerBody;
       const char *owner, *outerOwner;
     };
-    int undecidedBranches = 0;         // inside an instance's `if constexpr` branch this walk could not decide
+    // Inside an instance's `if constexpr` branch that this walk could not decide, or a `for constexpr`'s body for no element.
+    int undecidedBranches = 0;
     // Under --no-implicit-fallthrough, of the switches checkCaseEnds saw: their labels (any other is nested in a
     // statement) and each `fallthrough;` ending a group with another after it (any other is misplaced).
     std::unordered_set<const Stmt*> switchLabels, placedFallthroughs;
