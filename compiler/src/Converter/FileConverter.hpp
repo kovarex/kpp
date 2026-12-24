@@ -405,6 +405,7 @@
       bool removed = false; // a source file's directive outside any function
       std::string at;       // a removed one's: the namespace whose level its names are found at ("" the global one)
       bool filePrivate = false; // a header's at file scope, written private (fileScopeDirectives)
+      uint32_t directive = 0;   // where the directive stands, a later block's too
     };
     // Whether the `{` at token i opens a namespace's block (`namespace a::b {`, `namespace {`) or an `extern "C"` one.
     bool namespaceBraceAt(uint32_t i) const
@@ -584,7 +585,7 @@
             bool removed = namespaceBlocks.back() && !isHeader();
             directiveRanges.push_back({toks[i].offset, UINT32_MAX, key, removed,
                                        removed ? namespaceAroundBoth(namespaceAround(toks[i].offset), key) : std::string(),
-                                       isHeader() && pending.size() == 1});
+                                       isHeader() && pending.size() == 1, toks[i].offset});
           }
           i = j;
         }
@@ -1001,19 +1002,21 @@
     }
     void noteOperator(uint32_t op, uint32_t token)
     {
-      if (token >= toks.size())
-        return;
-      uint32_t& end = operatorsUsed[op];
-      end = std::max(end, endOffset(token));
+      if (token < toks.size())
+        operatorsUsed[op].push_back(toks[token].offset);
     }
-    // Whether the file writes, after offset, an operator that calls a function of the one's name: itself, or a comparison that
-    // C++20 rewrites to it ([over.match.oper] 3.4).
-    bool usesOperatorAfter(P op, uint32_t offset) const
+    // Whether the code that finds the names of the using-directive r writes an operator that calls a function of op's name:
+    // op itself, or a comparison that C++20 rewrites to it ([over.match.oper] 3.4).
+    bool usesOperatorIn(P op, const DirectiveRange& r) const
     {
       auto used = [&](P written)
       {
         auto at = operatorsUsed.find(uint32_t(written));
-        return at != operatorsUsed.end() && at->second > offset;
+        return at != operatorsUsed.end() && std::any_of(at->second.begin(), at->second.end(), [&](uint32_t offset)
+        {
+          return std::any_of(directiveRanges.begin(), directiveRanges.end(), [&](const DirectiveRange& d)
+                             { return d.removed && d.directive == r.directive && d.begin <= offset && offset < d.end; });
+        });
       };
       if (op == P::Spaceship)
         return used(op) || used(P::Less) || used(P::Greater) || used(P::LessEq) || used(P::GreaterEq);
@@ -1068,8 +1071,8 @@
     // The namespaces' operators that code after the source file's using-directive r, which goes, finds by it alone
     // ([over.match.oper] 3.2, [namespace.udir]), each as a using-declaration names it (`gpu::shader::operator<<`): one that
     // this file's translation unit declares in the namespace that the directive names, or in one that namespaceFinds looks
-    // through from there, that no argument of its parameters' types brings (bringsNamespace), whose operator the file writes
-    // after the directive, and that no namespace between the directive and the one around both hides. A name that the
+    // through from there, that no argument of its parameters' types brings (bringsNamespace), whose operator the code that
+    // the directive reaches writes, and that no namespace between it and the one around both hides. A name that the
     // directive finds is written qualified, an operator in an expression cannot be. With them those of the one around both,
     // which the using-declaration would hide. Until 2026-12-24 none: Blender's gpu_codegen.cc, whose `using namespace
     // blender::gpu::shader;` finds the operator<< of a GPUType, printed the enumeration's number, silently.
@@ -1107,7 +1110,7 @@
         declared(scope, [&](const FunctionDecl* f, P op)
         {
           // (`!=` is written through the ==, which kpp has alone; a member's operators are none of a namespace's)
-          if (op == P::NotEq || op == P::Assign || uint32_t(op) == 0 || uint32_t(op) >= uint32_t(P::Count) || !usesOperatorAfter(op, r.begin) || !alone(f, space))
+          if (op == P::NotEq || op == P::Assign || uint32_t(op) == 0 || uint32_t(op) >= uint32_t(P::Count) || !usesOperatorIn(op, r) || !alone(f, space))
             return;
           bool hidden = false;
           for (std::string nearer = around; nearer.size() > r.at.size() && !hidden; nearer = keyAround(nearer))
@@ -4892,8 +4895,8 @@
     // The bare calls (`f(x)`, the callee a name of one part) by their callee's token, for the program's functions C++
     // finds by their arguments (argumentFoundFunction).
     std::unordered_map<uint32_t, const CallExpr*> bareCallAt;
-    // The operators written in the file's expressions, each with where its last use ends (operatorsOfDirective).
-    std::unordered_map<uint32_t, uint32_t> operatorsUsed;
+    // The operators written in the file's expressions, each with where (operatorsOfDirective).
+    std::unordered_map<uint32_t, std::vector<uint32_t>> operatorsUsed;
     // C++'s `range | std::views::reverse` by the `std` token of its std::views::reverse (reverseAdaptorAt): the range's
     // leftmost token, the `|` and the `reverse`, which the token pass writes `std::reverseView(range)`.
     struct ReversePipe
