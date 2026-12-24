@@ -1,0 +1,31 @@
+// spec: design.md 8.2: the body of a `for constexpr` is instantiated once per element: a class declared in it is each element's own, in a lambda that no function holds too
+// found 2026-12-24 by a table of classes declared in lambdas: in a lambda that initializes a variable the class had the last element's members in every round, silently: made was 222 for 132, and in a class template "a call that did not resolve"
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 2; }
+constexpr i32 pick(i64) { return 3; }
+constexpr i32 pick(i16) { return 4; }
+
+constexpr i32 constant = [] { i32 sum = 0; for constexpr (typename X : types<i8, i64, i32>) { struct Own { X v; }; sum = sum * 10 + pick(Own(X(1)).v); } return sum; }();
+i32 made = [] { i32 sum = 0; for constexpr (typename X : types<i8, i64, i32>) { struct Own { X v; }; sum = sum * 10 + pick(Own(X(1)).v); } return sum; }();
+struct Plain
+{
+  i32 v;
+  constexpr Plain() : v([] { i32 sum = 0; for constexpr (typename X : types<i8, i64, i32>) { struct Own { X v; }; sum = sum * 10 + pick(Own(X(1)).v); } return sum; }()) {}
+};
+template<typename T> struct Of
+{
+  i32 field = [] { i32 sum = 0; for constexpr (typename X : types<i8, T, i32>) { struct Own { X v; T w; }; sum = sum * 100 + pick(Own(X(1), T(2)).v) * 10 + pick(Own(X(1), T(2)).w); } return sum; }();
+  static inline i32 shared = [] { i32 sum = 0; for constexpr (typename X : types<i8, T, i32>) { struct Own { X v; T w; }; sum = sum * 100 + pick(Own(X(1), T(2)).v) * 10 + pick(Own(X(1), T(2)).w); } return sum; }();
+  static constexpr i32 fixed = [] { i32 sum = 0; for constexpr (typename X : types<i8, T, i32>) { struct Own { X v; T w; }; sum = sum * 100 + pick(Own(X(1), T(2)).v) * 10 + pick(Own(X(1), T(2)).w); } return sum; }();
+};
+
+i32 main()
+{
+  std::println(constant, " ", made, " ", Plain().v);
+  std::println(Of<i64>().field, " ", Of<i64>::shared, " ", Of<i64>::fixed);
+  std::println(Of<i16>().field, " ", Of<i16>::shared, " ", Of<i16>::fixed);
+  constexpr Plain plain;
+  constexpr Of<i64> of;
+  std::println(plain.v, " ", of.field);
+  return 0;
+}

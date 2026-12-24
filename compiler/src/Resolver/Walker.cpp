@@ -24103,8 +24103,14 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
             else
               impl.reportCheckerError(file, f->token, message);
           }
-      if (listed && bodyOf && !probing)
-        impl.copyElementBodies(f, elements, activeSubst, scope, bodyOf);
+      // (outside of a function's body the constructor in whose initializers a lambda has the loop, or the function that a
+      // lambda outside any declares for, LambdaExpr::ownFunction. Until 2026-12-24 no copies were made there: a class that
+      // the body declares had the last element's members in every round, `struct Own { X v; };`.)
+      if (FunctionDecl* function = bodyOf                                                   ? bodyOf
+                                   : v->parent && v->parent->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(v->parent)
+                                                                                            : nullptr;
+          listed && function && !probing)
+        impl.copyElementBodies(f, elements, activeSubst, scope, function);
       if (listed && (open || checked))
       {
         if (ofElement && elementRewrites)
