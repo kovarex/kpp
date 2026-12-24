@@ -1,0 +1,72 @@
+// spec: a constant is what the same code gives at run time: in it a name is what the code sees it as, the copy that a lambda holds, const unless the lambda is mutable, and the `auto` variable of a range-for, an lvalue of its element's type, where a call's template arguments are deduced from the name and where an expansion calls a function for each element
+// found 2026-12-24 with a table of the ways to bind a name: a constant typed such an expression again with the variable as it is declared, so that `[n] { return lvalue(n); }()` ran the function for an n that is not const, `for (auto& n : all)` gave a name of no known type, and calls was 148 for 259, loop 0 for 148, silently
+struct Tool
+{
+  i32 v = 1;
+  constexpr i32 use(i8) { return 1; }
+  constexpr i32 use(i32) { return 2; }
+  constexpr i32 use(i64) { return 3; }
+  constexpr i32 use(i8) const { return 4; }
+  constexpr i32 use(i32) const { return 5; }
+  constexpr i32 use(i64) const { return 6; }
+};
+struct Two { Tool a; Tool b; };
+// Its iterators give values, no objects of the range's.
+struct Step
+{
+  i32 at;
+  constexpr Tool operator*() const { return Tool{}; }
+  constexpr Step& operator++() { ++this.at; return this; }
+  constexpr bool operator==(const Step& other) const { return this.at == other.at; }
+};
+struct Steps { constexpr Step begin() const { return Step{0}; } constexpr Step end() const { return Step{1}; } };
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename T> struct IsConst { static constexpr i32 value = 1; };
+template<typename T> struct IsConst<const T> { static constexpr i32 value = 2; };
+template<typename T> constexpr i32 lvalue(T&) { return IsConst<T>::value; }
+template<typename T> constexpr i32 pointer(T*) { return IsConst<T>::value; }
+template<typename T> constexpr i32 kind(Tool&, T) { return i32(sizeof(T)); }
+template<typename T> constexpr i32 kind(const Tool&, T) { return i32(sizeof(T)) + 1; }
+template<typename T> constexpr i32 kind(Tool&&, T) { return 0; }
+constexpr i32 digits(i32 a, i32 b, i32 c) { return a * 100 + b * 10 + c; }
+
+constexpr i32 copied() { Tool n; return [n] { return digits(lvalue(n), lvalue(n.v), pointer(&n)); }(); }
+constexpr i32 changed() { Tool n; return [n]() mutable { return digits(lvalue(n), lvalue(n.v), pointer(&n)); }(); }
+constexpr i32 made() { return [n = Tool()] { return digits(lvalue(n), lvalue(n.v), pointer(&n)); }(); }
+constexpr i32 inside() { Tool n; return [n] { return [&] { return digits(lvalue(n), lvalue(n.v), pointer(&n)); }(); }(); }
+constexpr i32 bound() { const auto [n, k] = Two(); return digits(lvalue(n), lvalue(k.v), pointer(&n)); }
+constexpr i32 named() { auto [n, k] = Two(); return [n, k] { return digits(lvalue(n), lvalue(k.v), pointer(&n)); }(); }
+
+template<typename... Ts> constexpr i32 calls() { Tool n; return [n] { return digits(kind(n, Ts())...); }(); }
+template<typename... Ts> constexpr i32 members() { Tool n; return [=] { return digits(n.use(Ts())...); }(); }
+template<typename... Ts> constexpr i32 fold() { Tool n; return [n] { return (0 + ... + (n.use(Ts()) * i32(sizeof(Ts)))); }(); }
+template<typename... Ts> constexpr i32 loop() { Tool all[1]; i32 r = 0; for (auto& n : all) r = digits(kind(n, Ts())...); return r; }
+template<typename... Ts> constexpr i32 constLoop() { Tool all[1]; i32 r = 0; for (const auto& n : all) r = digits(kind(n, Ts())...); return r; }
+template<typename... Ts> constexpr i32 ofConst() { const Tool all[1] = {}; i32 r = 0; for (auto&& n : all) r = digits(n.use(Ts())...); return r; }
+template<typename... Ts> constexpr i32 valueLoop() { Tool all[1]; i32 r = 0; for (auto n : all) r = digits(n.use(Ts())...); return r; }
+template<typename... Ts> constexpr i32 madeLoop() { i32 r = 0; for (const auto& n : Steps()) r = digits(kind(n, Ts())...); return r; }
+template<typename... Ts> constexpr i32 movedLoop() { i32 r = 0; for (auto&& n : Steps()) r = digits(kind(n, Ts())...); return r; }
+template<typename... Ts> constexpr i32 copyOfLoop() { Tool all[1]; i32 r = 0; for (auto& n : all) r = [n] { return digits(n.use(Ts())...); }(); return r; }
+template<typename... Ts> constexpr i32 namesLoop() { Two all[1]; i32 r = 0; for (auto& [n, k] : all) r = digits(n.use(Ts())...) + k.v; return r; }
+
+i32 main()
+{
+  std::println("copied ", copied(), " ", Num<copied()>::value);
+  std::println("changed ", changed(), " ", Num<changed()>::value);
+  std::println("made ", made(), " ", Num<made()>::value);
+  std::println("inside ", inside(), " ", Num<inside()>::value);
+  std::println("bound ", bound(), " ", Num<bound()>::value);
+  std::println("named ", named(), " ", Num<named()>::value);
+  std::println("calls ", calls<i8, i32, i64>(), " ", Num<calls<i8, i32, i64>()>::value);
+  std::println("members ", members<i8, i32, i64>(), " ", Num<members<i8, i32, i64>()>::value);
+  std::println("fold ", fold<i8, i32, i64>(), " ", Num<fold<i8, i32, i64>()>::value);
+  std::println("loop ", loop<i8, i32, i64>(), " ", Num<loop<i8, i32, i64>()>::value);
+  std::println("constLoop ", constLoop<i8, i32, i64>(), " ", Num<constLoop<i8, i32, i64>()>::value);
+  std::println("ofConst ", ofConst<i8, i32, i64>(), " ", Num<ofConst<i8, i32, i64>()>::value);
+  std::println("valueLoop ", valueLoop<i8, i32, i64>(), " ", Num<valueLoop<i8, i32, i64>()>::value);
+  std::println("madeLoop ", madeLoop<i8, i32, i64>(), " ", Num<madeLoop<i8, i32, i64>()>::value);
+  std::println("movedLoop ", movedLoop<i8, i32, i64>(), " ", Num<movedLoop<i8, i32, i64>()>::value);
+  std::println("copyOfLoop ", copyOfLoop<i8, i32, i64>(), " ", Num<copyOfLoop<i8, i32, i64>()>::value);
+  std::println("namesLoop ", namesLoop<i8, i32, i64>(), " ", Num<namesLoop<i8, i32, i64>()>::value);
+  return 0;
+}

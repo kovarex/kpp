@@ -395,6 +395,10 @@
   // what encloses f declares (`alt(rest...)` from `handOn<Ts...>`: handOn's Ts is no pack of alt's body, and counted
   // as one the expansion had two lengths).
   static bool constCallerArgumentStays(const Decl* param, const FunctionDecl* f);
+  // The names in sight of the code that a constant runs, for typing a part of it anew: ctx's, and over them the parameters and
+  // locals of the run (ctx.env), each with the type that the code sees it with. (What a lambda captured, by the names
+  // themselves: typeOfSignatureExpression.)
+  LocalStack constNames(const TypeContext& ctx);
   // pattern typed for element k of elementPacks (ctx.subst binding them whole), with runLocals in scope, as the code
   // generator retypes it: a copy, the template's nodes untouched. Null, with a reason in constWhy, where it has no type.
   Expr* constPatternFor(Expr* pattern, const TypeContext& ctx, const LocalStack& runLocals, const std::vector<Decl*>& elementPacks, uint32_t k);
@@ -2189,6 +2193,9 @@
   // v declared, a full expression of its own: its temporaries end with it, but the ones that it refers to. init: a range-for's
   // element (`for-range-declaration = *it;`, [stmt.ranged] 1), or null for v's own initializer.
   ConstFlow constDeclareAlone(VariableDecl* v, Expr* init, const TypeContext& ctx, std::vector<ConstBinding>& env, int depth);
+  // The range-for's variable v, whose object or reference is env's last binding, named: with its declaration, and the type that
+  // an `auto` of it has for an element of elementTy (seenAs). False where the names of a structured binding have no part.
+  bool constNameLoopVariable(VariableDecl* v, const Ty* declared, const Ty* elementTy, std::vector<ConstBinding>& env, const TypeContext& ctx, int depth);
   // A range-for over a range whose begin() and end() are iterator objects (a Deque's, a Map's): the
   // iterator and the end held as locals of the loop, `it != end`, `*it` and `++it` run by the
   // iterator's class on them where they are; the variable refers to what `*it` refers to (or is a
@@ -2215,7 +2222,8 @@
   // its part (an element, a data member of the class holding them), a tuple-like one is
   // `auto&& a = get<i>(e)` declared (Walker::tupleBindings). The binding at hidden becomes the
   // hidden object (constHiddenSymbol, hiddenOf v). False when that is no constant.
-  bool constBindNames(VariableDecl* v, std::vector<ConstBinding>& env, size_t hidden, const TypeContext& ctx, int depth);
+  // seen: the object's type as the code sees it, null where that is not known.
+  bool constBindNames(VariableDecl* v, std::vector<ConstBinding>& env, size_t hidden, const Ty* seen, const TypeContext& ctx, int depth);
 
   // One statement of a body run at compile time (design.md, "Compile-time evaluation", steps 1 to
   // 4): blocks, returns, if and if constexpr, locals, assignments and ++/-- of them as expression
