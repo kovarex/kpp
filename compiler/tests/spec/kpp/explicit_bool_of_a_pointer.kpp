@@ -1,0 +1,81 @@
+// spec: a cast makes an explicit bool of a pointer as it makes a bool of one, whether it is one (design.md 33): by the type's name, in C's way, by static_cast and in a variable's parentheses, of an object's, a function's and a member's pointer, an array and nullptr, in a constant too
+// factorio: ConstructionManager, `OnPlatforms(surface.platform)`; until 2026-12-24 a static_cast was an error and a constant had no value for the cast
+using Reachable = explicit bool;
+
+struct Station
+{
+  i32 trains = 0;
+  i32 count() const { return this.trains; }
+};
+
+struct Track
+{
+  Station* station = nullptr;
+  Reachable reachesStation() const { return Reachable(this.station); }
+};
+
+i32 twice(i32 n) { return n * 2; }
+i32 platforms[3] = {1, 2, 3};
+
+constexpr Reachable REACHED = Reachable(&platforms);
+static_assert(REACHED == Reachable::True && Reachable(&platforms[1]) == Reachable::True);
+static_assert(Reachable(nullptr) == Reachable::False && Reachable(static_cast<i32*>(nullptr)) == Reachable::False);
+static_assert(static_cast<Reachable>(&twice) == Reachable::True);
+static_assert(Reachable(&Station::trains) == Reachable::True);
+static_assert(Reachable(static_cast<i32 Station::*>(nullptr)) == Reachable::False);
+
+template<typename T>
+Reachable reaches(T value)
+{
+  Reachable reachable(value);
+  return reachable;
+}
+
+template<typename T>
+concept Tells = requires (T value) { Reachable(value); static_cast<Reachable>(value); };
+static_assert(Tells<i32*> && Tells<i32 Station::*> && Tells<decltype(nullptr)> && Tells<i32> && !Tells<Station>);
+
+void tell(const char* name, Reachable reachable) { std::println(name, " ", reachable); }
+
+i32 main()
+{
+  i32 wrong = 0;
+  std::Vector<std::UniquePtr<Station>> stations;
+  for (i32 i = 0; i < 1000; ++i)
+  {
+    stations.push_back(std::makeUnique<Station>(i));
+    Station* station = stations.back().get();
+    Reachable declared(station);
+    if (!Reachable(station) || !declared || static_cast<Reachable>(station) != Reachable::True)
+      ++wrong;
+  }
+  std::println(wrong, " of 1000 wrong");
+
+  Station station;
+  i32 (*function)(i32) = &twice;
+  i32 (*noFunction)(i32) = nullptr;
+  i32 Station::* member = &Station::trains; // its offset is 0
+  i32 (Station::* method)() const = &Station::count;
+  i32 (Station::* noMethod)() const = nullptr;
+  tell("track", Track{&station}.reachesStation());
+  tell("empty track", Track().reachesStation());
+  tell("function", Reachable(function));
+  tell("no function", Reachable(noFunction));
+  tell("function's name", Reachable(twice));
+  tell("member", (Reachable)member);
+  tell("no member", Reachable(static_cast<i32 Station::*>(nullptr)));
+  tell("method", static_cast<Reachable>(method));
+  tell("no method", static_cast<Reachable>(noMethod));
+  tell("array", Reachable(platforms));
+  tell("nullptr", Reachable(nullptr));
+  tell("in a template", reaches(&station));
+  tell("no object in a template", reaches<Station*>(nullptr));
+  static Reachable kept(&station);
+  tell("static", kept);
+  switch (Reachable(&station))
+  {
+    case Reachable::True: std::println("reached");
+    case Reachable::False: std::println("not reached");
+  }
+  return wrong;
+}

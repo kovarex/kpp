@@ -663,6 +663,12 @@ auto GlobalScope::Impl::constConverted(std::optional<ConstValue> v, const Ty* t)
     return ConstValue::integer(0, types.voidType());
   if (t->kind == TyKind::Bool && (v->isAddress() || v->isMemberPointer()))
     return ConstValue::integer(v->truthy(), t); // (`bool any = &object;`, [conv.bool])
+  if (t->kind == TyKind::Enum && (v->isPointer() || v->isAddress() || v->isMemberPointer()))
+    if (const Ty* value = declaredUnderlying(t); value && types.unqualified(value)->kind == TyKind::Bool)
+    {
+      const std::optional<ConstValue> made = constConverted(std::move(v), types.boolType()); // (an explicit bool, by a cast: design.md 33)
+      return made ? ConstValue::integer(made->i, t) : made;
+    }
   if (t->isArithmetic() || t->kind == TyKind::Enum)
     return v->isScalar() || (v->isPointer() && t->kind == TyKind::Bool) ? constArith().convert(*v, t) : std::nullopt;
   if (t->kind == TyKind::Pointer || t->kind == TyKind::Nullptr)

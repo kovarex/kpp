@@ -1,0 +1,86 @@
+// spec: a cast makes an explicit type of a number and a number of an explicit type, and nothing else (design.md 33): the parentheses of a variable, which are that cast, and braces after the type's name take no pointer for one that is no bool, and make no pointer; braces keep every value, so they take none that the other type may not hold
+// factorio: none; until 2026-12-24 `Slot slot(pointer);` and `Slot{pointer}` were the lowest bits of the address, `i32* p(slot);` an address made of the number, and `u8{wide}` a number cut off, silently
+// error: explicit_type_is_made_of_a_number_alone_is_error.kpp:36: error: a pointer (int32*) does not convert to Slot without a cast: a pointer converts to bool and to other pointers only
+// error: explicit_type_is_made_of_a_number_alone_is_error.kpp:37: error: a pointer (int32*) does not convert to Wide without a cast: a pointer converts to bool and to other pointers only
+// error: explicit_type_is_made_of_a_number_alone_is_error.kpp:38: error: a pointer (int32*) does not convert to Slot without a cast: a pointer converts to bool and to other pointers only
+// error: explicit_type_is_made_of_a_number_alone_is_error.kpp:39: error: a pointer (int32(int32)*) does not convert to Wide without a cast: a pointer converts to bool and to other pointers only
+// error: explicit_type_is_made_of_a_number_alone_is_error.kpp:40: error: a pointer to a member (int32 Holder::*) does not convert to Wide
+// error: explicit_type_is_made_of_a_number_alone_is_error.kpp:41: error: a value of type Wide does not convert to int32* without a cast
+// error: explicit_type_is_made_of_a_number_alone_is_error.kpp:42: error: a value of type Wide does not convert to int32 Holder::*
+// error: explicit_type_is_made_of_a_number_alone_is_error.kpp:43: error: nullptr does not convert to Slot without a cast
+// error: explicit_type_is_made_of_a_number_alone_is_error.kpp:55: error: a pointer (int32*) does not convert to Slot without a cast: a pointer converts to bool and to other pointers only
+// error: explicit_type_is_made_of_a_number_alone_is_error.kpp:56: error: a pointer (int32*) does not convert to Wide without a cast: a pointer converts to bool and to other pointers only
+// error: explicit_type_is_made_of_a_number_alone_is_error.kpp:57: error: a pointer to a member (int32 Holder::*) does not convert to Wide
+// error: explicit_type_is_made_of_a_number_alone_is_error.kpp:58: error: a value of type Wide does not convert to int32* without a cast
+// error: explicit_type_is_made_of_a_number_alone_is_error.kpp:59: error: a brace initialization narrows Wide (int64), which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: explicit_type_is_made_of_a_number_alone_is_error.kpp:60: error: a brace initialization narrows Wide (int64), which is no constant, to Slot (uint8) ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: explicit_type_is_made_of_a_number_alone_is_error.kpp:61: error: a brace initialization narrows Slot (uint8), which is no constant, to Loud (bool) ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: explicit_type_is_made_of_a_number_alone_is_error.kpp:62: error: a brace initialization narrows Size (int32), which is no constant, to Slot (uint8) ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: explicit_type_is_made_of_a_number_alone_is_error.kpp:63: error: a brace initialization narrows Wide (int64), which is no constant, to float ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: explicit_type_is_made_of_a_number_alone_is_error.kpp:64: error: a brace initialization narrows int32, which is no constant, to Slot (uint8) ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+using Slot = explicit u8;
+using Wide = explicit i64;
+using Loud = explicit bool;
+using Number = i32*;
+enum class Size : i32 { Small, Large };
+
+struct Holder
+{
+  i32 count = 0;
+};
+
+using Member = i32 Holder::*;
+
+i64 parentheses(i32* pointer, Member member, i32 (*function)(i32), Slot slot, Wide wide)
+{
+  Slot cut(pointer); // error
+  Wide address(pointer); // error
+  static Slot kept(pointer); // error
+  Wide code(function); // error
+  Wide offset(member); // error
+  Number made(wide); // error
+  Member of(wide); // error
+  Slot none(nullptr); // error
+  Loud taken1(pointer);
+  Slot taken2(300);
+  i32 taken3(wide);
+  Loud taken4(slot);
+  f64 taken5(slot);
+  return i64(cut) + i64(address) + i64(kept) + i64(code) + i64(offset) + *made + Holder().*of + i64(none) + i64(taken1) +
+         i64(taken2) + taken3 + i64(taken4) + i64(taken5);
+}
+
+i64 braces(i32* pointer, Member member, Slot slot, Wide wide, Size size, i32 number)
+{
+  Slot cut = Slot{pointer}; // error
+  Wide address = Wide{pointer}; // error
+  Wide offset = Wide{member}; // error
+  Number made = Number{wide}; // error
+  u8 low = u8{wide}; // error
+  Slot narrow = Slot{wide}; // error
+  Loud truth = Loud{slot}; // error
+  Slot small = Slot{size}; // error
+  f32 rounded = f32{wide}; // error
+  Slot counted = Slot{number}; // error
+  i64 taken1 = i64{wide};
+  Wide taken2 = Wide{slot};
+  Wide taken3 = Wide{size};
+  u16 taken4 = u16{slot};
+  i32 taken5 = i32{Loud::True};
+  constexpr Wide FEW(200);
+  u8 taken6 = u8{FEW};
+  return i64(cut) + i64(address) + i64(offset) + *made + low + i64(narrow) + i64(truth) + i64(small) + i64(rounded) +
+         i64(counted) + taken1 + i64(taken2) + i64(taken3) + taken4 + taken5 + taken6;
+}
+
+template<typename To, typename From>
+concept Makes = requires (From from) { To{from}; };
+static_assert(Makes<Wide, Slot> && Makes<i64, Wide> && Makes<Wide, Size> && Makes<Slot, u8> && Makes<Loud, bool>);
+static_assert(!Makes<u8, Wide> && !Makes<Slot, Wide> && !Makes<Slot, i32*> && !Makes<Wide, i32*> && !Makes<Loud, Slot>);
+static_assert(!Makes<Loud, i32*>);
+
+i32 main()
+{
+  return i32(parentheses(nullptr, nullptr, nullptr, Slot(1), Wide(1)) +
+             braces(nullptr, nullptr, Slot(1), Wide(1), Size::Small, 1));
+}

@@ -803,13 +803,16 @@ Build b(position, BuildMode::Forced); // direction takes its default: C++ has no
   silently; a distinct one needs a wrapper class template, an instance and operator functions per type.
 - **kpp:** `using ItemStackIndex = explicit u16;` is a type of its own with u16's representation: made from a number
   and turned back into one only by a cast, arithmetic and comparisons with its own type only, overloaded and deduced
-  as its own type. Two `explicit u16` aliases are two types. `explicit bool` has False and True and is a condition's
-  bool. `class SurfaceIndex : explicit u32 { ... };` is one with members (constructors, methods, conversion operators,
-  member operators), its value the u32 itself, which C++ cannot derive a class from.
+  as its own type. Two `explicit u16` aliases are two types. `explicit bool` has False and True, is a condition's bool
+  and is made of a pointer too, as bool is. `class SurfaceIndex : explicit u32 { ... };` is one with members
+  (constructors, methods, conversion operators, member operators), its value the u32 itself, which C++ cannot derive a
+  class from.
 - **Why:** two kinds of index that must not mix, and a named bool, without a template: a wrapper template costs an
   instance and an operator call per use in a debug build, the built-in a declaration.
 - **See:** [design 33][d33]; specs `kpp/explicit_type`, `kpp/explicit_type_overloads`, `kpp/explicit_bool`,
-  `kpp/explicit_type_conversions_need_a_cast`, `kpp/explicit_type_class`, `kpp/explicit_type_class_errors_is_error`.
+  `kpp/explicit_bool_of_a_pointer`, `kpp/explicit_type_conversions_need_a_cast`,
+  `kpp/explicit_type_is_made_of_a_number_alone_is_error`, `kpp/explicit_type_in_braces_keeps_its_value`,
+  `kpp/explicit_type_class`, `kpp/explicit_type_class_errors_is_error`.
 
 ```cpp
 using ItemStackIndex = explicit u16;

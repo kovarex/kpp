@@ -445,8 +445,9 @@
     // where a constant is wanted, whose conversion code generation does not see. Whether it is one: that of an instance's code is
     // code generation's to say, which names who asked for the instance.
     bool checkConverts(const Ty* given, const Ty* to, uint32_t token, const Expr* source, bool direct, bool constant = false);
-    // The same of the one value that args, of a construction `T x(v)`, `new T(v)`, `: x(v)`, gives an object of type to.
-    void checkConvertsDirectly(const Span<Expr*>& args, const Ty* to);
+    // The same of the one value that args, of a construction `T x(v)`, `new T(v)`, `: x(v)`, gives an object of type to; cast: a
+    // variable's parentheses, which are a cast where one of the two is an explicit type (castsExplicitType).
+    void checkConvertsDirectly(const Span<Expr*>& args, const Ty* to, bool cast = false);
     // The same of the constant that a declaration, a label or a condition of the build asks for, of type to ([expr.const] 10): an
     // enumerator's value, an array's bound, a bit field's width, an alignment, a case label, a static_assert's and an `if
     // constexpr`'s condition. True when it reported.
@@ -461,9 +462,9 @@
     void walkDeclaredCondition(Expr* condition, const char* word);
     // The default argument of a template's constant parameter, checked as an argument written in its place is (`template<i32 N = &x>`).
     void checkDefaultConstant(TemplateParamDecl* p);
-    // Whether the one value in a variable's parentheses is of an explicit type, or makes one: `Index index(3);` and `i32 count(index);`
-    // are the cast by the type's name that converts it (design.md 33).
-    bool castsExplicitType(const Span<Expr*>& args, const Ty* to);
+    // Whether the cast by the type's name converts a value of type given to type to where one of the two is an explicit type (design.md
+    // 33): between numbers, `Index(3)` and `i32(index)`, and an explicit bool of a pointer, whether it is one, as bool is made of it.
+    bool castsExplicitType(const Ty* given, const Ty* to);
     // A static_cast, reinterpret_cast or dynamic_cast (c, its operand of type from, to type to)
     // that casts away const: to a reference or a pointer to a non-const object from a const one
     // (a pointer's or array's elements), which only const_cast may ([expr.static.cast] 1).

@@ -2032,17 +2032,27 @@ auto GlobalScope::Impl::Walker::checkConverts(const Ty* given, const Ty* to, uin
   return true;
 }
 
-auto GlobalScope::Impl::Walker::castsExplicitType(const Span<Expr*>& args, const Ty* to) -> bool
+auto GlobalScope::Impl::Walker::castsExplicitType(const Ty* given, const Ty* to) -> bool
 {
-  return explicitTypeOf(types, to) || (args.size() == 1 && args[0] && args[0]->ty && explicitTypeOf(types, args[0]->ty));
+  const Ty* made = explicitTypeOf(types, to);
+  if (!given || !to || (!made && !explicitTypeOf(types, given)))
+    return false;
+  const Ty* from = types.decay(given);
+  auto number = [](const Ty* t) { return t->isArithmetic() || t->kind == TyKind::Enum; };
+  if (number(from))
+    return number(types.unqualified(types.stripRef(to)));
+  const Ty* value = made ? impl.declaredUnderlying(made) : nullptr;
+  return value && types.unqualified(value)->kind == TyKind::Bool &&
+         (from->kind == TyKind::Pointer || from->kind == TyKind::MemberPointer || from->kind == TyKind::Nullptr);
 }
 
-auto GlobalScope::Impl::Walker::checkConvertsDirectly(const Span<Expr*>& args, const Ty* to) -> void
+auto GlobalScope::Impl::Walker::checkConvertsDirectly(const Span<Expr*>& args, const Ty* to, bool cast) -> void
 {
   if (args.size() != 1 || !args[0] || args[0]->kind == NodeKind::BraceInitExpr)
     return;
   noteZeroNull(args[0], to); // `static i32* p(0);`
-  if (const std::vector<const Ty*> given = argTypesOf(args); given.size() == 1 && given[0] && given[0]->kind != TyKind::Pack)
+  if (const std::vector<const Ty*> given = argTypesOf(args);
+      given.size() == 1 && given[0] && given[0]->kind != TyKind::Pack && !(cast && castsExplicitType(given[0], to)))
     checkConverts(given[0], to, args[0]->token, args[0], !to || !to->isReference());
 }
 
@@ -11356,11 +11366,20 @@ auto GlobalScope::Impl::Walker::narrows(Expr* e, const Ty* from, const Ty* to, s
   if (!e || !f || !t || !f->isKnown() || !t->isKnown() || types.isDependent(f) || types.isDependent(t) || Impl::mentionsUnknown(f) ||
       Impl::mentionsUnknown(t))
     return false;
+  const Ty* named = nullptr; // the explicit type or the scoped enumeration whose value the cast to or from an explicit type takes
   if (f->kind == TyKind::Enum)
   {
-    if (!f->decl || static_cast<EnumDecl*>(f->decl)->isClass)
+    if (!f->decl || (static_cast<EnumDecl*>(f->decl)->isClass && !castsExplicitType(f, t)))
       return false; // (a scoped enumeration converts to no integer: another check's)
+    named = static_cast<EnumDecl*>(f->decl)->isClass ? f : nullptr;
     const Ty* u = impl.declaredUnderlying(f);
+    if (FunctionDecl* own = named ? impl.enumConversion(f, t, true) : nullptr) // (its own operator converts it: the operator's result)
+    {
+      const Ty* type = impl.declaredTypeOf(own, nullptr, 0);
+      u = type && type->kind == TyKind::Function && type->inner ? types.unqualified(types.stripRef(type->inner)) : nullptr;
+      if (!u || !u->isKnown() || types.isDependent(u))
+        return false;
+    }
     f = u && u->isKnown() && u->kind != TyKind::Enum ? types.unqualified(u) : types.intType(32);
   }
   std::string target = types.toString(t, &impl.symbols);
@@ -11385,6 +11404,8 @@ auto GlobalScope::Impl::Walker::narrows(Expr* e, const Ty* from, const Ty* to, s
   }
   auto integral = [](const Ty* x) { return x->kind == TyKind::Int || x->kind == TyKind::Char || x->kind == TyKind::Bool; };
   std::string source = types.toString(f, &impl.symbols);
+  if (named)
+    source = types.toString(named, &impl.symbols) + " (" + source + ")";
   if ((f->kind == TyKind::Pointer || f->kind == TyKind::MemberPointer) && t->kind == TyKind::Bool)
   {
     why = source + " to bool";
@@ -11621,7 +11642,7 @@ auto GlobalScope::Impl::Walker::checkElementNarrowing(Expr* e, const Ty* type, c
   const Ty* from = types.unqualified(types.stripRef(type));
   const bool enumValue = direct && types.unqualified(types.stripRef(target))->kind == TyKind::Enum && !explicitTypeOf(types, target) &&
                          (from->isArithmetic() || (from->kind == TyKind::Enum && from->decl && !static_cast<EnumDecl*>(from->decl)->isClass));
-  const bool explicitType = named && (explicitTypeOf(types, target) || explicitTypeOf(types, type));
+  const bool explicitType = named && castsExplicitType(type, target);
   if (!enumValue && !explicitType && checkConverts(type, target, e->token, e, direct))
     return;
   std::string why;
@@ -18578,7 +18599,7 @@ auto GlobalScope::Impl::Walker::staticCastRefused(Expr* operand, const Ty* from,
         return "std::nullptr_t converts to a pointer, a pointer to a member or a bool alone ([conv.ptr] 1, [conv.mem] 1, [conv.bool] 1)";
       return "a pointer to a member converts to a bool alone ([conv.bool] 1)";
     case TyKind::Enum:
-      if (number(f))
+      if (number(f) || castsExplicitType(f, t))
         return {};
       return "an enumeration is made of a number or an enumeration alone ([expr.static.cast] 10)";
     case TyKind::Nullptr:
@@ -21274,8 +21295,8 @@ auto GlobalScope::Impl::Walker::checkInitialization(VariableDecl* v, Expr* init,
   // `i32* p(&constant);`, `Color c(1);`: the parser writes a cast, but what is in the parentheses converts as after an equals sign
   // ([dcl.init] 17.8, 17.9).
   if (init && declared && init->kind == NodeKind::FunctionalCastExpr && !static_cast<FunctionalCastExpr*>(init)->braced &&
-      static_cast<FunctionalCastExpr*>(init)->type == v->type && !castsExplicitType(static_cast<FunctionalCastExpr*>(init)->args, declared))
-    checkConvertsDirectly(static_cast<FunctionalCastExpr*>(init)->args, declared);
+      static_cast<FunctionalCastExpr*>(init)->type == v->type)
+    checkConvertsDirectly(static_cast<FunctionalCastExpr*>(init)->args, declared, true);
   // `int x{1.5};`, `char c = {300};`, `int a[2] = {1, 2.5};`: a brace list narrowing an element.
   if (init && declared && !impl.containsAuto(declared) && init->kind == NodeKind::BraceInitExpr &&
       static_cast<BraceInitExpr*>(init)->designators.empty() && !static_cast<BraceInitExpr*>(init)->text)
@@ -23780,10 +23801,15 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         // `T{a, b, c}` that a function's body refuses (listInitializationRefused): `requires (A... a) { T{a...}; }` held for
         // every T and A until 2026-12-14, so counting an aggregate's members by the elements it takes never ended, and a
         // constructor that takes no such elements, an element narrowed or one too many were each a requirement met.
-        if (const Span<Expr*> elements = c->braced ? c->args : Span<Expr*>{};
-            elements.size() == 1 && elements[0] && elements[0]->kind == NodeKind::BraceInitExpr
-              ? braceListRefused(t, static_cast<BraceInitExpr*>(elements[0]))
-              : listInitializationRefused(t, elements))
+        const Span<Expr*> elements = c->braced ? c->args : Span<Expr*>{};
+        auto* list = elements.size() == 1 && elements[0] && elements[0]->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(elements[0]) : nullptr;
+        const Span<Expr*> values = list ? list->args : elements;
+        std::string why;
+        // (the one value that the cast to or from an explicit type takes, design.md 33: refused where it is narrowed alone)
+        const bool casts = values.size() == 1 && values[0] && castsExplicitType(values[0]->ty, t) && (!list || list->designators.empty());
+        if (casts  ? narrowsElement(values[0], values[0]->ty, t, why)
+            : list ? braceListRefused(t, list)
+                   : listInitializationRefused(t, elements))
           return record(e, unknown(Why::Overload));
       }
       return record(e, t);

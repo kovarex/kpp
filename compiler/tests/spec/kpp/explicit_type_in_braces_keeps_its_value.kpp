@@ -1,0 +1,39 @@
+// spec: braces after a type's name are the cast to or from an explicit type that keeps every value (design.md 33): of a wider type or of the same, of a constant that fits, and by the explicit type's own conversion operator, whose result counts; a requirement holds for exactly these
+// factorio: none; until 2026-12-24 no requirement held for one, so a template took its other way silently
+using Slot = explicit u8;
+using Wide = explicit i64;
+using Loud = explicit bool;
+enum class Size : i32 { Small, Large = 70000 };
+
+class Index : explicit u32
+{
+  implicit operator u16() const { return u16(u32(this) % 1000); }
+  implicit operator u64() const { return u64(u32(this)) + 1; }
+};
+
+template<typename To, typename From>
+concept Keeps = requires (From from) { To{from}; };
+static_assert(Keeps<Wide, Slot> && Keeps<i64, Wide> && Keeps<Wide, Size> && Keeps<Slot, u8> && Keeps<u16, Slot>);
+static_assert(Keeps<Loud, bool> && Keeps<Slot, Loud> && Keeps<u16, Index> && Keeps<u64, Index>);
+static_assert(!Keeps<u8, Wide> && !Keeps<Slot, Wide> && !Keeps<Loud, Slot> && !Keeps<u8, Index> && !Keeps<Slot, Size>);
+
+template<typename To, typename From>
+const char* way(From)
+{
+  if constexpr (requires (From from) { To{from}; })
+    return "keeps";
+  return "cuts";
+}
+
+i32 main()
+{
+  Slot slot = Slot(200);
+  Wide wide = Wide(-5);
+  Index index = Index(70001);
+  constexpr Wide FEW(200);
+  std::println(Wide{slot}, " ", i64{wide}, " ", Wide{Size::Large}, " ", u16{slot});
+  std::println(i32{Loud::True}, " ", u8{FEW}, " ", Slot{FEW});
+  std::println(u16{index}, " ", u64{index}, " ", u32{index});
+  std::println(way<i64>(wide), " ", way<u8>(wide), " ", way<Wide>(slot), " ", way<Slot>(wide), " ", way<u16>(index));
+  return 0;
+}

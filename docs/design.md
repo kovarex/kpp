@@ -3735,12 +3735,15 @@ The word is `explicit`, already a keyword, which says what it is.
   call per use in a debug build.
 - Made from a number, and turned back into one, only by a cast (`ItemStackIndex(3)`, `u16(index)`); a literal too, and
   another explicit type of the same underlying type too. A variable's parentheses read as that cast (`ItemStackIndex
-  index(3);`, `u16 count(index);`); its braces, a member's initializer and a `new` are none.
+  index(3);`, `u16 count(index);`); its braces, a member's initializer and a `new` are none. The type's name with
+  braces is the cast that keeps every value: `u8{index}` of an `explicit u16` that is no constant is an error, a
+  narrowing one. No cast makes one of a pointer, but for an explicit bool.
 - Arithmetic of its own type: `+ - * / % & | ^` between two of it, unary `- + ~`, `++`, `--` and compound assignment,
   computed as the underlying type, wrapped to it and typed the explicit type; a shift by any integer. `== != < <= > >=
   <=>` with its own type. Any other operand is an error naming both types.
 - `explicit bool` has the values False and True, no arithmetic, and is a condition's bool (`if`, `?:`, `!`, `&&`,
-  `||`) and a `bool b{x};`'s, as a class's explicit operator bool is; `bool(x)` and `PlaySound(b)` convert.
+  `||`) and a `bool b{x};`'s, as a class's explicit operator bool is; `bool(x)` and `PlaySound(b)` convert, and
+  `OnPlatform(platform)` of a pointer is whether there is one, as `bool(platform)` is.
 - Its text is its value's, as every type's is through appendTo (14): the library's appendTo of an enumeration writes an
   explicit type's underlying value, so a piece, `toString`, `<<` and `println` write `9`, an explicit bool `true` or
   `false`; and it has `String str() const`, that text (the parser writes it, `std::toString(this)`).
