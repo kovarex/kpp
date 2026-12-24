@@ -1,0 +1,87 @@
+// spec: in a constant, as at run time, the variable of a `for constexpr` hides a parameter or a local variable of its name for the loop's body, and for nothing after it
+// found 2026-12-24: while carrying the constants of `for constexpr` over to a lookup that hides variables behind what a block declares: the constants were 55555 77778 44 8888888 11 883 (then a loud one) 6667 554, the function's own variable in every round
+// design.md 8.2
+struct Pair { i8 first; i64 second; };
+constexpr i32 parameter(i32 k)
+{
+  i32 n = k;
+  for constexpr (i32 k : {1, 2, 3})
+    n = n * 10 + k;
+  return n * 10 + k;
+}
+constexpr i32 local()
+{
+  i32 k = 7;
+  i32 n = k;
+  for constexpr (i32 k : {1, 2, 3})
+    if (k != 2)
+      n = n * 10 + k;
+  ++k;
+  return n * 10 + k;
+}
+constexpr i32 list()
+{
+  constexpr i32 k = 4;
+  i32 n = 0;
+  for constexpr (i32 k : {k, k + 1})
+    n = n * 10 + k;
+  return n;
+}
+constexpr i32 nested(i32 k)
+{
+  i32 n = 0;
+  for constexpr (i32 k : {1, 2})
+  {
+    for constexpr (i32 k : {5, 6})
+      n = n * 10 + k;
+    n = n * 10 + k;
+  }
+  return n * 10 + k;
+}
+constexpr i32 ofMembers()
+{
+  i32 m = 3;
+  Pair pair;
+  i32 n = 0;
+  for constexpr (auto m : members(Pair))
+    n = n * 10 + i32(sizeof(pair.[m]));
+  return n * 10 + m;
+}
+constexpr i32 ofType(i32 X)
+{
+  i32 n = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+    n = n * 10 + i32(sizeof(X)) + i32(X(0));
+  return n * 10 + X;
+}
+constexpr i32 inLambda()
+{
+  i32 k = 7;
+  i32 n = 0;
+  for constexpr (i32 k : {1, 2, 3})
+  {
+    auto twice = [&](i32 by) { return k * by; };
+    n = n * 10 + twice(2);
+  }
+  auto outer = [&] { return k; };
+  return n * 10 + outer();
+}
+template<typename T, i32 N> constexpr i32 inTemplate(T k)
+{
+  i32 n = 0;
+  for constexpr (i32 k : {N, N + 1})
+    n = n * 10 + k + i32(sizeof(T));
+  return n * 10 + i32(k);
+}
+
+i32 main()
+{
+  constexpr i32 a = parameter(5), b = local(), c = list(), d = nested(8);
+  constexpr i32 f = ofMembers(), g = ofType(3), h = inLambda(), i = inTemplate<i8, 1>(i8(4));
+  std::println("constant ", a, " ", b, " ", c, " ", d, " ", f, " ", g, " ", h, " ", i);
+  i32 five = 5, eight = 8, three = 3;
+  i8 four = 4;
+  std::println("run      ", parameter(five), " ", local(), " ", list(), " ", nested(eight), " ", ofMembers(), " ", ofType(three), " ", inLambda(),
+               " ", inTemplate<i8, 1>(four));
+  return 0;
+}

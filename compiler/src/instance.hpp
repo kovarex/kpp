@@ -142,6 +142,18 @@ public:
     bool inElementBody;
   };
   std::vector<Block>* blocks = nullptr;
+  // A copy that constants run beside the nodes copied (GlobalScope::Impl::constantsBody, with keepClosures): what other code
+  // reaches of the declarations inside, the classes, the enumerations and the static variables, is what the nodes copied
+  // have, and nothing of it is written; a `for constexpr` has a copy of each body it has.
+  bool forConstants = false;
+  static bool sharedByConstants(const Decl* d)
+  {
+    if (!d)
+      return false;
+    if (d->kind == NodeKind::VariableDecl)
+      return (d->flags & (DF_Static | DF_ThreadLocal | DF_Extern)) && !(d->flags & DF_Typedef);
+    return d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::FunctionDecl;
+  }
 private:
   bool ownTypesMade = false;
   int elementBodyDepth = 0; // copying a `for constexpr` body
