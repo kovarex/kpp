@@ -10136,9 +10136,12 @@ auto GlobalScope::Impl::Walker::checkTakenArguments(NameExpr* n) -> bool
 
 auto GlobalScope::Impl::Walker::noteFunctionNameUse(NameExpr* n) -> void
 {
-  // (a probe decides as before; a template argument's parameter is its target, the template's own checks choose by it)
+  // (a probe decides as before; a template argument's parameter is its target, the template's own checks choose by it. Where
+  // a parameter has no argument, a generic lambda's in an instance of the template around it, the type that chooses may name
+  // it: the walk of the lambda for a call asks. Until 2026-12-24 `i32 (*f)(decltype(k)) = &pick;` in `[](auto k)` in a
+  // function template was "nothing here gives the type that chooses one of them")
   if (probing || !n->resolved || n->resolved->kind != NodeKind::FunctionDecl || n->name.empty() || checkTakenArguments(n) ||
-      walkingTemplateArgument || !namesFunctionsWithoutTarget(n))
+      walkingTemplateArgument || !namesFunctionsWithoutTarget(n) || inGenericTemplate())
     return;
   functionNameUses.push_back({n});
 }
