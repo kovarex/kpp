@@ -4022,55 +4022,10 @@ auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<con
 
 auto GlobalScope::Impl::constFreeCandidates(uint32_t symbol, const std::vector<const Ty*>& argTypes, const TypeContext& ctx, const Lookup& friends) -> std::vector<Entry>
 {
-  std::vector<Scope*> places;
-  std::vector<const NamespaceDecl*> unnamed;
-  for (const Ty* a : argTypes)
-    if (const Ty* t = a ? types.stripRef(a) : nullptr; t && (t->kind == TyKind::Class || t->kind == TyKind::Enum) && t->decl)
-    {
-      places.push_back(operandScopeOf(t->decl));
-      associatedNamespaces(t, places, 0, nullptr, &unnamed); // (its bases' and its arguments' too, [basic.lookup.argdep] 2)
-    }
-  size_t argumentDependent = places.size(); // (the places before it argument-dependent lookup's: keepArgumentDependent)
-  places.push_back(ctx.scope);
-  // The private operators of the file the code is written in (design.md 15), as the walk has them: they alone (operatorFunction).
-  // (its top-level ones: a file's private names in a namespace, around code in its blocks, are no operators, design.md 15)
-  Scope* own = privateScopeFor(ctx.scope, ctx.locals);
-  const size_t ownPlace = places.size();
-  if (own)
-    places.push_back(own);
-  // Every place's functions ranked together, as C++ ranks argument-dependent lookup's and ordinary
-  // lookup's (the walker's operatorFunction and GlobalScope::findFree do the same): from each place
-  // the innermost scope declaring the name, and the friends.
-  std::vector<Entry> all;
-  std::unordered_set<Decl*> seen;
-  auto add = [&](const Lookup& look) {
-    if (look.overloads)
-    {
-      for (const Entry& e : *look.overloads)
-        if (e.decl && e.decl->kind == NodeKind::FunctionDecl && seen.insert(e.decl).second)
-          all.push_back(e);
-    }
-    else if (look.decl && look.decl->kind == NodeKind::FunctionDecl && seen.insert(look.decl).second)
-      all.push_back(Entry{look.decl, nullptr});
-  };
-  for (size_t i = 0; i < places.size(); ++i)
-    for (Scope* s = places[i]; s; s = i == ownPlace ? nullptr : s->parent)
-    {
-      if (s->kind == ScopeKind::Class)
-        continue; // members are no free functions, and do not hide them
-      Lookup look;
-      if (!lookupInScope(s, symbol, look, 0))
-        continue;
-      look = withNamespaceUsings(look, 0); // (a namespace's `using ::operator==;`: the functions it names)
-      if (i < argumentDependent && !keepArgumentDependent(look, unnamed))
-        continue; // (an unnamed namespace's functions alone, which argument-dependent lookup does not see)
-      add(look);
-      break;
-    }
-  hideGlobalsRedeclared(all, own);
+  FreeCandidates found = freeCandidates(symbol, argTypes, ctx.scope, ctx.locals);
   if (friends.decl)
-    add(friends);
-  return all;
+    found.add(friends);
+  return std::move(found.all);
 }
 
 auto GlobalScope::Impl::constOperatorDeclared(P op, const Ty* t, const TypeContext& ctx, int depth) -> bool

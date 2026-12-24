@@ -771,8 +771,11 @@ auto GlobalScope::Impl::pushVisibleLocalAlias(Decl* d, LocalStack& out) -> void
     pushLocalUsingEnum(static_cast<UsingNameDecl*>(d), lexicalScopeOf(d), out); // `using enum Desc::Type;`
   else if (d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum && !static_cast<UsingNameDecl*>(d)->name.empty())
   {
-    if (Decl* target = localUsingTarget(static_cast<UsingNameDecl*>(d), lexicalScopeOf(d), &out))
-      out.push(static_cast<UsingNameDecl*>(d)->name.last().symbol, target, d->token); // `using Graphics::Architecture;`
+    auto* u = static_cast<UsingNameDecl*>(d);
+    if (Decl* target = localUsingTarget(u, lexicalScopeOf(d), &out))
+      out.push(u->name.last().symbol, target, d->token); // `using Graphics::Architecture;`
+    else
+      out.push(functionSymbol(u->name), d, d->token); // functions, as the walk has them (Walker::declareLocal)
   }
   else if (d->kind == NodeKind::UsingDirectiveDecl)
   {

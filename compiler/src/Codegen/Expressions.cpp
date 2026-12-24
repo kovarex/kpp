@@ -173,7 +173,7 @@ auto codegen::Emitter::freeDereference(UnaryExpr* u) -> FunctionDecl*
   FunctionDecl* member = findMemberFunction(cls, operatorName(P::Star), {}, object, u, &in, true);
   if (member && !freeOperatorBeats(member, in, P::Star, object, nullptr, u))
     return nullptr;
-  return global.findFreeOperator(uint32_t(P::Star), object, nullptr, currentFunction);
+  return freeOperator(P::Star, object, nullptr, u);
 }
 
 auto codegen::Emitter::operatorPlace(Expr* e, Value& value) -> std::optional<std::string>
@@ -2817,7 +2817,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
       FunctionDecl* chosen = verifyDecisions() ? nullptr : recordedOperator(u);
       if (verifyDecisions() && !freeOnClass)
       {
-        chosen = global.findFreeOperator(uint32_t(op), argumentType(u->operand, u->operand->ty, types), u->postfix ? types.intType(32) : nullptr, currentFunction);
+        chosen = freeOperator(op, argumentType(u->operand, u->operand->ty, types), u->postfix ? types.intType(32) : nullptr, u);
         verifyOperatorCall(u, chosen ? OperatorCall::Function : OperatorCall::Builtin, chosen, false);
       }
       if (chosen && u->calleeMember)
@@ -2926,7 +2926,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     else
     {
       noOperator = true;
-      if (FunctionDecl* f = global.findFreeOperator(uint32_t(op), operand, nullptr, currentFunction))
+      if (FunctionDecl* f = freeOperator(op, operand, nullptr, u))
       {
         verifyOperatorCall(u, OperatorCall::Function, f, false);
         const Ty* classTy = friendClass(f, {operand}, u);
@@ -2947,7 +2947,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
   {
     // KPP_VERIFY_DECISIONS: codegen's own choice for an enumeration operand (`!flags`), compared
     // with the checker's (Walker::enumUnaryOperator).
-    FunctionDecl* f = global.findFreeOperator(uint32_t(op), argumentType(u->operand, u->operand->ty, types), nullptr, currentFunction);
+    FunctionDecl* f = freeOperator(op, argumentType(u->operand, u->operand->ty, types), nullptr, u);
     verifyOperatorCall(u, f ? OperatorCall::Function : OperatorCall::Builtin, f, false);
     if (f)
     {
@@ -3067,7 +3067,7 @@ auto codegen::Emitter::userLogicalOperator(BinaryExpr* b, P op) -> bool
   const Ty* foundIn = nullptr;
   if (isClass(lt) && findMemberFunction(types.unqualified(lt), operatorName(op), argTypesOf(one), types.unqualified(lt), b, &foundIn, true))
     return true;
-  return global.findFreeOperator(uint32_t(op), argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types), currentFunction) != nullptr;
+  return freeOperator(op, argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types), b) != nullptr;
 }
 
 auto codegen::Emitter::userEnumLogicalOperator(BinaryExpr* b, P op) -> bool
@@ -3076,7 +3076,8 @@ auto codegen::Emitter::userEnumLogicalOperator(BinaryExpr* b, P op) -> bool
   const Ty* rt = b->rhs->ty ? types.stripRef(b->rhs->ty) : nullptr;
   if (!lt || !rt || !lt->isKnown() || !rt->isKnown() || isClass(lt) || isClass(rt) || (lt->kind != TyKind::Enum && rt->kind != TyKind::Enum))
     return false;
-  return global.enumOperator(uint32_t(op), argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types), currentFunction) != nullptr;
+  return global.enumOperator(uint32_t(op), argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types), currentFunction,
+                             usingsAround(currentFunction) ? b->token : UINT32_MAX) != nullptr;
 }
 
 auto codegen::Emitter::callChosenOperator(Expr* e, FunctionDecl* f, bool member, Span<Expr*> operands) -> Value
@@ -3284,7 +3285,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
   if (op != P::Assign && !isClass(lt) && !isClass(rt) && ((lt && lt->kind == TyKind::Enum) || (rt && rt->kind == TyKind::Enum)) &&
       lt && lt->isKnown() && rt && rt->isKnown())
     if (FunctionDecl* f = global.enumOperator(uint32_t(op), argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types),
-                                              currentFunction))
+                                              currentFunction, usingsAround(currentFunction) ? b->token : UINT32_MAX))
     {
       verifyOperatorCall(b, OperatorCall::Function, f, false);
       Expr* args[2] = {b->lhs, b->rhs};
@@ -3301,7 +3302,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     auto own = [&](P which) {
       const Ty* foundIn = nullptr;
       return findMemberFunction(types.unqualified(lt), operatorName(which), argTypesOf(one), types.unqualified(lt), b, &foundIn, true) ||
-             global.findFreeOperator(uint32_t(which), argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types), currentFunction);
+             freeOperator(which, argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types), b);
     };
     bool equality = op == P::EqEq || op == P::NotEq;
     if (!own(op) && !(equality ? own(P::EqEq) : own(P::Spaceship)))
@@ -3330,7 +3331,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
   // ActionResult converting to bool and to its Enum: the conversion to the left side's type.
   bool scalarAssignment = isAssignment(op) && lt && lt->isKnown() && !isClass(lt) && isClass(rt) &&
                           (global.scalarConversionOf(rt) || (op == P::Assign && conversionOperator(rt, lt, b, nullptr, false, nullptr, ConversionContext::Copy))) &&
-                          !global.findFreeOperator(uint32_t(op), argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types), currentFunction);
+                          !freeOperator(op, argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types), b);
   if ((isClass(lt) || isClass(rt)) && !scalarAssignment)
   {
     std::string name = operatorName(op);
@@ -3383,7 +3384,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     // A free `operator+(const char*, const String&)` and the like, templates among them
     // (`template<class B, class E> bool operator!=(const Opt<B, E>&, const Opt<B, E>&)`).
     if (!rewrittenRelation && leftGiven && rightGiven)
-      if (FunctionDecl* f = global.findFreeOperator(uint32_t(op), leftGiven, rightGiven, currentFunction))
+      if (FunctionDecl* f = freeOperator(op, leftGiven, rightGiven, b))
       {
         verifyOperatorCall(b, OperatorCall::Function, f, false);
         const Ty* classTy = friendClass(f, {leftGiven, rightGiven}, b);
@@ -3666,7 +3667,7 @@ auto codegen::Emitter::orderOfObjects(const std::string& a, const std::string& b
   const Ty* foundIn = nullptr;
   std::vector<const Ty*> argTypes{types.lref(types.qualified(t, true, false))};
   FunctionDecl* op = findMemberFunction(t, "operator<=>", argTypes, t, at, &foundIn);
-  if (freeOperatorBeats(op, foundIn, P::Spaceship, argTypes[0], argTypes[0], at))
+  if (freeOperatorBeats(op, foundIn, P::Spaceship, argTypes[0], argTypes[0], at, false))
     op = nullptr;
   if (ClassDecl* u = typedUnionOf(t, at); u && (!op || (op->flags & DF_Default)))
     return typedUnionOrder(u, a, b, t, at); // the alternative held, then its values (design.md 8.5)
@@ -3798,9 +3799,35 @@ auto codegen::Emitter::orderOfArrays(const std::string& a, const std::string& b,
   return load(slot, types.intType(8), at);
 }
 
-auto codegen::Emitter::freeOperatorBeats(FunctionDecl* member, const Ty* foundIn, P op, const Ty* first, const Ty* second, Node* at) -> bool
+auto codegen::Emitter::usingsAround(const Decl* code) -> bool
 {
-  FunctionDecl* f = member && foundIn ? global.findFreeOperator(uint32_t(op), first, second, currentFunction) : nullptr;
+  auto brings = [](Node* n)
+  { return n->kind == NodeKind::UsingDirectiveDecl || (n->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(n)->isEnum); };
+  for (const Decl* d = code; d; d = d->parent)
+    if (const auto* f = d->kind == NodeKind::FunctionDecl ? static_cast<const FunctionDecl*>(d) : nullptr; f && f->body)
+    {
+      auto [it, added] = usingsIn.try_emplace(f->body, false); // (by body: a compile server's edit grafts a new one)
+      if (added)
+      {
+        forEachNode(f->body, [&](Node* n) { it->second = it->second || brings(n); });
+        for (const FunctionDecl::CtorInit& init : f->ctorInits) // (a lambda's body there)
+          for (Expr* a : init.args)
+            forEachNode(a, [&](Node* n) { it->second = it->second || brings(n); });
+      }
+      if (it->second)
+        return true;
+    }
+  return false;
+}
+
+auto codegen::Emitter::freeOperator(P op, const Ty* first, const Ty* second, const Node* at) -> FunctionDecl*
+{
+  return global.findFreeOperator(uint32_t(op), first, second, currentFunction, usingsAround(currentFunction) ? at->token : UINT32_MAX);
+}
+
+auto codegen::Emitter::freeOperatorBeats(FunctionDecl* member, const Ty* foundIn, P op, const Ty* first, const Ty* second, Node* at, bool written) -> bool
+{
+  FunctionDecl* f = !member || !foundIn ? nullptr : written ? freeOperator(op, first, second, at) : global.findFreeOperator(uint32_t(op), first, second, currentFunction);
   if (!f)
     return false;
   std::vector<const Ty*> operands{first};
@@ -3838,7 +3865,7 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
     {
       const Ty* la = argumentType(b->lhs, b->lhs->ty, types);
       const Ty* ra = argumentType(b->rhs, b->rhs->ty, types);
-      if (FunctionDecl* f = global.findFreeOperator(uint32_t(P::EqEq), ra, la, currentFunction))
+      if (FunctionDecl* f = freeOperator(P::EqEq, ra, la, b))
       {
         const Ty* classTy = friendClass(f, {ra, la}, b);
         TemplateArgs fnArgs = classTy ? global.classArgsOf(classTy) : TemplateArgs{};
@@ -3859,7 +3886,7 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
   {
     const Ty* fa = argumentType(first, first->ty, types);
     const Ty* sa = argumentType(second, second->ty, types);
-    FunctionDecl* f = global.findFreeOperator(uint32_t(which), fa, sa, currentFunction);
+    FunctionDecl* f = freeOperator(which, fa, sa, b);
     if (!f)
       return std::nullopt;
     const Ty* classTy = friendClass(f, {fa, sa}, b);

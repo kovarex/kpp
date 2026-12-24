@@ -8796,6 +8796,8 @@ namespace
     void linkUsingDeclarations(size_t mark)
     {
       std::vector<UsingNameDecl*> declared;
+      auto sameName = [](const NamePart& a, const NamePart& b)
+      { return a.special == b.special && (a.special == 2 ? a.opToken == b.opToken : a.symbol == b.symbol); };
       size_t head = SIZE_MAX;               // (a switch's: those before its first label, which are in scope in every group)
       for (size_t i = mark; i < scratch.size(); ++i)
       {
@@ -8807,9 +8809,10 @@ namespace
         }
         if (s->kind == NodeKind::DeclStmt)
           for (Decl* d : static_cast<DeclStmt*>(s)->decls)
-            if (auto* u = static_cast<UsingNameDecl*>(d); d->kind == NodeKind::UsingNameDecl && !u->isEnum && !u->name.empty() && u->name.last().symbol != UINT32_MAX)
+            if (auto* u = static_cast<UsingNameDecl*>(d); d->kind == NodeKind::UsingNameDecl && !u->isEnum && !u->name.empty() &&
+                (u->name.last().symbol != UINT32_MAX || u->name.last().special == 2)) // (`using one::operator+;`)
             {
-              auto same = std::find_if(declared.rbegin(), declared.rend(), [&](const UsingNameDecl* o) { return o->name.last().symbol == u->name.last().symbol; });
+              auto same = std::find_if(declared.rbegin(), declared.rend(), [&](const UsingNameDecl* o) { return sameName(o->name.last(), u->name.last()); });
               if (same != declared.rend())
                 u->besideInBlock = *same;
               declared.push_back(u);
