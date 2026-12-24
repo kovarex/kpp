@@ -11868,8 +11868,10 @@ auto GlobalScope::Impl::constWhereText(const ConstWhere& w) -> std::string
     return "a place the evaluator does not know";
   std::string_view text = w.file->text;
   size_t offset = std::min<size_t>((*w.file->tokens)[w.token].offset, text.size());
-  uint32_t line = 1 + uint32_t(std::count(text.begin(), text.begin() + offset, '\n'));
-  return w.file->path.substr(w.file->path.find_last_of("/\\") + 1) + ":" + std::to_string(line);
+  // (Until 2026-12-24 its text without a mark, which a compile server moved with no edit: lines added above the function whose
+  // expression has no value left `cannot evaluate `side` (main.kpp:4)` at the old line, spec
+  // kpp/server_error_of_a_constant_names_the_line_where_its_evaluation_ended_now.)
+  return sourceNameLine(w.file->path, 1 + size_t(std::count(text.begin(), text.begin() + offset, '\n')));
 }
 
 auto GlobalScope::Impl::constHeap() -> std::vector<ConstBinding>&

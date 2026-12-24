@@ -1,0 +1,32 @@
+// spec: a noexcept operator whose operand an edit leaves undecided keeps no answer of the build before in a compile server: the build says the errors that a build from scratch says, not also one of an expression after it that only code generation gets to
+// steps: any
+//--- step: both functions
+template<typename T> requires (sizeof(T) == 4) char made(i32) noexcept { return 'a'; }
+template<typename T> i64 made(i64) { return 2; }
+
+i32 main()
+{
+  std::println(noexcept(made<i64>(1)), " ", sizeof(decltype(made<i8>(1))));
+  return 0;
+}
+// expect: false 8
+//--- step: the second one has another name now
+template<typename T> requires (sizeof(T) == 4) char made(i32) noexcept { return 'a'; }
+template<typename T> i64 other(i64) { return 2; }
+
+i32 main()
+{
+  std::println(noexcept(made<i64>(1)), " ", sizeof(decltype(made<i8>(1))));
+  return 0;
+}
+// error: .kpp:6: error: the noexcept operator does not decide a call through a pointer or a closure yet
+//--- step: and back
+template<typename T> requires (sizeof(T) == 4) char made(i32) noexcept { return 'a'; }
+template<typename T> i64 made(i64) { return 2; }
+
+i32 main()
+{
+  std::println(noexcept(made<i64>(1)), " ", sizeof(decltype(made<i8>(1))));
+  return 0;
+}
+// expect: false 8

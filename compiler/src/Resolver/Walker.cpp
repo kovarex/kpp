@@ -8041,6 +8041,7 @@ auto GlobalScope::Impl::Walker::hasUnknownBase(Scope* cls, int depth) -> bool
 
 auto GlobalScope::Impl::Walker::typeOfMember(MemberExpr* m) -> const Ty*
 {
+  m->resolved = nullptr; // (a walk before may have named one: typeOfCallUnpacked)
   checkPostfixAfterParenthesisedType(m->base, m->token);
   if (!m->dynamicMember && m->op == P::Dot && m->member.parts.size() == 1 && reflectionSubject(m->base) &&
       symbols.name(m->member.parts[0].symbol) == "size")
@@ -15975,6 +15976,10 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
   if (callee->kind == NodeKind::MemberExpr)
   {
     auto* m = static_cast<MemberExpr*>(callee);
+    // What a walk before an edit named may be no member of what the object is now: `fixed->get()`, once the `operator->` of its class is
+    // taken out, whose `noexcept(fixed->get())` a server's build would say another error of than one from scratch
+    // (kpp/server_member_called_through_an_operator_taken_out_is_not_named_any_more).
+    m->resolved = nullptr;
     checkPostfixAfterParenthesisedType(m->base, m->token);
     const Ty* base = walkExpr(m->base);
     for (const NamePart& part : m->member.parts)
@@ -24512,7 +24517,10 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         if (unsupported.empty())
           n->value = throws ? 0 : 1;
         else if (file && !probing)
+        {
+          n->value = -1; // (what a walk before an edit decided: the code generator went on by it, to an error that a build from scratch does not get to)
           impl.reportCheckerError(file, e->token, "the noexcept operator does not decide " + unsupported + " yet");
+        }
       }
       return record(e, formedOnly(types.boolType(), n->operand));
     }

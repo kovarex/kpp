@@ -618,20 +618,21 @@ namespace
 {
   bool markedLocations = false;
 
-  // The mark at text[at] ('\1'): its path, line and column (0: none), whether sourceLine made it (`line N`) and its end
+  // The mark at text[at] ('\1'): its path, line and column (0: none), the form it has ('\4': sourceLine's `line N`, '\5':
+  // sourceNameLine's `name.kpp:N`, 0: sourceLocation's) and its end
   // (past '\3'); false when it is not a whole mark.
   bool readMark(std::string_view text, size_t at, std::string_view& path, std::string_view& line, std::string_view& column,
-                bool& lineAlone, size_t& end)
+                char& form, size_t& end)
   {
     size_t close = text.find('\3', at + 1);
     if (close == std::string_view::npos)
       return false;
     std::string_view body = text.substr(at + 1, close - at - 1);
-    lineAlone = !body.empty() && body.back() == '\4';
-    if (lineAlone)
+    form = !body.empty() && (body.back() == '\4' || body.back() == '\5') ? body.back() : '\0';
+    if (form)
       body.remove_suffix(1);
     size_t columnAt = body.find('\2');
-    if (lineAlone && columnAt != std::string_view::npos)
+    if (form && columnAt != std::string_view::npos)
       return false;
     std::string_view place = body.substr(0, columnAt);
     column = columnAt == std::string_view::npos ? std::string_view() : body.substr(columnAt + 1);
@@ -656,13 +657,15 @@ namespace
     for (size_t at = text.find('\1'); at != std::string_view::npos; at = text.find('\1', at + 1))
     {
       std::string_view path, line, column;
-      bool lineAlone = false;
+      char form = '\0';
       size_t end = 0;
-      if (!readMark(text, at, path, line, column, lineAlone, end))
+      if (!readMark(text, at, path, line, column, form, end))
         continue;
       out.append(text.substr(from, at - from));
-      if (lineAlone)
+      if (form == '\4')
         out.append("line ").append(line);
+      else if (form == '\5')
+        out.append(path.substr(path.find_last_of("/\\") + 1)).append(":").append(line);
       else
         write(out, path, line, column);
       from = end;
@@ -722,6 +725,13 @@ std::string sourceLine(const std::string& path, size_t line)
   if (markedLocations)
     return '\1' + path + ':' + std::to_string(line) + '\4' + '\3';
   return "line " + std::to_string(line);
+}
+
+std::string sourceNameLine(const std::string& path, size_t line)
+{
+  if (markedLocations)
+    return '\1' + path + ':' + std::to_string(line) + '\5' + '\3';
+  return path.substr(path.find_last_of("/\\") + 1) + ':' + std::to_string(line);
 }
 
 namespace

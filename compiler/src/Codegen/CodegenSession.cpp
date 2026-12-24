@@ -3358,6 +3358,24 @@ static std::vector<const void*> usesGone(Shared& sh, const std::vector<std::uniq
   return {wanted.begin(), wanted.end()};
 }
 
+// Whether an error or a warning in an instance's code counts by a function made on demand that no program function asked for in this
+// build (asked): it may be one that no text reaches now.
+static bool countsOnDemand(Shared& sh, const std::vector<std::unique_ptr<Emitter>>& emitters, const NameKeySet& asked)
+{
+  std::vector<const FunctionDecl*> functions;
+  const std::vector<const void*> uses = emitters[0]->global.countingUses(functions);
+  std::unordered_set<const void*> counting(uses.begin(), uses.end());
+  for (const auto& [copy, now] : emitters[0]->global.olderCopies(counting))
+    counting.insert(copy);
+  const uint64_t bits = Shared::listBits(counting);
+  for (unsigned k = 0; k < sh.moduleCount && !counting.empty(); ++k)
+    for (const Shared::Definition& d : sh.definitions[k])
+      if (d.inlinedBits & bits && !sh.programOwned(d.owner) && !asked.count(d.owner) &&
+          std::any_of(d.inlined.begin(), d.inlined.end(), [&](const void* copy) { return counting.count(copy) != 0; }))
+        return true;
+  return false;
+}
+
 // Whether a global built at startup, whose constructor a rebuild emits again (Shared::globalInits), is constant data now in a
 // build from scratch: its initializer evaluated as globalFor evaluates it before the shared lock (preEvaluateGlobal), what that
 // noted taken back, and taken as globalForOnce takes it, a fold to a number, a bool or a floating value of the global's scalar
@@ -3426,6 +3444,8 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
   session.droppedInstances.clear();
   session.takenOver.clear();
   session.takenOverAll.clear();
+  if (!session.emitters.empty())
+    session.emitters[0]->global.countSetAside();
   std::vector<std::string> unreached;
   std::vector<const Ty*> unused;
   CodegenResult out = rebuildModules(session, changedBodies, movedLines, movedPositions, replaced, replacedLambdas, added, removed, changedLayouts, readingLayouts,
@@ -7434,7 +7454,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     // not. Until 2026-12-24 it asked only when a function that has a definition had lost a naming, which an instance that failed
     // has none of: `total(Bad())` made `total(Good())`, the error in total's body, went on failing the build
     // (kpp/server_error_in_an_instance_goes_when_its_call_is_corrected).
-    if (failing)
+    // An instance with an error that the checker alone finds is emitted all the same (control that can reach the end of a function which
+    // returns a value, a static_assert that fails). Until 2026-12-24 its error was shown also where main fails before it asks for that
+    // instance now, and a check went on showing it once its last use was taken out
+    // (kpp/server_error_of_an_instance_that_no_code_asks_for_is_not_shown).
+    if (failing || !assembleModules)
     {
       std::vector<std::string> failedInstances;
       for (auto& em : emitters)
@@ -7448,7 +7472,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       std::vector<std::pair<std::string, std::string>> failedAsks;
       for (auto& em : emitters)
         failedAsks.insert(failedAsks.end(), em->failedRequests.begin(), em->failedRequests.end());
-      if (!failedInstances.empty())
+      if (!failedInstances.empty() || countsOnDemand(sh, emitters, askedByProgram))
         for (const std::string& name : unreachedOnDemand(sh, session.threads, false, std::vector<const Ty*>(lostLayouts.begin(), lostLayouts.end()),
                                                          &unusedLayouts, failedInstances, failedAsks))
         {
@@ -8002,10 +8026,18 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // program is made of now; where one counts no more, codegen in full tells: no error goes by an edit's build alone. (Until
   // 2026-12-24 what an earlier build had used counted for as long as the session stood: a server went on refusing a program
   // whose wrong value no code read any more, spec kpp/server_instance_s_error_goes_with_its_last_use.)
-  if (std::vector<const void*> gone = usesGone(sh, emitters, unreachedBeside); !gone.empty() && !e.global.forgetUses(gone))
+  // (One that only what no text reaches uses: those functions keep their definitions and names until the first build without an
+  // error, and code that asks for one again does not emit it again. The next build looks for its use anew: countSetAside.)
+  if (std::vector<const void*> gone = usesGone(sh, emitters, unreachedBeside); !gone.empty())
   {
-    out.declined = "an error or a warning in an instance that no code uses now";
-    return out;
+    const std::vector<const void*> nowhere = unreachedBeside.empty() ? gone : usesGone(sh, emitters, {});
+    if (!e.global.forgetUses(gone))
+    {
+      out.declined = "an error or a warning in an instance that no code uses now";
+      return out;
+    }
+    std::erase_if(gone, [&](const void* copy) { return std::find(nowhere.begin(), nowhere.end(), copy) != nowhere.end(); });
+    e.global.setUsesAside(gone);
   }
   // An error's note at a statement an edit replaced (the instance was emitted as its old requester asked for it): a build
   // from scratch asks for it anew.

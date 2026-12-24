@@ -1,0 +1,131 @@
+// spec: the error of a constant whose evaluation ends in another function names the line where it ended (`cannot evaluate ... (area.kpp:9)`), the one it has now after an edit that adds lines above it. Until 2026-12-24 a compile server's build kept the old line
+//--- step: right
+constexpr i32 AREA = area(2);
+
+i32 main()
+{
+  std::println(AREA);
+  return 0;
+}
+// expect: 98
+//--- file: area.kpp
+struct Wide
+{
+  i32 side = 7;
+};
+
+i32 area(i32 factor)
+{
+  Wide wide;
+  i32 side = wide.side;
+  return wide.side * side * factor;
+}
+//--- step: a local is taken out
+constexpr i32 AREA = area(2);
+
+i32 main()
+{
+  std::println(AREA);
+  return 0;
+}
+// error: area.kpp:9: error: 'side' is not declared
+// error: .kpp:1: error: the constexpr variable AREA is no constant: the compiler cannot evaluate `side * factor` (area.kpp:9)
+//--- file: area.kpp
+struct Wide
+{
+  i32 side = 7;
+};
+
+i32 area(i32 factor)
+{
+  Wide wide;
+  return wide.side * side * factor;
+}
+//--- step: a line added above
+constexpr i32 AREA = area(2);
+
+i32 main()
+{
+  std::println(AREA);
+  return 0;
+}
+// error: area.kpp:10: error: 'side' is not declared
+// error: .kpp:1: error: the constexpr variable AREA is no constant: the compiler cannot evaluate `side * factor` (area.kpp:10)
+//--- file: area.kpp
+// the area of a wide thing
+struct Wide
+{
+  i32 side = 7;
+};
+
+i32 area(i32 factor)
+{
+  Wide wide;
+  return wide.side * side * factor;
+}
+//--- step: a function added above
+constexpr i32 AREA = area(2);
+
+i32 main()
+{
+  std::println(AREA);
+  return 0;
+}
+// error: area.kpp:12: error: 'side' is not declared
+// error: .kpp:1: error: the constexpr variable AREA is no constant: the compiler cannot evaluate `side * factor` (area.kpp:12)
+//--- file: area.kpp
+// the area of a wide thing
+i32 one() { return 1; }
+
+struct Wide
+{
+  i32 side = 7;
+};
+
+i32 area(i32 factor)
+{
+  Wide wide;
+  return wide.side * side * factor;
+}
+//--- step: lines taken out
+constexpr i32 AREA = area(2);
+
+i32 main()
+{
+  std::println(AREA);
+  return 0;
+}
+// error: area.kpp:9: error: 'side' is not declared
+// error: .kpp:1: error: the constexpr variable AREA is no constant: the compiler cannot evaluate `side * factor` (area.kpp:9)
+//--- file: area.kpp
+struct Wide
+{
+  i32 side = 7;
+};
+
+i32 area(i32 factor)
+{
+  Wide wide;
+  return wide.side * side * factor;
+}
+//--- step: right again
+constexpr i32 AREA = area(2);
+
+i32 main()
+{
+  std::println(AREA);
+  return 0;
+}
+// expect: 98
+//--- file: area.kpp
+struct Wide
+{
+  i32 side = 7;
+};
+
+i32 area(i32 factor)
+{
+  Wide wide;
+  i32 side = wide.side;
+  return wide.side * side * factor;
+}

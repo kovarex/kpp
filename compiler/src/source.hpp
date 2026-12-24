@@ -73,6 +73,9 @@ std::string sourceLocation(const std::string& path, size_t line, size_t column =
 // sourceLocation makes is (markDiagnosticLocations), so that it moves where the server moves the places of a kept message
 // (GlobalScope::moveMessagePlaces).
 std::string sourceLine(const std::string& path, size_t line);
+// A place inside a message, by its file's name alone: `name.kpp:line`, in every form (the constant evaluator's). Marked in a
+// compile server as sourceLine's is.
+std::string sourceNameLine(const std::string& path, size_t line);
 
 // --zero-null-warnings: the literal 0s that would be pointers (an error, design.md, "The core language") are warnings
 // instead, "PATH:LINE[:COL]: warning: the literal 0 is no pointer: write nullptr (design.md, "The core language")", each token
@@ -167,10 +170,11 @@ bool firstZeroNull(const void* file, uint32_t token);
 // one server, whose kept errors and replayed output were written for one of them (server.hpp,
 // serverKey). The mark: '\1' path ':' line [ '\2' column ] '\3', the column with --diagnostic-columns
 // alone (which stays in the server's key: it decides which errors are one error); a place sourceLine
-// makes, `line N`: '\1' path ':' line '\4' '\3'. Set once, by the server before its first build.
+// makes, `line N`: '\1' path ':' line '\4' '\3', and one sourceNameLine makes, `name.kpp:N`: '\1' path ':' line '\5' '\3'.
+// Set once, by the server before its first build.
 void markDiagnosticLocations();
 // text with each marked place written as sourceLocation writes it for msvc (`path(line)`) or not
-// (`path:line`), and sourceLine's as `line N`; what is not a whole mark stays as it is.
+// (`path:line`), sourceLine's as `line N` and sourceNameLine's as `name.kpp:N`; what is not a whole mark stays as it is.
 std::string renderDiagnostics(std::string_view text, bool msvc);
 // A diagnostic as it sorts: a marked place as `path:line[:column]`, as a build outside a server
 // writes it without --msvc-diagnostics, so that a server's diagnostics come in the same order as that

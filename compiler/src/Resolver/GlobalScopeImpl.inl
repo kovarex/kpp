@@ -425,6 +425,8 @@
   std::unordered_set<const void*> countedBefore;
   bool countedNoted = false;
   void noteCounted();
+  // (under checkerErrorsMutex) GlobalScope::setUsesAside's, and those of the build before, which count again in this one.
+  std::unordered_set<const void*> usesSetAside, setAsideBefore;
   // The copies an instance had: a compile server's edit checks one again with a new copy (recheckInstancesOf). Each copy's first one,
   // and a first one's copy as it is now. What an evaluation ran is the instance, whichever copy it had then: the notes above and the
   // uses of an answer kept (replayUses) name the older one, and the errors are the current one's. Until 2026-12-22 a static_assert
@@ -432,14 +434,15 @@
   // from scratch has it (spec kpp/server_error_in_an_instance_that_only_a_global_constant_runs).
   // (A generic lambda's copies for its calls too, LambdaExpr's.)
   std::unordered_map<const Node*, const Node*> firstCopies, currentCopies;
-  const FunctionDecl* currentCopy(const FunctionDecl* f) const
+  const Node* currentCopyOf(const Node* copy) const
   {
     if (currentCopies.empty())
-      return f;
-    auto first = firstCopies.find(f);
-    auto now = currentCopies.find(first == firstCopies.end() ? f : first->second);
-    return now == currentCopies.end() ? f : static_cast<const FunctionDecl*>(now->second);
+      return copy;
+    auto first = firstCopies.find(copy);
+    auto now = currentCopies.find(first == firstCopies.end() ? copy : first->second);
+    return now == currentCopies.end() ? copy : now->second;
   }
+  const FunctionDecl* currentCopy(const FunctionDecl* f) const { return static_cast<const FunctionDecl*>(currentCopyOf(f)); }
   void copyReplaced(const Node* before, const Node* now)
   {
     auto it = firstCopies.find(before);

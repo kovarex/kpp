@@ -465,6 +465,10 @@ public:
   static bool declaredInCopy(const FunctionDecl* f);
   // Those of them that no code has now count no more. False: nor does an error or a warning that counted by them in the build before.
   bool forgetUses(const std::vector<const void*>& copies);
+  // Copies that forgetUses was told of and that a function has whose definition stays, though no text reaches it in this build with
+  // errors: they count again (countSetAside) at the start of the next build, which finds out whether a text reaches it then.
+  void setUsesAside(const std::vector<const void*>& copies);
+  void countSetAside();
   // The copies that the ones in of had before an edit had their instances checked again, each with its one of now.
   std::unordered_map<const void*, const void*> olderCopies(const std::unordered_set<const void*>& of);
   // How many static_asserts failed in instances' functions that the program does not use (all of them, when no code is generated).

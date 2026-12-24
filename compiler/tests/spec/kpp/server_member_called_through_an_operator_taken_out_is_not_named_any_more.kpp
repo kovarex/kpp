@@ -1,0 +1,45 @@
+// spec: a member called through a class's `operator->` that an edit takes out is no member any more: a compile server's build says of `noexcept(fixed->get())` what a build from scratch says, and is right again once the operator is back
+//--- step: the class has the operator
+struct Table
+{
+  i32 value = 1;
+  const Table* operator->() const noexcept { return &this; }
+  i32 get() const noexcept { return this.value; }
+};
+
+i32 main()
+{
+  const Table fixed;
+  std::println(noexcept(fixed->get()));
+  return 0;
+}
+// expect: true
+//--- step: it is taken out
+struct Table
+{
+  i32 value = 1;
+  i32 get() const noexcept { return this.value; }
+};
+
+i32 main()
+{
+  const Table fixed;
+  std::println(noexcept(fixed->get()));
+  return 0;
+}
+// error: .kpp:10: error: the noexcept operator does not decide a call through a pointer or a closure yet
+//--- step: and put back
+struct Table
+{
+  i32 value = 1;
+  const Table* operator->() const noexcept { return &this; }
+  i32 get() const noexcept { return this.value; }
+};
+
+i32 main()
+{
+  const Table fixed;
+  std::println(noexcept(fixed->get()));
+  return 0;
+}
+// expect: true

@@ -1,0 +1,124 @@
+// spec: an error that the checker alone finds in the body of a template's instance (control can reach the end of a function that returns a value) is one of the program only where code asks for that instance: a compile server's build shows it as a build from scratch does, not beside a main that fails before the call. Until 2026-12-24 it was shown there too, once the instance had been emitted before
+//--- step: right
+template<typename T>
+struct Counter
+{
+  T count = 3;
+  i32 next() const
+  {
+    i32 now = i32(this.count);
+    return now + 1;
+  }
+};
+
+i32 main()
+{
+  Counter<i32> counter;
+  i32 first = counter.next();
+  std::println(first);
+  return 0;
+}
+// expect: 4
+//--- step: the instance can reach its end, and main fails before it asks for it
+template<typename T>
+struct Counter
+{
+  T count = 3;
+  i32 next() const
+  {
+    i32 now = i32(this.count);
+    std::println(now);
+  }
+};
+
+i32 main()
+{
+  Counter<i32> counter;
+  std::println(missing);
+  i32 first = counter.next();
+  std::println(first);
+  return 0;
+}
+// error: .kpp:15: error: 'missing' is not declared
+//--- step: main is right
+template<typename T>
+struct Counter
+{
+  T count = 3;
+  i32 next() const
+  {
+    i32 now = i32(this.count);
+    std::println(now);
+  }
+};
+
+i32 main()
+{
+  Counter<i32> counter;
+  i32 first = counter.next();
+  std::println(first);
+  return 0;
+}
+// error: .kpp:9: error: control can reach the end of next, which returns int32: return a value there, or end that path with a throw or a call of a [[noreturn]] function (in T = int32)
+//--- step: main fails before it again
+template<typename T>
+struct Counter
+{
+  T count = 3;
+  i32 next() const
+  {
+    i32 now = i32(this.count);
+    std::println(now);
+  }
+};
+
+i32 main()
+{
+  Counter<i32> counter;
+  std::println(missing);
+  i32 first = counter.next();
+  std::println(first);
+  return 0;
+}
+// error: .kpp:15: error: 'missing' is not declared
+//--- step: the template is right
+template<typename T>
+struct Counter
+{
+  T count = 3;
+  i32 next() const
+  {
+    i32 now = i32(this.count);
+    return now + 1;
+  }
+};
+
+i32 main()
+{
+  Counter<i32> counter;
+  std::println(missing);
+  i32 first = counter.next();
+  std::println(first);
+  return 0;
+}
+// error: .kpp:15: error: 'missing' is not declared
+//--- step: all is right
+template<typename T>
+struct Counter
+{
+  T count = 3;
+  i32 next() const
+  {
+    i32 now = i32(this.count);
+    return now + 1;
+  }
+};
+
+i32 main()
+{
+  Counter<i32> counter;
+  i32 first = counter.next();
+  std::println(first);
+  return 0;
+}
+// expect: 4

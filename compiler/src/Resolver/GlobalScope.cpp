@@ -1603,6 +1603,8 @@ void GlobalScope::forgetUsedCopies()
   });
   std::lock_guard lock(impl->checkerErrorsMutex);
   impl->usedCopies.clear();
+  impl->usesSetAside.clear();
+  impl->setAsideBefore.clear();
   impl->constCountedStale = true;
 }
 
@@ -1675,10 +1677,9 @@ void GlobalScope::Impl::noteCounted()
 bool GlobalScope::forgetUses(const std::vector<const void*>& copies)
 {
   std::lock_guard lock(impl->checkerErrorsMutex);
-  if (impl->countedNoted)
-    for (const void* copy : copies)
-      if (!impl->countedBefore.count(copy))
-        impl->usedCopies.erase(copy);
+  for (const void* copy : copies)
+    if (impl->setAsideBefore.count(copy) || (impl->countedNoted && !impl->countedBefore.count(copy)))
+      impl->usedCopies.erase(copy);
   impl->constCountedStale = true;
   std::unordered_set<const void*> counted;
   for (const void* copy : impl->wrongCopies())
@@ -1688,6 +1689,24 @@ bool GlobalScope::forgetUses(const std::vector<const void*>& copies)
     impl->usedCopies.erase(copy);
   impl->constCountedStale = true;
   return std::all_of(counted.begin(), counted.end(), [&](const void* copy) { return impl->used(copy); });
+}
+
+void GlobalScope::setUsesAside(const std::vector<const void*>& copies)
+{
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  impl->usesSetAside.insert(copies.begin(), copies.end());
+}
+
+void GlobalScope::countSetAside()
+{
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  impl->setAsideBefore.clear();
+  for (const void* copy : std::exchange(impl->usesSetAside, {}))
+    impl->setAsideBefore.insert(impl->currentCopyOf(static_cast<const Node*>(copy)));
+  for (const void* copy : impl->setAsideBefore)
+    impl->usedCopies.insert(copy);
+  if (!impl->setAsideBefore.empty())
+    impl->constCountedStale = true;
 }
 
 size_t GlobalScope::unusedFailedAsserts()
@@ -5434,8 +5453,9 @@ void GlobalScope::moveCheckerPlaces(const ParsedFile* file, const std::function<
 
 void GlobalScope::moveMessagePlaces(const std::string& path, const std::function<bool(size_t& line, size_t& column)>& place)
 {
-  // A mark of the file: `\1PATH:LINE\3`, `\1PATH:LINE\2COLUMN\3` (--diagnostic-columns) or `\1PATH:LINE\4\3` (a place in the
-  // message's own file, written `line N`: sourceLine), each moved; false when one has no place now (the message keeps it).
+  // A mark of the file: `\1PATH:LINE\3`, `\1PATH:LINE\2COLUMN\3` (--diagnostic-columns), `\1PATH:LINE\4\3` (a place in the
+  // message's own file, written `line N`: sourceLine) or `\1PATH:LINE\5\3` (written by the file's name alone: sourceNameLine),
+  // each moved; false when one has no place now (the message keeps it).
   const std::string prefix = '\1' + path + ':';
   auto rewrite = [&](std::string& message)
   {
@@ -5455,8 +5475,8 @@ void GlobalScope::moveMessagePlaces(const std::string& path, const std::function
       if (close == std::string::npos)
         break;
       std::string_view mark(message.data() + start, close - start);
-      bool lineAlone = !mark.empty() && mark.back() == '\4';
-      if (lineAlone)
+      const char form = !mark.empty() && (mark.back() == '\4' || mark.back() == '\5') ? mark.back() : '\0';
+      if (form)
         mark.remove_suffix(1);
       size_t columnAt = mark.find('\2');
       size_t line = 0, column = 0;
@@ -5472,8 +5492,8 @@ void GlobalScope::moveMessagePlaces(const std::string& path, const std::function
       out += std::to_string(line);
       if (hasColumn)
         out += '\2' + std::to_string(column);
-      if (lineAlone)
-        out += '\4';
+      if (form)
+        out += form;
       from = close;
     }
     if (from > 0)
