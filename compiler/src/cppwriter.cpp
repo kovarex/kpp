@@ -1226,6 +1226,11 @@ template<class T> static inline T kpp_load_bytes(const void* p, unsigned n) { T 
           text = "__builtin_ia32_ldmxcsr(*(u32_a*)" + argument(0) + ");";
           return true;
         }
+        if (instruction == "rdtscp")
+        {
+          text = "{ unsigned p; " + names[&c] + ".f0 = __builtin_ia32_rdtscp(&p); " + names[&c] + ".f1 = p; }";
+          return true;
+        }
         // (the addresses of these three are a char's)
         if (instruction == "sse3.ldu.dq" || instruction == "avx.ldu.dq.256")
         {

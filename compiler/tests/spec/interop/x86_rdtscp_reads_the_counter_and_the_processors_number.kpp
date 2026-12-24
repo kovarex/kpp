@@ -1,0 +1,12 @@
+// spec: x86's __rdtscp(&processor) gives the processor's time-stamp counter and writes the number of the processor it is of, which the system set, to its argument
+// found by Cycles' time_fast_tick, whose __rdtscp was "a call that did not resolve yet" in clang's ia32intrin.h until 2026-12-22
+// arch: x86_64 (x86's rdtscp)
+extern "C" import "intrin.h";
+
+i32 main()
+{
+  u32 first = 0xffffffff, second = 0xffffffff;
+  u64 before = __rdtscp(&first), after = __rdtscp(&second);
+  std::println(before != 0, " ", after >= before || first != second, " ", first != 0xffffffff, " ", second != 0xffffffff);
+  return 0;
+}

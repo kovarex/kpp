@@ -2442,7 +2442,7 @@ auto codegen::Emitter::msvcBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Va
     append(fn, "  ", r, " = zext i1 ", replaced, " to i8\n");
     return declared(Value{r, types.intType(8, true)});
   }
-  if ((name == "__rdtsc" || name == "_xgetbv") && sh.target.arm64())
+  if ((name == "__rdtsc" || name == "__rdtscp" || name == "_xgetbv") && sh.target.arm64())
     unsupported(c, name + " (an x86 instruction) for " + sh.target.triple);
   if (name == "__rdtsc")
   {
@@ -2451,6 +2451,20 @@ auto codegen::Emitter::msvcBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Va
     if (!c->args.empty())
       unsupported(c, name + " with " + std::to_string(c->args.size()) + " arguments");
     return declared(Value{sseCall(sseIntrinsic("llvm.x86.rdtsc", "i64", ""), "i64", ""), types.intType(64, true)});
+  }
+  if (name == "__rdtscp")
+  {
+    // The counter once the instructions before it are done, and which processor it is of (the system's number, IA32_TSC_AUX),
+    // which it writes to its argument: rdtscp (llvm.x86.rdtscp), Cycles' time_fast_tick. Clang's ia32intrin.h has it as a
+    // function that calls its builtin: until 2026-12-22 "a call that did not resolve yet" in it.
+    if (c->args.size() != 1)
+      unsupported(c, name + " with " + std::to_string(c->args.size()) + " arguments");
+    std::string to = rvalue(c->args[0]).text, both = sseCall(sseIntrinsic("llvm.x86.rdtscp", "{ i64, i32 }", ""), "{ i64, i32 }", "");
+    std::string ticks = newTemp(), processor = newTemp();
+    append(fn, "  ", ticks, " = extractvalue { i64, i32 } ", both, ", 0\n");
+    append(fn, "  ", processor, " = extractvalue { i64, i32 } ", both, ", 1\n");
+    append(fn, "  store i32 ", processor, ", ptr ", to, ", align 4\n");
+    return declared(Value{ticks, types.intType(64, true)});
   }
   if (name == "_xgetbv")
   {
