@@ -2339,37 +2339,62 @@ auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalSt
   return found;
 }
 
+// Frees what shards of kept answers held: on a thread of its own where it is much, the whole program's after a build from scratch (0.05 s
+// in a program of 4,600 files).
+template<typename Held>
+static void freeApart(std::vector<Held> held)
+{
+  size_t count = 0;
+  for (const Held& h : held)
+    count += h.answers.size();
+  if (count >= 4096)
+    std::thread([held = std::move(held)]() mutable { held.clear(); }).detach();
+}
+
 auto GlobalScope::Impl::forgetKeptAnswers() -> void
 {
+  std::vector<KeptShard<ChainAnswer>::Held> chains;
   for (KeptShard<ChainAnswer>& shard : chainShards)
-    shard.forget();
+    chains.push_back(shard.take());
+  freeApart(std::move(chains));
   writtenShard.forget();
   forgetDeclaredAnswers();
 }
 
+// The answers of declared types go, which every edit forgets before its walks ask for any (beginRewalk). Those of the scope chains go
+// where they are many, a whole program's after a build from scratch: an edit of a function's code forgets none, and the next one is as
+// like as not of the same function, whose walk finds the few that this one's left (1 ms in a program of 4,600 files, 7 ms without them).
+auto GlobalScope::Impl::releaseKeptAnswers() -> void
+{
+  size_t chains = 0;
+  for (KeptShard<ChainAnswer>& shard : chainShards)
+    chains += shard.size();
+  if (chains >= 65536)
+    forgetKeptAnswers();
+  else
+    forgetDeclaredAnswers();
+}
+
 auto GlobalScope::Impl::forgetDeclaredAnswers() -> void
 {
-  // A compile server's first edit after a build from scratch forgets the whole program's, which are freed on a thread of their own:
-  // 0.05 s of the edit in a program of 4,600 files.
+  std::vector<KeptShard<UseAnswer>::Held> used;
   for (KeptShard<UseAnswer>& shard : useShards)
-    shard.forget();
+    used.push_back(shard.take());
+  freeApart(std::move(used));
+  std::vector<KeptShard<AskedAnswer>::Held> asked;
   for (KeptShard<AskedAnswer>& shard : askedShards)
+    asked.push_back(shard.take());
+  freeApart(std::move(asked));
+  for (KeptShard<PatternsAnswer>& shard : patternShards) // (one for each partial specialization)
     shard.forget();
-  for (KeptShard<PatternsAnswer>& shard : patternShards)
-    shard.forget();
-  std::vector<KeptShard<DeclaredAnswer>::Held> held;
-  std::vector<KeptShard<SpecialAnswer>::Held> special;
-  size_t count = 0;
+  std::vector<KeptShard<DeclaredAnswer>::Held> declared;
   for (KeptShard<DeclaredAnswer>& shard : declaredShards)
-    count += held.emplace_back(shard.take()).answers.size();
+    declared.push_back(shard.take());
+  freeApart(std::move(declared));
+  std::vector<KeptShard<SpecialAnswer>::Held> special;
   for (KeptShard<SpecialAnswer>& shard : specialShards)
-    count += special.emplace_back(shard.take()).answers.size();
-  if (count >= 4096)
-    std::thread([held = std::move(held), special = std::move(special)]() mutable
-    {
-      held.clear();
-      special.clear();
-    }).detach();
+    special.push_back(shard.take());
+  freeApart(std::move(special));
 }
 
 auto GlobalScope::Impl::enclosingBoth(Scope* a, Scope* b) -> Scope*

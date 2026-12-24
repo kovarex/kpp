@@ -1383,7 +1383,10 @@ int compile(int argc, char** argv)
       previous = std::move(build);
     }
     else if (build->keepable && build->global && !replayDisabled())
+    {
       keptBuild = std::move(build);
+      keptBuild->global->releaseAnswers();
+    }
     keptLock.unlock();
   }
   return codegenExit;

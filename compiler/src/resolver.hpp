@@ -750,6 +750,8 @@ public:
   // Checks the conditions that the parser decided by their text (ParsedFile::declarationConditions): each build's, again after an
   // edit that changed a declaration.
   void checkDeclarationConditions(const std::vector<std::unique_ptr<ParsedFile>>& files);
+  // A compile server's build has answered its client: what it leaves of the answers kept while it ran goes (Impl::releaseKeptAnswers).
+  void releaseAnswers();
   void beginRewalk(bool further = false); // (further: a further round of the same edit's)
   bool endRewalk(std::string& why, std::vector<const Decl*>& instancesOf, std::vector<const Ty*>& droppedClasses, DecidedAnew& anew);
   void forgetWalks(const ParsedFile& file);

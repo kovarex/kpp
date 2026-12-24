@@ -4964,6 +4964,7 @@ bool incrementalBuild(Build& kept, Build& now, const std::vector<size_t>& keptAt
   noteIncrementalBuild(changed.empty() && functionEdits.empty() && !joined && !left);
   reportResolve(kept);
   kept.retiredCodegen.reset(); // (the client has its answer: reportResolve ends with buildDone)
+  kept.global->releaseAnswers();
   return true;
 }
 }

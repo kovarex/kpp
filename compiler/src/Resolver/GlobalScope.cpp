@@ -5112,6 +5112,8 @@ void GlobalScope::beginRewalk(bool further)
   impl->forgetDeclaredAnswers(); // (what an edit's walks may change, computed before them)
 }
 
+void GlobalScope::releaseAnswers() { impl->releaseKeptAnswers(); }
+
 bool GlobalScope::endRewalk(std::string& why, std::vector<const Decl*>& instancesOf, std::vector<const Ty*>& droppedClasses, DecidedAnew& anew)
 {
   const bool checked = !impl->rewalkCopiesStale && impl->checkLateAsked(why, instancesOf, droppedClasses);

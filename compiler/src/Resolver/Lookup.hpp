@@ -701,6 +701,11 @@
       return {std::exchange(tables, {}), std::exchange(answers, {})};
     }
     void forget() { take(); }
+    size_t size()
+    {
+      std::lock_guard lock(mutex);
+      return answers.size();
+    }
 
     std::mutex mutex; // (the writers')
     std::atomic<const Table*> table{nullptr};
@@ -715,6 +720,8 @@
   void forgetKeptAnswers();
   // The declared types kept under a substitution (DeclaredAnswer): an edit's walks or declared types forgotten.
   void forgetDeclaredAnswers();
+  // What a compile server's build leaves of them, once it has answered its client.
+  void releaseKeptAnswers();
 
   // Two lookups' function overloads as one set (kept for the run: a lookup's overloads outlive it);
   // `a` alone when either found something other than functions.
