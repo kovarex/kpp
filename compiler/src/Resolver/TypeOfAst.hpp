@@ -53,6 +53,8 @@
     // The type that the run gives that declaration where its own does not tell it: a range-for's `auto` variable, a lambda's
     // parameter. What names it is typed by it (constNames).
     const Ty* deduced = nullptr;
+    // Of a copy that `[n = e]` makes, which deduced has const where the lambda is not mutable: the variable's own type, `decltype(n)`.
+    const Ty* ofVariable = nullptr;
   };
   // A class, alias or variable template where a written name names it with arguments: its parameters bound to what the name gives them
   // and to their defaults, those of the templates around it too.

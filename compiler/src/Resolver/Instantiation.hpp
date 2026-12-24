@@ -772,6 +772,9 @@
   // d's type where code under subst names it: the declared one, but of a function's or a lambda's pack of parameters an element's,
   // the one that the expansion around the name binds the packs in its type to.
   const Ty* typeOfNamed(Decl* d, const Subst* subst, int depth);
+  // The type that the walk of a function's body deduced for its local d, for whoever types a part of that body anew: of a
+  // structured binding the object's. types.unknown() where it has none.
+  const Ty* walkedTypeOf(Decl* d);
   // A declaration's type under a substitution (a class template's member given its instance's arguments: a member
   // function's signature, a member alias, a data member's type), kept by the declaration and the substitution, as a scope
   // chain's answer is (keptChain): computed as if asked from the top (a CachedEvaluation, as each one is), its names looked
