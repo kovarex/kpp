@@ -388,7 +388,8 @@
     const EnumeratorValues* enumerators;
     size_t enumeratorsKnown; // the values that enumerators has
     const void* measuring;
-    int layouts, enumerations; // layoutsUnderWay, enumeratorsUnderWay
+    int layouts;                  // layoutsUnderWay
+    const EnumDecl* enumerations; // enumeratorsUnderWay
     bool whole, alone, throughBases, byType, exact;
     ArgumentsTold* outer;
     size_t count = 0; // of the answers so far: the last ones are in entries

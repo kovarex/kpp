@@ -1158,7 +1158,11 @@
     const std::string* key = nullptr;
     // Whether it is the copy of the initializer of a constant that is no template's: typed as the constant's own walk types it, from what that
     // walk reads. (Its key has the constant and `this` alone: InstanceKey.)
-    bool ofPlainConstant() const { return constant && of && of->kind == NodeKind::VariableDecl && key && key->size() == 16; }
+    // Or of the value of an enumerator that is no template's.
+    bool ofPlainConstant() const
+    {
+      return constant && of && (of->kind == NodeKind::VariableDecl || of->kind == NodeKind::EnumeratorDecl) && key && key->size() == 16;
+    }
   };
   // The token of a kept file that was at offset when the file had had editsThen edits: lostStatsPlace when one since replaced it.
   static uint32_t tokenNow(const ParsedFile* file, uint32_t offset, uint32_t editsThen);
@@ -2022,9 +2026,10 @@
   std::mutex ranOutsideMutex;
   std::unordered_set<const Node*> ranOutside; // (functions, variables and the copies of generic lambdas)
   // The constants whose initializers an enumeration's values read (readInitializer while enumeratorValues is set), and the
-  // bodies they ran (ranForKept): those values are kept for the GlobalScope's life (keptEnumerators, enumValueRange), so an edit
-  // of one is built from scratch.
-  std::unordered_set<const Node*> readByEnumerations; // (under ranOutsideMutex)
+  // bodies they ran (ranForKept), with those enumerations: the values are kept for the GlobalScope's life (keptEnumerators, enumValueRange),
+  // so an edit of one has the enumerations walked again (valuesFollowed), or is built from scratch.
+  std::unordered_map<const Node*, std::unordered_set<const EnumDecl*>> readByEnumerations; // (under ranOutsideMutex)
+  void noteReadByEnumerations(const Node* read); // (by those whose values are being computed on this thread; under ranOutsideMutex)
   // What else they read (GlobalScope::EnumeratorReads), by the enumeration: the classes measured (`Bytes = sizeof(Header)`) or
   // whose members were read or looked up, the declared types. Until 2026-12-24 nothing noted it: a compile server kept such a
   // value after an edit of Header, silently, in a switch, a template's argument, an array's bound.

@@ -530,10 +530,11 @@ elsewhere it lists every root each build. Then, by what changed:
 - **A template's body:** its instances are copied from the new body and checked again, each with its own
   arguments. An instance that their old checks asked for and nothing asks for now (the edit took out the call that
   made it) is taken out, with what only it asked for, once the edited files are walked again.
-- **A body the compile-time evaluator ran** (any function's: kpp's evaluator runs any function): what ran it is
-  walked again, and the cached answers that ran it are dropped. One that a class's layout ran (a member's type,
-  `Bytes<capacity()>`, an alignment) or an enumeration's values ran (`Second = compute()`) is built from scratch: the
-  server keeps the layouts and the values as they were made.
+- **A body the compile-time evaluator ran** (any function's: kpp's evaluator runs any function): what ran it is walked
+  again, and the cached answers that ran it are dropped. One that an enumeration's values ran (`Second = compute()`)
+  is followed to the enumerators that have another value now (below). One that a class's layout ran beside its
+  members' types (an alignment, a bit-field's width) is built from scratch: the server keeps the layouts as they were
+  made.
 - **A constant's initializer:** a variable's initializer at a namespace's or a class's level (a namespace's
   `constexpr`, a const global, a class's static member, in the class or where it is defined outside it) takes the new
   one as a body does, the copies of the old one that the evaluator read are dropped, and what read the constant is
@@ -541,8 +542,8 @@ elsewhere it lists every root each build. Then, by what changed:
   another constant made of it), and the code that holds its value folded. One whose type the initializer gives
   (`auto`, `decltype`, an array of no bound) and one whose initializer declares something (a lambda) are taken out and
   put in, as whole declarations are. A template's, a `thread_local` and one of several declared together are built
-  from scratch, and so is an edit of a constant that a class's layout read (an alignment, a bit-field's width) or that
-  an enumeration's values read: the server keeps those as they were made.
+  from scratch, and so is an edit of a constant that a class's layout read (an alignment, a bit-field's width): the
+  server keeps those as they were made.
 - **What an enumeration's values read** besides: the server keeps them, and the type that holds them, as they were
   computed. An edit of a class that they measure or that one they measure holds (`Bytes = sizeof(Header)`, an
   offset), of a member that they name (`requires(Entry e) { e.name; }`), of another enumeration's enumerators whose
@@ -557,6 +558,11 @@ elsewhere it lists every root each build. Then, by what changed:
   of a template, a union or a lambda is built from scratch. A type that a declaration's walk gives (`auto limit =
   count();`, a `decltype`, a deduced result type) is known once that walk is done again: where it is another, what
   read it follows in a further round of walks (the dependency record, below).
+- **What an enumeration's values read:** an enumeration one of whose values reads a change (`Least = LIMIT`, `Size =
+  sizeof(Item)`) is walked again, which finds its values anew. An enumerator that has another one now, written so or
+  counting on from one written so, is followed in a further round as one that an edit gives another value (above); the
+  rest of the enumeration stays. A template's, a function's, one without a name, a plain `enum` without a written
+  underlying type and one whose underlying type a walk gives (a `decltype`) are built from scratch.
 
 Anything else is built from scratch in the server, and the log says why: another kind of declaration changed (a class
 template's or one's member's, a concept's, a specialization's, a friend's, a free operator's, a virtual function's
@@ -585,21 +591,21 @@ walk found for a name (the function a call in an array bound calls, the one a bo
 a lookup of their own, so the record holds no name of theirs for it: the walks and checks done again are compared with
 what they found before. What one of them decides otherwise now is a change as an edit's own is: the type it gives a
 declaration (`auto`, `decltype`), the declaration it finds for a name where a declared type or the evaluator took the
-old answer, the result type that an instance deduces, and what it tells of a lambda, which whoever asks records: the
-slots of its closure, which a template that is given it may measure, and the types of the locals that a generic one
-names, for which its call operator's instances are typed. Its readers are found through the record, and a further
-round walks and checks them again, until a round decides nothing anew: `auto second = first;` takes the round after
-that of `auto first = count();`. (The server's log names the reason of each; a build that needs more than sixteen
-rounds is one from scratch.) A class or an enumeration that a function's body declares stays the same declaration as
-the walk is done again: what the walk makes it of (its members' types, sizes and alignments, its enumerators' values)
-is compared, and another makes the build one from scratch. (An instance of a template, or of a generic lambda, has
-copies of its own of them, made anew with the instance.) The copy of a constant's initializer that the evaluator types
-for itself, and that of a generic lambda it runs, is a unit of its own, as an instance is: its walk records what it
-reads whatever evaluation asked for it. A walk also rewrites some of the nodes it types (it packs a Text's pieces into
-one argument, arranges a call's arguments by type for its defaults, makes a cast's or an Optional's value explicit): a
-unit's record keeps each field of a file's node it rewrote as it was written, and puts it back before the unit is
-walked or checked again, which so decides anew from the code as written. Only a server's builds record, so a build in
-its own process pays nothing for it.
+old answer, the value of an enumerator, the result type that an instance deduces, and what it tells of a lambda, which
+whoever asks records: the slots of its closure, which a template that is given it may measure, and the types of the
+locals that a generic one names, for which its call operator's instances are typed. Its readers are found through the
+record, and a further round walks and checks them again, until a round decides nothing anew: `auto second = first;`
+takes the round after that of `auto first = count();`. (The server's log names the reason of each; a build that needs
+more than sixteen rounds is one from scratch.) A class or an enumeration that a function's body declares stays the
+same declaration as the walk is done again: what the walk makes it of (its members' types, sizes and alignments, its
+enumerators' values) is compared, and another makes the build one from scratch. (An instance of a template, or of a
+generic lambda, has copies of its own of them, made anew with the instance.) The copy of a constant's initializer that
+the evaluator types for itself, and that of a generic lambda it runs, is a unit of its own, as an instance is: its
+walk records what it reads whatever evaluation asked for it. A walk also rewrites some of the nodes it types (it packs
+a Text's pieces into one argument, arranges a call's arguments by type for its defaults, makes a cast's or an
+Optional's value explicit): a unit's record keeps each field of a file's node it rewrote as it was written, and puts
+it back before the unit is walked or checked again, which so decides anew from the code as written. Only a server's
+builds record, so a build in its own process pays nothing for it.
 
 An instance that a walk done again no longer asks for, with what it asked for, goes when nothing else asks for it: when no
 walk and no declared type asks for it, itself or through instances that ask for one another, as a build from scratch never

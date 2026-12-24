@@ -2,6 +2,7 @@
 // spec: enumerators of its enumeration: what names it is followed as what names those is. Until 2026-12-24 the functions in the files that the
 // spec: edit left kept the old number, silently: `Least = LIMIT`, once one edit gave LIMIT another value and the enumeration an enumerator at
 // spec: its end.
+// steps: incremental
 //--- step: the program
 i32 main()
 {

@@ -3655,6 +3655,22 @@ bool incrementalBuild(Build& kept, Build& now, const std::vector<size_t>& keptAt
   std::vector<const Decl*> memberLists;
   std::unordered_set<const Decl*> editedEnums; // (those enumerations: their own walks are what codegen makes again, changedEnums)
   std::vector<FunctionDecl*> editedEnumMethods; // (their methods, emitted again as overriddenBodies are: their bodies are as they were)
+  auto enumeratorsChanged = [&](EnumDecl* e, bool countChanged)
+  {
+    memberLists.push_back(e);
+    // E::values, whose declared type is `E[count]`, and E::count when the edit changes it: a function's read of it is no read
+    // of the list (the walk does not evaluate it), which codegen folds to the number, so its readers are found as its
+    // declared type's and emitted again. Until 2026-12-18 they were not: `i32 sum() { return i32(Color::count); }` in a file the
+    // edit left kept the old number, silently (kpp/server_enumerator_count_read_by_a_function_of_another_file_is_emitted_again).
+    for (Decl* m : e->members)
+      if (m->kind == NodeKind::VariableDecl && (static_cast<VariableDecl*>(m)->builtin == BUILTIN_EnumValues ||
+                                                (static_cast<VariableDecl*>(m)->builtin == BUILTIN_EnumCount && countChanged)))
+        gone.push_back(m);
+    // What codegen generated for it holds its enumerators: made again (rebuildLLVM), what read its list or its enumerators
+    // emitted again with the readers the walks find (below).
+    if (editedEnums.insert(e).second)
+      kept.changedEnums.push_back(e);
+  };
   for (FunctionChange& c : functionEdits)
   {
     for (auto& [f, container] : c.removed)
@@ -4065,21 +4081,8 @@ bool incrementalBuild(Build& kept, Build& now, const std::vector<size_t>& keptAt
     {
       for (EnumeratorDecl* en : edit.added)
         names.push_back(GlobalScope::ChangedName{en->name, nullptr});
-      memberLists.push_back(edit.enumeration);
-      editedEnums.insert(edit.enumeration);
       global.forgetEnumerators(edit.enumeration);
-      // E::values, whose declared type is `E[count]`, and E::count when the edit changes it: a function's read of it is no read
-      // of the list (the walk does not evaluate it), which codegen folds to the number, so its readers are found as its
-      // declared type's and emitted again. Until 2026-12-18 they were not: `i32 sum() { return i32(Color::count); }` in a file the
-      // edit left kept the old number, silently (kpp/server_enumerator_count_read_by_a_function_of_another_file_is_emitted_again).
-      const bool countChanged = edit.added.size() != edit.removed.size();
-      for (Decl* m : edit.enumeration->members)
-        if (m->kind == NodeKind::VariableDecl && (static_cast<VariableDecl*>(m)->builtin == BUILTIN_EnumValues ||
-                                                  (static_cast<VariableDecl*>(m)->builtin == BUILTIN_EnumCount && countChanged)))
-          gone.push_back(m);
-      // What codegen generated for it holds its enumerators: made again (rebuildLLVM), what read its list or its enumerators
-      // emitted again with the readers the walks find (below).
-      kept.changedEnums.push_back(edit.enumeration);
+      enumeratorsChanged(edit.enumeration, edit.added.size() != edit.removed.size());
     }
   }
   // (every file's names are indexed now, and nothing of the new text is typed yet)
@@ -4379,6 +4382,8 @@ bool incrementalBuild(Build& kept, Build& now, const std::vector<size_t>& keptAt
               editedEnumMethods.push_back(static_cast<FunctionDecl*>(m));
           continue;
         }
+        if (d->kind == NodeKind::EnumDecl) // (another's: its values are compared once it is walked, decisionsStand)
+          continue;
         if (f && f->body)
         {
           kept.changedBodies.push_back(f);
@@ -4596,6 +4601,12 @@ bool incrementalBuild(Build& kept, Build& now, const std::vector<size_t>& keptAt
     typedByWalk.clear();
     rewalk.clear();
     wholeFiles.clear();
+    for (const Decl* en : anew.enumerators)
+    {
+      names.push_back(GlobalScope::ChangedName{static_cast<const EnumeratorDecl*>(en)->name, nullptr});
+      if (std::find(memberLists.begin(), memberLists.end(), en->parent) == memberLists.end())
+        enumeratorsChanged(static_cast<EnumDecl*>(en->parent), false);
+    }
   }
   // (a variable that the edit itself put in is made as that, whichever round walked it again, and each once)
   {

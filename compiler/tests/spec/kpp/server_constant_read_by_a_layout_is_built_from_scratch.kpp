@@ -1,4 +1,4 @@
-// spec: a compile server's edit of a constant that a class's layout read (its alignas, a bit-field's width) or an enumeration's values read is a build from scratch, whose program prints what a build from scratch's prints: the server keeps the layouts codegen and the evaluator made and the values of enumerations, which an incremental build would not make again (`8 4 6`, then `16 4 6`, `16 8 6`, `16 8 8`); until 2026-12-12 such an edit was a build from scratch as any edit outside function bodies was
+// spec: a compile server's edit of a constant that a class's layout read (its alignas, a bit-field's width) is a build from scratch, whose program prints what a build from scratch's prints: the server keeps the layouts codegen and the evaluator made, which an incremental build would not make again (`8 4 6`, then `16 4 6`, `16 8 6`; until 2026-12-12 such an edit was a build from scratch as any edit outside function bodies was); of one that an enumeration's values read it is incremental (`16 8 8`; until 2026-12-30 a build from scratch)
 //--- step: the program
 struct alignas(layout::ALIGN) Aligned
 {
@@ -130,7 +130,7 @@ i32 main()
   return 0;
 }
 // expect: 16 8 8
-// log: not incremental: an enumeration's values read a changed constant (they are kept as they were computed)
+// log: incremental:
 //--- file: constants.kpp
 namespace layout
 {

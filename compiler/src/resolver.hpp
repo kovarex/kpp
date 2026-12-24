@@ -727,8 +727,9 @@ public:
     std::unordered_set<const void*> followed;             // and old code, but for those that the round followed or made: their records
     std::vector<const void*> told;                        // what walks told of lambdas (Impl::ToldAnswer)
     std::vector<const void*> instances;                   // instances that deduce another return type
+    std::vector<const Decl*> enumerators;                 // those that have another value now
     std::string why;                                      // the first of them, as the server's log names it
-    bool empty() const { return typed.empty() && declared.empty() && ran.empty() && told.empty() && instances.empty(); }
+    bool empty() const { return typed.empty() && declared.empty() && ran.empty() && told.empty() && instances.empty() && enumerators.empty(); }
   };
 
   // The compile server's body edit (docs/compile-speed.md, "What an edit builds again"): a file whose function bodies
@@ -1029,7 +1030,7 @@ public:
   // While the values of the enumeration e, or the type that holds them, are computed on this thread, to be kept: by the front end
   // (keptEnumerators, declaredUnderlying) and by a server's emitters. What they read is noted as an enumeration's: the constants
   // and the bodies the evaluator runs, the classes it measures or whose members it reads, the declared types. An edit of one of
-  // them is a build from scratch (invalidateReaders): who asks for a kept value reads none of it.
+  // them has e walked again, or is a build from scratch (invalidateReaders): who asks for a kept value reads none of it.
   struct EnumeratorReads
   {
     EnumeratorReads(GlobalScope& global, const EnumDecl* e);
@@ -1039,6 +1040,7 @@ public:
 
     struct Noted;
     std::unique_ptr<Noted> noted; // (null in a build that records nothing)
+    const EnumDecl* around;       // (the one under way before)
   };
   // While codegen lays a class out on this thread (buildStruct): the types whose layouts the evaluator measures for it (sizeof(T)
   // in a member's or a base's type, an alignas: its size, its alignment, a member's offset, a cached answer's measurements

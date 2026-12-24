@@ -3870,9 +3870,16 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<s
   try
   {
     std::string again = e.globalForOnce(v, v, nullptr);
-    // (its comdat line and its definition, in two entries or one: a reference's are one)
+    // (its comdat line and its definition, in two entries or one: a reference's are one. The type of a class that the evaluation is the first
+    // to lay out, `Low = i32(sizeof(Item))` in the data of `Kind::values` once Item has another member, is a line of its own, and stays)
     std::vector<std::string_view> lines;
     for (size_t i = entriesBefore; i < sh.decls.entries.size(); ++i)
+    {
+      if (sh.decls.entries[i].starts_with("%"))
+      {
+        beside.push_back(sh.decls.entries[i]);
+        continue;
+      }
       for (std::string_view rest = sh.decls.entries[i]; !rest.empty();)
       {
         size_t end = rest.find('\n');
@@ -3880,6 +3887,7 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<s
         lines.push_back(rest.substr(0, end));
         rest.remove_prefix(end);
       }
+    }
     if (again == name && lines.size() == 2 && e.errors.size() == before.errors && e.hiddenErrors == before.hidden &&
         (wanted.empty() || (wanted.size() == 1 && wanted[0].build == Shared::GlobalBuild::ExitOnly)))
     {
@@ -3897,7 +3905,7 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<s
     {
       *goes = true;
       for (size_t i = entriesBefore; i < sh.decls.entries.size(); ++i)
-        if (globalOfEntry(sh.decls.entries[i]) != name)
+        if (!sh.decls.entries[i].starts_with("%") && globalOfEntry(sh.decls.entries[i]) != name)
           beside.push_back(std::move(sh.decls.entries[i]));
     }
   }

@@ -64,11 +64,11 @@
   // The same for the i-th parameter of f, a declaration whose definition stands elsewhere, called under subst.
   void ranDeclaredDefault(FunctionDecl* f, size_t i, const Subst* subst);
   // A body the evaluator ran for what a compile server keeps as it was computed (ranBody: a class's layout under
-  // GlobalScope::LayoutReads, an enumeration's values under enumeratorValues; under ranOutsideMutex): noted in `into`
-  // (readByLayouts, readByEnumerations), an instance's copy by the function it copies, found beside it (its parent's declarations,
+  // GlobalScope::LayoutReads, an enumeration's values under enumeratorValues; under ranOutsideMutex), as it is noted
+  // (readByLayouts, readByEnumerations): an instance's copy by the function it copies, found beside it (its parent's declarations,
   // at its place), which is the body an edit changes: the copy is made anew, and one kept does not move with its function's
-  // lines (remapKeptFile). One not found beside its function is noted by its file (keptCopiesUnplaced).
-  void ranForKept(const FunctionDecl* def, std::unordered_set<const Node*>& into);
+  // lines (remapKeptFile). None for one not found beside its function, which is noted by its file (keptCopiesUnplaced).
+  const Node* ranForKept(const FunctionDecl* def);
   // The function that an instance's copy copies, found beside it so: null where it is not.
   static const FunctionDecl* copiedFrom(const FunctionDecl* copy);
 
@@ -631,7 +631,7 @@
   void ranInChecker(const void* copy);
   // Whether this thread noted what lately with each of the lists asked (ranOutside, readByEnumerations, readByLayouts), which only
   // grow; if not, it is taken as noted: the caller does.
-  bool notedOutside(const Node* what, bool outside, bool enumeration, bool layout);
+  bool notedOutside(const Node* what, bool outside, bool layout);
   static thread_local CallExpr* constSiteCall;
   static thread_local const TypeContext* constSiteCtx;
   static thread_local const ConstDefaultRun* constDefaultRun;

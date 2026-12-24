@@ -1,0 +1,405 @@
+// spec: An edit of what an enumeration's values read (a constant, a constexpr function's body, a class that one measures) is followed: the enumeration is walked again, and where one of its enumerators has another number now, or counts on from one that has, what names it is walked in a further round, as if the edit had written it (a case, a template's instance, a constant, an array's bound, `values`). What reads the others stays. Until 2026-12-30 such an edit was a build from scratch.
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 4003 0 5 10 28 14 401
+//--- file: limit.kpp
+constexpr i32 LIMIT = 3;
+constexpr i32 start(i32 x)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < x; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: item.kpp
+struct Item
+{
+  i32 count;
+};
+//--- file: kinds.kpp
+enum class Size : u8 { None, Least = LIMIT, More, Most = 100 };
+enum class Level : i32
+{
+  { First = start(4), Second }
+  i32 twice() const { return i32(this) * 2; }
+};
+struct Holder
+{
+  enum class Kind : u8 { Bytes = i32(sizeof(Item)), Small = LIMIT > 2 ? 1 : 2 };
+};
+//--- file: named.kpp
+i32 named() { return i32(Size::More) * 1000 + i32(Size::Least); }
+i32 chosen(Size size)
+{
+  switch (size)
+  {
+    case Size::Least: return 2;
+    case Size::More: return 3;
+    default: {}
+  }
+  return 0;
+}
+//--- file: template.kpp
+template<typename T>
+i32 room(T x)
+{
+  i8 bytes[i32(Size::More)];
+  return i32(sizeof(bytes)) + i32(x);
+}
+//--- file: constant.kpp
+constexpr i32 SUM = i32(Level::First) + i32(Holder::Kind::Bytes);
+i32 bytes[i32(Level::Second)];
+//--- file: values.kpp
+i32 all()
+{
+  i32 sum = 0;
+  for (Holder::Kind kind : Holder::Kind::values)
+    sum = sum * 100 + i32(kind);
+  return sum;
+}
+//--- file: show.kpp
+void show()
+{
+  std::println("", named(), " ", chosen(Size(5)), " ", room(i16(1)), " ", SUM, " ", sizeof(bytes), " ", Level::Second.twice(), " ", all());
+}
+//--- step: another LIMIT, which two values read and one is made of
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 6005 2 7 10 28 14 401
+//--- file: limit.kpp
+constexpr i32 LIMIT = 5;
+constexpr i32 start(i32 x)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < x; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: item.kpp
+struct Item
+{
+  i32 count;
+};
+//--- file: kinds.kpp
+enum class Size : u8 { None, Least = LIMIT, More, Most = 100 };
+enum class Level : i32
+{
+  { First = start(4), Second }
+  i32 twice() const { return i32(this) * 2; }
+};
+struct Holder
+{
+  enum class Kind : u8 { Bytes = i32(sizeof(Item)), Small = LIMIT > 2 ? 1 : 2 };
+};
+//--- file: named.kpp
+i32 named() { return i32(Size::More) * 1000 + i32(Size::Least); }
+i32 chosen(Size size)
+{
+  switch (size)
+  {
+    case Size::Least: return 2;
+    case Size::More: return 3;
+    default: {}
+  }
+  return 0;
+}
+//--- file: template.kpp
+template<typename T>
+i32 room(T x)
+{
+  i8 bytes[i32(Size::More)];
+  return i32(sizeof(bytes)) + i32(x);
+}
+//--- file: constant.kpp
+constexpr i32 SUM = i32(Level::First) + i32(Holder::Kind::Bytes);
+i32 bytes[i32(Level::Second)];
+//--- file: values.kpp
+i32 all()
+{
+  i32 sum = 0;
+  for (Holder::Kind kind : Holder::Kind::values)
+    sum = sum * 100 + i32(kind);
+  return sum;
+}
+//--- file: show.kpp
+void show()
+{
+  std::println("", named(), " ", chosen(Size(5)), " ", room(i16(1)), " ", SUM, " ", sizeof(bytes), " ", Level::Second.twice(), " ", all());
+}
+//--- step: another body of start(), which a value runs
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 6005 2 7 12 36 18 401
+//--- file: limit.kpp
+constexpr i32 LIMIT = 5;
+constexpr i32 start(i32 x)
+{
+  i32 sum = 2;
+  for (i32 i = 0; i < x; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: item.kpp
+struct Item
+{
+  i32 count;
+};
+//--- file: kinds.kpp
+enum class Size : u8 { None, Least = LIMIT, More, Most = 100 };
+enum class Level : i32
+{
+  { First = start(4), Second }
+  i32 twice() const { return i32(this) * 2; }
+};
+struct Holder
+{
+  enum class Kind : u8 { Bytes = i32(sizeof(Item)), Small = LIMIT > 2 ? 1 : 2 };
+};
+//--- file: named.kpp
+i32 named() { return i32(Size::More) * 1000 + i32(Size::Least); }
+i32 chosen(Size size)
+{
+  switch (size)
+  {
+    case Size::Least: return 2;
+    case Size::More: return 3;
+    default: {}
+  }
+  return 0;
+}
+//--- file: template.kpp
+template<typename T>
+i32 room(T x)
+{
+  i8 bytes[i32(Size::More)];
+  return i32(sizeof(bytes)) + i32(x);
+}
+//--- file: constant.kpp
+constexpr i32 SUM = i32(Level::First) + i32(Holder::Kind::Bytes);
+i32 bytes[i32(Level::Second)];
+//--- file: values.kpp
+i32 all()
+{
+  i32 sum = 0;
+  for (Holder::Kind kind : Holder::Kind::values)
+    sum = sum * 100 + i32(kind);
+  return sum;
+}
+//--- file: show.kpp
+void show()
+{
+  std::println("", named(), " ", chosen(Size(5)), " ", room(i16(1)), " ", SUM, " ", sizeof(bytes), " ", Level::Second.twice(), " ", all());
+}
+//--- step: a member of the class that a value measures
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 6005 2 7 16 36 18 801
+//--- file: limit.kpp
+constexpr i32 LIMIT = 5;
+constexpr i32 start(i32 x)
+{
+  i32 sum = 2;
+  for (i32 i = 0; i < x; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: item.kpp
+struct Item
+{
+  i32 count;
+  i32 more;
+};
+//--- file: kinds.kpp
+enum class Size : u8 { None, Least = LIMIT, More, Most = 100 };
+enum class Level : i32
+{
+  { First = start(4), Second }
+  i32 twice() const { return i32(this) * 2; }
+};
+struct Holder
+{
+  enum class Kind : u8 { Bytes = i32(sizeof(Item)), Small = LIMIT > 2 ? 1 : 2 };
+};
+//--- file: named.kpp
+i32 named() { return i32(Size::More) * 1000 + i32(Size::Least); }
+i32 chosen(Size size)
+{
+  switch (size)
+  {
+    case Size::Least: return 2;
+    case Size::More: return 3;
+    default: {}
+  }
+  return 0;
+}
+//--- file: template.kpp
+template<typename T>
+i32 room(T x)
+{
+  i8 bytes[i32(Size::More)];
+  return i32(sizeof(bytes)) + i32(x);
+}
+//--- file: constant.kpp
+constexpr i32 SUM = i32(Level::First) + i32(Holder::Kind::Bytes);
+i32 bytes[i32(Level::Second)];
+//--- file: values.kpp
+i32 all()
+{
+  i32 sum = 0;
+  for (Holder::Kind kind : Holder::Kind::values)
+    sum = sum * 100 + i32(kind);
+  return sum;
+}
+//--- file: show.kpp
+void show()
+{
+  std::println("", named(), " ", chosen(Size(5)), " ", room(i16(1)), " ", SUM, " ", sizeof(bytes), " ", Level::Second.twice(), " ", all());
+}
+//--- step: a third LIMIT, and that member taken out
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 5004 3 6 12 36 18 401
+//--- file: limit.kpp
+constexpr i32 LIMIT = 4;
+constexpr i32 start(i32 x)
+{
+  i32 sum = 2;
+  for (i32 i = 0; i < x; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: item.kpp
+struct Item
+{
+  i32 count;
+};
+//--- file: kinds.kpp
+enum class Size : u8 { None, Least = LIMIT, More, Most = 100 };
+enum class Level : i32
+{
+  { First = start(4), Second }
+  i32 twice() const { return i32(this) * 2; }
+};
+struct Holder
+{
+  enum class Kind : u8 { Bytes = i32(sizeof(Item)), Small = LIMIT > 2 ? 1 : 2 };
+};
+//--- file: named.kpp
+i32 named() { return i32(Size::More) * 1000 + i32(Size::Least); }
+i32 chosen(Size size)
+{
+  switch (size)
+  {
+    case Size::Least: return 2;
+    case Size::More: return 3;
+    default: {}
+  }
+  return 0;
+}
+//--- file: template.kpp
+template<typename T>
+i32 room(T x)
+{
+  i8 bytes[i32(Size::More)];
+  return i32(sizeof(bytes)) + i32(x);
+}
+//--- file: constant.kpp
+constexpr i32 SUM = i32(Level::First) + i32(Holder::Kind::Bytes);
+i32 bytes[i32(Level::Second)];
+//--- file: values.kpp
+i32 all()
+{
+  i32 sum = 0;
+  for (Holder::Kind kind : Holder::Kind::values)
+    sum = sum * 100 + i32(kind);
+  return sum;
+}
+//--- file: show.kpp
+void show()
+{
+  std::println("", named(), " ", chosen(Size(5)), " ", room(i16(1)), " ", SUM, " ", sizeof(bytes), " ", Level::Second.twice(), " ", all());
+}
+//--- step: the program as it was
+i32 main()
+{
+  show();
+  return 0;
+}
+// expect: 4003 0 5 10 28 14 401
+//--- file: limit.kpp
+constexpr i32 LIMIT = 3;
+constexpr i32 start(i32 x)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < x; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: item.kpp
+struct Item
+{
+  i32 count;
+};
+//--- file: kinds.kpp
+enum class Size : u8 { None, Least = LIMIT, More, Most = 100 };
+enum class Level : i32
+{
+  { First = start(4), Second }
+  i32 twice() const { return i32(this) * 2; }
+};
+struct Holder
+{
+  enum class Kind : u8 { Bytes = i32(sizeof(Item)), Small = LIMIT > 2 ? 1 : 2 };
+};
+//--- file: named.kpp
+i32 named() { return i32(Size::More) * 1000 + i32(Size::Least); }
+i32 chosen(Size size)
+{
+  switch (size)
+  {
+    case Size::Least: return 2;
+    case Size::More: return 3;
+    default: {}
+  }
+  return 0;
+}
+//--- file: template.kpp
+template<typename T>
+i32 room(T x)
+{
+  i8 bytes[i32(Size::More)];
+  return i32(sizeof(bytes)) + i32(x);
+}
+//--- file: constant.kpp
+constexpr i32 SUM = i32(Level::First) + i32(Holder::Kind::Bytes);
+i32 bytes[i32(Level::Second)];
+//--- file: values.kpp
+i32 all()
+{
+  i32 sum = 0;
+  for (Holder::Kind kind : Holder::Kind::values)
+    sum = sum * 100 + i32(kind);
+  return sum;
+}
+//--- file: show.kpp
+void show()
+{
+  std::println("", named(), " ", chosen(Size(5)), " ", room(i16(1)), " ", SUM, " ", sizeof(bytes), " ", Level::Second.twice(), " ", all());
+}

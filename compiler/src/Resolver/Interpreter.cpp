@@ -41,13 +41,19 @@ namespace
   constinit thread_local NotedLately notedLately{};
 }
 
-auto GlobalScope::Impl::notedOutside(const Node* what, bool outside, bool enumeration, bool layout) -> bool
+auto GlobalScope::Impl::notedOutside(const Node* what, bool outside, bool layout) -> bool
 {
-  NotedLately::Slot& slot = notedLately.of(what, 0);
+  const EnumDecl* of = enumeratorValues ? enumeratorValues->e : enumeratorsUnderWay;
+  if (enumeratorsUnderWay && enumeratorsUnderWay != of)
+    return false; // (what the values of two enumerations read at once is noted for each)
+  const uintptr_t by = reinterpret_cast<uintptr_t>(of), kinds = (outside ? 1 : 0) | (layout ? 2 : 0);
+  NotedLately::Slot& slot = notedLately.of(what, by);
   const uint64_t number = cacheOwner.load(std::memory_order_relaxed);
-  const uintptr_t kinds = (outside ? 1 : 0) | (enumeration ? 2 : 0) | (layout ? 4 : 0);
-  if (slot.what != what || slot.number != number)
-    slot = {what, 0, number};
+  if (slot.what != what || slot.number != number || (slot.by & ~uintptr_t(3)) != by)
+  {
+    slot = {what, by | kinds, number};
+    return false;
+  }
   if ((slot.by & kinds) == kinds)
     return true;
   slot.by |= kinds;
@@ -117,15 +123,16 @@ auto GlobalScope::Impl::ranBody(const FunctionDecl* def) -> void
   // (kpp/server_enumerator_values_that_ran_an_edited_function_are_computed_again).
   const bool outside = readOutside(def);
   const bool enumeration = enumeratorValues || enumeratorsUnderWay;
-  if ((outside || enumeration || layoutsUnderWay) && !notedOutside(def, outside, enumeration, layoutsUnderWay))
+  if ((outside || enumeration || layoutsUnderWay) && !notedOutside(def, outside, layoutsUnderWay))
   {
     std::lock_guard lock(ranOutsideMutex);
     if (outside)
       ranOutside.insert(def);
-    if (enumeration)
-      ranForKept(def, readByEnumerations);
-    if (layoutsUnderWay)
-      ranForKept(def, readByLayouts);
+    const Node* kept = enumeration || layoutsUnderWay ? ranForKept(def) : nullptr;
+    if (kept)
+      noteReadByEnumerations(kept);
+    if (kept && layoutsUnderWay)
+      readByLayouts.insert(kept);
   }
 }
 
@@ -135,13 +142,12 @@ auto GlobalScope::Impl::ranLambda(const LambdaExpr* copy) -> void
     return;
   recordUse(USE_RanBody, static_cast<const Node*>(copy));
   bool outside = readOutside(nullptr); // (its maker ran in the same evaluation, and is noted)
-  if (outside || enumeratorValues || layoutsUnderWay)
+  if (outside || enumeratorValues || enumeratorsUnderWay || layoutsUnderWay)
   {
     std::lock_guard lock(ranOutsideMutex);
     if (outside)
       ranOutside.insert(copy);
-    if (enumeratorValues)
-      readByEnumerations.insert(copy);
+    noteReadByEnumerations(copy);
     if (layoutsUnderWay)
       readByLayouts.insert(copy);
   }
@@ -160,20 +166,24 @@ auto GlobalScope::Impl::copiedFrom(const FunctionDecl* copy) -> const FunctionDe
   return nullptr;
 }
 
-auto GlobalScope::Impl::ranForKept(const FunctionDecl* def, std::unordered_set<const Node*>& into) -> void
+auto GlobalScope::Impl::noteReadByEnumerations(const Node* read) -> void
+{
+  if (enumeratorValues)
+    readByEnumerations[read].insert(enumeratorValues->e);
+  if (enumeratorsUnderWay)
+    readByEnumerations[read].insert(enumeratorsUnderWay);
+}
+
+auto GlobalScope::Impl::ranForKept(const FunctionDecl* def) -> const Node*
 {
   if (!(def->attributes & ATTR_InstanceCopy))
-  {
-    into.insert(def);
-    return;
-  }
+    return def;
   auto [it, isNew] = keptCopySources.emplace(def, nullptr);
   if (isNew)
     it->second = copiedFrom(def);
-  if (it->second)
-    into.insert(it->second);
-  else
+  if (!it->second)
     keptCopiesUnplaced.insert(def->file);
+  return it->second;
 }
 
 GlobalScope::LayoutReads::LayoutReads() { ++layoutsUnderWay; }
@@ -186,16 +196,16 @@ struct GlobalScope::EnumeratorReads::Noted
   CollectUses reads; // (a computation around this one, another enumeration's or a cached answer's, has them too)
 };
 
-GlobalScope::EnumeratorReads::EnumeratorReads(GlobalScope& global, const EnumDecl* e)
+GlobalScope::EnumeratorReads::EnumeratorReads(GlobalScope& global, const EnumDecl* e) : around(enumeratorsUnderWay)
 {
-  ++enumeratorsUnderWay;
+  enumeratorsUnderWay = e;
   if (recordingDependencies)
     noted.reset(new Noted{global.impl, e});
 }
 
 GlobalScope::EnumeratorReads::~EnumeratorReads()
 {
-  --enumeratorsUnderWay;
+  enumeratorsUnderWay = around;
   if (!noted)
     return;
   // (The names found in a class's scope alone: one found by its symbol is also every other enumeration's enumerator of that
@@ -233,13 +243,12 @@ auto GlobalScope::Impl::readInitializer(const VariableDecl* def) -> void
     return;
   const bool outside = readOutside(def);
   const bool enumeration = enumeratorValues || enumeratorsUnderWay;
-  if ((outside || enumeration || layoutsUnderWay) && !notedOutside(def, outside, enumeration, layoutsUnderWay))
+  if ((outside || enumeration || layoutsUnderWay) && !notedOutside(def, outside, layoutsUnderWay))
   {
     std::lock_guard lock(ranOutsideMutex);
     if (outside)
       ranOutside.insert(def);
-    if (enumeration)
-      readByEnumerations.insert(def);
+    noteReadByEnumerations(def);
     if (layoutsUnderWay)
       readByLayouts.insert(def);
   }

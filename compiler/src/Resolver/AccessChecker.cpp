@@ -2566,6 +2566,12 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     // Types<Ts...>::size };` counted the one element, silently.
     Subst around;
     const Subst* instance = classSubst ? classSubst : substOf(e, ctx, around);
+    // (One that no template and no function is around has the same values in an instance's code as anywhere: the kept ones, below. Until
+    // 2026-12-30 every instance whose code named one of them had them found anew, from copies of its own of what is written, and in a
+    // compile server an edit that gave them others was a build from scratch, as those copies are checked by nobody:
+    // spec kpp/server_enumeration_s_values_that_read_a_change_are_incremental.)
+    if (effectiveParams(e).empty() && !declaredInFunction(e))
+      instance = nullptr;
     const Ty* enumType = enumTypeIn(e, instance);
     if (types.isDependent(enumType))
     {

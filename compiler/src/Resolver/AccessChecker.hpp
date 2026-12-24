@@ -531,6 +531,10 @@
   std::mutex ownEnumeratorsMutex;
   std::unordered_map<const Decl*, std::optional<int64_t>> ownEnumerators;
   std::vector<std::pair<const Decl*, std::optional<int64_t>>> ownValues(const EnumDecl* e);
+  // Whether a compile server's edit follows what e's values read to them (GlobalScope::invalidateReaders): e's own walk evaluates them, as
+  // numbers of a type that is written or i32. Not a template's, which each instance has its own of, nor a local one's, which the walk of the
+  // function around it decides, nor a plain `enum`'s, whose type and range are made of its values.
+  static bool valuesFollowed(const EnumDecl* e);
   void addOwnValues(std::vector<std::pair<const Decl*, std::vector<const void*>>>& locals);
 
   std::optional<ConstValue> constValueOfDecl(Decl* d, const TypeContext& ctx, int depth, const Subst* classSubst = nullptr);

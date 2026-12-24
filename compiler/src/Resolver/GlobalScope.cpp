@@ -7268,6 +7268,17 @@ void GlobalScope::indexEnumerators(EnumDecl* e, const std::vector<EnumeratorDecl
   impl->forgetMergedOverloads();
 }
 
+auto GlobalScope::Impl::valuesFollowed(const EnumDecl* e) -> bool
+{
+  if (!e->isDefinition || (!e->isClass && !e->underlying) || e->name.empty() || (e->underlying && typedByAWalk(e->underlying)))
+    return false;
+  for (const Decl* d = e; d; d = d->parent)
+    if (d->isTemplate || !d->templateParams.empty() || d->kind == NodeKind::FunctionDecl || (d->flags & DF_Specialization) ||
+        (d->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(d)->lambda))
+      return false;
+  return true;
+}
+
 void GlobalScope::forgetEnumerators(EnumDecl* e)
 {
   // Their values, kept by the enumeration's type for the GlobalScope's life (keptEnumerators), and each thread's copy of them.
@@ -7838,6 +7849,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
   std::unordered_set<const void*> deduced;                            // instances that deduce another return type
   std::unordered_set<const Decl*> typedAgain;                         // declarations whose declared types are made with a decision made anew
   std::unordered_set<const void*> valuesAnew;                         // variables that are in types for their values alone
+  std::unordered_set<const Decl*> enumerations;                       // those whose values ran a changed body or read a changed constant
   auto fail = [&](std::string_view reason)
   {
     if (why)
@@ -7857,9 +7869,14 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
     const Node* f = ran;
     if (auto copied = function ? impl->keptCopySources.find(function) : impl->keptCopySources.end(); copied != impl->keptCopySources.end() && copied->second)
       f = copied->second;
-    if (impl->readByEnumerations.count(f))
-      return constant ? "an enumeration's values read a changed constant (they are kept as they were computed)"
-                      : "an enumeration's values ran a changed body (they are kept as they were computed)";
+    if (auto read = impl->readByEnumerations.find(f); read != impl->readByEnumerations.end())
+      for (const EnumDecl* e : read->second)
+      {
+        if (!Impl::valuesFollowed(e))
+          return constant ? "an enumeration's values read a changed constant (they are kept as they were computed)"
+                          : "an enumeration's values ran a changed body (they are kept as they were computed)";
+        enumerations.insert(e);
+      }
     if (impl->readByLayouts.count(f))
       return constant ? "a class's layout read a changed constant (an alignment, a bit-field's width: layouts are kept as they were made)"
                       : "a class's layout ran a changed body (a member's type, an alignment: layouts are kept as they were made)";
@@ -8105,7 +8122,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
     wanted = bitsWanted();
   }
   // An enumeration's values and the type that holds them, kept as they were computed: those of one that the edit changes are
-  // forgotten (forgetEnumerators), any other that read a change is made from scratch.
+  // forgotten (forgetEnumerators), any other that read a change is walked again (valuesFollowed) or made from scratch.
   {
     // (copied: a layout asked below may compute a type noted there)
     std::vector<std::pair<const EnumDecl*, std::set<CollectedUse>>> kept;
@@ -8121,7 +8138,12 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
           if ((kind == USE_ClassMembers && what != e && lists.count(what)) || (kind == USE_DeclaredType && types.count(what)) ||
               (kind == USE_MeasuredLayout && !lists.empty() && impl->layoutHoldsAny(static_cast<const Ty*>(what), lists, 0)) ||
               (kind == 0 && names.readsName(RecordedName(reinterpret_cast<uintptr_t>(what)))))
-            return fail("an enumeration's values read a changed class or declared type (they are kept as they were computed)");
+          {
+            if (!Impl::valuesFollowed(e))
+              return fail("an enumeration's values read a changed class or declared type (they are kept as they were computed)");
+            enumerations.insert(e);
+            break;
+          }
   }
   if (!variablesFollowed.empty())
   {
@@ -8251,8 +8273,9 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
     Impl::DeclDependencyShard& shard = impl->declDependencies[i];
     std::lock_guard lock(shard.mutex);
     for (auto& [key, deps] : shard.map)
-      if (reads(*deps, true) || (!typedAgain.empty() && typedAgain.count(reinterpret_cast<const Decl*>(key & ~uintptr_t(7)))))
-        reading[i].push_back(reinterpret_cast<const Decl*>(key & ~uintptr_t(7)));
+      if (const auto* d = reinterpret_cast<const Decl*>(key & ~uintptr_t(7));
+          reads(*deps, true) || (!typedAgain.empty() && typedAgain.count(d)) || (!enumerations.empty() && enumerations.count(d)))
+        reading[i].push_back(d);
   });
   if (!ran.empty() || !lists.empty() || !types.empty() || !deduced.empty() || names.any())
   {
@@ -8282,11 +8305,14 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
           return fail("a declaration whose type its walk gives (decltype, auto) read a changed function");
         typedByWalk->push_back(d); // its type compared after the walk (forgetTypesFromWalks, typeOfDecl)
       }
-      // (its values are kept, and so is an underlying type that its walk typed, `enum Kind : decltype(make())`; an edited one's values are
-      // forgotten: forgetEnumerators)
+      // Its values are kept: found again by its walk, and compared then (decisionsStand). So is an underlying type that its walk typed, `enum
+      // Kind : decltype(make())`.
       if (d->kind == NodeKind::EnumDecl)
-        if (Type* underlying = static_cast<const EnumDecl*>(d)->underlying; !lists.count(d) || (underlying && Impl::typedByAWalk(underlying)))
+      {
+        if (!Impl::valuesFollowed(static_cast<const EnumDecl*>(d)))
           return fail("an enumeration's values read a changed name (they are kept as they were computed)");
+        forgetEnumerators(const_cast<EnumDecl*>(static_cast<const EnumDecl*>(d)));
+      }
       // (nor do these make a type to compare: the layout takes them from the walk)
       if (d->kind == NodeKind::VariableDecl && d->parent && d->parent->kind == NodeKind::ClassDecl)
         for (Expr* measure : {static_cast<const VariableDecl*>(d)->alignment, static_cast<const VariableDecl*>(d)->bitfield})
@@ -9078,21 +9104,36 @@ bool GlobalScope::decisionsStand(const Decisions& before, DecidedAnew& anew, std
     why = Impl::locationOf(localAnew->file, localAnew->token) + ": this class or enumeration, declared in a body, is made of a type or a value that is another now";
     return false;
   }
-  // An enumerator that has another value now, as what its value reads changed: its readers hold the one it had, and none is told, as the edit
-  // names the enumerators it wrote alone. (Until 2026-12-24 they kept it, SILENT: `Least = LIMIT`, once one edit gave LIMIT another value and
-  // the enumeration an enumerator at its end: spec kpp/server_enumerator_s_value_that_reads_a_change_beside_an_edit_of_its_enumeration.)
+  // An enumerator that has another value now, as what its value reads changed, and the ones after it that count on from it: who reads them is
+  // told in a further round, as if the edit had written them. (Until 2026-12-30 a build from scratch; and where the edit wrote others of the same
+  // enumeration, their readers kept the values they had, SILENT: `Least = LIMIT`, once one edit gave LIMIT another value and the enumeration an
+  // enumerator at its end: spec kpp/server_enumerator_s_value_that_reads_a_change_beside_an_edit_of_its_enumeration.)
+  const Decl* valueAnew = nullptr;
   for (const Decisions::Unit& u : before.units)
     if (!u.values.empty())
     {
-      const auto now = impl->ownValues(static_cast<const EnumDecl*>(u.walk));
-      for (const auto& value : u.values)
-        if (std::find(now.begin(), now.end(), value) == now.end())
+      auto* e = static_cast<const EnumDecl*>(u.walk);
+      const auto found = impl->ownValues(e);
+      const std::unordered_map<const Decl*, std::optional<int64_t>> now(found.begin(), found.end());
+      std::unordered_set<const Decl*> others;
+      for (const auto& [en, value] : u.values)
+        if (auto it = now.find(en); it == now.end() || it->second != value)
+          others.insert(en);
+      bool another = false;
+      for (const Decl* en : others.empty() ? Span<Decl*>{} : e->enumerators)
+        if (en->kind == NodeKind::EnumeratorDecl)
         {
-          why = Impl::locationOf(value.first->file, value.first->token) + ": the enumerator " + writtenName(const_cast<Decl*>(u.walk)) +
-                "::" + std::string(impl->symbols.name(static_cast<const EnumeratorDecl*>(value.first)->name)) + " has another value now";
-          return false;
+          another = others.count(en) || (another && !static_cast<const EnumeratorDecl*>(en)->value);
+          if (!another)
+            continue;
+          anew.enumerators.push_back(en);
+          if (!valueAnew || programOrder(en) < programOrder(valueAnew))
+            valueAnew = en;
         }
     }
+  if (valueAnew && anew.why.empty())
+    anew.why = Impl::locationOf(valueAnew->file, valueAnew->token) + ": the enumerator " + writtenName(valueAnew->parent) +
+               "::" + std::string(impl->symbols.name(static_cast<const EnumeratorDecl*>(valueAnew)->name)) + " has another value now";
   // A declared type that read a decision made anew: what its readers have may be the old one's (a type its readers' walks
   // got before the declaration's walk was done again, or kept when no name it recorded changed). Not a variable's that its walk gives,
   // which is compared with the one it had (typesStand).
@@ -9106,7 +9147,7 @@ bool GlobalScope::decisionsStand(const Decisions& before, DecidedAnew& anew, std
       (u.ofLocal ? localDecisions : walkDecisions)(u.walk, declared, rest);
     else if (Node* copy = instanceCopy(static_cast<const Impl::InstanceRecord*>(u.instance)))
       rest = decisionsUnder({copy});
-    // (an edited enumeration's enumerators are compared by their values, above)
+    // (an enumeration's enumerators are compared by their values, above)
     if (u.walk && u.walk->kind != NodeKind::EnumDecl && decidedAnew(u.declared, declared, true, replaced) && !comparedByType(u.walk))
     {
       if (impl->declaredInFunction(u.walk)) // (a member function of a class that a walk declares)
