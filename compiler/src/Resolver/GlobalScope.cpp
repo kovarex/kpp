@@ -1648,9 +1648,23 @@ std::vector<const void*> GlobalScope::countingUses(std::vector<const FunctionDec
   return out;
 }
 
+void GlobalScope::Impl::noteCounted()
+{
+  if (std::exchange(countedNoted, true))
+    return;
+  std::vector<const FunctionDecl*> functions;
+  const std::vector<const void*> counting = outer->countingUses(functions);
+  countedBefore.insert(counting.begin(), counting.end());
+}
+
 bool GlobalScope::forgetUses(const std::vector<const void*>& copies)
 {
   std::lock_guard lock(impl->checkerErrorsMutex);
+  if (impl->countedNoted)
+    for (const void* copy : copies)
+      if (!impl->countedBefore.count(copy))
+        impl->usedCopies.erase(copy);
+  impl->constCountedStale = true;
   std::unordered_set<const void*> counted;
   for (const void* copy : impl->wrongCopies())
     if (impl->used(copy))
@@ -4498,6 +4512,8 @@ void GlobalScope::beginRewalk()
   }
   impl->rewalkCopiesStale = false;
   impl->rewalkClosuresStale = false;
+  impl->countedNoted = false;
+  impl->countedBefore.clear();
   impl->rewalking = true;
   impl->forgetDeclaredAnswers(); // (what an edit's walks may change, computed before them)
 }
@@ -4536,6 +4552,8 @@ bool GlobalScope::Impl::checkLateAsked(std::string& why, std::vector<const Decl*
 {
   std::unordered_set<const InstanceRecord*> done;
   std::unordered_set<const Dependencies*> lookedThrough;
+  if (!rewalkAskedLate.empty())
+    noteCounted();
   for (size_t from = 0;;)
   {
     std::vector<LateAsked> asked, through;
@@ -5731,6 +5749,8 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
     return why = "instances read a change and cannot be checked again: " + std::to_string(unrecorded) + " with no record of how they were checked, " +
                  std::to_string(unfinished) + " unfinished (of " + std::to_string(readers.size()) + ")",
            false;
+  if (!drop.empty() || !stale.empty())
+    impl->noteCounted();
   impl->takeOutLate(drop);
   if (dropped)
     *dropped += drop.size();

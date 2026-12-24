@@ -601,7 +601,11 @@ namespace codegen
       std::string before, after;
     };
     std::map<std::string, VariableObject, std::less<>> variableObjects;
-    std::mutex variableValuesMutex; // (the four: emitters take them on every thread)
+    // Those that the texts of an edit's build name as another variable template's or specialization's, or of another type
+    // (Emitter::variableInstanceGlobal: `template<typename T> requires (Shown<T>) i64 WIDTH<T> = 80;` once an edit has made Item
+    // Shown, where `i32 WIDTH = 4;` was the one).
+    std::vector<std::string> objectsOfOthers;
+    std::mutex variableValuesMutex; // (the five: emitters take them on every thread)
     NameKeyMap<std::string> threadLocalInits; // a thread_local global built per thread -> the function building it
     std::vector<NameKeySet> vtablesIn; // per module: the vtables it already has
     // Per module: each of those vtables and descriptors -> the functions whose emission asked the module for it, by the hashes of
@@ -763,6 +767,7 @@ namespace codegen
     NameKeySet barrierDefined; // every name a text defines at the barrier (only with checkBarrier)
     std::vector<size_t> barrierCounts; // per module: its definitions at level 0's barrier
     bool barrierTaken = false;
+    bool rebuilding = false; // an edit's build is under way (rebuildModules)
     // KPP_CHECK_BARRIER (set by run_tests and spec until program pieces are assembled): the check at
     // the end that every name level 0 uses and only a later text defines has a barrier declaration,
     // and that it is its definition's (B's review: test-only until the pieces rely on it).

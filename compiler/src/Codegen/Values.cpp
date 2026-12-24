@@ -1228,10 +1228,25 @@ auto codegen::Emitter::variableInstanceGlobal(VariableDecl* v, const VariableIns
   for (const InstanceDefining& defining : instancesDefining)
     if (defining.key == instance)
       return {name, true, defining.pointer};
+  // (in an edit's build, one that it keeps may be of another variable template or specialization than the one asked for, or of
+  // another type: Shared::objectsOfOthers)
+  auto ofAnother = [&](const Ty* type)
+  {
+    if (!sh.rebuilding)
+      return;
+    std::lock_guard lock(sh.variableValuesMutex);
+    if (auto kept = sh.variableObjects.find(name);
+        kept != sh.variableObjects.end() && (kept->second.source != of.source || (type && kept->second.type != type)))
+      sh.objectsOfOthers.push_back(name);
+  };
   if (globalCache.count(instance))
+  {
+    ofAnother(nullptr);
     return {name, true, reference};
+  }
   if (GlobalAnswer known; sh.finalGlobals.find(instance, known))
   {
+    ofAnother(nullptr);
     threadLocalCache.emplace(known.name, known.threadLocalInit);
     globalCache.emplace(instance, name);
     return {name, true, reference};
@@ -1261,7 +1276,10 @@ auto codegen::Emitter::variableInstanceGlobal(VariableDecl* v, const VariableIns
     std::string before = name + " = linkonce_odr " + (threadLocal ? "thread_local " : "") + (constant ? "constant " : "global ") + llType(type, at) + " ";
     std::string after = ", comdat" + alignSuffix(type, alignment, at) + "\n";
     if (!declaredNames.claim(name))
+    {
+      ofAnother(type);
       return false;
+    }
     append(decls, "$", name.substr(1), " = comdat any\n");
     append(decls, before, text, after);
     if (GlobalScope::recordsDependencies())

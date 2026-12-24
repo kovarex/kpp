@@ -1,0 +1,369 @@
+// spec: a template's instance whose last use an edit takes out may be one that this same edit gives an error (what it calls has another type now): the program has no error, and is built.
+//--- step: both used
+i32 main()
+{
+  std::println("", measured());
+  return 0;
+}
+// expect: 912
+//--- file: items.kpp
+struct Length
+{
+  i32 millimetres = 0;
+};
+struct Plank
+{
+  i32 size = 3;
+
+  i32 level() const { return this.size; }
+};
+struct Board
+{
+  i32 size = 4;
+
+  i32 level() const { return this.size; }
+};
+//--- file: total.kpp
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+template<typename T>
+i32 twice(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += total(t);
+  return sum;
+}
+//--- file: measured.kpp
+i32 measured()
+{
+  return total(Plank()) * 100 + total(Board());
+}
+//--- step: the Board's use taken out, and its level a length
+i32 main()
+{
+  std::println("", measured());
+  return 0;
+}
+// expect: 900
+//--- file: items.kpp
+struct Length
+{
+  i32 millimetres = 0;
+};
+struct Plank
+{
+  i32 size = 3;
+
+  i32 level() const { return this.size; }
+};
+struct Board
+{
+  i32 size = 4;
+
+  Length level() const { return Length{this.size}; }
+};
+//--- file: total.kpp
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+template<typename T>
+i32 twice(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += total(t);
+  return sum;
+}
+//--- file: measured.kpp
+i32 measured()
+{
+  return total(Plank()) * 100;
+}
+//--- step: used again, an error now
+i32 main()
+{
+  std::println("", measured());
+  return 0;
+}
+// error: total.kpp:6: error: no operator+= between int32 and Length (in T = Board)
+//--- file: items.kpp
+struct Length
+{
+  i32 millimetres = 0;
+};
+struct Plank
+{
+  i32 size = 3;
+
+  i32 level() const { return this.size; }
+};
+struct Board
+{
+  i32 size = 4;
+
+  Length level() const { return Length{this.size}; }
+};
+//--- file: total.kpp
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+template<typename T>
+i32 twice(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += total(t);
+  return sum;
+}
+//--- file: measured.kpp
+i32 measured()
+{
+  return total(Plank()) * 100 + total(Board());
+}
+//--- step: the level a number again
+i32 main()
+{
+  std::println("", measured());
+  return 0;
+}
+// expect: 912
+//--- file: items.kpp
+struct Length
+{
+  i32 millimetres = 0;
+};
+struct Plank
+{
+  i32 size = 3;
+
+  i32 level() const { return this.size; }
+};
+struct Board
+{
+  i32 size = 4;
+
+  i32 level() const { return this.size; }
+};
+//--- file: total.kpp
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+template<typename T>
+i32 twice(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += total(t);
+  return sum;
+}
+//--- file: measured.kpp
+i32 measured()
+{
+  return total(Plank()) * 100 + total(Board());
+}
+//--- step: the Board used through twice
+i32 main()
+{
+  std::println("", measured());
+  return 0;
+}
+// expect: 924
+//--- file: items.kpp
+struct Length
+{
+  i32 millimetres = 0;
+};
+struct Plank
+{
+  i32 size = 3;
+
+  i32 level() const { return this.size; }
+};
+struct Board
+{
+  i32 size = 4;
+
+  i32 level() const { return this.size; }
+};
+//--- file: total.kpp
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+template<typename T>
+i32 twice(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += total(t);
+  return sum;
+}
+//--- file: measured.kpp
+i32 measured()
+{
+  return total(Plank()) * 100 + twice(Board());
+}
+//--- step: its use taken out, and its level a length
+i32 main()
+{
+  std::println("", measured());
+  return 0;
+}
+// expect: 1800
+//--- file: items.kpp
+struct Length
+{
+  i32 millimetres = 0;
+};
+struct Plank
+{
+  i32 size = 3;
+
+  i32 level() const { return this.size; }
+};
+struct Board
+{
+  i32 size = 4;
+
+  Length level() const { return Length{this.size}; }
+};
+//--- file: total.kpp
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+template<typename T>
+i32 twice(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += total(t);
+  return sum;
+}
+//--- file: measured.kpp
+i32 measured()
+{
+  return total(Plank()) * 200;
+}
+//--- step: used again through twice, an error
+i32 main()
+{
+  std::println("", measured());
+  return 0;
+}
+// error: total.kpp:6: error: no operator+= between int32 and Length (in T = Board)
+//--- file: items.kpp
+struct Length
+{
+  i32 millimetres = 0;
+};
+struct Plank
+{
+  i32 size = 3;
+
+  i32 level() const { return this.size; }
+};
+struct Board
+{
+  i32 size = 4;
+
+  Length level() const { return Length{this.size}; }
+};
+//--- file: total.kpp
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+template<typename T>
+i32 twice(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += total(t);
+  return sum;
+}
+//--- file: measured.kpp
+i32 measured()
+{
+  return total(Plank()) * 200 + twice(Board());
+}
+//--- step: the level a number again
+i32 main()
+{
+  std::println("", measured());
+  return 0;
+}
+// expect: 1824
+//--- file: items.kpp
+struct Length
+{
+  i32 millimetres = 0;
+};
+struct Plank
+{
+  i32 size = 3;
+
+  i32 level() const { return this.size; }
+};
+struct Board
+{
+  i32 size = 4;
+
+  i32 level() const { return this.size; }
+};
+//--- file: total.kpp
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+template<typename T>
+i32 twice(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += total(t);
+  return sum;
+}
+//--- file: measured.kpp
+i32 measured()
+{
+  return total(Plank()) * 200 + twice(Board());
+}

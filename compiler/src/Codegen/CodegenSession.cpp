@@ -59,6 +59,8 @@ struct CodegenSession
   std::vector<const Ty*> heldByFailed; // what the failed layouts held that went with the last build (forgetFailures)
   std::vector<KeptTables> tablesOfFailed; // and the tables that the modules have of the failed ones
   std::vector<std::string> helpersOfFailed; // the helpers of changed layouts that a build with errors did not make again
+  // The functions that the next round makes in place of kept ones of the same names (Emitter::askedTaken), and all of a build's.
+  std::map<std::string, Instantiation> takenOver, takenOverAll;
 };
 
 void CodegenSessionDeleter::operator()(CodegenSession* session) const
@@ -1211,8 +1213,8 @@ static NameKeyMap<std::string> definedNames(const Shared& sh)
 // definition's recorded layouts), names one of its tables (a constructor stores the vtable's address, a constant object
 // holds it), or is the layout of a class that holds it (a base, a member). Otherwise the class's member functions and its
 // tables would keep each other: the functions named by the tables, the layout used by the functions.
-// failed: the instances whose emission failed, each reached or not as the others; failedAsks: what functions asked for (each: by, name),
-// as the text of one whose emission failed would have named it: a use by the program, or by the instance that it is.
+// failed: the instances whose emission failed, each reached or not as the others; failedAsks: what each function whose emission failed
+// asked for (Emitter::failedRequests), as its text would have named it: a use by the program, or by the instance of failed that it is.
 static std::vector<std::string> unreachedOnDemand(Shared& sh, unsigned threads, bool moduleTexts, const std::vector<const Ty*>& asked = {},
                                                   std::vector<const Ty*>* unusedAsked = nullptr, const std::vector<std::string>& failed = {},
                                                   const std::vector<std::pair<std::string, std::string>>& failedAsks = {})
@@ -3290,7 +3292,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
 
 // The copies of template instances' code by which an error or a warning counts (GlobalScope::countingUses) that nothing the
 // program is made of uses now: no definition, no constant global's data, no function whose emission failed.
-static std::vector<const void*> usesGone(Shared& sh, const std::vector<std::unique_ptr<Emitter>>& emitters)
+// unreached: the functions made on demand that no text reaches in a build with errors, whose definitions stay until the first build
+// without: what they use counts for nothing.
+static std::vector<const void*> usesGone(Shared& sh, const std::vector<std::unique_ptr<Emitter>>& emitters, const NameKeySet& unreached)
 {
   Emitter& e = *emitters[0];
   std::vector<const FunctionDecl*> functions;
@@ -3306,14 +3310,15 @@ static std::vector<const void*> usesGone(Shared& sh, const std::vector<std::uniq
   };
   for (const auto& em : emitters)
     for (const auto& [name, used] : em->failedUses)
-      found(used);
+      if (!unreached.count(name))
+        found(used);
   for (const auto& [name, global] : sh.constantGlobals)
     if (!wanted.empty())
       found(global.ran);
   const uint64_t bits = Shared::listBits(wanted);
   for (unsigned k = 0; k < sh.moduleCount && !wanted.empty(); ++k)
     for (const Shared::Definition& d : sh.definitions[k])
-      if (d.inlinedBits & bits)
+      if (d.inlinedBits & bits && !unreached.count(d.owner))
         found(d.inlined);
   return {wanted.begin(), wanted.end()};
 }
@@ -3380,6 +3385,8 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
   KeptThreadsScope keptThreadsScope; // (over the rounds below and what follows them)
   session.shared->form = form;
   session.droppedInstances.clear();
+  session.takenOver.clear();
+  session.takenOverAll.clear();
   std::vector<std::string> unreached;
   std::vector<const Ty*> unused;
   CodegenResult out = rebuildModules(session, changedBodies, movedLines, movedPositions, replaced, added, removed, changedLayouts, readingLayouts,
@@ -3399,7 +3406,7 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
     unused.clear();
     const size_t emittedAgain = out.emittedAgain;
     const double asked = out.unreachedAsked;
-    dropped += unreachedBefore.size();
+    dropped += unreachedBefore.size() - session.takenOver.size();
     out = rebuildModules(session, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt, assembleModules, unreachedBefore, unreached,
                          unusedBefore, unused);
     out.emittedAgain += emittedAgain;
@@ -3419,7 +3426,8 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
     // (the instances that no text asks for now: what codegen typed for them goes with their definitions)
     std::vector<GlobalScope::TypedInstance> gone;
     for (auto& [name, instance] : session.droppedInstances)
-      if (!session.shared->requested.contains(name))
+      if (auto taken = session.takenOverAll.find(name);
+          !session.shared->requested.contains(name) || (taken != session.takenOverAll.end() && taken->second.f != instance.f))
         gone.push_back(std::move(instance));
     session.emitters[0]->global.dropTypedInstances(gone);
   }
@@ -3555,6 +3563,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   }
   session.usable = false; // until this rebuild is done: one that fails leaves the session to a build from scratch
   Shared& sh = *session.shared;
+  Restore<bool> rebuildingRestore(sh.rebuilding);
+  sh.rebuilding = true;
+  sh.objectsOfOthers.clear();
+  const std::map<std::string, Instantiation> takenOver = std::exchange(session.takenOver, {}); // (among unreached: dropped, and made of these)
   ++sh.debugGeneration; // (--debug-info's types are made again as this build names them)
   sh.debugGlobalsRemade.clear();
   std::vector<std::unique_ptr<Emitter>>& emitters = session.emitters;
@@ -3726,10 +3738,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // (Not one whose error was a layout that could not be made: that layout went with that build, forgetFailures, and is made anew.)
   std::vector<std::string> erroredBefore;
   const NameKeySet layoutErrorsBefore = std::exchange(sh.layoutErrors, {});
-  // What the functions emitted now ask for (as each level is collected, below: the first request of a name in an emitter's
-  // level): an instance whose emission fails may be one that no text reaches now, unless a program function asks for it (the
-  // failed instances asked about with the functions made on demand, below).
-  std::vector<std::pair<std::string, std::string>> askedNow; // (by, instance)
+  // What the program's functions emitted now ask for (level 0, below): an instance whose emission fails may be one that no text
+  // reaches now, unless one of them asks for it (the failed instances asked about with the functions made on demand, below).
+  NameKeySet askedByProgram;
   const bool hadErrors = !sh.erroring.empty() || !sh.erroringInstances.empty();
   // The instances (below, once the level items are gathered: their emission is a level's item, as it was).
   std::map<std::string, Instantiation> erroredInstances(sh.erroringInstances.begin(), sh.erroringInstances.end());
@@ -4457,6 +4468,32 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       }
       sh.privateCopies.erase(copy);
     }
+  // The local classes of an overload whose place another one takes (takenOver), or of its last emission, which failed, go too:
+  // whatever named it asks for the other one now, and one emitted anew after a later edit is a new copy, whose classes are new.
+  if (!takenOver.empty())
+  {
+    auto typesOf = [&](const Instantiation& i)
+    {
+      if (const FunctionDecl* body = e.global.madeInstanceBody({i.f, i.args, i.classTy}); body && declaresTypes(body))
+      {
+        goneBodies.insert(body);
+        oldCopies = true;
+      }
+    };
+    std::vector<char> homes(sh.moduleCount, 0);
+    for (const auto& [name, item] : takenOver)
+    {
+      if (auto failed = erroredInstances.find(name); failed != erroredInstances.end())
+        typesOf(failed->second);
+      if (auto home = sh.definedIn.find(name); home != sh.definedIn.end() && home->second < sh.moduleCount)
+        homes[home->second] = 1;
+    }
+    for (unsigned k = 0; k < sh.moduleCount; ++k)
+      if (homes[k])
+        for (const Shared::Definition& d : sh.definitions[k])
+          if (d.emitted && takenOver.count(d.name))
+            typesOf(*d.emitted);
+  }
   using GoneDecls = std::unordered_map<const Decl*, bool>; // (each declaration's verdict, once taken)
   auto goneDeclOf = [&](const Decl* d, GoneDecls& known)
   {
@@ -5232,7 +5269,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       lostGlobals.insert(std::string(name));
   };
   // (the rebuild that drops what the one before it left unreached: whether it drops more than those and what they own)
-  const NameKeySet unreachedNames(unreached.begin(), unreached.end());
+  NameKeySet unreachedNames(unreached.begin(), unreached.end());
+  for (const auto& [name, item] : takenOver)
+    unreachedNames.erase(name); // (its text was reached, and what that named may be named no more)
   bool droppedBeyond = false;
   oldClosureIn.clear(); // (the verdicts with the owners as they are now: the made-trivial callers' above too)
   // The thunks of old closures (Shared::thunkClosures): each its own owner, made once by the first use that converts its closure
@@ -5427,6 +5466,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       {
         return releasedNames.count(item.name.empty() ? e.functionName(item.f, item.args, item.classTy) : item.name) != 0;
       });
+  for (const auto& [name, item] : takenOver)
+    if (sh.requested.claim(name))
+      holding[item.depth].push_back(item);
   // --debug-info: a class whose layout goes below (one that nothing uses any more, or made for an old closure) has no definition
   // in a build from scratch, where homeDebugClasses defines the classes that are laid out: its debug definition goes with the
   // layout, and its home module is assembled again without it. Until 2026-11-25 it stayed: a class that an edit stopped using
@@ -6024,6 +6066,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     em->failedFunctions.clear();
     em->failedUses.clear();
     em->failedAt.clear();
+    em->failedRequests.clear();
     em->erroring.clear();
     em->erroringInstances.clear();
     em->shownInstances.clear();
@@ -6189,12 +6232,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // uses it first, as the build decided it level by level).
   std::set<std::vector<const void*>> assertsChecked; // (LayoutStaticAssert::key)
   size_t assertRounds = 0;
-  auto noteAsked = [&]
-  {
-    for (auto& em : emitters)
-      for (const auto& [name, r] : em->levelRequests)
-        askedNow.push_back({r.by, name});
-  };
   const size_t startupsKept = sh.startups.size();
   for (unsigned depth = 0;; ++depth)
   {
@@ -6233,7 +6270,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         }
       if (!checked)
         break;
-      noteAsked();
       collectNextLevel(emitters, level);
       continue;
     }
@@ -6245,6 +6281,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         emitInstantiation(*emitters[i], level[k]);
     };
     onThreads(level.size() < 64 ? 1u : session.threads, work);
+    if (depth == 0)
+      for (auto& em : emitters)
+        for (const auto& [name, request] : em->levelRequests)
+          askedByProgram.insert(name);
     if (depth == 0)
       for (VariableDecl* v : startupGlobals)
         emitters[0]->emitStartupGlobal(v);
@@ -6336,7 +6376,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         }
         ++out.emittedAgain;
       }
-    noteAsked();
     collectNextLevel(emitters, level);
   }
   gatherProgramFunctions(sh, emitters);
@@ -6451,6 +6490,52 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         out.declined = "the function " + name + " is used, but no definition of it was found";
         return out;
       }
+  // What the texts emitted now ask for under a name that was taken (Emitter::askedTaken): one whose kept definition is of another
+  // function, an overload that the arguments took before the edit, is dropped and made of the function asked for, by a rebuild of its
+  // own (rebuildLLVM). Until 2026-12-23 the program went on with the other overload, SILENT: `i32 toText() const` put in Item, where
+  // `textOf(const T& t) requires (requires { t.toText(); })` stands beside `textOf(const T& t)` (spec
+  // kpp/server_overload_that_an_edit_has_taken_instead_of_another_of_its_name).
+  std::vector<std::string> takenOverNow;
+  std::map<std::string, Instantiation> askedTaken; // (each of its first requester by name, as collectNextLevel has it)
+  for (auto& em : emitters)
+  {
+    for (Instantiation& item : em->askedTaken)
+      if (auto [it, isNew] = askedTaken.try_emplace(item.name, item); !isNew && item.requestedBy < it->second.requestedBy)
+        it->second = std::move(item);
+    em->askedTaken.clear();
+  }
+  {
+    std::vector<std::unordered_map<std::string_view, const Instantiation*>> byModule(sh.moduleCount);
+    std::vector<std::vector<const Instantiation*>> others(sh.moduleCount + 1);
+    for (const auto& [name, item] : askedTaken)
+    {
+      if (auto home = sh.definedIn.find(name); home != sh.definedIn.end() && home->second < sh.moduleCount)
+        byModule[home->second].emplace(name, &item);
+      // (one that failed when it was emitted again, `toText()` taken out of Item: its errors are no more the program's)
+      if (std::any_of(emitters.begin(), emitters.end(), [&, &name = name, &item = item](const std::unique_ptr<Emitter>& em)
+          {
+            auto failed = em->erroringInstances.find(name);
+            return failed != em->erroringInstances.end() && failed->second.f != item.f;
+          }))
+        others.back().push_back(&item);
+    }
+    onParts(sh.moduleCount, [&](size_t k)
+    {
+      if (!byModule[k].empty())
+        for (const Shared::Definition& d : sh.definitions[k])
+          if (d.emitted)
+            if (auto item = byModule[k].find(d.name); item != byModule[k].end() && d.emitted->f != item->second->f)
+              others[k].push_back(item->second);
+    });
+    for (const std::vector<const Instantiation*>& items : others)
+      for (const Instantiation* item : items)
+      {
+        session.takenOver.insert_or_assign(item->name, *item);
+        session.takenOverAll.insert_or_assign(item->name, *item);
+      }
+    for (const auto& [name, item] : session.takenOver)
+      takenOverNow.push_back(name);
+  }
   // The functions made on demand that the dropped texts named: one that the texts emitted now do not name may be named by no
   // text any more (the edit took out its last call), and a build from scratch does not make such a function. Whether some
   // text still reaches it is asked of every text (unreachedOnDemand: a pass over the program's definitions, so only when a
@@ -6613,6 +6698,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   }
   std::set<std::string> globalsUnnamed;     // (those of Shared::globalsGone that this build found named by no text)
   std::vector<std::string> startupsUnnamed; // (the functions that build or destroy one that no other text names: the next rebuild drops them)
+  NameKeySet unreachedBeside;               // (in a build with errors: the functions made on demand that no text reaches)
   if (!lost.empty() || sh.onDemandUnchecked || !lostLayouts.empty() || !sh.helpersUnchecked.empty() || !lostGlobals.empty() ||
       !sh.globalsUnchecked.empty() || !erroredInstances.empty())
   {
@@ -6931,17 +7017,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     // away (main's call takes an overload added since, or fails before it now), and a build from scratch does not make it. A
     // build with errors asks it of the instances whose emission failed that no program function asked for now, and runs codegen
     // in full when one is not reached (the functions that failed have no text, and were all emitted again: what they asked for
-    // counts as what it would name). Until 2026-12-13 the server's build failed with the error of an instance nothing used, and
-    // gave an instance's errors that a build from scratch, whose main fails before asking for it, does not. Until 2026-12-24 it
-    // asked only when a function that has a definition had lost a naming, which an instance that failed has none of:
-    // `total(Bad())` made `total(Good())`, the error in total's body, went on failing the build
+    // counts as what it would name, Emitter::failedRequests). Until 2026-12-13 the server's build failed with the error of an
+    // instance nothing used, and gave an instance's errors that a build from scratch, whose main fails before asking for it, does
+    // not. Until 2026-12-24 it asked only when a function that has a definition had lost a naming, which an instance that failed
+    // has none of: `total(Bad())` made `total(Good())`, the error in total's body, went on failing the build
     // (kpp/server_error_in_an_instance_goes_when_its_call_is_corrected).
     if (failing)
     {
-      NameKeySet askedByProgram;
-      for (const auto& [by, name] : askedNow)
-        if (sh.programOwned(by))
-          askedByProgram.insert(name);
       std::vector<std::string> failedInstances;
       for (auto& em : emitters)
         for (const auto& [name, inst] : em->erroringInstances)
@@ -6951,9 +7033,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       failedInstances.erase(std::unique(failedInstances.begin(), failedInstances.end()), failedInstances.end());
       std::vector<const Ty*> unusedLayouts; // (a virtual function of a class instance that nothing uses now: its tables alone name it)
       NameKeySet failedReleased;
+      std::vector<std::pair<std::string, std::string>> failedAsks;
+      for (auto& em : emitters)
+        failedAsks.insert(failedAsks.end(), em->failedRequests.begin(), em->failedRequests.end());
       if (!failedInstances.empty())
         for (const std::string& name : unreachedOnDemand(sh, session.threads, false, std::vector<const Ty*>(lostLayouts.begin(), lostLayouts.end()),
-                                                         &unusedLayouts, failedInstances, askedNow))
+                                                         &unusedLayouts, failedInstances, failedAsks))
+        {
+          unreachedBeside.insert(name);
           if (std::binary_search(failedInstances.begin(), failedInstances.end(), name))
           {
             if (std::any_of(emitters.begin(), emitters.end(), [&](const std::unique_ptr<Emitter>& em) { return em->shownInstances.count(name) != 0; }))
@@ -6963,9 +7050,24 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
             }
             failedReleased.insert(name);
           }
+        }
+      // (Nothing else failed: the checker took what it reported back with the instances' last use, the program has no error, and this
+      // build is to write it. `total(Good()) + total(Bad())` made `total(Good())` by the edit that gives what total asks of Bad another
+      // type: spec kpp/server_instance_that_goes_with_its_last_use_may_fail_in_the_same_edit.)
+      if (!failedReleased.empty() && std::none_of(emitters.begin(), emitters.end(), [&](const std::unique_ptr<Emitter>& em)
+          {
+            return em->unattributedErrors || !em->erroring.empty() ||
+                   std::any_of(em->erroringInstances.begin(), em->erroringInstances.end(), [&](const auto& entry) { return !failedReleased.count(entry.first); });
+          }))
+      {
+        out.declined = "the instance with an error " + *std::find_if(failedInstances.begin(), failedInstances.end(), [&](const std::string& name) { return failedReleased.count(name) != 0; }) +
+                       " is one no text reaches now";
+        return out;
+      }
       // (Its errors follow from ones that the checker reported, and none is shown: it goes, and the functions that fail with it ask for
       // it again when they are emitted again. One that a kept text names, which none of those asks for then, is emitted again itself:
-      // `std::DefaultDelete<Square>::operator()`, in the destructor of a std::UniquePtr<Square> whose Square cannot be laid out.)
+      // `std::DefaultDelete<Square>::operator()`, in the destructor of a std::UniquePtr<Square> whose Square cannot be laid out. What the
+      // checker found in it, or in the code of any other that nothing reaches, counts no more: usesGone, below.)
       if (!failedReleased.empty())
       {
         std::vector<std::vector<std::string>> named(sh.moduleCount);
@@ -7000,6 +7102,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       }
     }
   }
+  unreachedNow.insert(unreachedNow.end(), takenOverNow.begin(), takenOverNow.end());
   // --debug-info: a class's definition lists the member functions a definition names (Shared::DebugTypeText::hasCode,
   // Emitter::debugMethodWithCode). The definitions dropped and the ones emitted now say which member functions lost theirs and
   // which got one (each names its declaration, `declaration: !T` and its key, in its class, `scope: !T`): their classes are
@@ -7093,6 +7196,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // An error, or a first use that added to the shared declarations (in every module): from scratch.
   // What it was goes to the server's log (the first one, cut).
   auto cut = [](const std::string& text) { return text.substr(0, std::min(text.find('\n'), size_t(240))); };
+  if (!sh.objectsOfOthers.empty())
+  {
+    out.declined = "the variable template's object " + *std::min_element(sh.objectsOfOthers.begin(), sh.objectsOfOthers.end()) + ", which is of another specialization now";
+    return out;
+  }
   // The variable templates' objects (Shared::variableObjects) whose values the resolver forgot or changed (valuesChanged, above),
   // each made again with its value computed again, now with the code generator's hooks (a layout dropped above is laid out
   // again as the value measures it, its type line taking the old one's place below): one whose definition is another now takes
@@ -7356,7 +7464,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // program is made of now; where one counts no more, codegen in full tells: no error goes by an edit's build alone. (Until
   // 2026-12-24 what an earlier build had used counted for as long as the session stood: a server went on refusing a program
   // whose wrong value no code read any more, spec kpp/server_instance_s_error_goes_with_its_last_use.)
-  if (std::vector<const void*> gone = usesGone(sh, emitters); !gone.empty() && !e.global.forgetUses(gone))
+  if (std::vector<const void*> gone = usesGone(sh, emitters, unreachedBeside); !gone.empty() && !e.global.forgetUses(gone))
   {
     out.declined = "an error or a warning in an instance that no code uses now";
     return out;

@@ -591,8 +591,11 @@ a global made on demand (a static member of a class template's instance, a varia
 functions that build and destroy it. One made for an edited function's lambda (`FunctionOnHeap<closure>::operations`)
 goes with the old closure, and the first use of the new closure's, which has the same name, makes it anew. So does an
 instance whose template argument is a function that the edit gave another signature (`applied<&twice>`), whose name
-spells the argument alike. What the emission adds to the shared declarations, which every module takes its share of
-(the first use of such a global, of a string that one names, of a C function or of a type, the type of a closure that
+spells the argument alike. Overloads that differ in a constraint or in their result alone have one name for the same
+arguments (`textOf<Item>`): each use of a name notes which function it takes, and where that is another one than the
+definition's (`toText()` put in Item, and the call takes the overload that requires it) the definition is made again
+as that function's. What the emission adds to the shared declarations, which every module takes its share of (the
+first use of such a global, of a string that one names, of a C function or of a type, the type of a closure that
 captures other variables now), goes into their text where a build from scratch has it, and the modules that define it
 or hold what changed are assembled again. Then it assembles again only the modules whose definitions changed, and the
 back end compiles only those whose text is new. A field's address is its offset in bytes (`getelementptr inbounds i8,
@@ -676,10 +679,11 @@ function's), or the rebuild declines a change it cannot follow alone (a member f
 lambda that can be a virtual function's slot (not static, a constructor or a member function template's instance) of a
 polymorphic class whose layout stays, as its vtable names it, a class an edit took out and made again under its name
 whose exception type information was made (thrown or caught, or a pointer to it: the handlers read its public bases
-there), an error's note at a statement an edit replaced, an instance with an error that no text reaches now, an error
-or a warning in an instance's copy that nothing uses now, a function whose definition an edit took out while its
-declaration stays and that a text still calls, a lambda's closure kept with the body it is written in whose captures
-are of other types now, its own type the same (`[v = this.reading]` once the member is an i64), a `--coverage` build).
+there), an error's note at a statement an edit replaced, an object of a variable template that takes another
+specialization now, an instance with an error that no text reaches now, an error or a warning in an instance's copy
+that nothing uses now, a function whose definition an edit took out while its declaration stays and that a text still
+calls, a lambda's closure kept with the body it is written in whose captures are of other types now, its own type the
+same (`[v = this.reading]` once the member is an i64), a `--coverage` build).
 
 Either way it lays out what a build from scratch lays out. Codegen lays out each type whose size, alignment or member
 offset a constant it evaluates takes (a class template instance's layout asks for its vtable's functions, and

@@ -978,6 +978,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
     emittingNow = {original, args, classTy, currentModule, currentRequestedBy, nameOverride, currentDepth, currentRequestedByContext, currentChain};
     positionsNow.clear();
     layoutsNow.clear();
+    requestsNow.clear();
     // One of the program's own functions (a level-0 item): what it owns goes in its module's
     // program piece (Shared::splitPieces).
     if (sh.splitPieces && currentDepth == 0 && currentRequestedBy.empty() && args.empty() && !classTy && nameOverride.empty() &&
@@ -1280,6 +1281,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
   {
     failed(currentFunctionName);
     failedAt[currentFunctionName] = writtenName(original) + " at " + programLocationOf(original, original->file); // what --stub-missing's stub says
+    noteFailedRequests(owner);
   }
   currentArgs = nullptr;
   currentClassTy = nullptr;
@@ -1484,6 +1486,7 @@ auto codegen::Emitter::emitStartupGlobal(VariableDecl* v, const Ty* classTy) -> 
   currentRequestedByContext.clear();
   currentChain.reset();
   currentFile = v->file; // its errors point at its declaration
+  requestsNow.clear();
   try
   {
     if (specializesVariableTemplate(v))
@@ -1493,6 +1496,7 @@ auto codegen::Emitter::emitStartupGlobal(VariableDecl* v, const Ty* classTy) -> 
   }
   catch (Unsupported&)
   {
+    noteFailedRequests(currentFunctionName);
   }
   currentFunctionName.clear();
   currentFile = nullptr;

@@ -12,10 +12,22 @@
     // in every run, where the first to ask depends on timing. Every request counts, cached or not.
     NameKeyMap<Request> levelRequests;
     void noteRequest(const std::string& name);
+    // In an edit's build (Shared::rebuilding): what the function being emitted asked for so far; and what each function whose emission
+    // failed had asked for, by its name, as its text would have named it: which failed instances the program reaches (unreachedOnDemand).
+    std::vector<std::string> requestsNow;
+    std::vector<std::pair<std::string, std::string>> failedRequests;
+    void noteFailedRequests(const std::string& by);
     bool lastUseInstantiates = false; // the last useFunctionOnce asked for an instantiation
 
     // Asks for the instantiation `name`: true for the first request, which queues it.
     bool claimInstantiation(const std::string& name);
+
+    // In an edit's build (Shared::rebuilding), the instantiations asked for whose names were taken, mostly by a definition that
+    // the build keeps. One that is another function's now, an overload that the arguments took before the edit (`textOf(const T&)
+    // requires (Shown<T>)` and `textOf(const T&)` differ in no part of their names), is made again from the one asked for
+    // (rebuildModules).
+    std::vector<Instantiation> askedTaken;
+    void noteTaken(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy, const std::string& name, std::string spelled = {});
 
     // An instantiation whose chain of requests is longer than the limit is an error, reported
     // instead of emitting it (with its requester as the level settled it, the same in every run).
@@ -36,10 +48,10 @@
     // instantiations. Returns its IR name.
     struct UsedFunction
     {
-      std::string other;  // the name, when it is not the key's text (the key's, as it mostly is, is not kept twice)
-      bool instantiation; // asked for as an instantiation: each use is a request (noteRequest)
-      bool named;         // other is the name
-      std::string_view name(std::string_view key) const { return named ? std::string_view(this->other) : key; }
+      std::unique_ptr<const std::string> other; // the name, when it is not the key's text (the key's, as it mostly is, is not kept twice)
+      const FunctionDecl* asked = nullptr;      // the function it was last asked for
+      bool instantiation = false;               // asked for as an instantiation: each use is a request (noteRequest)
+      std::string_view name(std::string_view key) const { return this->other ? std::string_view(*this->other) : key; }
     };
     // What useFunction answered this emitter (its shared part done), keyed by a view of functionNames' value: never erased
     // while this emitter lives.

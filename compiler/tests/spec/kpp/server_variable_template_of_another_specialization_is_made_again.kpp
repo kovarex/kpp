@@ -1,0 +1,70 @@
+// spec: a variable template's object is made again when an edit has its argument take another specialization, whose type and value are
+// others. Until 2026-12-23 it stayed as it was, a 32-bit 4 read as the 64-bit 80 of the specialization: silently wrong code.
+//--- step: the program
+i32 main()
+{
+  std::println("", widthOf(Item()), " ", placeOf(Item()));
+  return 0;
+}
+// expect: 44 4
+//--- file: item.kpp
+struct Item
+{
+  i32 value = 3;
+};
+//--- file: width.kpp
+template<typename T>
+i32 WIDTH = 4;
+template<typename T>
+requires (requires (const T& t) { t.toText(); })
+i64 WIDTH<T> = 80;
+//--- file: calls.kpp
+i32 widthOf(const Item& item) { (void)item; return i32(WIDTH<Item>) * 10 + i32(sizeof(WIDTH<Item>)); }
+template<typename T>
+i32 placeOf(const T& t) { const auto* at = &WIDTH<T>; (void)t; return i32(*at); }
+//--- step: the function that the requirement asks for
+i32 main()
+{
+  std::println("", widthOf(Item()), " ", placeOf(Item()));
+  return 0;
+}
+// expect: 808 80
+//--- file: item.kpp
+struct Item
+{
+  i32 toText() const { return 80; }
+
+  i32 value = 3;
+};
+//--- file: width.kpp
+template<typename T>
+i32 WIDTH = 4;
+template<typename T>
+requires (requires (const T& t) { t.toText(); })
+i64 WIDTH<T> = 80;
+//--- file: calls.kpp
+i32 widthOf(const Item& item) { (void)item; return i32(WIDTH<Item>) * 10 + i32(sizeof(WIDTH<Item>)); }
+template<typename T>
+i32 placeOf(const T& t) { const auto* at = &WIDTH<T>; (void)t; return i32(*at); }
+//--- step: as it was
+i32 main()
+{
+  std::println("", widthOf(Item()), " ", placeOf(Item()));
+  return 0;
+}
+// expect: 44 4
+//--- file: item.kpp
+struct Item
+{
+  i32 value = 3;
+};
+//--- file: width.kpp
+template<typename T>
+i32 WIDTH = 4;
+template<typename T>
+requires (requires (const T& t) { t.toText(); })
+i64 WIDTH<T> = 80;
+//--- file: calls.kpp
+i32 widthOf(const Item& item) { (void)item; return i32(WIDTH<Item>) * 10 + i32(sizeof(WIDTH<Item>)); }
+template<typename T>
+i32 placeOf(const T& t) { const auto* at = &WIDTH<T>; (void)t; return i32(*at); }

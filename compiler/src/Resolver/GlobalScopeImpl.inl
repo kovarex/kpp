@@ -388,8 +388,13 @@
   void moveConstRuns(const std::unordered_map<const void*, const void*>& copies)
   {
     for (const auto& [before, now] : copies)
-      if (usedCopies.contains(before))
-        usedCopies.insert(now);
+    {
+      if (!usedCopies.contains(before))
+        continue;
+      usedCopies.insert(now);
+      if (countedBefore.count(before))
+        countedBefore.insert(now);
+    }
     std::unique_lock lock(constRanMutex);
     for (const auto& [before, now] : copies)
       if (auto ran = constRanPlain.extract(before); !ran.empty())
@@ -413,6 +418,12 @@
     }
     constCountedStale = true;
   }
+  // (under checkerErrorsMutex) The copies by whose use an error or a warning counted before the edit that is being built, taken by its
+  // first check again of an instance (noteCounted), with those that have taken their places since (moveConstRuns): what any other copy
+  // has wrong is new, so no error goes where no code uses it (forgetUses).
+  std::unordered_set<const void*> countedBefore;
+  bool countedNoted = false;
+  void noteCounted();
   // The copies an instance had: a compile server's edit checks one again with a new copy (recheckInstancesOf). Each copy's first one,
   // and a first one's copy as it is now. What an evaluation ran is the instance, whichever copy it had then: the notes above and the
   // uses of an answer kept (replayUses) name the older one, and the errors are the current one's. Until 2026-12-22 a static_assert

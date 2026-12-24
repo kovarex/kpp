@@ -1,0 +1,74 @@
+// spec: an error in an instance, `totalOf<Part>`, that a function with an error of its own asked for goes once that function is right again and asks for another instance. Until 2026-12-24 it stayed, and the build failed, until a build from scratch.
+//--- step: the program
+i32 main()
+{
+  std::println("", area());
+  return 0;
+}
+// expect: 5
+//--- file: item.kpp
+struct Part
+{
+  i32 value = 1;
+};
+struct Item
+{
+  static i32 made() { return 1; }
+
+  i32 value = 3;
+};
+//--- file: area.kpp
+template<typename T>
+i32 totalOf(const T& t) { return i32(t + 1); }
+template<typename T>
+i32 areaOf(const T& item) { return totalOf(T::made()) + item.value; }
+i32 area() { return areaOf(Item()); }
+//--- step: a function gives a Part, which has no `+`, and a member has another name
+i32 main()
+{
+  std::println("", area());
+  return 0;
+}
+// error: area.kpp:2: error: no operator+ between const Part and int32 (in T = Part)
+// error: area.kpp:4: error: Item has no member 'value' (in T = Item)
+//--- file: item.kpp
+struct Part
+{
+  i32 value = 1;
+};
+struct Item
+{
+  static Part made() { return Part(); }
+
+  i32 level = 3;
+};
+//--- file: area.kpp
+template<typename T>
+i32 totalOf(const T& t) { return i32(t + 1); }
+template<typename T>
+i32 areaOf(const T& item) { return totalOf(T::made()) + item.value; }
+i32 area() { return areaOf(Item()); }
+//--- step: and back
+i32 main()
+{
+  std::println("", area());
+  return 0;
+}
+// expect: 5
+//--- file: item.kpp
+struct Part
+{
+  i32 value = 1;
+};
+struct Item
+{
+  static i32 made() { return 1; }
+
+  i32 value = 3;
+};
+//--- file: area.kpp
+template<typename T>
+i32 totalOf(const T& t) { return i32(t + 1); }
+template<typename T>
+i32 areaOf(const T& item) { return totalOf(T::made()) + item.value; }
+i32 area() { return areaOf(Item()); }

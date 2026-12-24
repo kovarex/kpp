@@ -7,8 +7,17 @@
 #include <set>
 #include "Emitter.hpp"
 
+auto codegen::Emitter::noteFailedRequests(const std::string& by) -> void
+{
+  for (std::string& name : requestsNow)
+    failedRequests.push_back({by, std::move(name)});
+  requestsNow.clear();
+}
+
 auto codegen::Emitter::noteRequest(const std::string& name) -> void
 {
+  if (sh.rebuilding)
+    requestsNow.push_back(name);
   auto [it, first] = levelRequests.try_emplace(name);
   if (!first && !(currentFunctionName < it->second.by))
     return;
@@ -111,6 +120,12 @@ auto codegen::Emitter::unknownArgument(const Ty* t, int depth) -> std::string
              (p && p->isType ? " is a type the compiler could not resolve" : " is a constant the compiler could not evaluate");
     }
   return {};
+}
+
+auto codegen::Emitter::noteTaken(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy, const std::string& name, std::string spelled) -> void
+{
+  askedTaken.push_back({f, args, classTy, moduleCount <= 1 ? 0 : sh.homeModule(name), currentFunctionName, name, currentDepth + 1, currentContext,
+                        nullptr, std::move(spelled)});
 }
 
 auto codegen::Emitter::notAnInstance(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy) -> std::string
@@ -295,7 +310,9 @@ auto codegen::Emitter::useFunction(FunctionDecl* f, const TemplateArgs& args, co
                         "setjmp takes there as a hidden argument (design.md 5, \"setjmp\")");
   }
   std::string_view key = functionName(f, args, classTy);
-  if (auto mine = usedFunctions.find(key); mine != usedFunctions.end())
+  // (in an edit's build a name asked for as another function's than before, an overload that the edit has taken, is asked for anew: noteTaken)
+  if (auto mine = usedFunctions.find(key);
+      mine != usedFunctions.end() && (mine->second.asked == f || !sh.rebuilding || !mine->second.instantiation))
   {
     std::string name(mine->second.name(key));
     if (mine->second.instantiation)
@@ -308,10 +325,7 @@ auto codegen::Emitter::useFunction(FunctionDecl* f, const TemplateArgs& args, co
     unsupported(at ? at : f, "emitting " + why);
   lastUseInstantiates = false;
   std::string name = useFunctionOnce(f, args, classTy, at);
-  if (name == key)
-    usedFunctions.emplace(key, UsedFunction{{}, lastUseInstantiates, false});
-  else
-    usedFunctions.emplace(key, UsedFunction{name, lastUseInstantiates, true});
+  usedFunctions[key] = UsedFunction{name == key ? nullptr : std::make_unique<const std::string>(name), f, lastUseInstantiates};
   return name;
 }
 
@@ -374,23 +388,33 @@ auto codegen::Emitter::useFunctionOnce(FunctionDecl* f, const TemplateArgs& args
     // slot or a function pointer wants a real function; calls inline the body).
     if (claimInstantiation(name))
       queueInstantiation(f, args, classTy, name);
+    else if (sh.rebuilding)
+      noteTaken(f, args, classTy, name);
     return name;
   }
   if (def->body && templated)
   {
-    if (claimInstantiation(name))
+    if (const bool first = claimInstantiation(name); first || sh.rebuilding)
     {
       // (one defined out of its class: its debug name in the debugger's spelling made from the declaration, as name is)
       std::string spelled = def != f && sh.debugInfo && debuggerSpellingDiffers(name) ? debuggerFunctionName(f, args, classTy) : std::string();
-      queueInstantiation(def, definitionArguments(f, def, args), classTy, name, std::move(spelled));
+      if (first)
+        queueInstantiation(def, definitionArguments(f, def, args), classTy, name, std::move(spelled));
+      else
+        noteTaken(def, definitionArguments(f, def, args), classTy, name, std::move(spelled));
     }
     return name;
   }
   if (def->body && !(def->file && def->file->isImported))
   {
     // Defined by the main pass, except a local class's member, which is emitted when used.
-    if (Decl* owner = global.owningClass(def); owner && declaredInFunction(owner) && claimInstantiation(name))
-      queueInstantiation(def, args, classTy, name);
+    if (Decl* owner = global.owningClass(def); owner && declaredInFunction(owner))
+    {
+      if (claimInstantiation(name))
+        queueInstantiation(def, args, classTy, name);
+      else if (sh.rebuilding)
+        noteTaken(def, args, classTy, name);
+    }
     return name;
   }
   if (def->body && def->file && def->file->isImported && isCFunction(def) && !(def->flags & DF_Variadic))
