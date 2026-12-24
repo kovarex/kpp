@@ -623,17 +623,19 @@ public:
   // The compile server's body edit (docs/compile-speed.md, "What an edit builds again"): a file whose function bodies
   // alone changed is walked again in the kept program. resolveDone: what is instantiated from now
   // on is codegen's. beginRewalk/endRewalk around the new walk: endRewalk is false, with why, when
-  // the walk asked for an instance that codegen had typed for itself, unchecked (a resolve from scratch checks it), or a
+  // the walk asked for an instance that codegen had made and that has an error, or a
   // `for constexpr`'s copies of its body are for another number of elements than its list has now. An instance that codegen
   // alone had asked for and that was checked then, or the copy of a constant that the evaluator read, is one of the walk's
-  // from there on, counted with those it made (rewalkCounts). forgetWalks: the file's walks' recorded reads, before they
+  // from there on, counted with those it made (rewalkCounts); so is one that codegen had typed for itself, unchecked, which
+  // endRewalk checks as a resolve from scratch does: instancesOf and droppedClasses, as recheckInstancesOf's, of those whose
+  // copies declare something of their own. forgetWalks: the file's walks' recorded reads, before they
   // are walked again. instancesWalksUse: the instances the file's walks requested.
   void resolveDone();
   // --unused-field-checks: after a build's walks (a compile server's walk of an edit too), a private data member of a
   // class definition that no walk unit named (Walker::recordFieldNames) is an error; the last report's errors go first.
   void reportUnusedFields(const std::vector<std::unique_ptr<ParsedFile>>& files);
   void beginRewalk();
-  bool endRewalk(std::string& why);
+  bool endRewalk(std::string& why, std::vector<const Decl*>& instancesOf, std::vector<const Ty*>& droppedClasses);
   void forgetWalks(const ParsedFile& file);
   std::vector<const void*> instancesWalksUse(const ParsedFile& file);
   // One function's walk, for a compile server's edit of its body alone (BodyGraft.cpp): whether its file's walk noted where it

@@ -3552,7 +3552,12 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   for (size_t n = 0; n < typedByWalk.size(); ++n)
     typesSame = typesSame && global.typeOfDecl(const_cast<Decl*>(typedByWalk[n])) == typesBefore[n];
   std::string rewalkWhy;
-  bool walkedSame = global.endRewalk(rewalkWhy);
+  std::vector<const Decl*> instancesOfAsked; // (those that codegen had typed for itself and the walks asked for)
+  bool walkedSame = global.endRewalk(rewalkWhy, instancesOfAsked, kept.droppedClasses);
+  for (const Decl* d : instancesOfAsked)
+    if (std::find(kept.instancesOf.begin(), kept.instancesOf.end(), d) == kept.instancesOf.end())
+      kept.instancesOf.push_back(d);
+  std::stable_sort(kept.instancesOf.begin(), kept.instancesOf.end(), inFileOrder);
   // A walk's or an instance check's decision made anew that a declared type or the evaluator's run read without a lookup of
   // its own (GlobalScope::Decisions): what read it may hold the old one's answer.
   std::string decidedWhy;

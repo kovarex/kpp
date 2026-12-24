@@ -1444,7 +1444,9 @@
   std::vector<const InstanceRecord*> rewalkRecords;
   std::vector<const Instantiation*> rewalkClasses;
   // The instances that codegen alone had made and that a rewalk asked for, a function's with where it did, as the request of a new one
-  // would say it (FunctionInstanceTask): the resolve's from the rewalk's end on (takeLateAsked).
+  // would say it (FunctionInstanceTask): the resolve's from the rewalk's end on (takeLateAsked). One that codegen typed for itself,
+  // unchecked (typedUnchecked), with what its check takes (checkLateAsked): a function instance's task, or the class instance whose member
+  // it is and the walk's depth.
   struct LateAsked
   {
     InstanceRecord* record = nullptr;
@@ -1453,13 +1455,29 @@
     uint32_t requestToken = UINT32_MAX;
     const ParsedFile* rootFile = nullptr;
     uint32_t rootToken = UINT32_MAX;
+    std::shared_ptr<const FunctionInstanceTask> task;
+    const Ty* memberOf = nullptr;
+    int depth = 0;
   };
+  static bool earlierAsked(const LateAsked& a, const LateAsked& b) // by the files' order
+  {
+    auto place = [](const LateAsked& l)
+    {
+      return std::tuple(l.rootFile ? l.rootFile->index : UINT32_MAX, l.rootToken, l.requestFile ? l.requestFile->index : UINT32_MAX, l.requestToken);
+    };
+    return place(a) < place(b);
+  }
+  static bool typedUnchecked(const InstanceRecord& r)
+  {
+    return r.state.load(std::memory_order_acquire) == 2 && r.late && r.body && !r.constant && !r.recheck && !r.lambda && !r.init;
+  }
   std::vector<LateAsked> rewalkAskedLate; // (rewalkMadeMutex)
   void askedLate(const LateAsked& asked)
   {
     std::lock_guard made(rewalkMadeMutex);
     rewalkAskedLate.push_back(asked);
   }
+  bool checkLateAsked(std::string& why, std::vector<const Decl*>& instancesOf, std::vector<const Ty*>& droppedClasses);
   bool takeLateAsked(std::string& why);
   // The ones a server's edit took out of the tables (dropUnusedInstances): kept, not freed, so that no
   // address the recorded reads mention is ever another record's.

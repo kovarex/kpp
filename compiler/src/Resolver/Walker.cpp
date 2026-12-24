@@ -3181,7 +3181,12 @@ auto GlobalScope::Impl::Walker::checkMemberBody(Walker& sub, FunctionDecl* f, co
   if (!producer)
   {
     if (inst->late && impl.rewalking.load(std::memory_order_relaxed))
-      impl.askedLate({inst, nullptr, sub.requestFile, sub.requestToken, sub.rootFile, sub.rootToken});
+    {
+      Impl::LateAsked asked{inst, nullptr, sub.requestFile, sub.requestToken, sub.rootFile, sub.rootToken};
+      if (sub.thisType && Impl::typedUnchecked(*inst))
+        asked.memberOf = sub.thisType->inner, asked.depth = sub.instantiationDepth - 1;
+      impl.askedLate(asked);
+    }
     return;
   }
   RecordInto into(&inst->deps); // what typing the instance reads is its own
@@ -3361,7 +3366,12 @@ auto GlobalScope::Impl::Walker::demandMember(FunctionDecl* f, const Subst* class
   if (!producer)
   {
     if (record->late && impl.rewalking.load(std::memory_order_relaxed))
-      impl.askedLate({record, nullptr, askedIn, askedAt, activeSubst ? rootFile : askedIn, activeSubst ? rootToken : askedAt});
+    {
+      Impl::LateAsked asked{record, nullptr, askedIn, askedAt, activeSubst ? rootFile : askedIn, activeSubst ? rootToken : askedAt};
+      if (Impl::typedUnchecked(*record))
+        asked.memberOf = classTy, asked.depth = instantiationDepth;
+      impl.askedLate(asked);
+    }
     return;
   }
   if (impl.queueMemberBodies.load(std::memory_order_relaxed))
@@ -3671,13 +3681,24 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
   Impl::InstanceRecord* inst = impl.claimInstance(def, key, bodyThis, producer);
   if (record)
     *record = inst;
+  auto taskHere = [&]
+  {
+    Impl::FunctionInstanceTask task{f, def, key, defFull, bodyScope, bodyThis, current && file ? file : nullptr,
+                                    current && file ? current->token : UINT32_MAX, instantiationDepth};
+    task.rootFile = activeSubst ? rootFile : task.requestFile;
+    task.rootToken = activeSubst ? rootToken : task.requestToken;
+    return task;
+  };
   if (!producer)
   {
     if (inst->late && impl.rewalking.load(std::memory_order_relaxed))
     {
       const ParsedFile* askedIn = current && file ? file : nullptr;
       const uint32_t askedAt = askedIn ? current->token : UINT32_MAX;
-      impl.askedLate({inst, nullptr, askedIn, askedAt, activeSubst ? rootFile : askedIn, activeSubst ? rootToken : askedAt});
+      Impl::LateAsked asked{inst, nullptr, askedIn, askedAt, activeSubst ? rootFile : askedIn, activeSubst ? rootToken : askedAt};
+      if (Impl::typedUnchecked(*inst))
+        asked.task = std::make_shared<Impl::FunctionInstanceTask>(taskHere());
+      impl.askedLate(asked);
     }
     if (!needReturn)
       return nullptr;
@@ -3700,10 +3721,7 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
     }
     return inst->deducedReturn;
   }
-  Impl::FunctionInstanceTask task{f, def, key, defFull, bodyScope, bodyThis, current && file ? file : nullptr,
-                                  current && file ? current->token : UINT32_MAX, instantiationDepth};
-  task.rootFile = activeSubst ? rootFile : task.requestFile;
-  task.rootToken = activeSubst ? rootToken : task.requestToken;
+  Impl::FunctionInstanceTask task = taskHere();
   if (!needReturn && impl.queueMemberBodies.load(std::memory_order_relaxed))
   {
     // While the files are resolved: a check nobody waits for is a task for whichever worker

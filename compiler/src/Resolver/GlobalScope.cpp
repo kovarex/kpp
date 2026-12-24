@@ -4412,8 +4412,9 @@ void GlobalScope::beginRewalk()
   impl->forgetDeclaredAnswers(); // (what an edit's walks may change, computed before them)
 }
 
-bool GlobalScope::endRewalk(std::string& why)
+bool GlobalScope::endRewalk(std::string& why, std::vector<const Decl*>& instancesOf, std::vector<const Ty*>& droppedClasses)
 {
+  const bool checked = !impl->rewalkCopiesStale && impl->checkLateAsked(why, instancesOf, droppedClasses);
   {
     std::lock_guard lock(membersOutsideMutex);
     if (membersOutsideSink == &impl->membersReadOutside)
@@ -4424,25 +4425,120 @@ bool GlobalScope::endRewalk(std::string& why)
     return why = "a for constexpr's copies of its body are of another number of elements (members(T) or enumerators(E) changed)", false;
   if (impl->rewalkClosuresStale)
     return why = "a generic lambda names a local that has another type now", false;
-  return impl->takeLateAsked(why);
+  return checked && impl->takeLateAsked(why);
+}
+
+namespace
+{
+  void localTypesOfCopy(TypeTable& types, const FunctionDecl* body, Node* lambda, std::vector<const Ty*>& out, std::vector<const Decl*>& gone);
+}
+
+// The instances that codegen typed for itself, unchecked (GlobalScope::instanceBody: `end()` of a class template's instance that only a
+// range-based for has named, a virtual function that its class's table alone names), and that a walk done again asked for: each checked now,
+// as that walk's request of a new one would have it, in a new copy, and so are those that its check asks for. The code that codegen has of
+// the old copy is the new one's: it stays, but where the copy declares lambdas, classes or statics, which are its own; there the
+// template's instances are emitted again (instancesOf) and the old copy's classes go (droppedClasses). Until 2026-12-23 such an edit was a
+// build from scratch, 3.3 s in a program of 4,600 files where it is 0.3 now: the first `items.end()` written beside loops over items (spec
+// kpp/server_first_use_of_an_instance_that_codegen_typed_for_itself_is_incremental).
+bool GlobalScope::Impl::checkLateAsked(std::string& why, std::vector<const Decl*>& instancesOf, std::vector<const Ty*>& droppedClasses)
+{
+  std::unordered_set<const InstanceRecord*> done;
+  for (size_t from = 0;;)
+  {
+    std::vector<LateAsked> asked;
+    {
+      std::lock_guard made(rewalkMadeMutex);
+      for (size_t i = from; i < rewalkAskedLate.size(); ++i)
+        if (rewalkAskedLate[i].task || rewalkAskedLate[i].memberOf)
+          asked.push_back(rewalkAskedLate[i]);
+      from = rewalkAskedLate.size();
+    }
+    if (asked.empty())
+      return true;
+    std::stable_sort(asked.begin(), asked.end(), earlierAsked);
+    for (const LateAsked& a : asked)
+    {
+      InstanceRecord& r = *a.record;
+      if (!done.insert(&r).second)
+        continue;
+      const FunctionDecl* const before = r.body;
+      const Ty* const deducedBefore = r.deducedReturn;
+      bool declaresOwn = false;
+      forEachDefinitionNode(before, [&](Node* n)
+      {
+        declaresOwn = declaresOwn || n->kind == NodeKind::LambdaExpr || n->kind == NodeKind::ClassDecl || n->kind == NodeKind::EnumDecl ||
+                      n->kind == NodeKind::ForConstexprStmt ||
+                      (n->kind == NodeKind::VariableDecl && (static_cast<VariableDecl*>(n)->flags & (DF_Static | DF_Constexpr)));
+      });
+      if (declaresOwn)
+      {
+        std::vector<const Decl*> gone;
+        localTypesOfCopy(types, before, nullptr, droppedClasses, gone);
+        instancesOf.push_back(r.of);
+        std::lock_guard lock(takenOutMutex);
+        takenOut.insert(gone.begin(), gone.end());
+      }
+      // (as for an instance checked again: recheckInstancesOf)
+      {
+        std::lock_guard lock(r.deps.mutex);
+        r.deps.putBackRewrites();
+        r.deps.list = DependencyList{};
+        r.deps.tidied = true;
+      }
+      forgetErrorsOf({&r.deps});
+      {
+        std::lock_guard lock(checkerErrorsMutex);
+        instanceAssertErrors.erase(before);
+        instanceNameErrors.erase(before);
+        instanceWarnings.erase(before);
+        forgetDefaultErrors(before);
+        forgetConstRuns(&r);
+      }
+      {
+        std::lock_guard lock(instanceStatsMutex);
+        std::erase_if(instanceContributions, [&](const InstanceContribution& c) { return c.owner == &r; });
+      }
+      r.late = false;
+      r.queued.store(1);
+      MemberTask task{a.memberOf, static_cast<FunctionDecl*>(const_cast<Decl*>(r.of)), a.requestFile, a.requestToken, a.depth};
+      task.rootFile = a.rootFile;
+      task.rootToken = a.rootToken;
+      if (a.task)
+      {
+        r.task = std::make_unique<FunctionInstanceTask>(*a.task);
+        task.functionInstance = &r;
+      }
+      else
+        task.claimedMember = &r;
+      runMemberTask(task);
+      if (r.body != before)
+      {
+        copyReplaced(before, r.body);
+        // (what ran the old copy, or emitted it, has this one)
+        std::unordered_map<const void*, const void*> copies{{before, r.body}};
+        for (size_t i = 0; i < std::min(before->params.size(), r.body->params.size()); ++i)
+          copies[before->params[i]] = r.body->params[i];
+        std::lock_guard lock(checkerErrorsMutex);
+        moveConstRuns(copies);
+      }
+      if (r.deducedReturn != deducedBefore && (!r.body->returnType || (astMentionsAuto(r.body->returnType) && !r.body->trailingReturn)))
+        return why = "the new code asks for " + accessName(const_cast<Decl*>(r.of)) + ", which deduces another return type than codegen typed", false;
+    }
+  }
 }
 
 // The instances that codegen alone had asked for until a walk done again did (rewalkAskedLate): the resolve's from now on, as in a build
 // from scratch, with those that their checks asked for: counted, checked again when what they read changes (not taken out for codegen to
 // make anew), and a function's asked for where the first of those walks did, in the files' order. False where that would not be what a build from
-// scratch has: an instance that codegen typed for itself, unchecked (GlobalScope::instanceBody: a virtual function that the table alone
-// names), or one with an error, which would be the checker's. Until 2026-12-22 every one of them made the build one from scratch: a
-// static_assert on a constant that the code before it had only named, an array of its size.
+// scratch has: an instance that codegen typed for itself, unchecked, and that no walk but a late check asked for (checkLateAsked), or one
+// with an error, which would be the checker's. Until 2026-12-22 every one of them made the build one from scratch: a static_assert on a
+// constant that the code before it had only named, an array of its size.
 bool GlobalScope::Impl::takeLateAsked(std::string& why)
 {
   std::lock_guard made(rewalkMadeMutex);
   if (rewalkAskedLate.empty())
     return true;
-  auto place = [](const LateAsked& a)
-  {
-    return std::tuple(a.rootFile ? a.rootFile->index : UINT32_MAX, a.rootToken, a.requestFile ? a.requestFile->index : UINT32_MAX, a.requestToken);
-  };
-  std::sort(rewalkAskedLate.begin(), rewalkAskedLate.end(), [&](const LateAsked& a, const LateAsked& b) { return place(a) < place(b); });
+  std::stable_sort(rewalkAskedLate.begin(), rewalkAskedLate.end(), earlierAsked);
   std::vector<LateAsked> all; // (the ones the walks asked for, and then what each one's check asked for)
   std::unordered_set<const void*> seen, units;
   for (const LateAsked& a : rewalkAskedLate)
