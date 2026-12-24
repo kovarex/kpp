@@ -4485,6 +4485,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   for (Type* t : r->typeRequirements)
   {
     Type* copy = copier.typeAlone(t);
+    indexLambdaBodies(copy, probe.scope, &s);
     uint32_t errorsBefore = probe.probeErrors;
     probe.walkType(copy); // (its names resolved, for their access)
     const Ty* ty = probe.typeOf(copy);
@@ -4501,6 +4502,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   for (size_t i = 0; i < r->requirements.size(); ++i)
   {
     Expr* copy = copier.expression(r->requirements[i]);
+    indexLambdaBodies(copy, probe.scope, &s);
     uint32_t errorsBefore = probe.probeErrors; // (an error C++ makes ill-formed: the requirement not met)
     const Ty* ty = probe.walkExpr(copy);
     if (!ty || !ty->isKnown() || probe.probeErrors != errorsBefore || probe.namesFunctionsWithoutTarget(copy))
@@ -4725,6 +4727,7 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
       probe.locals.items.back().type = types.unknown();
     }
   });
+  indexLambdaBodies(copy, ctx.scope, ctx.subst); // (the classes that the copy's lambdas declare: `decltype([] { struct Box {}; ... }())` of an alias)
   const Ty* t = probe.walkExpr(copy);
   if (ofDecltype)
     t = probe.declaredTypeOfName(copy, t);

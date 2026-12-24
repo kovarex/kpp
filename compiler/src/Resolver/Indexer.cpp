@@ -322,6 +322,115 @@ static void markThisInBaseClause(Type* t, ClassDecl* c, uint32_t thisSymbol)
   });
 }
 
+// Calls each with the expressions and types that n writes itself: a declaration's, but not those of its members or of its
+// function's body (its type, its parameters and template parameters, its bases, its conditions ...); a statement's, but not
+// those of a statement in it (of what it declares, a label's values); or with n, an expression or a type.
+template<typename Each>
+static void forEachWritten(Node* n, const Each& each)
+{
+  if (!n)
+    return;
+  auto list = [&](Span<Expr*> written)
+  {
+    for (Expr* e : written)
+      each(e);
+  };
+  auto declarations = [&](Span<Decl*> written)
+  {
+    for (Decl* d : written)
+      forEachWritten(d, each);
+  };
+  auto name = [&](const QualifiedName& written) // (its template arguments: `template<> struct Row<N>`)
+  {
+    for (const NamePart& part : written.parts)
+      for (Node* a : part.templateArgs)
+        each(a);
+  };
+  if (n->kind > NodeKind::PackType && n->kind <= NodeKind::ImportDecl)
+  {
+    declarations(static_cast<Decl*>(n)->templateParams);
+    each(static_cast<Decl*>(n)->when);
+  }
+  switch (n->kind)
+  {
+    case NodeKind::VariableDecl:
+    {
+      auto* v = static_cast<VariableDecl*>(n);
+      name(v->name);
+      each(v->type);
+      each(v->init);
+      each(v->bitfield);
+      each(v->alignment);
+      each(v->requiresClause);
+      break;
+    }
+    case NodeKind::FunctionDecl:
+    {
+      auto* f = static_cast<FunctionDecl*>(n);
+      name(f->name);
+      each(f->returnType);
+      each(f->trailingReturn);
+      declarations(f->params);
+      for (Expr* condition : {f->requiresClause, f->condition, f->explicitCondition, f->noexceptCondition, f->overrideCondition})
+        each(condition);
+      list(f->objectArgs);
+      break;
+    }
+    case NodeKind::ParamDecl:
+      each(static_cast<ParamDecl*>(n)->type);
+      each(static_cast<ParamDecl*>(n)->defaultValue);
+      break;
+    case NodeKind::TemplateParamDecl:
+      each(static_cast<TemplateParamDecl*>(n)->valueType);
+      each(static_cast<TemplateParamDecl*>(n)->defaultArg);
+      break;
+    case NodeKind::ClassDecl:
+    {
+      auto* c = static_cast<ClassDecl*>(n);
+      name(c->name);
+      for (const ClassDecl::Base& b : c->bases)
+        each(b.type);
+      each(c->alignment);
+      each(c->requiresClause);
+      break;
+    }
+    case NodeKind::EnumDecl:
+      each(static_cast<EnumDecl*>(n)->underlying);
+      declarations(static_cast<EnumDecl*>(n)->enumerators);
+      break;
+    case NodeKind::EnumeratorDecl: each(static_cast<EnumeratorDecl*>(n)->value); break;
+    case NodeKind::UsingAliasDecl: each(static_cast<UsingAliasDecl*>(n)->type); break;
+    case NodeKind::UsingNameDecl: name(static_cast<UsingNameDecl*>(n)->name); break;
+    case NodeKind::FriendDecl:
+      each(static_cast<FriendDecl*>(n)->type);
+      forEachWritten(static_cast<FriendDecl*>(n)->decl, each);
+      break;
+    case NodeKind::StaticAssertDecl:
+      each(static_cast<StaticAssertDecl*>(n)->cond);
+      each(static_cast<StaticAssertDecl*>(n)->message);
+      break;
+    case NodeKind::DeductionGuideDecl:
+      declarations(static_cast<DeductionGuideDecl*>(n)->params);
+      each(static_cast<DeductionGuideDecl*>(n)->target);
+      each(static_cast<DeductionGuideDecl*>(n)->requiresClause);
+      break;
+    case NodeKind::ExplicitInstantiationDecl:
+      each(static_cast<ExplicitInstantiationDecl*>(n)->type);
+      each(static_cast<ExplicitInstantiationDecl*>(n)->variable);
+      break;
+    case NodeKind::DeclStmt: declarations(static_cast<DeclStmt*>(n)->decls); break;
+    case NodeKind::CaseStmt:
+      each(static_cast<CaseStmt*>(n)->value);
+      each(static_cast<CaseStmt*>(n)->rangeEnd);
+      list(static_cast<CaseStmt*>(n)->moreValues);
+      break;
+    case NodeKind::ExprStmt: each(static_cast<ExprStmt*>(n)->expr); break;
+    case NodeKind::ReturnStmt: each(static_cast<ReturnStmt*>(n)->value); break;
+    case NodeKind::AssertStmt: each(static_cast<AssertStmt*>(n)->cond); break;
+    default: each(n); break; // (a statement or a declaration of another kind writes none itself: forEachLambda)
+  }
+}
+
 auto GlobalScope::Impl::indexDecls(Span<Decl*> decls, Scope* scope) -> void
 {
   for (Decl* d : decls)
@@ -473,6 +582,7 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
             ++entries;
             if (!e->isClass)
               scope->add(name, en, nullptr); // Unscoped enumerators leak into the enclosing scope.
+            indexLambdaBodies(static_cast<EnumeratorDecl*>(en)->value, own);
           }
         indexDecls(e->members, own);
       }
@@ -529,7 +639,6 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
     case NodeKind::VariableDecl:
     {
       auto* v = static_cast<VariableDecl*>(d);
-      indexLambdaBodies(v->init, scope);
       if (namesTheGlobal(v->name, scope))
       {
         std::lock_guard lock(deferredMutex);
@@ -614,9 +723,13 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
     default:
       break;
   }
+  // Until 2026-12-24 only the lambdas of a variable's initializer and of a parameter's default argument: a class declared
+  // in the body of one in an alias, a base class, a default template argument, an alignas ... was the program's class of
+  // its name.
+  forEachWritten(d, [&](Node* written) { indexLambdaBodies(written, scope); });
 }
 
-auto GlobalScope::Impl::indexLambdaBodies(Expr* e, Scope* scope, const Subst* instance) -> void
+auto GlobalScope::Impl::indexLambdaBodies(Node* e, Scope* scope, const Subst* instance) -> void
 {
   // A lambda written outside any function (a global's or a member's initializer, a default argument): the classes and
   // enumerations of its body, as a function's body has them indexed (the function its declarations belong to,
@@ -624,9 +737,19 @@ auto GlobalScope::Impl::indexLambdaBodies(Expr* e, Scope* scope, const Subst* in
   // the program's class of its name where there was one.
   forEachLambda(e, [&](LambdaExpr* l)
   {
-    if (!l->ownFunction || !l->body)
+    if (!l->body)
       return;
-    auto* own = static_cast<FunctionDecl*>(l->ownFunction);
+    // (or of its body's, which a copy typed apart of one written in a function has: InstanceCopier::makeBodyFunction)
+    auto* own = static_cast<FunctionDecl*>(l->ownFunction ? l->ownFunction : l->templateParams.empty() ? l->bodyFunction : nullptr);
+    if (!own)
+    {
+      // In a function's code: a copy of it that is typed apart, a member's initializer or an enumerator's value of a local
+      // class. (The function's own lambdas: indexLocalTypes; what is indexed already stays.)
+      for (Decl* d = l->closure ? l->closure->parent : nullptr; d; d = d->parent)
+        if (d->kind == NodeKind::FunctionDecl)
+          return indexLocalTypes(l->body, scope, static_cast<FunctionDecl*>(d));
+      return;
+    }
     // (`struct Box { T a = T(7); };` in Holder<T>'s member default: Holder<i16>'s T. Once: a private copy of the initializer keeps
     // its closures, which other threads read, GlobalScope::privateInitializer.)
     if (instance && !instance->empty() && !(own->attributes & ATTR_InstanceCopy))
@@ -646,9 +769,7 @@ auto GlobalScope::Impl::indexFunctionLocalTypes(FunctionDecl* f, Scope* scope) -
   for (const FunctionDecl::CtorInit& init : f->ctorInits)
     for (Expr* a : init.args)
       forEachLambda(a, [&](LambdaExpr* l) { indexLocalTypes(l->body, scope, f); });
-  for (Decl* p : f->params)
-    if (p->kind == NodeKind::ParamDecl)
-      indexLambdaBodies(static_cast<ParamDecl*>(p)->defaultValue, scope);
+  forEachWritten(f, [&](Node* written) { indexLambdaBodies(written, scope); });
 }
 
 auto GlobalScope::Impl::indexLambdaInstance(LambdaExpr* l, Scope* scope, const Subst& args) -> void
@@ -874,26 +995,33 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
   // C::Made; Made x; }` x had the general Traits's Made for every T, silently (Cycles' AttributeConverter).
   auto lambdaBodies = [&](Node* e)
   {
-    if (e && e->kind == NodeKind::VariableDecl)
-      e = static_cast<VariableDecl*>(e)->init; // (a condition's declaration: `if (auto f = [] {...}; ...)`)
     bool found = false;
-    forEachLambda(e, [&](LambdaExpr* l)
+    auto look = [&](Node* written)
     {
-      if (l->body && l->body->kind == NodeKind::BlockStmt && l->body->token <= at && at <= static_cast<BlockStmt*>(l->body)->endToken)
+      forEachLambda(written, [&](LambdaExpr* l)
       {
-        pushLambdaNames(l, out, variables);
-        inner(l->body);
-        found = true;
-      }
-    });
+        if (l->body && l->body->kind == NodeKind::BlockStmt && l->body->token <= at && at <= static_cast<BlockStmt*>(l->body)->endToken)
+        {
+          pushLambdaNames(l, out, variables);
+          inner(l->body);
+          found = true;
+        }
+      });
+    };
+    forEachWritten(e, look);
+    auto members = [&](auto&& self, Decl* d) -> void // (`struct Own { i32 v = [] { using Cell = i8; ... }(); };` in the body)
+    {
+      if (d->kind == NodeKind::ClassDecl && d->token <= at && at <= d->endToken)
+        for (Decl* m : static_cast<ClassDecl*>(d)->members)
+        {
+          forEachWritten(m, look);
+          self(self, m);
+        }
+    };
+    if (e && e->kind == NodeKind::DeclStmt)
+      for (Decl* d : static_cast<DeclStmt*>(e)->decls)
+        members(members, d);
     return found;
-  };
-  auto declaredLambdaBodies = [&](Stmt* st)
-  {
-    if (st && st->kind == NodeKind::DeclStmt)
-      for (Decl* d : static_cast<DeclStmt*>(st)->decls)
-        if (d->kind == NodeKind::VariableDecl)
-          lambdaBodies(static_cast<VariableDecl*>(d)->init);
   };
   switch (s->kind)
   {
@@ -921,7 +1049,7 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
       }
       else
       {
-        declaredLambdaBodies(i->init);
+        lambdaBodies(i->init);
         lambdaBodies(i->cond);
       }
       break;
@@ -937,7 +1065,7 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
       }
       else
       {
-        declaredLambdaBodies(f->init);
+        lambdaBodies(f->init);
         lambdaBodies(f->cond);
         lambdaBodies(f->step);
       }
@@ -976,8 +1104,12 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
           break;
         }
       }
-      if (body && body->token <= at)
-        pushNamesOf(f->var, out, variables);
+      if (!body || body->token > at)
+      {
+        lambdaBodies(f->list);
+        break;
+      }
+      pushNamesOf(f->var, out, variables);
       inner(body);
       break;
     }
@@ -1029,7 +1161,7 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
         inner(w->body);
       else
       {
-        declaredLambdaBodies(w->init);
+        lambdaBodies(w->init);
         lambdaBodies(w->cond);
       }
       break;
@@ -1049,12 +1181,7 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
       inner(found);
       break;
     }
-    case NodeKind::DeclStmt: declaredLambdaBodies(s); break;
-    case NodeKind::ExprStmt: lambdaBodies(static_cast<ExprStmt*>(s)->expr); break;
-    case NodeKind::ReturnStmt: lambdaBodies(static_cast<ReturnStmt*>(s)->value); break;
-    case NodeKind::AssertStmt: lambdaBodies(static_cast<AssertStmt*>(s)->cond); break;
-    default:
-      break;
+    default: lambdaBodies(s); break;
   }
 }
 
@@ -1142,11 +1269,7 @@ auto GlobalScope::Impl::indexLocalTypes(Stmt* s, Scope* scope, FunctionDecl* f, 
   // are the function's too. Until 2026-12-01 only those of a declaration's initializer, an expression statement and a
   // return were indexed, so a class declared in a lambda called in a `while` condition was the program's of its name.
   auto lambdasOf = [&](Node* e)
-  {
-    if (e && e->kind == NodeKind::VariableDecl)
-      e = static_cast<VariableDecl*>(e)->init; // (a condition's declaration)
-    forEachLambda(e, [&](LambdaExpr* l) { indexLocalTypes(l->body, scope, f); });
-  };
+  { forEachWritten(e, [&](Node* written) { forEachLambda(written, [&](LambdaExpr* l) { indexLocalTypes(l->body, scope, f); }); }); };
   switch (s->kind)
   {
     case NodeKind::BlockStmt:
@@ -1173,15 +1296,8 @@ auto GlobalScope::Impl::indexLocalTypes(Stmt* s, Scope* scope, FunctionDecl* f, 
           std::lock_guard lock(deferredMutex);
           localTypesOfOutOfLine[f].push_back(own);
         }
-        if (d->kind == NodeKind::VariableDecl)
-          forEachLambda(static_cast<VariableDecl*>(d)->init, [&](LambdaExpr* l) { indexLocalTypes(l->body, scope, f); });
+        lambdasOf(d);
       }
-      break;
-    case NodeKind::ExprStmt:
-      forEachLambda(static_cast<ExprStmt*>(s)->expr, [&](LambdaExpr* l) { indexLocalTypes(l->body, scope, f); });
-      break;
-    case NodeKind::ReturnStmt:
-      forEachLambda(static_cast<ReturnStmt*>(s)->value, [&](LambdaExpr* l) { indexLocalTypes(l->body, scope, f); });
       break;
     case NodeKind::IfStmt:
     {
@@ -1192,7 +1308,6 @@ auto GlobalScope::Impl::indexLocalTypes(Stmt* s, Scope* scope, FunctionDecl* f, 
       indexLocalTypes(i->else_, scope, f);
       break;
     }
-    case NodeKind::AssertStmt: lambdasOf(static_cast<AssertStmt*>(s)->cond); break;
     case NodeKind::ForStmt:
       indexLocalTypes(static_cast<ForStmt*>(s)->init, scope, f);
       lambdasOf(static_cast<ForStmt*>(s)->cond);
@@ -1203,7 +1318,10 @@ auto GlobalScope::Impl::indexLocalTypes(Stmt* s, Scope* scope, FunctionDecl* f, 
       lambdasOf(static_cast<RangeForStmt*>(s)->range);
       indexLocalTypes(static_cast<RangeForStmt*>(s)->body, scope, f);
       break;
-    case NodeKind::ForConstexprStmt: indexLocalTypes(static_cast<ForConstexprStmt*>(s)->body, scope, f); break;
+    case NodeKind::ForConstexprStmt:
+      lambdasOf(static_cast<ForConstexprStmt*>(s)->list);
+      indexLocalTypes(static_cast<ForConstexprStmt*>(s)->body, scope, f);
+      break;
     case NodeKind::WhileStmt:
       lambdasOf(static_cast<WhileStmt*>(s)->cond);
       indexLocalTypes(static_cast<WhileStmt*>(s)->body, scope, f);
@@ -1225,8 +1343,7 @@ auto GlobalScope::Impl::indexLocalTypes(Stmt* s, Scope* scope, FunctionDecl* f, 
         indexLocalTypes(h.body, scope, f);
       break;
     }
-    default:
-      break;
+    default: lambdasOf(s); break;
   }
 }
 

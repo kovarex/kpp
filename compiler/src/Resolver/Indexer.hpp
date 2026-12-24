@@ -147,24 +147,68 @@
   // with the variable bound to their element, as the classes of an instance's body have that instance's.
   void copyElementBodies(ForConstexprStmt* f, const std::vector<const Ty*>& elements, const Subst* around, Scope* scope, FunctionDecl* function);
 
-  // Calls body with each lambda in expression n, not looking into the lambdas themselves (local
-  // types in a lambda's body are indexed with the body: GraphicsInterfaceDX11::logDeviceInfo's
-  // createDriverDescription declares an unnamed union).
+  // Calls body with each lambda in n, an expression or a type (its arguments, its bound), not looking into the bodies of the
+  // lambdas themselves (local types in a lambda's body are indexed with the body: GraphicsInterfaceDX11::logDeviceInfo's
+  // createDriverDescription declares an unnamed union). Until 2026-12-24 not those in a `new`, a `delete`, a fold, a capture, a
+  // lambda's default argument, a template argument or an operand of sizeof, noexcept or decltype: a class declared in the body
+  // of one was the program's of its name, silently, or only declared where there is none.
   template<typename F>
   static void forEachLambda(Node* n, F&& body, int depth = 0)
   {
     if (!n || depth > 64)
       return;
+    auto inner = [&](Node* e) { forEachLambda(e, body, depth + 1); };
+    // (of a lambda, a function type, a requires-expression)
+    auto parameters = [&](Span<Decl*> params)
+    {
+      for (Decl* p : params)
+        if (p && p->kind == NodeKind::ParamDecl)
+        {
+          inner(static_cast<ParamDecl*>(p)->type);
+          inner(static_cast<ParamDecl*>(p)->defaultValue);
+        }
+        else if (p && p->kind == NodeKind::TemplateParamDecl)
+        {
+          inner(static_cast<TemplateParamDecl*>(p)->valueType);
+          inner(static_cast<TemplateParamDecl*>(p)->defaultArg);
+        }
+    };
     auto each = [&](Span<Expr*> list)
     {
       for (Expr* e : list)
-        forEachLambda(e, body, depth + 1);
+        inner(e);
+    };
+    auto partsOf = [&](const QualifiedName& name)
+    {
+      inner(name.typeQualifier); // (`decltype([] { ... }())::value`)
+      for (const NamePart& part : name.parts)
+      {
+        for (Node* a : part.templateArgs)
+          inner(a);
+        inner(part.convType);
+      }
     };
     switch (n->kind)
     {
-      case NodeKind::LambdaExpr: body(static_cast<LambdaExpr*>(n)); break;
+      case NodeKind::LambdaExpr:
+      {
+        auto* l = static_cast<LambdaExpr*>(n);
+        body(l);
+        for (const LambdaCapture& c : l->captures)
+          inner(c.init);
+        parameters(l->templateParams);
+        parameters(l->params);
+        inner(l->requiresClause);
+        inner(l->returnType);
+        inner(l->noexceptCondition);
+        break;
+      }
+      case NodeKind::NameExpr: partsOf(static_cast<NameExpr*>(n)->name); break;
       case NodeKind::CallExpr: forEachLambda(static_cast<CallExpr*>(n)->callee, body, depth + 1); each(static_cast<CallExpr*>(n)->args); break;
-      case NodeKind::MemberExpr: forEachLambda(static_cast<MemberExpr*>(n)->base, body, depth + 1); break;
+      case NodeKind::MemberExpr:
+        inner(static_cast<MemberExpr*>(n)->base);
+        partsOf(static_cast<MemberExpr*>(n)->member);
+        break;
       case NodeKind::IndexExpr: forEachLambda(static_cast<IndexExpr*>(n)->base, body, depth + 1); each(static_cast<IndexExpr*>(n)->args); break;
       case NodeKind::UnaryExpr: forEachLambda(static_cast<UnaryExpr*>(n)->operand, body, depth + 1); break;
       case NodeKind::BinaryExpr:
@@ -176,9 +220,50 @@
         forEachLambda(static_cast<ConditionalExpr*>(n)->then, body, depth + 1);
         forEachLambda(static_cast<ConditionalExpr*>(n)->else_, body, depth + 1);
         break;
-      case NodeKind::CastExpr: forEachLambda(static_cast<CastExpr*>(n)->operand, body, depth + 1); break;
-      case NodeKind::NamedCastExpr: forEachLambda(static_cast<NamedCastExpr*>(n)->operand, body, depth + 1); break;
-      case NodeKind::FunctionalCastExpr: each(static_cast<FunctionalCastExpr*>(n)->args); break;
+      case NodeKind::CastExpr: inner(static_cast<CastExpr*>(n)->type); inner(static_cast<CastExpr*>(n)->operand); break;
+      case NodeKind::NamedCastExpr: inner(static_cast<NamedCastExpr*>(n)->type); inner(static_cast<NamedCastExpr*>(n)->operand); break;
+      case NodeKind::FunctionalCastExpr: inner(static_cast<FunctionalCastExpr*>(n)->type); each(static_cast<FunctionalCastExpr*>(n)->args); break;
+      case NodeKind::NewExpr:
+        inner(static_cast<NewExpr*>(n)->type);
+        each(static_cast<NewExpr*>(n)->placement);
+        each(static_cast<NewExpr*>(n)->args);
+        break;
+      case NodeKind::DeleteExpr: inner(static_cast<DeleteExpr*>(n)->operand); break;
+      case NodeKind::FoldExpr: inner(static_cast<FoldExpr*>(n)->lhs); inner(static_cast<FoldExpr*>(n)->rhs); break;
+      case NodeKind::SizeofExpr: inner(static_cast<SizeofExpr*>(n)->type); inner(static_cast<SizeofExpr*>(n)->operand); break;
+      case NodeKind::NoexceptExpr: inner(static_cast<NoexceptExpr*>(n)->operand); break;
+      case NodeKind::TypeidExpr: inner(static_cast<TypeidExpr*>(n)->operand); break;
+      case NodeKind::RequiresExpr:
+        parameters(static_cast<RequiresExpr*>(n)->params);
+        each(static_cast<RequiresExpr*>(n)->requirements);
+        for (Span<Type*> types : {static_cast<RequiresExpr*>(n)->typeRequirements, static_cast<RequiresExpr*>(n)->resultConstraints})
+          for (Type* t : types)
+            inner(t);
+        each(static_cast<RequiresExpr*>(n)->nested);
+        break;
+      case NodeKind::NamedType: partsOf(static_cast<NamedType*>(n)->name); break;
+      case NodeKind::ArrayType:
+        inner(static_cast<ArrayType*>(n)->element);
+        inner(static_cast<ArrayType*>(n)->size);
+        inner(static_cast<ArrayType*>(n)->asIndex);
+        break;
+      case NodeKind::FunctionType:
+        inner(static_cast<FunctionType*>(n)->result);
+        parameters(static_cast<FunctionType*>(n)->params);
+        inner(static_cast<FunctionType*>(n)->asCall);
+        inner(static_cast<FunctionType*>(n)->noexceptCondition);
+        break;
+      case NodeKind::MemberPointerType:
+        inner(static_cast<MemberPointerType*>(n)->classType);
+        inner(static_cast<MemberPointerType*>(n)->pointee);
+        break;
+      case NodeKind::AutoType: inner(static_cast<AutoType*>(n)->constraint); break;
+      case NodeKind::PointerType: inner(static_cast<PointerType*>(n)->pointee); break;
+      case NodeKind::LRefType: inner(static_cast<LRefType*>(n)->referenced); break;
+      case NodeKind::RRefType: inner(static_cast<RRefType*>(n)->referenced); break;
+      case NodeKind::ConstType: inner(static_cast<ConstType*>(n)->inner); break;
+      case NodeKind::PackType: inner(static_cast<PackType*>(n)->pattern); break;
+      case NodeKind::DecltypeType: inner(static_cast<DecltypeType*>(n)->expr); break;
       case NodeKind::BraceInitExpr: each(static_cast<BraceInitExpr*>(n)->args); break;
       case NodeKind::ParenExpr: forEachLambda(static_cast<ParenExpr*>(n)->inner, body, depth + 1); break;
       case NodeKind::ThrowExpr: forEachLambda(static_cast<ThrowExpr*>(n)->operand, body, depth + 1); break;
@@ -191,7 +276,7 @@
   // The local classes and enumerations of the lambdas written outside any function in e (LambdaExpr::ownFunction). e an
   // instantiation's copy (of a class template's member default, a variable template's initializer) under instance: their
   // functions are that instantiation's own (ATTR_InstanceCopy), whose arguments their classes have (instanceSubstOf).
-  void indexLambdaBodies(Expr* e, Scope* scope, const Subst* instance = nullptr);
+  void indexLambdaBodies(Node* e, Scope* scope, const Subst* instance = nullptr);
   // f's local classes and enumerations: its body's (indexLocalTypes), its constructor initializers' lambdas', which are
   // f's too, and those of the lambdas in its default arguments, each its own function's.
   void indexFunctionLocalTypes(FunctionDecl* f, Scope* scope);
