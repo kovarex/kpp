@@ -512,6 +512,14 @@ public:
   // declaration, layout or name, a body the evaluator may have run, an instance checked again): every
   // instance is checked again by the next checkInstanceStaticAsserts. Without it, those checked keep their answers.
   void forgetInstanceChecks();
+  // Whether the check of a class template's instance found an error.
+  bool hasInstanceErrors();
+  // A compile server's edit: no walk records which class template's instances it looks into, so one that nothing looks into any
+  // more is checked with the others, and what is wrong in it may be no error of the program. The name of an instance whose
+  // check finds an error and that no walk made (hasClassInstance), of which a build from scratch alone can tell; empty when
+  // there is none. layoutsToo: the edit may have changed what the static_asserts left to the code generator's layouts say.
+  std::string undecidedInstanceError(bool layoutsToo);
+  void layoutAssertFailed(); // the code generator: one of layoutStaticAsserts() does not hold
   // How many class instances checkInstanceStaticAsserts checked since the program was made, each time counted: a compile
   // server's log says how many a build checked (the language server's edit loop counts them, so that a build that checks every
   // instance again shows).

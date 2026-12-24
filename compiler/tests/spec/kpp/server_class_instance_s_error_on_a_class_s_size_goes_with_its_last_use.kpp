@@ -1,0 +1,282 @@
+// spec: in a compile server, a class template's instance that nothing looks into any more (its object became a pointer) fails none of its static_asserts, one on a class's size, which the code generator's layouts decide, either
+// steps: any
+// factorio: none; until 2026-12-24 the error stayed until a build from scratch, in every kpp so far
+//--- step: an object of it
+i32 main()
+{
+  Box<Big> box;
+  std::println(box.value.first);
+  return 0;
+}
+// expect: 5
+//--- file: box.kpp
+struct Big
+{
+  i64 first = 5;
+  i64 second = 0;
+};
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+  using Type = T;
+
+  T value;
+};
+template<typename T>
+struct Holds
+{
+  using Type = typename Box<T>::Type;
+
+  i32 own = 6;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 16;
+//--- step: the limit too small
+i32 main()
+{
+  Box<Big> box;
+  std::println(box.value.first);
+  return 0;
+}
+// error: box.kpp:9: error: static assertion failed: "too large" (16 <= 8) (in Box<Big>)
+//--- file: box.kpp
+struct Big
+{
+  i64 first = 5;
+  i64 second = 0;
+};
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+  using Type = T;
+
+  T value;
+};
+template<typename T>
+struct Holds
+{
+  using Type = typename Box<T>::Type;
+
+  i32 own = 6;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 8;
+//--- step: the limit large enough again
+i32 main()
+{
+  Box<Big> box;
+  std::println(box.value.first);
+  return 0;
+}
+// expect: 5
+//--- file: box.kpp
+struct Big
+{
+  i64 first = 5;
+  i64 second = 0;
+};
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+  using Type = T;
+
+  T value;
+};
+template<typename T>
+struct Holds
+{
+  using Type = typename Box<T>::Type;
+
+  i32 own = 6;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 16;
+//--- step: too small again
+i32 main()
+{
+  Box<Big> box;
+  std::println(box.value.first);
+  return 0;
+}
+// error: box.kpp:9: error: static assertion failed: "too large" (16 <= 8) (in Box<Big>)
+//--- file: box.kpp
+struct Big
+{
+  i64 first = 5;
+  i64 second = 0;
+};
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+  using Type = T;
+
+  T value;
+};
+template<typename T>
+struct Holds
+{
+  using Type = typename Box<T>::Type;
+
+  i32 own = 6;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 8;
+//--- step: a pointer alone names it
+i32 main()
+{
+  Box<Big>* box = nullptr;
+  std::println(box == nullptr);
+  return 0;
+}
+// expect: true
+//--- file: box.kpp
+struct Big
+{
+  i64 first = 5;
+  i64 second = 0;
+};
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+  using Type = T;
+
+  T value;
+};
+template<typename T>
+struct Holds
+{
+  using Type = typename Box<T>::Type;
+
+  i32 own = 6;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 8;
+//--- step: the object again
+i32 main()
+{
+  Box<Big> box;
+  std::println(box.value.first);
+  return 0;
+}
+// error: box.kpp:9: error: static assertion failed: "too large" (16 <= 8) (in Box<Big>)
+//--- file: box.kpp
+struct Big
+{
+  i64 first = 5;
+  i64 second = 0;
+};
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+  using Type = T;
+
+  T value;
+};
+template<typename T>
+struct Holds
+{
+  using Type = typename Box<T>::Type;
+
+  i32 own = 6;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 8;
+//--- step: an instance that names its member type instead
+i32 main()
+{
+  Holds<Big> holds;
+  std::println(holds.own);
+  return 0;
+}
+// error: box.kpp:9: error: static assertion failed: "too large" (16 <= 8) (in Box<Big>)
+//--- file: box.kpp
+struct Big
+{
+  i64 first = 5;
+  i64 second = 0;
+};
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+  using Type = T;
+
+  T value;
+};
+template<typename T>
+struct Holds
+{
+  using Type = typename Box<T>::Type;
+
+  i32 own = 6;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 8;
+//--- step: the pointer alone
+i32 main()
+{
+  Box<Big>* box = nullptr;
+  std::println(box == nullptr);
+  return 0;
+}
+// expect: true
+//--- file: box.kpp
+struct Big
+{
+  i64 first = 5;
+  i64 second = 0;
+};
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+  using Type = T;
+
+  T value;
+};
+template<typename T>
+struct Holds
+{
+  using Type = typename Box<T>::Type;
+
+  i32 own = 6;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 8;
+//--- step: the object, the limit large enough
+i32 main()
+{
+  Box<Big> box;
+  std::println(box.value.first);
+  return 0;
+}
+// expect: 5
+//--- file: box.kpp
+struct Big
+{
+  i64 first = 5;
+  i64 second = 0;
+};
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= limit, "too large");
+  using Type = T;
+
+  T value;
+};
+template<typename T>
+struct Holds
+{
+  using Type = typename Box<T>::Type;
+
+  i32 own = 6;
+};
+//--- file: limit.kpp
+constexpr u64 limit = 16;

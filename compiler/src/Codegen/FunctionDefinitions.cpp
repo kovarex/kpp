@@ -1308,6 +1308,7 @@ auto codegen::Emitter::checkLayoutAssert(const GlobalScope::LayoutStaticAssert& 
   }
   if (v && *v)
     return;
+  global.layoutAssertFailed();
   // As the checker words it: a condition that is no constant says why (the interpreter's reason).
   std::string why = v ? std::string() : GlobalScope::constantReason();
   std::string message = v                ? "static assertion failed"

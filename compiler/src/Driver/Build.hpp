@@ -91,6 +91,8 @@
     // their layouts (rebuildLLVM).
     std::vector<const Ty*> droppedClasses;
     bool rebuildCodegen = false;
+    // How many class instances the builds before had checked (GlobalScope::instancesChecked), for the server's log.
+    size_t instancesCheckedBefore = 0;
     // The files an incremental build edited (their bodies or whole functions), by their paths: a debug build in pieces
     // gives each a program piece of its own (runCodegen's serverEditPieces).
     std::vector<std::string> editedFiles;

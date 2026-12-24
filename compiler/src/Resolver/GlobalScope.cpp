@@ -944,6 +944,17 @@ size_t GlobalScope::checkInstanceStaticAsserts(size_t from, size_t after)
   }
 }
 
+auto GlobalScope::Impl::madeInFunction(const Ty* t, int depth) -> bool
+{
+  if (!t || depth > 64)
+    return false;
+  for (const Decl* d = t->kind == TyKind::Lambda ? nullptr : t->decl; d; d = d->parent)
+    if (d->kind == NodeKind::FunctionDecl)
+      return true;
+  return t->kind == TyKind::Lambda || madeInFunction(t->inner, depth + 1) ||
+         std::any_of(t->args.begin(), t->args.end(), [&](const Ty* a) { return madeInFunction(a, depth + 1); });
+}
+
 auto GlobalScope::Impl::shortestNamesFirst(const std::vector<const Ty*>& instances) -> std::vector<const Ty*>
 {
   std::vector<std::pair<std::string, const Ty*>> named;
@@ -982,20 +993,29 @@ bool GlobalScope::checkClassInstances(size_t& from)
   from = std::max(from, impl->instanceChecksStanding.load());
   std::vector<const Ty*> instances = impl->types.instancesLookedInto(from);
   const size_t lookedInto = from + instances.size();
+  std::erase_if(impl->instancesToCheckAgain, [&](const Ty* t)
+  {
+    const bool again = hasClassInstance(t);
+    if (again)
+      instances.push_back(t);
+    return again;
+  });
   // An instance made of a class a compile server's edit took out (`Box<Small>` of the Small that the edit adding a base to it
   // made again: Impl::takenOut), which the type table keeps and a build from scratch never makes: none of it is checked. Nor is
-  // an instance an edit dropped (Impl::droppedClassTypes) and none made again: until 2026-12-19 an edit that checked every instance
-  // again checked the old closure's `Box<__lambda_1a806dfe_0>` beside the new one's, and the static_assert the old one's check
-  // left to the layouts was taken for the new one's, of the same name: a new closure of 16 bytes built, SILENTLY, where a build
-  // from scratch fails (kpp/server_edit_dropping_a_lambda_s_instances_checks_only_the_new_class_instances).
+  // an instance made of a closure, or of a class that a function's body declares, that an edit dropped (Impl::droppedClassTypes)
+  // and none made again: until 2026-12-19 an edit that checked every instance again checked the old closure's
+  // `Box<__lambda_1a806dfe_0>` beside the new one's, and the static_assert the old one's check left to the layouts was taken for
+  // the new one's, of the same name: a new closure of 16 bytes built, SILENTLY, where a build from scratch fails
+  // (kpp/server_edit_dropping_a_lambda_s_instances_checks_only_the_new_class_instances). (Any other that an edit dropped may
+  // still be looked into, by its name alone: it is checked, undecidedInstanceError.)
   std::unordered_set<const Decl*> takenOut;
-  std::unordered_set<const Ty*> dropped; // (those dropped and not made again: a build from scratch never makes them)
+  std::unordered_set<const Ty*> dropped;
   {
     std::lock_guard lock(impl->takenOutMutex);
     takenOut = impl->takenOut;
     dropped = impl->droppedClassTypes;
   }
-  std::erase_if(dropped, [&](const Ty* t) { return hasClassInstance(t); });
+  std::erase_if(dropped, [&](const Ty* t) { return hasClassInstance(t) || !Impl::madeInFunction(t); });
   auto madeOfTakenOut = [&](auto& self, const Ty* t, int depth) -> bool
   {
     if (!t || depth > 64)
@@ -1170,17 +1190,68 @@ size_t GlobalScope::instancesChecked() const { return impl->instancesChecked.loa
 
 void GlobalScope::forgetInstanceChecksOf(const std::vector<const Ty*>& dropped)
 {
+  // (One made again since, the same type, keeps what its check left. So does one of the program's own classes: until 2026-12-24 its
+  // use put back by a later edit, `Box<Big> box;`, met no check, and what its static_assert refuses was built, SILENTLY; spec
+  // kpp/server_class_instance_s_error_on_a_class_s_size_goes_with_its_last_use.)
   std::unordered_set<const Ty*> gone;
   for (const Ty* t : dropped)
-    if (!hasClassInstance(t)) // (one made again since, the same type, keeps what its check left)
-      gone.insert(t);
+    if (!hasClassInstance(t) && Impl::madeInFunction(t) && gone.insert(t).second)
+      impl->instancesToCheckAgain.push_back(t);
   std::lock_guard lock(impl->checkerErrorsMutex);
   std::erase_if(impl->layoutAsserts, [&](const Impl::LayoutAssert& a) { return a.ofInstanceCheck && gone.count(a.instanceTy) != 0; });
+}
+
+bool GlobalScope::hasInstanceErrors()
+{
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  return !impl->classInstanceErrors.empty();
+}
+
+void GlobalScope::layoutAssertFailed() { impl->layoutAssertsFail = true; }
+
+std::string GlobalScope::undecidedInstanceError(bool layoutsToo)
+{
+  layoutsToo = impl->layoutAssertsFail.exchange(false) || layoutsToo; // (one that failed in the build before may be gone)
+  checkInstanceStaticAsserts(0);
+  std::vector<const Ty*> found;
+  std::vector<Impl::LayoutAssert> asserts;
+  {
+    std::lock_guard lock(impl->checkerErrorsMutex);
+    for (const auto& [cls, errors] : impl->classInstanceErrors)
+      found.push_back(cls);
+    for (const Impl::LayoutAssert& a : impl->layoutAsserts)
+      if (layoutsToo && a.ofInstanceCheck && !hasClassInstance(a.instanceTy))
+        asserts.push_back(a);
+  }
+  for (const Ty* cls : found)
+    if (!hasClassInstance(cls))
+      return impl->types.toString(cls, &impl->symbols);
+  // (one left to the code generator's layouts, which decide it once this build cannot be made from scratch any more: by the
+  // checker's own layouts, where they say that it holds)
+  std::vector<uint8_t> holds(asserts.size());
+  const size_t threads = std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), std::max<size_t>(1, asserts.size() / 64));
+  parallelFor(asserts.size(), unsigned(threads), [&](size_t i)
+  {
+    auto* c = static_cast<ClassDecl*>(asserts[i].instanceTy->decl);
+    LocalStack params(c);
+    for (Decl* p : Impl::effectiveParams(c))
+      params.push(static_cast<TemplateParamDecl*>(p)->name, p);
+    const Subst& subst = asserts[i].subst;
+    Impl::TypeContext ctx{c->ownScope ? c->ownScope : impl->lexicalScopeOf(c), &params, subst.empty() ? nullptr : &subst,
+                          c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
+    Impl::TokenScope tokenScope(ctx.tokens, ctx.text);
+    holds[i] = impl->constCondition(asserts[i].decl->cond, ctx, 0) == std::optional<bool>(true);
+  });
+  for (size_t i = 0; i < asserts.size(); ++i)
+    if (!holds[i])
+      return impl->types.toString(asserts[i].instanceTy, &impl->symbols);
+  return {};
 }
 
 void GlobalScope::forgetInstanceChecks()
 {
   impl->instanceChecksStanding = 0;
+  impl->instancesToCheckAgain.clear();
   // So are the asserts they left to the code generator's layouts (`static_assert(sizeof(T) <= 8)` of a class): the checks
   // leave them again, for the instances there are now. Until 2026-12-15 they stayed, and of an instance's two the code
   // generator took the first, the old one: a class whose head an edit changed, made again under its name, was checked as the

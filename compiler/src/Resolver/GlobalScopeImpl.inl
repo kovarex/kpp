@@ -1401,6 +1401,9 @@
   // them keeps the count, any other forgets it (GlobalScope::forgetInstanceChecks), and those made since are checked.
   std::atomic<size_t> instanceChecksStanding{0};
   std::atomic<size_t> instancesChecked{0}; // (GlobalScope::instancesChecked)
+  // Those an edit dropped whose check's answers went with them (forgetInstanceChecksOf): checked again once one is made again.
+  std::vector<const Ty*> instancesToCheckAgain;
+  std::atomic<bool> layoutAssertsFail{false}; // GlobalScope::layoutAssertFailed
   // GlobalScope::indexVersion: one more for each edit's indexing or unindexing of declarations.
   uint64_t indexVersion = 0;
   // GlobalScope::aliasNameOf: each template instance one alias names, by its type, with the alias as qualifiednameof writes

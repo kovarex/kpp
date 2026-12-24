@@ -531,10 +531,14 @@ when one of those layouts changed, as when a body it ran was edited. Once everyt
 a class's size or alignment, which the checker leaves to codegen's layouts, is checked again, as a build from scratch
 checks them: a layout may have changed, and a walk done again may have met a new one. The class instances' own (an
 assert in a class template's body on its argument's size) are met again first, by the instances there are now, none of a
-class an edit took out and made again under its name, nor one an edit dropped (an instance of an edited body's old closure,
-whose name the new closure's instance has). An edit that changes nothing an instance's check reads (a body's, one that only
-drops the instances its old closures made) checks only the instances made since; the server's log says how many a build
-checked ("checks: N class instance(s) checked"). A concept and a using-declaration have no code: one whose walk
+class an edit took out and made again under its name, nor one an edit dropped that is made of a closure or of a function's
+class (an instance of an edited body's old closure, whose name the new closure's instance has). An edit that changes nothing
+an instance's check reads (a body's, one that only drops the instances its old closures made) checks only the instances made
+since; the server's log says how many a build checked ("checks: N class instance(s) checked"). An error that the check of an
+instance finds is the instance's, and is looked for again after each edit until there is none. No walk records which
+instances it looks into by a name alone (`typename Box<i32>::Type`), so whether an edit took the last use of one away is
+known only of those that a walk made: when an instance that none made fails its check, the program is made from scratch,
+which decides it. A concept and a using-declaration have no code: one whose walk
 read a changed name or an edited function's name changes nothing in codegen. A declaration without a body whose walk
 read a changed name (a member function's reads its bases' members) has its definition emitted again, and none when it is
 never defined. Its default arguments are held by the callers that leave them out: a literal, or an enumerator whose

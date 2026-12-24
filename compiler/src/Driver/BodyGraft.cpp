@@ -3120,13 +3120,20 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   const bool declarationsSame = functionEdits.empty() && names.empty() && constantBodies.empty() && templateBodies.empty() &&
                                 readingInstances.empty() && kept.changedLayouts.empty() && !droppedInstances && typedByWalk.empty() &&
                                 kept.instancesOf.empty();
-  if (!declarationsSame)
+  // (What one of them found is looked for again too: the edit may have moved its place, or taken the instance's last use out.)
+  if (!declarationsSame || global.hasInstanceErrors())
     global.forgetInstanceChecks();
   // (or else what the checks of the class instances it dropped left to the code generator's layouts: an instance of the new
   // closure, a type of its own of the same name, `Box<__lambda_1a806dfe_0>`, has its own, which layoutStaticAsserts would take
   // for the old one's)
   else if (!kept.droppedClasses.empty())
     global.forgetInstanceChecksOf(kept.droppedClasses);
+  kept.instancesCheckedBefore = global.instancesChecked();
+  if (const std::string instance = global.undecidedInstanceError(!declarationsSame); !instance.empty())
+  {
+    logBuildNote("not incremental: the check of " + instance + " finds an error, and its last use may be gone");
+    return false;
+  }
   // So does the unused-field report, unless a walk named other fields, or it reported one (GlobalScope::unusedFieldsStand), or the
   // edit dropped an instance (whose copy of a body named fields).
   if (!declarationsSame || !droppedTemplates.empty() || !global.unusedFieldsStand())

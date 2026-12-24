@@ -3177,8 +3177,8 @@ overrides or not by its argument, and the error is at the instance that override
 `override` of nothing, naming it: "g says override and overrides no virtual function in Mixin<Bare>: remove
 `override`". An unmarked one is "g overrides a virtual function: write `i32 g() const override`, not `i32 g() const`"
 (", in Over<Base>" for an instance's). `virtual` beside `override` stays allowed. An instance's errors come from the
-loop over the class instances (the one that checks their static_asserts), reported outside any
-walk, so a compile server walks a file with one again from scratch rather than keep it after its fix.
+loop over the class instances (the one that checks their static_asserts), not from a walk: while there is one, a compile
+server's build looks for them all again.
 
 `final` closes as in C++. A function overriding one a base says `final` is an error, whatever it says itself, a class
 template's at its instance ([class.virtual] 4): "f overrides Base's, which is final (line 9): rename it, or remove
