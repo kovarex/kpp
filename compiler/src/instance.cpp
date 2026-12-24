@@ -1,4 +1,5 @@
 #include "instance.hpp"
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -719,18 +720,22 @@ Expr* InstanceCopier::expr(const Expr* e)
         c->closure = decl(c->closure);
         if (c->closure && c->closure->kind == NodeKind::ClassDecl)
           static_cast<ClassDecl*>(c->closure)->lambda = c;
-        // The function the body's declarations belong to (one written outside any function): the copy's, its parameters
-        // and body the copy's, which the copies of those declarations name as their parent (fixReferences), as the
-        // closure is. A copy that keeps the closures keeps it, as it keeps the function around a lambda written in one.
-        if (c->ownFunction)
-        {
-          auto* own = raw(static_cast<const FunctionDecl*>(c->ownFunction));
-          decls[c->ownFunction] = own;
-          own->params = c->params;
-          own->body = c->body;
-          own->ofLambda = c;
-          c->ownFunction = own;
-        }
+      }
+      // The function the body's declarations belong to (one written outside any function): the copy's, its parameters
+      // and body the copy's, which the copies of those declarations name as their parent (fixReferences), so that the
+      // types they name are looked up there. Until 2026-12-24 a copy that keeps the closures kept the one of the nodes
+      // copied: in `[] { struct Row { T n; }; Row k = Row(); ... }` of a class template's member's initializer k had the
+      // Row of those nodes, not the copy's, "a Row does not convert to Row".
+      if (c->ownFunction)
+      {
+        auto* own = raw(static_cast<const FunctionDecl*>(c->ownFunction));
+        decls[c->ownFunction] = own;
+        if (keepClosures)
+          lambdaFunctions.push_back(c->ownFunction);
+        own->params = c->params;
+        own->body = c->body;
+        own->ofLambda = c;
+        c->ownFunction = own;
       }
       copyBodyFunction(c);
       if (declaresTypes)
@@ -1183,9 +1188,15 @@ void InstanceCopier::fixReferences(Node* root)
           fix(cap.variable);
         }
         push(l->body);
-        if (keepClosures && l->closure)
-          rehomeKeptClosure(l->closure);
-        push(l->closure);
+        // (a closure kept of a lambda outside any function, or of one in such a lambda, stays written in the function of
+        // the nodes copied, which is the one of the lambda that it names)
+        if (const Decl* writtenIn = l->closure ? l->closure->parent : nullptr;
+            std::find(lambdaFunctions.begin(), lambdaFunctions.end(), writtenIn) == lambdaFunctions.end())
+        {
+          if (keepClosures && l->closure)
+            rehomeKeptClosure(l->closure);
+          push(l->closure);
+        }
         if (l->ownFunction)
           fix(l->ownFunction->parent); // (its parameters and body are the lambda's, pushed above)
         if (l->bodyFunction) // (as its)
