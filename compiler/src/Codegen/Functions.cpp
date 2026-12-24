@@ -110,19 +110,26 @@ auto codegen::Emitter::computeFunctionName(FunctionDecl* f, const TemplateArgs& 
   if (f->name.parts.size() == 1 && !f->parent && (sym(f->name.parts[0].symbol) == "main" || sym(f->name.parts[0].symbol) == "wmain") && !global.owningClass(f))
     return "@kpp." + sym(f->name.parts[0].symbol);
   ArgsScope scope(*this, &args);
+  const Ty* ft = declType(f);
   std::string q;
+  // A conversion operator's own name is the type it converts to, as the IR names every type. Until 2026-12-23 it was the type's short name,
+  // so `operator a::X` and `operator b::X` of one class were one function, `Both::operator X`: a class template's instance called whichever
+  // was written first for both, with no message, and so did a release build; a debug build was "invalid redefinition of function" (spec
+  // classes/conversion_operators_to_types_of_one_name_are_apart).
+  std::string converts;
+  if (Decl* owner = global.owningClass(f); owner && f->name.last().special == 3 && ft && ft->kind == TyKind::Function && ft->inner)
+    converts = "::operator " + irString(ft->inner);
   if (classTy && !classTy->args.empty())
   {
     // Class path with the instantiation's arguments, then the member's own name.
     std::string full = qualifiedName(f);
-    std::string cls = qualifiedName(classTy->decl);
     q = irString(classTy);
     size_t pos = full.rfind("::");
-    q += pos == std::string::npos ? "::" + full : full.substr(pos);
+    q += !converts.empty() ? converts : pos == std::string::npos ? "::" + full : full.substr(pos);
   }
   else
   {
-    q = qualifiedName(f);
+    q = converts.empty() ? qualifiedName(f) : qualifiedName(global.owningClass(f)) + "::operator";
     if (f->name.parts.size() > 1 && !global.owningClass(f))
     {
       // `int M::twice(int) {}` outside its namespace: the name the declaration in M has.
@@ -136,6 +143,8 @@ auto codegen::Emitter::computeFunctionName(FunctionDecl* f, const TemplateArgs& 
         q = head + prefix + tail;
     }
     q = withSpecialisationArgs(q, f);
+    if (!converts.empty())
+      q.replace(q.rfind("::"), std::string::npos, converts);
     if (Decl* owner = global.owningClass(f);
         owner && (owner->kind == NodeKind::ClassDecl || owner->kind == NodeKind::EnumDecl) && declaredInFunction(owner))
     {
@@ -155,7 +164,7 @@ auto codegen::Emitter::computeFunctionName(FunctionDecl* f, const TemplateArgs& 
         instance += ">";
       size_t pos = q.rfind("::");
       const Ty* self = classTy ? classTy : owner->kind == NodeKind::EnumDecl ? types.enumType(owner) : types.classType(owner, {});
-      q = irString(self) + instance + (pos == std::string::npos ? "::" + q : q.substr(pos));
+      q = irString(self) + instance + (!converts.empty() ? converts : pos == std::string::npos ? "::" + q : q.substr(pos));
     }
   }
   if (!f->templateParams.empty())
@@ -184,12 +193,10 @@ auto codegen::Emitter::computeFunctionName(FunctionDecl* f, const TemplateArgs& 
       const Ty* t = uint8_t(a->kind) <= uint8_t(NodeKind::PackType) ? global.typeOfAst(static_cast<Type*>(a), f) : nullptr;
       append(spelled, (spelled.empty() ? "" : ", "), (t && t->isKnown() ? irString(t) : std::string("?")));
     }
-    if (spelled.empty())
-      if (const Ty* ft = declType(f); ft && ft->kind == TyKind::Function && ft->inner)
-        spelled = irString(ft->inner);
+    if (spelled.empty() && ft && ft->kind == TyKind::Function && ft->inner)
+      spelled = irString(ft->inner);
     append(q, "<", spelled, ">");
   }
-  const Ty* ft = declType(f);
   std::string params;
   for (size_t i = 0; ft && i < ft->args.size(); ++i)
     append(params, (i ? ", " : ""), irString(ft->args[i]));

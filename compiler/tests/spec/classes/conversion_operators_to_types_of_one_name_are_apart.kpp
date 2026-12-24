@@ -1,0 +1,88 @@
+// spec: [class.conv.fct] a class converts to two types of one name, of two namespaces, two classes or two instances of a class template, by
+// spec: the two conversion operators it declares for them: also through a pointer or a reference to them, in a class template, in a class
+// spec: declared in a function, and one defined outside its class. Until 2026-12-23 their code had one name, `Both::operator X`: a class
+// spec: template's instance called the first for both, without a message, and a debug build of the others was refused by LLVM ("invalid
+// spec: redefinition of function").
+namespace a
+{
+  struct X { i32 v = 1; };
+  enum class Kind : u8 { On, Off };
+}
+namespace b
+{
+  struct X { i32 v = 2; };
+  enum class Kind : u8 { Off, On };
+}
+struct Left { struct Part { i32 v = 3; }; };
+struct Right { struct Part { i32 v = 4; }; };
+template<typename T>
+struct Cell { struct Inner { T v = 5; }; };
+
+i32 loops(i32 n, i32 by)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < n; ++i)
+    sum += by;
+  return sum;
+}
+
+struct Both
+{
+  operator a::X() const { a::X x; x.v += loops(3, 10); return x; }
+  operator b::X() const { b::X x; x.v += loops(3, 100); return x; }
+  operator a::Kind() const;
+  operator b::Kind() const;
+};
+Both::operator a::Kind() const { return loops(2, 1) == 2 ? a::Kind::Off : a::Kind::On; }
+Both::operator b::Kind() const { return loops(2, 1) == 2 ? b::Kind::On : b::Kind::Off; }
+
+class Refers
+{
+  a::X first = {};
+  b::X second = {};
+public:
+  operator const a::X&() const { return this.first; }
+  operator const b::X&() const { return this.second; }
+  operator const a::X*() const { return &this.first; }
+  operator const b::X*() const { return &this.second; }
+};
+
+template<typename T>
+struct Made
+{
+  T k = 0;
+  operator a::X() const { a::X x; x.v += loops(3, 10) + i32(this.k); return x; }
+  operator b::X() const { b::X x; x.v += loops(3, 100) + i32(this.k); return x; }
+  operator Left::Part() const { Left::Part p; p.v += loops(3, 1000) + i32(this.k); return p; }
+  operator Right::Part() const { Right::Part p; p.v += loops(3, 2000) + i32(this.k); return p; }
+  operator typename Cell<T>::Inner() const { typename Cell<T>::Inner p; p.v += T(loops(3, 4)); return p; }
+  operator Cell<i64>::Inner() const { Cell<i64>::Inner p; p.v += loops(3, 5); return p; }
+};
+
+i32 local()
+{
+  struct Here
+  {
+    i32 k = 0;
+    operator a::X() const { a::X x; x.v += loops(4, 10) + this.k; return x; }
+    operator b::X() const { b::X x; x.v += loops(4, 100) + this.k; return x; }
+  };
+  Here here;
+  return static_cast<a::X>(here).v * 1000 + static_cast<b::X>(here).v;
+}
+
+i32 main()
+{
+  Both both;
+  std::println("", static_cast<a::X>(both).v, " ", static_cast<b::X>(both).v);
+  Refers refers;
+  std::println("", static_cast<const a::X&>(refers).v, " ", static_cast<const b::X&>(refers).v);
+  std::println("", static_cast<const a::X*>(refers)->v, " ", static_cast<const b::X*>(refers)->v);
+  std::println("", static_cast<a::Kind>(both).str(), " ", static_cast<b::Kind>(both).str());
+  Made<i32> made;
+  std::println("", static_cast<a::X>(made).v, " ", static_cast<b::X>(made).v);
+  std::println("", static_cast<Left::Part>(made).v, " ", static_cast<Right::Part>(made).v);
+  std::println("", static_cast<Cell<i32>::Inner>(made).v, " ", static_cast<Cell<i64>::Inner>(made).v);
+  std::println("", local());
+  return 0;
+}
