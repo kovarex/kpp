@@ -1,6 +1,7 @@
 #include "span.h"
 #include "sides.h"
 #include "edge.h"
+#include "mode.h"
 
 #define LIMIT 5
 static const Size limit(LIMIT);

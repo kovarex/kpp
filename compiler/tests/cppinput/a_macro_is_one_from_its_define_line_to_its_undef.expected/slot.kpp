@@ -1,0 +1,6 @@
+template<typename T> struct Slot
+{
+  T value;
+
+  void put(T *pointer, i32 at) { this->value = pointer[at]; }
+};

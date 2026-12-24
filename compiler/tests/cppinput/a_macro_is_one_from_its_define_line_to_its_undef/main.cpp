@@ -2,9 +2,13 @@
 // it defined: from its #define line to the #undef, and in the headers that an #include line between them reads. A source
 // file that defines T below its #include lines (Blender's mball_tessellate.cc, `#define T 3`) made the T of each template
 // of the headers above it a macro, `T *pointer` an argument, and the functions were lost: "expected ')' (at 'pointer')".
+// So it stayed until 2026-12-22 in a header that only one of those reads, where that one is read otherwise than in another
+// file (slot.h, which mode.h includes).
+#define STRICT
 #include "span.h"
 #include "sides.h"
 #include "edge.h"
+#include "mode.h"
 
 #define T 3 /* the top */
 #define B (T + 1)
@@ -20,6 +24,8 @@ int main()
   int first = values[0], second = values[1], third = clamped(corner(B), 35);
   printf("%d %d %d\n", first, second, third);
   int own = limits();
-  printf("%d %d\n", edge.value, own);
+  Slot<int> slot;
+  slot.put(values, 1);
+  printf("%d %d %d\n", edge.value, own, slot.value);
   return 0;
 }

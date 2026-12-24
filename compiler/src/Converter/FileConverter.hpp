@@ -5550,6 +5550,15 @@
       }
       return false;
     }
+    // What a library function's name in kpp has before it where the name itself stays: `std::` or `::` (hypot, C's alone).
+    // Empty where kpp has another name.
+    static std::string scopeBefore(std::string_view kppName, std::string_view name)
+    {
+      for (std::string_view scope : {std::string_view("std::"), std::string_view("::")})
+        if (kppName.size() == scope.size() + name.size() && kppName.substr(0, scope.size()) == scope && kppName.substr(scope.size()) == name)
+          return std::string(scope);
+      return {};
+    }
     // Leaves the bare call of name at token i, the library's as far as the conversion knows, to its arguments where one may
     // find a function of the program (mayFindByArgument): C++ takes the better of that and the library's, `using std::sqrt;
     // return sqrt(x);` in a function template ceres' own sqrt of a Jet where x is one. The library's is found beside it by
