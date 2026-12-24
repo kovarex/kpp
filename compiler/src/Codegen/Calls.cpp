@@ -1070,8 +1070,13 @@ auto codegen::Emitter::trivialDefinition(FunctionDecl* f, const TemplateArgs& ar
     ArgsScope scope(*this, &args);
     Signature s = signatureOf(f);
     const Ty* ret = declType(f)->inner;
-    bool ok = !s.hasSret && !s.variadic && ret && (ret->kind == TyKind::Void || inlineScalar(ret));
-    if (ok && block->stmts[0]->kind == NodeKind::ReturnStmt && ret->kind != TyKind::Void && ret->isReference())
+    // (One that returns a value and whose statement is no return gives none: an error, which the checker reports, "control can reach the
+    // end". Until 2026-12-24 its call was the statement's value, no value at all: `Board& board = builder;` through an `operator Board&()`
+    // of `this.picked = 1;` alone ended kpp without a message; spec
+    // classes/conversion_operator_to_a_reference_that_has_no_return_is_an_error.)
+    const bool returns = block->stmts[0]->kind == NodeKind::ReturnStmt;
+    bool ok = !s.hasSret && !s.variadic && ret && (ret->kind == TyKind::Void || (returns && inlineScalar(ret)));
+    if (ok && returns && ret->kind != TyKind::Void && ret->isReference())
     {
       // A reference result: the lvalue E is, of the referred type itself (no base adjustment).
       const Ty* want = types.unqualified(types.stripRef(ret));

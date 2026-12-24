@@ -1,0 +1,27 @@
+// spec: a conversion operator, or another member function, that returns a reference or a number and whose body is one statement without a return is an error where it is written, and its uses give none
+// error: .kpp:14: error: control can reach the end of a conversion operator, which returns Board&: return a value there, or end that path with a throw or a call of a [[noreturn]] function
+// error: .kpp:15: error: control can reach the end of get, which returns Board&: return a value there, or end that path with a throw or a call of a [[noreturn]] function
+// error: .kpp:16: error: control can reach the end of count, which returns int32: return a value there, or end that path with a throw or a call of a [[noreturn]] function
+struct Board
+{
+  i32 a = 1;
+};
+
+struct Builder
+{
+  Board board;
+  i32 picked = 0;
+  implicit operator Board&() { this.picked = 1; }
+  Board& get() { this.picked = 2; }
+  i32 count() { this.picked = 3; }
+};
+
+i32 main()
+{
+  Builder builder;
+  Board& board = builder;
+  builder.get().a = 5;
+  i32 number = builder.count() + board.a;
+  std::println(number);
+  return 0;
+}
