@@ -1,0 +1,24 @@
+// spec: an escape sequence without digits, one of no character and one whose value is more than a character of its literal holds are errors ([lex.ccon] 7, [lex.string] 10), as clang says ("hex escape sequence out of range"); a character by its Unicode name (`\N{...}`, C++23) is not read
+// found by the Blender thread, 2026-12-23, beside `U"\x013A"`: `"\x1234"` was the byte 34 and `'\x141'` was 'A', without a word
+// error: escapes_that_are_none_or_too_large_are_errors.kpp:14: error: a string literal: the escape `\x1234` is more than a character of 8 bits holds
+// error: escapes_that_are_none_or_too_large_are_errors.kpp:15: error: a string literal: the escape `\x12345` is more than a character of 16 bits holds
+// error: escapes_that_are_none_or_too_large_are_errors.kpp:16: error: a string literal: `\x` is no escape sequence
+// error: escapes_that_are_none_or_too_large_are_errors.kpp:17: error: a string literal: `\u12` is no escape sequence
+// error: escapes_that_are_none_or_too_large_are_errors.kpp:18: error: a string literal: `\uD800` is no escape sequence
+// error: escapes_that_are_none_or_too_large_are_errors.kpp:19: error: a string literal: `\N` is no escape sequence
+// error: escapes_that_are_none_or_too_large_are_errors.kpp:20: error: a character literal of more than its type holds ('\x141')
+// error: escapes_that_are_none_or_too_large_are_errors.kpp:21: error: a character literal of more than its type holds (u'\U0001F600')
+// error: escapes_that_are_none_or_too_large_are_errors.kpp:22: error: a character literal of more than its type holds ('\u00e9')
+i32 main()
+{
+  const char* large = "\x1234";
+  const char16_t* large16 = u"\x12345";
+  const char* noDigits = "text\x";
+  const char* tooFew = "\u12";
+  const char* noCharacter = "\uD800";
+  const char* byName = "\N{BULLET}";
+  char largeCharacter = '\x141';
+  char16_t twoUnits = u'\U0001F600';
+  char narrowCharacter = '\u00e9';
+  return i32(largeCharacter) + i32(twoUnits) + i32(narrowCharacter) + (large && large16 && noDigits && tooFew && noCharacter && byName ? 1 : 0);
+}
