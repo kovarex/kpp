@@ -24,7 +24,7 @@ if ($output -ne '10 1677721 31 12 20 16 2 0.5 true 3 2 1 10') { $failed += "the 
 foreach ($case in @(
     @('scaled\(double\)::factor', '= internal constant double 0x3FE999999999999A'),
     @('minimum\(\)::least', '= internal constant %struct\.[0-9a-f]+ \{ i64 1677721 \}'),
-    @('sumTable\(\)::table', '= internal constant \[5 x i32\] \[i32 1, i32 2, i32 4, i32 8, i32 16\]'),
+    @('sumTable\(\)::table', '= internal constant \[5 x i32\] \[i32 1, i32 2, i32 4, i32 8, i32 16\], align 16'),
     @('timesFour<3>\(\)::product', '= internal constant i32 12'),
     @('timesFour<5>\(\)::product', '= internal constant i32 20'),
     @('Box<int64>::scale\(\)::factor', '= internal constant i32 16'),

@@ -1578,7 +1578,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
   decls += name + " = linkonce_odr " + (threadLocal ? "thread_local " : "") +
            (t->isConst && !constructed && !destroyed && !hasMutableMember(st, at) ? "constant " : "global ") + llType(st, at) + " " +
            (init == "zeroinitializer" ? zeroImage(st, at) : init) + ", comdat" +
-           alignSuffix(st, variableAlignment(def, def, at), at) + debugGlobal(name, def, t) + "\n";
+           alignSuffix(st, variableAlignment(def, st, def, at), at) + debugGlobal(name, def, t) + "\n";
   if (constructed)
   {
     Restore<std::optional<Shared::Startup>> startupRestore(startupAt);

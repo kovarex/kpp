@@ -59,9 +59,10 @@
     // padding to write at the end of the struct (after its byte of its own, when empty).
     uint64_t alignPadding(StructInfo& info, ClassDecl* c, const Ty* key, const TemplateArgs& args, Node* at);
 
-    // A local's or a global's own alignas(N), or 0: N in the context it is written in (the function
-    // being emitted for a local, the variable itself for a global), under the current arguments.
-    uint64_t variableAlignment(VariableDecl* v, Decl* context, Node* at);
+    // A local's or a global's (of type t) own alignas(N), N in the context it is written in (the function being emitted
+    // for a local, the variable itself for a global), under the current arguments; without one 16 for an array of 16
+    // bytes or more on x86-64, else 0 (its type's).
+    uint64_t variableAlignment(VariableDecl* v, const Ty* t, Decl* context, Node* at);
 
     // A class type whose class is declared but has no definition in the program.
     bool declaredOnly(const Ty* t);
