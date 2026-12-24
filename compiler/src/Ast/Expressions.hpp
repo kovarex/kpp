@@ -165,9 +165,10 @@ struct LambdaExpr : Expr
   Expr* noexceptCondition = nullptr;
   Expr* requiresClause = nullptr; // its call operator's constraint, the clause after the template parameters and the one after the parameters
   // One written outside any function (a global's or a static member's initializer, a data member's default, a default
-  // argument): the function its body's declarations and its init-captures belong to (a FunctionDecl the parser makes,
-  // standing for its call operator: its name the closure's, its parameters and body the lambda's, in no scope), as those
-  // of a lambda written in a function belong to that function. Null for any other.
+  // argument), and one in the class or the enumeration that a function's body declares: the function its body's
+  // declarations and its init-captures belong to (a FunctionDecl the parser makes, standing for its call operator: its
+  // name the closure's, its parameters and body the lambda's, in no scope), as those of a lambda written in a function
+  // belong to that function. Null for any other.
   Decl* ownFunction = nullptr;
   // A generic one whose body, or a generic lambda in it, declares a class or an enumeration: the function they are declared in,
   // which stands for the call operator (a FunctionDecl the parser makes in the function around: its name the closure's, its

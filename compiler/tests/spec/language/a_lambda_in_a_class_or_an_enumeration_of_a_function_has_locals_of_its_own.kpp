@@ -1,0 +1,74 @@
+// spec: C++ [expr.prim.lambda.closure] 4, [basic.scope.block]: what the body of a lambda declares is local to its call operator, also where the lambda initializes a data member of a class that a function declares, or is in an enumerator's value or a default argument there.
+// found 2026-12-24: silently in two places, `constexpr i32 k = N;` in a lambda in the value of a function's enumeration read the program's N, 7 for 1, and `Num<(Traits<X>::small ? 1 : 2)>::value` in one that initializes a member of a function's class was 2 for 1, `using X = i8;` before it. The others were errors in valid C++: "the argument for V of Num is a constant the compiler could not evaluate", "Row is only declared (no definition in the program): it has no member 'v'", "a member used outside a method".
+constexpr i32 N = 7;
+template<i32 V> struct Num { static constexpr i32 value = V; };
+template<typename T> struct Traits { static constexpr bool small = false; };
+template<> struct Traits<i8> { static constexpr bool small = true; };
+struct Row { i64 a = 5; i64 b = 6; };
+
+// an enumerator's value: a constant of the lambda is the lambda's
+i32 enumerated()
+{
+  enum class Own : i32 { Only = []<i32 N>(Num<N>) { constexpr i32 k = N; return Num<k>::value; }(Num<1>{}) };
+  return i32(Own::Only);
+}
+
+// a data member's default
+i32 member()
+{
+  struct Own { i32 v = [] { using X = i8; return Num<(Traits<X>::small ? 1 : 2)>::value; }(); };
+  Own own;
+  return own.v;
+}
+
+i32 constant()
+{
+  struct Own { i32 v = []<i32 N>(Num<N>) { constexpr i32 k = N + 1; i8 cells[k] = {}; return i32(sizeof(cells)); }(Num<1>{}); };
+  Own own;
+  return own.v;
+}
+
+// a default argument of a member function
+i32 argument()
+{
+  struct Own { i32 get(i32 v = [] { constexpr i32 k = 3; static i32 n = 0; ++n; return Num<k>::value * 10 + n; }()) const { return v; } };
+  Own own;
+  i32 first = own.get();
+  return first * 100 + own.get();
+}
+
+// a lambda in the lambda captures its locals and its init-captures
+i32 captured()
+{
+  struct Own
+  {
+    i32 a = 3;
+    i32 v = [&] { i32 b = this.a; auto f = [&] { return b + this.a; }; return f(); }();
+    i32 w = [n = 5] { auto f = [&] { return n * 2; }; return f(); }();
+  };
+  Own own;
+  return own.v * 100 + own.w;
+}
+
+// in a template: a class that the lambda declares, each instance's own
+template<typename T> i32 instance()
+{
+  struct Own
+  {
+    i32 n = [] { struct Row { T v = 1; }; Row k = Row(); Row l = k; Row* p = &l; return i32(sizeof(l)) * 10 + i32(p->v); }();
+    i32 m() const { return [] { struct Row { T v = 2; }; Row k = Row(); Row l = k; return i32(sizeof(l)) * 10 + i32(l.v); }(); }
+    i32 e = [] { enum class Kind { Zero, One, Two }; Kind k = Kind::Two; return i32(k) + i32(sizeof(T)) * 100; }();
+  };
+  Own own;
+  return own.n * 100000 + own.m() * 1000 + own.e;
+}
+
+i32 main()
+{
+  std::println("enumerated ", enumerated());
+  std::println("member ", member(), " constant ", constant());
+  std::println("argument ", argument());
+  std::println("captured ", captured());
+  std::println("instance ", instance<i8>(), " ", instance<i32>());
+  return 0;
+}
