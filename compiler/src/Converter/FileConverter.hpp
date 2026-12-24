@@ -999,6 +999,140 @@
             out.push_back(*it);
       return out;
     }
+    void noteOperator(uint32_t op, uint32_t token)
+    {
+      if (token >= toks.size())
+        return;
+      uint32_t& end = operatorsUsed[op];
+      end = std::max(end, endOffset(token));
+    }
+    // Whether the file writes, after offset, an operator that calls a function of the one's name: itself, or a comparison that
+    // C++20 rewrites to it ([over.match.oper] 3.4).
+    bool usesOperatorAfter(P op, uint32_t offset) const
+    {
+      auto used = [&](P written)
+      {
+        auto at = operatorsUsed.find(uint32_t(written));
+        return at != operatorsUsed.end() && at->second > offset;
+      };
+      if (op == P::Spaceship)
+        return used(op) || used(P::Less) || used(P::Greater) || used(P::LessEq) || used(P::GreaterEq);
+      return used(op) || (op == P::EqEq && used(P::NotEq));
+    }
+    // A ScopeNames key without the names of the inline namespaces in it, whose members are the ones' around them too.
+    std::string withoutInlineNamespaces(const std::string& key) const
+    {
+      std::string out;
+      for (size_t at = 0, end; (end = key.find("::", at)) != std::string::npos; at = end + 2)
+        if (!inlineNamespaces || !inlineNamespaces->count(key.substr(0, end + 2)))
+          out += key.substr(at, end + 2 - at);
+      return out;
+    }
+    // Whether an argument of a parameter of type t brings the functions of the namespace (withoutInlineNamespaces) to a call
+    // ([basic.lookup.argdep] 3), where it is of that type: a class or an enumeration there, or an instance of a class template
+    // given one, through pointers, references and arrays, or a class derived from one there.
+    bool bringsNamespace(const Type* t, const std::string& space, int depth = 0) const
+    {
+      for (; t && depth < 16; ++depth)
+        switch (t->kind)
+        {
+          case NodeKind::ConstType: t = static_cast<const ConstType*>(t)->inner; break;
+          case NodeKind::LRefType: t = static_cast<const LRefType*>(t)->referenced; break;
+          case NodeKind::RRefType: t = static_cast<const RRefType*>(t)->referenced; break;
+          case NodeKind::PointerType: t = static_cast<const PointerType*>(t)->pointee; break;
+          case NodeKind::ArrayType: t = static_cast<const ArrayType*>(t)->element; break;
+          case NodeKind::NamedType:
+          {
+            for (const NamePart& part : static_cast<const NamedType*>(t)->name.parts)
+              for (Node* argument : part.templateArgs)
+                if (argument && uint8_t(argument->kind) < uint8_t(NodeKind::NameExpr) && bringsNamespace(static_cast<const Type*>(argument), space, depth + 1))
+                  return true;
+            const Decl* d = namedTypeDecl(t);
+            if (!d || (d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl))
+              return false;
+            std::string key;
+            for (const std::string& name : namespaceNamesAround(d, symbols))
+              key = namespaceKey(key, name);
+            if (withoutInlineNamespaces(key) == space)
+              return true;
+            if (d->kind == NodeKind::ClassDecl)
+              for (const ClassDecl::Base& base : static_cast<const ClassDecl*>(d)->bases)
+                if (bringsNamespace(base.type, space, depth + 1))
+                  return true;
+            return false;
+          }
+          default: return false;
+        }
+      return false;
+    }
+    // The namespaces' operators that code after the source file's using-directive r, which goes, finds by it alone
+    // ([over.match.oper] 3.2, [namespace.udir]), each as a using-declaration names it (`gpu::shader::operator<<`): one that
+    // this file's translation unit declares in the namespace that the directive names, or in one that namespaceFinds looks
+    // through from there, that no argument of its parameters' types brings (bringsNamespace), whose operator the file writes
+    // after the directive, and that no namespace between the directive and the one around both hides. A name that the
+    // directive finds is written qualified, an operator in an expression cannot be. With them those of the one around both,
+    // which the using-declaration would hide. Until 2026-12-24 none: Blender's gpu_codegen.cc, whose `using namespace
+    // blender::gpu::shader;` finds the operator<< of a GPUType, printed the enumeration's number, silently.
+    std::vector<std::string> operatorsOfDirective(const DirectiveRange& r) const
+    {
+      std::vector<std::string> out;
+      if (!namespaceOperators)
+        return out;
+      auto declared = [&](const std::string& space, auto&& each)
+      {
+        if (auto fs = namespaceOperators->find(space); fs != namespaceOperators->end())
+          for (const FunctionDecl* f : fs->second)
+            if (unitHas(f))
+              each(f, P(f->name.last().opToken));
+      };
+      auto alone = [&](const FunctionDecl* f, const std::string& space)
+      {
+        return std::none_of(f->params.begin(), f->params.end(), [&](const Decl* p)
+                            { return p && p->kind == NodeKind::ParamDecl && bringsNamespace(static_cast<const ParamDecl*>(p)->type, space); });
+      };
+      auto add = [&](const std::string& space, P op)
+      {
+        std::string name = writtenAt(space, r.begin) + "operator" + std::string(punctuatorSpelling(op));
+        if (std::find(out.begin(), out.end(), name) == out.end())
+          out.push_back(std::move(name));
+      };
+      const std::string around = namespaceAround(r.begin);
+      std::vector<std::string> pending{r.key};
+      std::set<std::string> seen{r.key};
+      while (!pending.empty())
+      {
+        const std::string scope = std::move(pending.back());
+        pending.pop_back();
+        const std::string space = withoutInlineNamespaces(scope);
+        declared(scope, [&](const FunctionDecl* f, P op)
+        {
+          // (`!=` is written through the ==, which kpp has alone; a member's operators are none of a namespace's)
+          if (op == P::NotEq || op == P::Assign || uint32_t(op) == 0 || uint32_t(op) >= uint32_t(P::Count) || !usesOperatorAfter(op, r.begin) || !alone(f, space))
+            return;
+          bool hidden = false;
+          for (std::string nearer = around; nearer.size() > r.at.size() && !hidden; nearer = keyAround(nearer))
+            declared(nearer, [&](const FunctionDecl*, P own) { hidden = hidden || own == op; });
+          if (hidden)
+            return;
+          add(space, op);
+          if (around != r.at)
+            declared(r.at, [&](const FunctionDecl* beside, P own)
+            {
+              if (own == op && alone(beside, withoutInlineNamespaces(r.at)))
+                add(r.at.empty() ? "::" : r.at, op);
+            });
+        });
+        if (namespaceDirectives)
+          if (auto nominated = namespaceDirectives->find(scope); nominated != namespaceDirectives->end())
+            for (const std::string& next : nominated->second)
+              if (seen.insert(next).second)
+                pending.push_back(next);
+        for (std::string& next : inlineNamespacesOf(scope))
+          if (seen.insert(next).second)
+            pending.push_back(std::move(next));
+      }
+      return out;
+    }
     // Whether this file's translation unit, the file and the headers it includes, directly or not, declares `name` in
     // the scope of the namespace of the ScopeNames key `space`; true where that is not known. A header's holds the
     // files every translation unit that reads it reads in full before it too (readBeforeInEveryUnit).
@@ -3519,6 +3653,10 @@
                 friendNames[std::string(spelling(own))].push_back({toks[own].offset, endOffset(own)});
             }
         collectStreamClassRange(n);
+        if (n->kind == NodeKind::BinaryExpr && !static_cast<BinaryExpr*>(n)->isKeyword)
+          noteOperator(static_cast<BinaryExpr*>(n)->op, n->token);
+        else if (n->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(n)->isKeyword)
+          noteOperator(static_cast<UnaryExpr*>(n)->op, n->token);
         if (n->kind == NodeKind::NameExpr)
           nameExprTokens.insert(n->token);
         else if (n->kind == NodeKind::LabelStmt)
@@ -4754,6 +4892,8 @@
     // The bare calls (`f(x)`, the callee a name of one part) by their callee's token, for the program's functions C++
     // finds by their arguments (argumentFoundFunction).
     std::unordered_map<uint32_t, const CallExpr*> bareCallAt;
+    // The operators written in the file's expressions, each with where its last use ends (operatorsOfDirective).
+    std::unordered_map<uint32_t, uint32_t> operatorsUsed;
     // C++'s `range | std::views::reverse` by the `std` token of its std::views::reverse (reverseAdaptorAt): the range's
     // leftmost token, the `|` and the `reverse`, which the token pass writes `std::reverseView(range)`.
     struct ReversePipe
@@ -4766,6 +4906,8 @@
     // The functions the converted C++ files declare at a namespace's scope, by their qualified name (namespaceFunctions),
     // their declarations: argumentFoundFunction's parameters.
     const std::map<std::string, std::vector<const FunctionDecl*>>* namespaceFunctionDecls = nullptr;
+    // The operators they declare there, by the namespace's ScopeNames key ("" the global one): operatorsOfDirective.
+    const std::map<std::string, std::vector<const FunctionDecl*>>* namespaceOperators = nullptr;
     // Those that function-like macros declare there (cppNamespaceMacroDeclarations), by their qualified name. The conversion
     // does not know what they take, so a call that an argument may find one by is left to its arguments (typeKnownFor).
     const std::set<std::string>* macroNamespaceFunctions = nullptr;

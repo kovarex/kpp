@@ -1371,6 +1371,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // T a)`, which `abs(money)` calls).
   std::set<std::string> namespaceFunctions;
   std::map<std::string, std::vector<const FunctionDecl*>> namespaceFunctionDecls; // (their declarations)
+  std::map<std::string, std::vector<const FunctionDecl*>> namespaceOperators; // (FileConverter::namespaceOperators)
   // The files that declare each function of the global namespace's, by name (FileConverter::globalFunctionFiles): what a
   // translation unit declares, as namespaceNameFiles is a named namespace's.
   std::unordered_map<std::string, std::vector<uint32_t>> globalFunctionFiles;
@@ -1405,6 +1406,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           if (std::vector<uint32_t>& files = globalFunctionFiles[name]; files.empty() || files.back() != file)
             files.push_back(file);
       }
+      else if (d->kind == NodeKind::FunctionDecl && f->name.parts.size() == 1 && f->name.last().special == 2 && !definedOutOfItsBlock(f, around))
+        namespaceOperators[prefix].push_back(f);
   };
   for (const ConvertInput& input : inputs)
     if (input.parsed && !input.c)
@@ -5397,6 +5400,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.cMacroDeclarations = &cMacroDeclarations;
     fc.definedFunctions = &definedFunctions;
     fc.namespaceFunctions = &namespaceFunctions;
+    fc.namespaceOperators = &namespaceOperators;
     fc.globalFunctionFiles = &globalFunctionFiles;
     fc.inputOfParsed = &inputOfParsed;
     fc.namespaceFunctionDecls = &namespaceFunctionDecls;

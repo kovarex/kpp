@@ -6520,7 +6520,18 @@
               counts.add("using-directives in a source file's namespace blocks replaced by qualified names");
             while (i + 1 < toks.size() && !toks[i].is(P::Semi))
               ++i;
-            removeStatementText(t.offset, endOffset(i));
+            std::string kept;
+            for (const std::string& name : operatorsOfDirective(*removed))
+            {
+              if (!kept.empty())
+                kept += "\n" + std::string(t.offset - (text.rfind('\n', t.offset) + 1), ' ');
+              kept += "private using " + name + ";";
+              counts.add("operators of a removed using-directive named by a using-declaration");
+            }
+            if (kept.empty())
+              removeStatementText(t.offset, endOffset(i));
+            else
+              replace(t.offset, endOffset(i) - t.offset, kept);
             continue;
           }
         }
