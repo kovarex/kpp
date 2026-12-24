@@ -1,0 +1,94 @@
+// spec: str(), isValid() and enumeratorName() of an enumeration of a class template's instance go by the new values, when an edit changes what its enumerators' expressions read through the template's argument
+// (Written once for the program, they are made again with all of it.)
+//--- step: the program
+struct Item
+{
+  static constexpr i32 SIZE = 4;
+
+  i32 value = 3;
+};
+template<typename T>
+struct Holds
+{
+  enum class Kind { First = requires (const T& t) { t.hidden(); } ? 8 : 4, Second };
+  enum class Size { First = T::SIZE, Second };
+
+  static Kind kind(i32 n) { return Kind(n); }
+  static Size size(i32 n) { return Size(n); }
+};
+i32 main()
+{
+  std::println("", Holds<Item>::kind(4).str(), " ", Holds<Item>::kind(9).isValid(), " ", Holds<Item>::size(5).str(), " ", Holds<Item>::size(8).isValid());
+  return 0;
+}
+// expect: First false Second false
+//--- step: a function put in
+struct Item
+{
+  static constexpr i32 SIZE = 4;
+
+  i32 value = 3;
+
+  void hidden() const {}
+};
+template<typename T>
+struct Holds
+{
+  enum class Kind { First = requires (const T& t) { t.hidden(); } ? 8 : 4, Second };
+  enum class Size { First = T::SIZE, Second };
+
+  static Kind kind(i32 n) { return Kind(n); }
+  static Size size(i32 n) { return Size(n); }
+};
+i32 main()
+{
+  std::println("", Holds<Item>::kind(4).str(), " ", Holds<Item>::kind(9).isValid(), " ", Holds<Item>::size(5).str(), " ", Holds<Item>::size(8).isValid());
+  return 0;
+}
+// expect: ? true Second false
+//--- step: another constant
+struct Item
+{
+  static constexpr i32 SIZE = 8;
+
+  i32 value = 3;
+
+  void hidden() const {}
+};
+template<typename T>
+struct Holds
+{
+  enum class Kind { First = requires (const T& t) { t.hidden(); } ? 8 : 4, Second };
+  enum class Size { First = T::SIZE, Second };
+
+  static Kind kind(i32 n) { return Kind(n); }
+  static Size size(i32 n) { return Size(n); }
+};
+i32 main()
+{
+  std::println("", Holds<Item>::kind(4).str(), " ", Holds<Item>::kind(9).isValid(), " ", Holds<Item>::size(5).str(), " ", Holds<Item>::size(8).isValid());
+  return 0;
+}
+// expect: ? true ? true
+//--- step: the program again
+struct Item
+{
+  static constexpr i32 SIZE = 4;
+
+  i32 value = 3;
+};
+template<typename T>
+struct Holds
+{
+  enum class Kind { First = requires (const T& t) { t.hidden(); } ? 8 : 4, Second };
+  enum class Size { First = T::SIZE, Second };
+
+  static Kind kind(i32 n) { return Kind(n); }
+  static Size size(i32 n) { return Size(n); }
+};
+i32 main()
+{
+  std::println("", Holds<Item>::kind(4).str(), " ", Holds<Item>::kind(9).isValid(), " ", Holds<Item>::size(5).str(), " ", Holds<Item>::size(8).isValid());
+  return 0;
+}
+// expect: First false Second false

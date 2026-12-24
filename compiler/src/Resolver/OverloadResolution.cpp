@@ -4122,9 +4122,12 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
   }
   if (exact)
     key.push_back(&inStaticAssert);
-  // (the code generator's hook told each value it takes: ConstHooks::variable)
-  auto told = [&](const ConstValue& value)
+  // (the code generator's hook told each value it takes: ConstHooks::variable; one that is kept goes into a cached answer's collection
+  // around it too, USE_TakenValue)
+  auto told = [&](const ConstValue& value, bool isKept)
   {
+    if (isKept && usesCollector && recordingDependencies && !exact)
+      collectTaken(variableTemplateValues.taken(key));
     if (const ConstHooks* h = constHooks(); h && h->variable && keep)
     {
       std::vector<std::pair<Decl*, const Ty*>> args;
@@ -4140,7 +4143,7 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
       replayUses(hit->uses);
       if (!cachedNestingFits(hit->needed))
         return std::nullopt;
-      told(hit->value);
+      told(hit->value, true);
       return hit->value;
     }
   // (in progress whether for a static_assert or not)
@@ -4211,10 +4214,14 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
     if (!constEndTemps(temps, 1, value.has_value()))
       value.reset();
   }
-  if (value && keep && !evaluation.tripped() && !evaluation.cutFromOutside() && !(exact && layoutNeeded))
-    variableTemplateValues.keep(std::move(key), *value, collected.uses, evaluation.needed());
+  const bool keeps = value && keep && !evaluation.tripped() && !evaluation.cutFromOutside() && !(exact && layoutNeeded);
+  if (keeps)
+  {
+    std::erase_if(collected.uses, [](const CollectedUse& u) { return u.first == USE_TakenValue; }); // (its own stands for those it took)
+    variableTemplateValues.keep(key, *value, collected.uses, evaluation.needed());
+  }
   if (value)
-    told(*value);
+    told(*value, keeps);
   return value;
 }
 
@@ -4266,6 +4273,19 @@ auto GlobalScope::Impl::conceptValue(VariableDecl* concept_, const NamePart& par
     else
       given.push_back(a);
   }
+  // Code generation, and in a compile server a cached answer's computation, takes it as a variable template's value for these arguments:
+  // kept, so that a server's build can look it up again, and told to the code generator's hook (ConstHooks::variable). Until 2026-12-23
+  // no one knew which code held it, and code that names a concept alone kept the value it had, SILENT: `bool b = Hides<Item>;` was still
+  // false after an edit had given Item the function that Hides asks for (spec kpp/server_concept_s_value_in_plain_code_follows_an_edit).
+  // (Not while it is being computed: a concept that asks for itself does not hold, requirementsHold.)
+  const ConstHooks* h = constHooks();
+  if (((h && h->variable) || (usesCollector && recordingDependencies)) &&
+      std::none_of(valuesInProgress.begin(), valuesInProgress.end(), [&](const ValueInProgress& p) { return p.key->front() == concept_; }))
+    if (std::optional<Subst> s = conceptArguments(concept_, given, depth))
+    {
+      std::optional<ConstValue> value = variableInstanceValue(concept_, std::move(*s));
+      return value ? std::optional<bool>(value->i != 0) : std::nullopt;
+    }
   return conceptHolds(concept_, given, depth);
 }
 
@@ -4290,6 +4310,16 @@ auto GlobalScope::Impl::conceptHolds(VariableDecl* concept_, const std::vector<c
 {
   if (!concept_ || !concept_->init || depth > 16 || concept_->templateParams.empty())
     return std::nullopt;
+  const std::optional<Subst> cs = conceptArguments(concept_, given, depth);
+  if (!cs)
+    return std::nullopt;
+  if (concept_->init->kind == NodeKind::RequiresExpr)
+    return requirementsHold(static_cast<RequiresExpr*>(concept_->init), concept_, *cs);
+  return constraintValue(concept_->init, concept_, *cs, depth + 1);
+}
+
+auto GlobalScope::Impl::conceptArguments(VariableDecl* concept_, const std::vector<const Ty*>& given, int depth) -> std::optional<Subst>
+{
   size_t n = concept_->templateParams.size();
   Subst cs;
   for (size_t i = 0; i < n; ++i)
@@ -4322,9 +4352,7 @@ auto GlobalScope::Impl::conceptHolds(VariableDecl* concept_, const std::vector<c
   }
   if (given.size() > n && !static_cast<TemplateParamDecl*>(concept_->templateParams[n - 1])->isPack)
     return std::nullopt;
-  if (concept_->init->kind == NodeKind::RequiresExpr)
-    return requirementsHold(static_cast<RequiresExpr*>(concept_->init), concept_, cs);
-  return constraintValue(concept_->init, concept_, cs, depth + 1);
+  return cs;
 }
 
 auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Subst& s) -> std::optional<bool>

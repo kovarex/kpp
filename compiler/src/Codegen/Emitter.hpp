@@ -230,6 +230,7 @@ namespace codegen
 
     unsigned currentModule = 0;  // where the function being emitted goes
     bool emittingShared = false; // string constants go to the shared decls
+    bool enumeratorsShared = false; // a debug type is being made of enumerators' values (Shared::enumeratorsHeld)
     // The function emitFunction emits, as the checker typed it (an instance's copy; fail).
     const FunctionDecl* checkerChecked = nullptr;
     Decl* constContext = nullptr; // The declaration whose initializer evalConst is folding (a variable template's): the context of the traits in it.
@@ -277,7 +278,13 @@ namespace codegen
     Span<uint32_t> pendingDesignators;                        // of the brace list constructInto is about to consume
     bool pendingList = false; // constructInto's next arguments are a brace list's elements (its listElements also marks T(x)'s)
     std::unordered_map<Decl*, int64_t> enumeratorValues;
-    std::map<std::pair<Decl*, const Ty*>, int64_t> instanceEnumerators; // (an instance's, enumeratorValue)
+    struct InstanceEnumerator
+    {
+      int64_t value = 0;
+      std::vector<const void*> read; // what evaluating it noted (noteHeld): the code that takes the value depends on it
+    };
+    std::map<std::pair<Decl*, const Ty*>, InstanceEnumerator> instanceEnumerators; // (an instance's, enumeratorValue)
+    std::vector<const void*>* notesKept = nullptr; // while one is evaluated: its read
     std::unordered_map<Decl*, std::string> qualifiedNames; // qualifiedName() per declaration
 
     unsigned currentDepth = 0;       // of the function being emitted: 0 for one that is not an instantiation

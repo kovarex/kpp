@@ -606,7 +606,10 @@ namespace codegen
     // (Emitter::variableInstanceGlobal: `template<typename T> requires (Shown<T>) i64 WIDTH<T> = 80;` once an edit has made Item
     // Shown, where `i32 WIDTH = 4;` was the one).
     std::vector<std::string> objectsOfOthers;
-    std::mutex variableValuesMutex; // (the five: emitters take them on every thread)
+    // The enumerators of class templates' instances whose written values a text holds that is written once for the program (an
+    // enumeration's str(), isValid() and enumeratorName(), its debug type), and what evaluating them ran and read.
+    std::unordered_set<const void*> enumeratorsHeld;
+    std::mutex variableValuesMutex; // (the six: emitters take them on every thread)
     NameKeyMap<std::string> threadLocalInits; // a thread_local global built per thread -> the function building it
     std::vector<NameKeySet> vtablesIn; // per module: the vtables it already has
     // Per module: each of those vtables and descriptors -> the functions whose emission asked the module for it, by the hashes of

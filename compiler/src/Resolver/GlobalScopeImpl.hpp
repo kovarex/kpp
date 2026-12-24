@@ -117,6 +117,10 @@ enum : uint8_t { USE_MeasuredLayout = 7 };
 // Nor this: a copy of a template instance's code, no function's, that a cached answer's computation used (Impl::useCopy), collected
 // so that it counts for each later asker too (Impl::replayUses). 8: its address plus 8 lies in it, so is no other use's key.
 enum : uint8_t { USE_UsedCopy = 8 };
+// Nor these: a variable template's value, a concept's or a built-in trait's (TakenValue) that a cached answer's computation took,
+// collected so that the code generator's hooks are told it for each later asker too (Impl::tookValue), as the asker that computed the
+// answer told them. 9: its address plus 9 lies in it too.
+enum : uint8_t { USE_TakenValue = 9 };
 
 // A recorded name: a symbol looked up in a namespace's or an enumeration's scope (or coarsely, by
 // the symbol alone), or a symbol looked up in a class's scope with that scope (memberName): an edit
@@ -301,6 +305,16 @@ inline thread_local bool computingChain = false;
 // what's bits), else a use.
 using CollectedUse = std::pair<uint8_t, const void*>;
 
+// What a USE_TakenValue points at, kept for the GlobalScope's life: a variable template or a concept (source) with the arguments of its
+// parameters, or a built-in trait's name (source null) with its arguments.
+struct TakenValue
+{
+  VariableDecl* source = nullptr;
+  std::vector<std::pair<Decl*, const Ty*>> args;
+  std::string trait;
+  std::vector<const Ty*> types;
+};
+
 // How much deeper a cached answer's computation nested its evaluations: names, calls
 // (Impl::CachedEvaluation).
 struct Nesting
@@ -389,6 +403,13 @@ inline void collect(const CollectedUse& u)
     collectedLimit = std::max<size_t>(256, uses.size() * 2);
   }
   uses.push_back(u);
+}
+
+// A value taken, into the current collection.
+inline void collectTaken(const TakenValue* taken)
+{
+  if (CollectedUse u{USE_TakenValue, taken}; usesCollector && !collectedAlready(u))
+    collect(u);
 }
 
 inline void collectName(RecordedName n)
@@ -533,7 +554,7 @@ inline void replayCollected(const std::vector<CollectedUse>& uses)
   for (const auto& [kind, what] : uses)
     if (kind == 0)
       takeName(RecordedName(reinterpret_cast<uintptr_t>(what)));
-    else if (kind != USE_ReportedError && kind != USE_MeasuredLayout && kind != USE_UsedCopy) // (Impl::replayUses replays those, which collects them again)
+    else if (kind != USE_ReportedError && kind != USE_MeasuredLayout && kind != USE_UsedCopy && kind != USE_TakenValue) // (Impl::replayUses replays those, which collects them again)
       recordUse(kind, what);
 }
 

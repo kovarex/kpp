@@ -264,6 +264,8 @@
         inlinedNow.push_back(what);
       if (globalRan)
         globalRan->push_back(what);
+      if (notesKept)
+        notesKept->push_back(what);
     }
     // The initializer of v (a data member's default, a static member's) in the instance of its class for args, used here.
     Expr* instanceInitializer(VariableDecl* v, const TemplateArgs& args)

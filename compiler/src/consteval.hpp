@@ -97,8 +97,9 @@ struct ConstHooks
   std::function<void(const FunctionDecl*)> ran;
   // Each constant's initializer the evaluation reads (a namespace's or a class's constant, by its definition: GlobalScope's
   // constValueOfDecl): the code generator's text then depends on it as on a body it ran, and an incremental build emits it
-  // again after an edit of the initializer.
-  std::function<void(const VariableDecl*)> read;
+  // again after an edit of the initializer. So for an enumerator of a class template's instance whose written value it takes, which
+  // is typed for the instance.
+  std::function<void(const Decl*)> read;
   // Each variable template's value the evaluation takes (GlobalScope's variableInstanceValue, computed or kept): the
   // definition the arguments pick (the primary or a specialisation), the arguments of its parameters (and of the classes'
   // around a member template), and the value. The code generator's text then holds that value, which an edit of what

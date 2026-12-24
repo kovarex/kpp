@@ -1,0 +1,249 @@
+// spec: a generic lambda that a function calls is made again when an edit changes what its body alone reads through its argument: a constant of the class, the result of a function, whether a concept holds
+// steps: incremental
+// Until 2026-12-23 it kept its code where the function around it read nothing of the change, silently: `constant` below went on returning 4.
+//--- step: the program
+struct Item
+{
+  static constexpr i32 SIZE = 4;
+
+  i32 value = 3;
+
+  static i32 make() { return 1; }
+};
+template<typename T>
+concept Hides = requires (const T& t) { t.hidden(); };
+i32 constant()
+{
+  auto f = []<typename T>(const T&)
+  {
+    if constexpr (T::SIZE == 4)
+      return 4;
+    else
+      return 8;
+  };
+  return f(Item());
+}
+i32 made()
+{
+  auto f = []<typename T>(const T&) { return i32(sizeof(decltype(T::make()))); };
+  return f(Item());
+}
+i32 hides()
+{
+  auto f = []<typename T>(const T&) { return Hides<T> ? 8 : 4; };
+  return f(Item());
+}
+// in a function template, whose instance reads nothing of the change either
+template<typename U>
+i32 through(const U& u)
+{
+  auto f = []<typename T>(const T&)
+  {
+    static constexpr i32 SIZE = requires (const T& t) { t.hidden(); } ? 8 : 4;
+    return SIZE;
+  };
+  return f(u);
+}
+i32 main()
+{
+  std::println("", constant(), " ", made(), " ", hides(), " ", through(Item()));
+  return 0;
+}
+// expect: 4 4 4 4
+//--- step: another constant
+struct Item
+{
+  static constexpr i32 SIZE = 8;
+
+  i32 value = 3;
+
+  static i32 make() { return 1; }
+};
+template<typename T>
+concept Hides = requires (const T& t) { t.hidden(); };
+i32 constant()
+{
+  auto f = []<typename T>(const T&)
+  {
+    if constexpr (T::SIZE == 4)
+      return 4;
+    else
+      return 8;
+  };
+  return f(Item());
+}
+i32 made()
+{
+  auto f = []<typename T>(const T&) { return i32(sizeof(decltype(T::make()))); };
+  return f(Item());
+}
+i32 hides()
+{
+  auto f = []<typename T>(const T&) { return Hides<T> ? 8 : 4; };
+  return f(Item());
+}
+// in a function template, whose instance reads nothing of the change either
+template<typename U>
+i32 through(const U& u)
+{
+  auto f = []<typename T>(const T&)
+  {
+    static constexpr i32 SIZE = requires (const T& t) { t.hidden(); } ? 8 : 4;
+    return SIZE;
+  };
+  return f(u);
+}
+i32 main()
+{
+  std::println("", constant(), " ", made(), " ", hides(), " ", through(Item()));
+  return 0;
+}
+// expect: 8 4 4 4
+//--- step: another result
+struct Item
+{
+  static constexpr i32 SIZE = 8;
+
+  i32 value = 3;
+
+  static i64 make() { return 1; }
+};
+template<typename T>
+concept Hides = requires (const T& t) { t.hidden(); };
+i32 constant()
+{
+  auto f = []<typename T>(const T&)
+  {
+    if constexpr (T::SIZE == 4)
+      return 4;
+    else
+      return 8;
+  };
+  return f(Item());
+}
+i32 made()
+{
+  auto f = []<typename T>(const T&) { return i32(sizeof(decltype(T::make()))); };
+  return f(Item());
+}
+i32 hides()
+{
+  auto f = []<typename T>(const T&) { return Hides<T> ? 8 : 4; };
+  return f(Item());
+}
+// in a function template, whose instance reads nothing of the change either
+template<typename U>
+i32 through(const U& u)
+{
+  auto f = []<typename T>(const T&)
+  {
+    static constexpr i32 SIZE = requires (const T& t) { t.hidden(); } ? 8 : 4;
+    return SIZE;
+  };
+  return f(u);
+}
+i32 main()
+{
+  std::println("", constant(), " ", made(), " ", hides(), " ", through(Item()));
+  return 0;
+}
+// expect: 8 8 4 4
+//--- step: a function put in
+struct Item
+{
+  static constexpr i32 SIZE = 8;
+
+  i32 value = 3;
+
+  static i64 make() { return 1; }
+  void hidden() const {}
+};
+template<typename T>
+concept Hides = requires (const T& t) { t.hidden(); };
+i32 constant()
+{
+  auto f = []<typename T>(const T&)
+  {
+    if constexpr (T::SIZE == 4)
+      return 4;
+    else
+      return 8;
+  };
+  return f(Item());
+}
+i32 made()
+{
+  auto f = []<typename T>(const T&) { return i32(sizeof(decltype(T::make()))); };
+  return f(Item());
+}
+i32 hides()
+{
+  auto f = []<typename T>(const T&) { return Hides<T> ? 8 : 4; };
+  return f(Item());
+}
+// in a function template, whose instance reads nothing of the change either
+template<typename U>
+i32 through(const U& u)
+{
+  auto f = []<typename T>(const T&)
+  {
+    static constexpr i32 SIZE = requires (const T& t) { t.hidden(); } ? 8 : 4;
+    return SIZE;
+  };
+  return f(u);
+}
+i32 main()
+{
+  std::println("", constant(), " ", made(), " ", hides(), " ", through(Item()));
+  return 0;
+}
+// expect: 8 8 8 8
+//--- step: the program again
+struct Item
+{
+  static constexpr i32 SIZE = 4;
+
+  i32 value = 3;
+
+  static i32 make() { return 1; }
+};
+template<typename T>
+concept Hides = requires (const T& t) { t.hidden(); };
+i32 constant()
+{
+  auto f = []<typename T>(const T&)
+  {
+    if constexpr (T::SIZE == 4)
+      return 4;
+    else
+      return 8;
+  };
+  return f(Item());
+}
+i32 made()
+{
+  auto f = []<typename T>(const T&) { return i32(sizeof(decltype(T::make()))); };
+  return f(Item());
+}
+i32 hides()
+{
+  auto f = []<typename T>(const T&) { return Hides<T> ? 8 : 4; };
+  return f(Item());
+}
+// in a function template, whose instance reads nothing of the change either
+template<typename U>
+i32 through(const U& u)
+{
+  auto f = []<typename T>(const T&)
+  {
+    static constexpr i32 SIZE = requires (const T& t) { t.hidden(); } ? 8 : 4;
+    return SIZE;
+  };
+  return f(u);
+}
+i32 main()
+{
+  std::println("", constant(), " ", made(), " ", hides(), " ", through(Item()));
+  return 0;
+}
+// expect: 4 4 4 4

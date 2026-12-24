@@ -305,6 +305,7 @@
     // What computing an answer read (a recording build's, when it read anything): replayed to each
     // asker it answers.
     std::unordered_map<std::string, std::vector<CollectedUse>, PointerKeyHash, std::equal_to<>> uses;
+    std::unordered_map<std::string, TakenValue, PointerKeyHash, std::equal_to<>> taken; // (an answer as other answers' collections have it; never erased)
   };
   TraitShard traitShards[64];
 

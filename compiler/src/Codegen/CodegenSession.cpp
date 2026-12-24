@@ -4017,12 +4017,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   for (const Decl* g : changedGlobals)
     if (g->kind == NodeKind::ParamDecl || (g->kind == NodeKind::VariableDecl && !sh.globalInitsOf.count(g)))
       edited.insert(g);
-  // (and the parameters of a template one of whose instances read a change, whose default arguments its calls hold: Emitter::noteDefault)
+  // (and the parameters of a template one of whose instances read a change, whose default arguments its calls hold: Emitter::noteDefault;
+  // and the enumerators of a class template whose written values read one, typed for an instance: Emitter::enumeratorValue)
   for (const Decl* d : instancesOf)
     if (d->kind == NodeKind::FunctionDecl)
+    {
       for (const Decl* p : static_cast<const FunctionDecl*>(d)->params)
         if (p->kind == NodeKind::ParamDecl && static_cast<const ParamDecl*>(p)->defaultValue)
           edited.insert(p);
+    }
+    else if (d->kind == NodeKind::EnumeratorDecl)
+      edited.insert(d);
   for (const auto& [key, taken] : valuesChanged)
     edited.insert(taken.source);
   edited.insert(traitSourcesChanged.begin(), traitSourcesChanged.end());
@@ -4047,6 +4052,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // (the three in one: an instance's written function and its own are each looked up once)
   std::unordered_set<const Decl*> editedOrRechecked(rechecked.begin(), rechecked.end());
   editedOrRechecked.insert(edited.begin(), edited.end());
+  if (std::any_of(sh.enumeratorsHeld.begin(), sh.enumeratorsHeld.end(), [&](const void* d) { return editedOrRechecked.count(static_cast<const Decl*>(d)) != 0; }))
+  {
+    out.declined = "an enumeration of a class template's instance whose values read a change, which its str() or its debug type holds";
+    return out;
+  }
   editedOrRechecked.insert(linesMoved.begin(), linesMoved.end());
   // What the passes over every definition ask of one, taken once and kept on it (Shared::Definition::Asked): whether it is its
   // own owner, the function an instance is emitted from as written (an out-of-line definition, an explicit specialisation; its
@@ -4216,7 +4226,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   for (const auto& [name, c] : sh.constantGlobals)
     if (!globalsGoing.count(name))
     {
-      const bool ran = std::any_of(c.ran.begin(), c.ran.end(), [&](const void* f) { return edited.count(static_cast<const Decl*>(f)) != 0; });
+      // (or read a class template's constant whose copy typed for an instance read a change. Until 2026-12-23 only what was edited was
+      // asked for, SILENT: `bool kept = Traits<Item>::VALUE;`, with `static constexpr bool VALUE = requires (const T& t) { t.hidden(); };`,
+      // kept its value: spec kpp/server_value_that_a_kept_constant_took_follows_an_edit)
+      const bool ran = std::any_of(c.ran.begin(), c.ran.end(), [&](const void* f)
+      { return edited.count(static_cast<const Decl*>(f)) != 0 || rechecked.count(static_cast<const Decl*>(f)) != 0; });
       if (c.classTy && (ran || typedAgain(c.v, c.classTy)))
         memberGoes(name, c.v, c.classTy);
       else if (ran)
@@ -7304,8 +7318,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // static constant whose initializer was edited, or that read a name or a constant that changed), and a class whose static
   // constant's value read a changed constant (Shared::debugConstantReaders), are defined again below too, where this program's
   // debug information defines them.
-  if (sh.fullDebugInfo && !changedGlobals.empty())
+  if (sh.fullDebugInfo)
   {
+    for (const Decl* d : instancesOf)
+      if (d->kind == NodeKind::EnumeratorDecl)
+        if (auto it = sh.debugConstantReaders.find(d); it != sh.debugConstantReaders.end())
+          for (const Ty* ct : it->second)
+            nameAgain(ct);
     for (const Decl* g : changedGlobals)
     {
       if (g->kind != NodeKind::VariableDecl)

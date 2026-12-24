@@ -1,0 +1,272 @@
+// spec: a constant of a class template's instance, an enumerator of one or a constexpr function's result, which the compiler computes once for all the code that takes it, has its new value in all of it when an edit changes the requires-expression, the concept or the trait that it was computed from
+// steps: incremental
+// Until 2026-12-23 only the code that had asked first was made again, and a global not at all, silently: `bool kept = Traits<Item>::VALUE;`
+// was false after Item had been given the function.
+//--- step: the program
+struct Item
+{
+  i32 value = 3;
+};
+template<typename T>
+concept Hides = requires (const T& t) { t.hidden(); };
+template<typename T>
+struct Traits { static constexpr bool VALUE = requires (const T& t) { t.hidden(); }; };
+template<typename T>
+struct Named { enum class Kind { First = Hides<T> ? 8 : 4, Second }; };
+template<typename T>
+constexpr bool destroyed() { return !std::isTriviallyDestructible<T>; }
+i32 main()
+{
+  std::println("", all1(), " ", all2(), " ", all3());
+  return 0;
+}
+// expect: 44454 44454 44454
+//--- file: taker1.kpp
+bool kept1 = Traits<Item>::VALUE;
+i32 constant1()
+{
+  bool b = Traits<Item>::VALUE;
+  return b ? 8 : 4;
+}
+i32 enumerator1() { return i32(Named<Item>::Kind::First); }
+i32 next1() { return i32(Named<Item>::Kind::Second); }
+i32 called1() { return destroyed<Item>() ? 8 : 4; }
+i32 all1() { return (((kept1 ? 8 : 4) * 10 + constant1()) * 10 + enumerator1()) * 100 + next1() * 10 + called1(); }
+//--- file: taker2.kpp
+bool kept2 = Traits<Item>::VALUE;
+i32 constant2()
+{
+  bool b = Traits<Item>::VALUE;
+  return b ? 8 : 4;
+}
+i32 enumerator2() { return i32(Named<Item>::Kind::First); }
+i32 next2() { return i32(Named<Item>::Kind::Second); }
+i32 called2() { return destroyed<Item>() ? 8 : 4; }
+i32 all2() { return (((kept2 ? 8 : 4) * 10 + constant2()) * 10 + enumerator2()) * 100 + next2() * 10 + called2(); }
+//--- file: taker3.kpp
+bool kept3 = Traits<Item>::VALUE;
+i32 constant3()
+{
+  bool b = Traits<Item>::VALUE;
+  return b ? 8 : 4;
+}
+i32 enumerator3() { return i32(Named<Item>::Kind::First); }
+i32 next3() { return i32(Named<Item>::Kind::Second); }
+i32 called3() { return destroyed<Item>() ? 8 : 4; }
+i32 all3() { return (((kept3 ? 8 : 4) * 10 + constant3()) * 10 + enumerator3()) * 100 + next3() * 10 + called3(); }
+//--- step: a function put in
+struct Item
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+template<typename T>
+concept Hides = requires (const T& t) { t.hidden(); };
+template<typename T>
+struct Traits { static constexpr bool VALUE = requires (const T& t) { t.hidden(); }; };
+template<typename T>
+struct Named { enum class Kind { First = Hides<T> ? 8 : 4, Second }; };
+template<typename T>
+constexpr bool destroyed() { return !std::isTriviallyDestructible<T>; }
+i32 main()
+{
+  std::println("", all1(), " ", all2(), " ", all3());
+  return 0;
+}
+// expect: 88894 88894 88894
+//--- file: taker1.kpp
+bool kept1 = Traits<Item>::VALUE;
+i32 constant1()
+{
+  bool b = Traits<Item>::VALUE;
+  return b ? 8 : 4;
+}
+i32 enumerator1() { return i32(Named<Item>::Kind::First); }
+i32 next1() { return i32(Named<Item>::Kind::Second); }
+i32 called1() { return destroyed<Item>() ? 8 : 4; }
+i32 all1() { return (((kept1 ? 8 : 4) * 10 + constant1()) * 10 + enumerator1()) * 100 + next1() * 10 + called1(); }
+//--- file: taker2.kpp
+bool kept2 = Traits<Item>::VALUE;
+i32 constant2()
+{
+  bool b = Traits<Item>::VALUE;
+  return b ? 8 : 4;
+}
+i32 enumerator2() { return i32(Named<Item>::Kind::First); }
+i32 next2() { return i32(Named<Item>::Kind::Second); }
+i32 called2() { return destroyed<Item>() ? 8 : 4; }
+i32 all2() { return (((kept2 ? 8 : 4) * 10 + constant2()) * 10 + enumerator2()) * 100 + next2() * 10 + called2(); }
+//--- file: taker3.kpp
+bool kept3 = Traits<Item>::VALUE;
+i32 constant3()
+{
+  bool b = Traits<Item>::VALUE;
+  return b ? 8 : 4;
+}
+i32 enumerator3() { return i32(Named<Item>::Kind::First); }
+i32 next3() { return i32(Named<Item>::Kind::Second); }
+i32 called3() { return destroyed<Item>() ? 8 : 4; }
+i32 all3() { return (((kept3 ? 8 : 4) * 10 + constant3()) * 10 + enumerator3()) * 100 + next3() * 10 + called3(); }
+//--- step: a destructor put in
+struct Item
+{
+  i32 value = 3;
+
+  void hidden() const {}
+
+  ~Item() {}
+};
+template<typename T>
+concept Hides = requires (const T& t) { t.hidden(); };
+template<typename T>
+struct Traits { static constexpr bool VALUE = requires (const T& t) { t.hidden(); }; };
+template<typename T>
+struct Named { enum class Kind { First = Hides<T> ? 8 : 4, Second }; };
+template<typename T>
+constexpr bool destroyed() { return !std::isTriviallyDestructible<T>; }
+i32 main()
+{
+  std::println("", all1(), " ", all2(), " ", all3());
+  return 0;
+}
+// expect: 88898 88898 88898
+//--- file: taker1.kpp
+bool kept1 = Traits<Item>::VALUE;
+i32 constant1()
+{
+  bool b = Traits<Item>::VALUE;
+  return b ? 8 : 4;
+}
+i32 enumerator1() { return i32(Named<Item>::Kind::First); }
+i32 next1() { return i32(Named<Item>::Kind::Second); }
+i32 called1() { return destroyed<Item>() ? 8 : 4; }
+i32 all1() { return (((kept1 ? 8 : 4) * 10 + constant1()) * 10 + enumerator1()) * 100 + next1() * 10 + called1(); }
+//--- file: taker2.kpp
+bool kept2 = Traits<Item>::VALUE;
+i32 constant2()
+{
+  bool b = Traits<Item>::VALUE;
+  return b ? 8 : 4;
+}
+i32 enumerator2() { return i32(Named<Item>::Kind::First); }
+i32 next2() { return i32(Named<Item>::Kind::Second); }
+i32 called2() { return destroyed<Item>() ? 8 : 4; }
+i32 all2() { return (((kept2 ? 8 : 4) * 10 + constant2()) * 10 + enumerator2()) * 100 + next2() * 10 + called2(); }
+//--- file: taker3.kpp
+bool kept3 = Traits<Item>::VALUE;
+i32 constant3()
+{
+  bool b = Traits<Item>::VALUE;
+  return b ? 8 : 4;
+}
+i32 enumerator3() { return i32(Named<Item>::Kind::First); }
+i32 next3() { return i32(Named<Item>::Kind::Second); }
+i32 called3() { return destroyed<Item>() ? 8 : 4; }
+i32 all3() { return (((kept3 ? 8 : 4) * 10 + constant3()) * 10 + enumerator3()) * 100 + next3() * 10 + called3(); }
+//--- step: the function taken out
+struct Item
+{
+  i32 value = 3;
+
+  ~Item() {}
+};
+template<typename T>
+concept Hides = requires (const T& t) { t.hidden(); };
+template<typename T>
+struct Traits { static constexpr bool VALUE = requires (const T& t) { t.hidden(); }; };
+template<typename T>
+struct Named { enum class Kind { First = Hides<T> ? 8 : 4, Second }; };
+template<typename T>
+constexpr bool destroyed() { return !std::isTriviallyDestructible<T>; }
+i32 main()
+{
+  std::println("", all1(), " ", all2(), " ", all3());
+  return 0;
+}
+// expect: 44458 44458 44458
+//--- file: taker1.kpp
+bool kept1 = Traits<Item>::VALUE;
+i32 constant1()
+{
+  bool b = Traits<Item>::VALUE;
+  return b ? 8 : 4;
+}
+i32 enumerator1() { return i32(Named<Item>::Kind::First); }
+i32 next1() { return i32(Named<Item>::Kind::Second); }
+i32 called1() { return destroyed<Item>() ? 8 : 4; }
+i32 all1() { return (((kept1 ? 8 : 4) * 10 + constant1()) * 10 + enumerator1()) * 100 + next1() * 10 + called1(); }
+//--- file: taker2.kpp
+bool kept2 = Traits<Item>::VALUE;
+i32 constant2()
+{
+  bool b = Traits<Item>::VALUE;
+  return b ? 8 : 4;
+}
+i32 enumerator2() { return i32(Named<Item>::Kind::First); }
+i32 next2() { return i32(Named<Item>::Kind::Second); }
+i32 called2() { return destroyed<Item>() ? 8 : 4; }
+i32 all2() { return (((kept2 ? 8 : 4) * 10 + constant2()) * 10 + enumerator2()) * 100 + next2() * 10 + called2(); }
+//--- file: taker3.kpp
+bool kept3 = Traits<Item>::VALUE;
+i32 constant3()
+{
+  bool b = Traits<Item>::VALUE;
+  return b ? 8 : 4;
+}
+i32 enumerator3() { return i32(Named<Item>::Kind::First); }
+i32 next3() { return i32(Named<Item>::Kind::Second); }
+i32 called3() { return destroyed<Item>() ? 8 : 4; }
+i32 all3() { return (((kept3 ? 8 : 4) * 10 + constant3()) * 10 + enumerator3()) * 100 + next3() * 10 + called3(); }
+//--- step: the program again
+struct Item
+{
+  i32 value = 3;
+};
+template<typename T>
+concept Hides = requires (const T& t) { t.hidden(); };
+template<typename T>
+struct Traits { static constexpr bool VALUE = requires (const T& t) { t.hidden(); }; };
+template<typename T>
+struct Named { enum class Kind { First = Hides<T> ? 8 : 4, Second }; };
+template<typename T>
+constexpr bool destroyed() { return !std::isTriviallyDestructible<T>; }
+i32 main()
+{
+  std::println("", all1(), " ", all2(), " ", all3());
+  return 0;
+}
+// expect: 44454 44454 44454
+//--- file: taker1.kpp
+bool kept1 = Traits<Item>::VALUE;
+i32 constant1()
+{
+  bool b = Traits<Item>::VALUE;
+  return b ? 8 : 4;
+}
+i32 enumerator1() { return i32(Named<Item>::Kind::First); }
+i32 next1() { return i32(Named<Item>::Kind::Second); }
+i32 called1() { return destroyed<Item>() ? 8 : 4; }
+i32 all1() { return (((kept1 ? 8 : 4) * 10 + constant1()) * 10 + enumerator1()) * 100 + next1() * 10 + called1(); }
+//--- file: taker2.kpp
+bool kept2 = Traits<Item>::VALUE;
+i32 constant2()
+{
+  bool b = Traits<Item>::VALUE;
+  return b ? 8 : 4;
+}
+i32 enumerator2() { return i32(Named<Item>::Kind::First); }
+i32 next2() { return i32(Named<Item>::Kind::Second); }
+i32 called2() { return destroyed<Item>() ? 8 : 4; }
+i32 all2() { return (((kept2 ? 8 : 4) * 10 + constant2()) * 10 + enumerator2()) * 100 + next2() * 10 + called2(); }
+//--- file: taker3.kpp
+bool kept3 = Traits<Item>::VALUE;
+i32 constant3()
+{
+  bool b = Traits<Item>::VALUE;
+  return b ? 8 : 4;
+}
+i32 enumerator3() { return i32(Named<Item>::Kind::First); }
+i32 next3() { return i32(Named<Item>::Kind::Second); }
+i32 called3() { return destroyed<Item>() ? 8 : 4; }
+i32 all3() { return (((kept3 ? 8 : 4) * 10 + constant3()) * 10 + enumerator3()) * 100 + next3() * 10 + called3(); }

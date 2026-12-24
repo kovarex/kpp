@@ -485,8 +485,9 @@
   std::optional<ConstValue> conceptInstanceValue(VariableDecl* concept_, const Subst& s);
 
   // The concept's definition evaluated for the arguments given (a trailing pack parameter takes
-  // the rest); nullopt when that cannot be told.
+  // the rest); nullopt when that cannot be told. conceptArguments: its parameters bound to them.
   std::optional<bool> conceptHolds(VariableDecl* concept_, const std::vector<const Ty*>& given, int depth);
+  std::optional<Subst> conceptArguments(VariableDecl* concept_, const std::vector<const Ty*>& given, int depth);
 
   // The concept a constrained template parameter of owner names (`template<SmallInt T>`,
   // `template<SameAs<U> T>`, a constant one's placeholder `template<SmallInt auto V>`), or null (an

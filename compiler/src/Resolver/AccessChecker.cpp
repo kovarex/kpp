@@ -2403,6 +2403,8 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     };
     auto writtenValue = [&](EnumeratorDecl* cur) -> std::optional<ConstValue>
     {
+      if (!plain)
+        readEnumerator(cur);
       // (its value as a walk of it typed it: constWalkedCopy)
       std::optional<ConstValue> written = constValue(constWalkedCopy(cur, cur->value, e->file, ectx.scope, e, instance), ectx, depth + 1);
       std::string shown;

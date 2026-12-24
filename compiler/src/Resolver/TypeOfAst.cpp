@@ -1398,9 +1398,25 @@ auto GlobalScope::Impl::traitValue(std::string_view name, const std::vector<cons
 {
   const TraitKey key(name, a);
   TraitShard& shard = traitShards[(PointerKeyHash()(key.text) >> 58) % std::size(traitShards)];
-  // (the code generator's hook told each value it takes: ConstHooks::trait)
-  auto told = [&](std::optional<bool> answer)
+  // (the code generator's hook told each value it takes: ConstHooks::trait; one that is kept goes into a cached answer's collection
+  // around it too, USE_TakenValue)
+  auto told = [&](std::optional<bool> answer, bool isKept)
   {
+    if (isKept && usesCollector && recordingDependencies)
+    {
+      const TakenValue* taken = nullptr;
+      {
+        std::shared_lock lock(shard.mutex);
+        if (auto it = shard.taken.find(key.text); it != shard.taken.end())
+          taken = &it->second;
+      }
+      if (!taken)
+      {
+        std::unique_lock lock(shard.mutex);
+        taken = &shard.taken.try_emplace(std::string(key.text), TakenValue{nullptr, {}, std::string(name), a}).first->second;
+      }
+      collectTaken(taken);
+    }
     if (const ConstHooks* h = constHooks(); h && h->trait && answer)
       h->trait(name, a, *answer);
     return answer;
@@ -1418,7 +1434,7 @@ auto GlobalScope::Impl::traitValue(std::string_view name, const std::vector<cons
     }
   }
   if (kept)
-    return told(kept);
+    return told(kept, true);
   CollectUses collected;
   CachedEvaluation evaluation;
   if (!evaluation.ok)
@@ -1426,14 +1442,16 @@ auto GlobalScope::Impl::traitValue(std::string_view name, const std::vector<cons
   std::optional<bool> answer = traitValueUncached(name, a);
   if (evaluation.tripped())
     return std::nullopt; // (an answer an evaluation past a bound decided is none)
-  if (answer && !evaluation.cutFromOutside())
+  const bool keeps = answer && !evaluation.cutFromOutside();
+  if (keeps)
   {
+    std::erase_if(collected.uses, [](const CollectedUse& u) { return u.first == USE_TakenValue; }); // (its own stands for those it took)
     std::unique_lock lock(shard.mutex);
     if (!collected.uses.empty())
       shard.uses.emplace(std::string(key.text), collected.uses);
     shard.answers.emplace(std::string(key.text), TraitShard::Answer{*answer, evaluation.needed()});
   }
-  return told(answer);
+  return told(answer, keeps);
 }
 
 auto GlobalScope::Impl::keptTraitValue(std::string_view name, const std::vector<const Ty*>& a) -> std::optional<bool>

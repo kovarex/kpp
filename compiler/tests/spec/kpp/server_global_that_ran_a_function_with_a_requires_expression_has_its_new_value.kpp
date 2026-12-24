@@ -1,0 +1,147 @@
+// spec: a global whose initializer runs a constexpr function that holds a requires-expression or a noexcept operator has its new value after an edit that changes what these answer
+// steps: incremental
+// Until 2026-12-23 it kept the value it had, silently, as code generation took the function's result kept from before the edit.
+//--- step: the program
+struct Item
+{
+  i32 value = 3;
+
+  void quiet() const {}
+};
+template<typename T>
+constexpr bool keeps(i32 n) { return n > 1 && requires (const T& t) { t.hidden(); }; }
+constexpr bool plain() { return requires (const Item& t) { t.hidden(); }; }
+template<typename T>
+constexpr bool quiet() { return noexcept(T().quiet()); }
+struct Keeps
+{
+  bool b;
+
+  constexpr Keeps() : b(requires (const Item& t) { t.hidden(); }) {}
+};
+bool kept = keeps<Item>(3);
+bool keptPlain = plain();
+bool keptQuiet = quiet<Item>();
+bool keptMade = Keeps().b;
+i32 main()
+{
+  std::println("", kept ? 8 : 4, " ", keptPlain ? 8 : 4, " ", keptQuiet ? 8 : 4, " ", keptMade ? 8 : 4);
+  return 0;
+}
+// expect: 4 4 4 4
+//--- step: a function put in
+struct Item
+{
+  i32 value = 3;
+
+  void hidden() const {}
+
+  void quiet() const {}
+};
+template<typename T>
+constexpr bool keeps(i32 n) { return n > 1 && requires (const T& t) { t.hidden(); }; }
+constexpr bool plain() { return requires (const Item& t) { t.hidden(); }; }
+template<typename T>
+constexpr bool quiet() { return noexcept(T().quiet()); }
+struct Keeps
+{
+  bool b;
+
+  constexpr Keeps() : b(requires (const Item& t) { t.hidden(); }) {}
+};
+bool kept = keeps<Item>(3);
+bool keptPlain = plain();
+bool keptQuiet = quiet<Item>();
+bool keptMade = Keeps().b;
+i32 main()
+{
+  std::println("", kept ? 8 : 4, " ", keptPlain ? 8 : 4, " ", keptQuiet ? 8 : 4, " ", keptMade ? 8 : 4);
+  return 0;
+}
+// expect: 8 8 4 8
+//--- step: the other one given noexcept
+struct Item
+{
+  i32 value = 3;
+
+  void hidden() const {}
+
+  void quiet() const noexcept {}
+};
+template<typename T>
+constexpr bool keeps(i32 n) { return n > 1 && requires (const T& t) { t.hidden(); }; }
+constexpr bool plain() { return requires (const Item& t) { t.hidden(); }; }
+template<typename T>
+constexpr bool quiet() { return noexcept(T().quiet()); }
+struct Keeps
+{
+  bool b;
+
+  constexpr Keeps() : b(requires (const Item& t) { t.hidden(); }) {}
+};
+bool kept = keeps<Item>(3);
+bool keptPlain = plain();
+bool keptQuiet = quiet<Item>();
+bool keptMade = Keeps().b;
+i32 main()
+{
+  std::println("", kept ? 8 : 4, " ", keptPlain ? 8 : 4, " ", keptQuiet ? 8 : 4, " ", keptMade ? 8 : 4);
+  return 0;
+}
+// expect: 8 8 8 8
+//--- step: the first taken out
+struct Item
+{
+  i32 value = 3;
+
+  void quiet() const noexcept {}
+};
+template<typename T>
+constexpr bool keeps(i32 n) { return n > 1 && requires (const T& t) { t.hidden(); }; }
+constexpr bool plain() { return requires (const Item& t) { t.hidden(); }; }
+template<typename T>
+constexpr bool quiet() { return noexcept(T().quiet()); }
+struct Keeps
+{
+  bool b;
+
+  constexpr Keeps() : b(requires (const Item& t) { t.hidden(); }) {}
+};
+bool kept = keeps<Item>(3);
+bool keptPlain = plain();
+bool keptQuiet = quiet<Item>();
+bool keptMade = Keeps().b;
+i32 main()
+{
+  std::println("", kept ? 8 : 4, " ", keptPlain ? 8 : 4, " ", keptQuiet ? 8 : 4, " ", keptMade ? 8 : 4);
+  return 0;
+}
+// expect: 4 4 8 4
+//--- step: the program again
+struct Item
+{
+  i32 value = 3;
+
+  void quiet() const {}
+};
+template<typename T>
+constexpr bool keeps(i32 n) { return n > 1 && requires (const T& t) { t.hidden(); }; }
+constexpr bool plain() { return requires (const Item& t) { t.hidden(); }; }
+template<typename T>
+constexpr bool quiet() { return noexcept(T().quiet()); }
+struct Keeps
+{
+  bool b;
+
+  constexpr Keeps() : b(requires (const Item& t) { t.hidden(); }) {}
+};
+bool kept = keeps<Item>(3);
+bool keptPlain = plain();
+bool keptQuiet = quiet<Item>();
+bool keptMade = Keeps().b;
+i32 main()
+{
+  std::println("", kept ? 8 : 4, " ", keptPlain ? 8 : 4, " ", keptQuiet ? 8 : 4, " ", keptMade ? 8 : 4);
+  return 0;
+}
+// expect: 4 4 4 4

@@ -1,0 +1,137 @@
+// spec: the value of an enumerator of a class template's instance is the new one wherever code holds it, when an edit changes what its expression reads through the template's argument
+// steps: incremental
+// Until 2026-12-23 plain code that names one kept the value it had, silently: `i32(Holds<Item>::Kind::First)` went on being 4.
+//--- step: the program
+struct Item
+{
+  i32 value = 3;
+
+  static i32 make() { return 1; }
+};
+template<typename T>
+struct Holds
+{
+  enum class Kind { First = requires (const T& t) { t.hidden(); } ? 8 : 4, Second };
+  enum class Width { First = i32(sizeof(decltype(T::make()))), Second };
+
+  static Kind kind(i32 n) { return Kind(n); }
+  i32 first() const { return i32(Kind::First); }
+};
+template<typename T>
+struct Sized
+{
+  enum class Kind { First = requires (const T& t) { t.hidden(); } ? 8 : 4 };
+
+  u8 bytes[i32(Kind::First)] = {};
+};
+i32 kept = i32(Holds<Item>::Kind::First);
+i32 given(i32 n = i32(Holds<Item>::Kind::First)) { return n; }
+i32 main()
+{
+  std::println("", i32(Holds<Item>::Kind::First), " ", i32(Holds<Item>::Kind::Second), " ", i32(Holds<Item>::Width::First), " ", i32(Holds<Item>::Width::Second));
+  std::println("", Holds<Item>::Kind::First == Holds<Item>::kind(4), " ", Holds<Item>().first(), " ", kept, " ", given(), " ", i32(sizeof(Sized<Item>)));
+  return 0;
+}
+// expect: 4 5 4 5
+// expect: true 4 4 4 4
+//--- step: a function put in
+struct Item
+{
+  i32 value = 3;
+
+  static i32 make() { return 1; }
+  void hidden() const {}
+};
+template<typename T>
+struct Holds
+{
+  enum class Kind { First = requires (const T& t) { t.hidden(); } ? 8 : 4, Second };
+  enum class Width { First = i32(sizeof(decltype(T::make()))), Second };
+
+  static Kind kind(i32 n) { return Kind(n); }
+  i32 first() const { return i32(Kind::First); }
+};
+template<typename T>
+struct Sized
+{
+  enum class Kind { First = requires (const T& t) { t.hidden(); } ? 8 : 4 };
+
+  u8 bytes[i32(Kind::First)] = {};
+};
+i32 kept = i32(Holds<Item>::Kind::First);
+i32 given(i32 n = i32(Holds<Item>::Kind::First)) { return n; }
+i32 main()
+{
+  std::println("", i32(Holds<Item>::Kind::First), " ", i32(Holds<Item>::Kind::Second), " ", i32(Holds<Item>::Width::First), " ", i32(Holds<Item>::Width::Second));
+  std::println("", Holds<Item>::Kind::First == Holds<Item>::kind(4), " ", Holds<Item>().first(), " ", kept, " ", given(), " ", i32(sizeof(Sized<Item>)));
+  return 0;
+}
+// expect: 8 9 4 5
+// expect: false 8 8 8 8
+//--- step: another result
+struct Item
+{
+  i32 value = 3;
+
+  static i64 make() { return 1; }
+  void hidden() const {}
+};
+template<typename T>
+struct Holds
+{
+  enum class Kind { First = requires (const T& t) { t.hidden(); } ? 8 : 4, Second };
+  enum class Width { First = i32(sizeof(decltype(T::make()))), Second };
+
+  static Kind kind(i32 n) { return Kind(n); }
+  i32 first() const { return i32(Kind::First); }
+};
+template<typename T>
+struct Sized
+{
+  enum class Kind { First = requires (const T& t) { t.hidden(); } ? 8 : 4 };
+
+  u8 bytes[i32(Kind::First)] = {};
+};
+i32 kept = i32(Holds<Item>::Kind::First);
+i32 given(i32 n = i32(Holds<Item>::Kind::First)) { return n; }
+i32 main()
+{
+  std::println("", i32(Holds<Item>::Kind::First), " ", i32(Holds<Item>::Kind::Second), " ", i32(Holds<Item>::Width::First), " ", i32(Holds<Item>::Width::Second));
+  std::println("", Holds<Item>::Kind::First == Holds<Item>::kind(4), " ", Holds<Item>().first(), " ", kept, " ", given(), " ", i32(sizeof(Sized<Item>)));
+  return 0;
+}
+// expect: 8 9 8 9
+// expect: false 8 8 8 8
+//--- step: the program again
+struct Item
+{
+  i32 value = 3;
+
+  static i32 make() { return 1; }
+};
+template<typename T>
+struct Holds
+{
+  enum class Kind { First = requires (const T& t) { t.hidden(); } ? 8 : 4, Second };
+  enum class Width { First = i32(sizeof(decltype(T::make()))), Second };
+
+  static Kind kind(i32 n) { return Kind(n); }
+  i32 first() const { return i32(Kind::First); }
+};
+template<typename T>
+struct Sized
+{
+  enum class Kind { First = requires (const T& t) { t.hidden(); } ? 8 : 4 };
+
+  u8 bytes[i32(Kind::First)] = {};
+};
+i32 kept = i32(Holds<Item>::Kind::First);
+i32 given(i32 n = i32(Holds<Item>::Kind::First)) { return n; }
+i32 main()
+{
+  std::println("", i32(Holds<Item>::Kind::First), " ", i32(Holds<Item>::Kind::Second), " ", i32(Holds<Item>::Width::First), " ", i32(Holds<Item>::Width::Second));
+  std::println("", Holds<Item>::Kind::First == Holds<Item>::kind(4), " ", Holds<Item>().first(), " ", kept, " ", given(), " ", i32(sizeof(Sized<Item>)));
+  return 0;
+}
+// expect: 4 5 4 5
+// expect: true 4 4 4 4

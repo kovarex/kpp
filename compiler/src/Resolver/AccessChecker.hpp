@@ -850,6 +850,7 @@
     {
       std::shared_mutex mutex;
       std::map<std::vector<const void*>, MemberConstant> answers;
+      std::map<std::vector<const void*>, TakenValue> taken; // (never erased: taken)
     };
     Shard shards[64];
 
@@ -874,6 +875,22 @@
       Shard& shard = shardOf(key);
       std::unique_lock lock(shard.mutex);
       shard.answers.emplace(std::move(key), std::move(answer));
+    }
+    // key's value as other answers' collections have it: a variable template's, then each parameter and its argument.
+    const TakenValue* taken(const std::vector<const void*>& key)
+    {
+      Shard& shard = shardOf(key);
+      {
+        std::shared_lock lock(shard.mutex);
+        if (auto it = shard.taken.find(key); it != shard.taken.end())
+          return &it->second;
+      }
+      TakenValue value;
+      value.source = static_cast<VariableDecl*>(const_cast<void*>(key[0]));
+      for (size_t i = 1; i + 1 < key.size(); i += 2)
+        value.args.push_back({static_cast<Decl*>(const_cast<void*>(key[i])), static_cast<const Ty*>(key[i + 1])});
+      std::unique_lock lock(shard.mutex);
+      return &shard.taken.try_emplace(key, std::move(value)).first->second;
     }
   };
   ConstantCache memberConstants;

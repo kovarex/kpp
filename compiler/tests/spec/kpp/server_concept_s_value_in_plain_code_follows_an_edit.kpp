@@ -1,0 +1,226 @@
+// spec: whether a concept holds, taken as a value by code that is no template's, is decided again when an edit changes what the concept asks for
+// steps: incremental
+// Until 2026-12-23 all of it but the `if constexpr` kept the value it had, silently: `bool b = Hides<Item>;` was false after Item had been
+// given the function.
+//--- step: the program
+struct Item
+{
+  i32 value = 3;
+};
+template<typename T>
+concept Hides = requires (const T& t) { t.hidden(); };
+template<typename T>
+concept Both = Hides<T> && sizeof(T) == 4;
+template<typename T, typename U>
+concept Two = requires (const T& t, const U& u) { t.hidden(); u + 1; };
+i32 pass(bool b) { return b ? 8 : 4; }
+i32 local()
+{
+  bool b = Hides<Item>;
+  return b ? 8 : 4;
+}
+i32 given(bool b = Two<Item, i32>) { return b ? 8 : 4; }
+i32 looped()
+{
+  i32 n = 4;
+  while (n < 8 && Both<Item>)
+    n += 4;
+  return n;
+}
+struct Has
+{
+  bool b = Hides<Item>;
+};
+template<typename T>
+struct HasOf
+{
+  bool b = Hides<T>;
+  bool c;
+
+  HasOf() : c(Both<T>) {}
+};
+bool kept = Hides<Item>;
+const i32 TABLE[2] = {Hides<Item> ? 8 : 4, 1};
+i32 decided()
+{
+  if constexpr (Hides<Item>)
+    return 8;
+  else
+    return 4;
+}
+i32 main()
+{
+  std::println("", local(), " ", pass(Hides<Item>), " ", given(), " ", looped(), " ", Has().b, " ", HasOf<Item>().b, " ", HasOf<Item>().c);
+  std::println("", kept, " ", TABLE[0], " ", decided());
+  return 0;
+}
+// expect: 4 4 4 4 false false false
+// expect: false 4 4
+//--- step: the function put in
+struct Item
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+template<typename T>
+concept Hides = requires (const T& t) { t.hidden(); };
+template<typename T>
+concept Both = Hides<T> && sizeof(T) == 4;
+template<typename T, typename U>
+concept Two = requires (const T& t, const U& u) { t.hidden(); u + 1; };
+i32 pass(bool b) { return b ? 8 : 4; }
+i32 local()
+{
+  bool b = Hides<Item>;
+  return b ? 8 : 4;
+}
+i32 given(bool b = Two<Item, i32>) { return b ? 8 : 4; }
+i32 looped()
+{
+  i32 n = 4;
+  while (n < 8 && Both<Item>)
+    n += 4;
+  return n;
+}
+struct Has
+{
+  bool b = Hides<Item>;
+};
+template<typename T>
+struct HasOf
+{
+  bool b = Hides<T>;
+  bool c;
+
+  HasOf() : c(Both<T>) {}
+};
+bool kept = Hides<Item>;
+const i32 TABLE[2] = {Hides<Item> ? 8 : 4, 1};
+i32 decided()
+{
+  if constexpr (Hides<Item>)
+    return 8;
+  else
+    return 4;
+}
+i32 main()
+{
+  std::println("", local(), " ", pass(Hides<Item>), " ", given(), " ", looped(), " ", Has().b, " ", HasOf<Item>().b, " ", HasOf<Item>().c);
+  std::println("", kept, " ", TABLE[0], " ", decided());
+  return 0;
+}
+// expect: 8 8 8 8 true true true
+// expect: true 8 8
+//--- step: it takes an argument
+struct Item
+{
+  i32 value = 3;
+
+  void hidden(i32) const {}
+};
+template<typename T>
+concept Hides = requires (const T& t) { t.hidden(); };
+template<typename T>
+concept Both = Hides<T> && sizeof(T) == 4;
+template<typename T, typename U>
+concept Two = requires (const T& t, const U& u) { t.hidden(); u + 1; };
+i32 pass(bool b) { return b ? 8 : 4; }
+i32 local()
+{
+  bool b = Hides<Item>;
+  return b ? 8 : 4;
+}
+i32 given(bool b = Two<Item, i32>) { return b ? 8 : 4; }
+i32 looped()
+{
+  i32 n = 4;
+  while (n < 8 && Both<Item>)
+    n += 4;
+  return n;
+}
+struct Has
+{
+  bool b = Hides<Item>;
+};
+template<typename T>
+struct HasOf
+{
+  bool b = Hides<T>;
+  bool c;
+
+  HasOf() : c(Both<T>) {}
+};
+bool kept = Hides<Item>;
+const i32 TABLE[2] = {Hides<Item> ? 8 : 4, 1};
+i32 decided()
+{
+  if constexpr (Hides<Item>)
+    return 8;
+  else
+    return 4;
+}
+i32 main()
+{
+  std::println("", local(), " ", pass(Hides<Item>), " ", given(), " ", looped(), " ", Has().b, " ", HasOf<Item>().b, " ", HasOf<Item>().c);
+  std::println("", kept, " ", TABLE[0], " ", decided());
+  return 0;
+}
+// expect: 4 4 4 4 false false false
+// expect: false 4 4
+//--- step: it takes one that has a default
+struct Item
+{
+  i32 value = 3;
+
+  void hidden(i32 = 0) const {}
+};
+template<typename T>
+concept Hides = requires (const T& t) { t.hidden(); };
+template<typename T>
+concept Both = Hides<T> && sizeof(T) == 4;
+template<typename T, typename U>
+concept Two = requires (const T& t, const U& u) { t.hidden(); u + 1; };
+i32 pass(bool b) { return b ? 8 : 4; }
+i32 local()
+{
+  bool b = Hides<Item>;
+  return b ? 8 : 4;
+}
+i32 given(bool b = Two<Item, i32>) { return b ? 8 : 4; }
+i32 looped()
+{
+  i32 n = 4;
+  while (n < 8 && Both<Item>)
+    n += 4;
+  return n;
+}
+struct Has
+{
+  bool b = Hides<Item>;
+};
+template<typename T>
+struct HasOf
+{
+  bool b = Hides<T>;
+  bool c;
+
+  HasOf() : c(Both<T>) {}
+};
+bool kept = Hides<Item>;
+const i32 TABLE[2] = {Hides<Item> ? 8 : 4, 1};
+i32 decided()
+{
+  if constexpr (Hides<Item>)
+    return 8;
+  else
+    return 4;
+}
+i32 main()
+{
+  std::println("", local(), " ", pass(Hides<Item>), " ", given(), " ", looped(), " ", Has().b, " ", HasOf<Item>().b, " ", HasOf<Item>().c);
+  std::println("", kept, " ", TABLE[0], " ", decided());
+  return 0;
+}
+// expect: 8 8 8 8 true true true
+// expect: true 8 8

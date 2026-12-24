@@ -38,6 +38,9 @@
   // does the code generator's text (its hooks' read), so that a compile server's edit of the initializer (BodyGraft) finds them.
   // Replayed as ranBody is.
   void readInitializer(const VariableDecl* def);
+  // So for the written value of an enumerator of a class template's instance (its copy typed for the instance: constWalkedCopy, whose
+  // record a compile server checks again when it read a change, and gives by the enumerator).
+  void readEnumerator(const Decl* enumerator);
   // The evaluator uses a copy of a template instance's code that is no function's: what is wrong in it counts where the
   // evaluation does, as in an instance's function that it runs (ranInChecker, the code generator's hooks' used). Replayed as
   // measuredLayout is (USE_UsedCopy).
@@ -80,8 +83,13 @@
   void forgetComputedAnswers(const std::function<bool(const CollectedUse&)>& changed); // (both)
 
   // A cached answer's collected reads replayed (replayCollected), its body runs through ranBody, its constants' initializers
-  // read through readInitializer.
+  // read through readInitializer, the values it took through tookValue.
   void replayUses(const std::vector<CollectedUse>& uses);
+  // A value that a cached answer's computation took (USE_TakenValue), for an asker it answers: into a collection around it, and told to
+  // the code generator's hooks (ConstHooks::variable, trait). Until 2026-12-23 only the asker that computed the answer told them, and the
+  // code of a later one kept the value after an edit, SILENT: `i32(Has<Item>::Kind::First)`, with `First = Hides<T> ? 8 : 4`, in the
+  // second function that takes it (spec kpp/server_value_that_a_kept_constant_took_follows_an_edit).
+  void tookValue(const TakenValue& taken);
 
   ConstArith constArith();
 

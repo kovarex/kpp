@@ -363,6 +363,8 @@ auto codegen::Emitter::debugTypeText(const Ty* t, const std::string& spelling) -
       if (t->decl && t->decl->kind == NodeKind::EnumDecl)
       {
         auto* e = static_cast<EnumDecl*>(t->decl);
+        Restore<bool> sharedRestore(enumeratorsShared);
+        enumeratorsShared = true;
         const Ty* underlying = enumUnderlying(t);
         std::string elements, enumerators;
         uint32_t next = 2;
@@ -534,7 +536,7 @@ auto codegen::Emitter::staticConstant(VariableDecl* v, const Ty* t, const Templa
   std::vector<const Decl*> constants;
   ConstHooks hooks;
   hooks.ran = [&](const FunctionDecl*) { ran = true; };
-  hooks.read = [&](const VariableDecl* c) { constants.push_back(c); };
+  hooks.read = [&](const Decl* c) { constants.push_back(c); };
   std::optional<ConstValue> value = global.evaluate(init, def->file, def, args, hooks);
   GlobalScope::clearConstantReason();
   uint64_t bits = sizeOf(t, nullptr) * 8;

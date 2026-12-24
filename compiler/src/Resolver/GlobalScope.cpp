@@ -7007,15 +7007,10 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
   // and every one that looked up a changed name (a use of kind 0, the name: its readers had it replayed, and are found as
   // the name's): until 2026-12-12 those stayed, and a reader walked again took the answer it had read, `template<typename T>
   // constexpr bool callable = requires(T t) { probe(t); };` false for Box after `void probe(Box)` was added, silently (a
-  // build from scratch: true; kpp/server_variable_template_value_follows_an_edit).
-  if (!ran.empty() || !lists.empty() || !decls.empty() || names.any())
-  {
-    impl->forgetCachedAnswers([&](const CollectedUse& u)
-                              { return (u.first == 0 && names.readsName(RecordedName(reinterpret_cast<uintptr_t>(u.second)))) ||
-                                       (u.first == USE_RanBody && ran.count(u.second)) || (u.first == USE_ClassMembers && lists.count(u.second)) ||
-                                       (u.first == USE_DeclaredType && types.count(u.second)) ||
-                                       (u.first == USE_MeasuredLayout && !lists.empty()); });
-  }
+  // build from scratch: true; kpp/server_variable_template_value_follows_an_edit). And so is every one that ran a function, or read a
+  // constant, whose walk read a change (an instance's: its copy), as what that walk decides may be another now, a requires-expression
+  // in it. Until 2026-12-23 code generation took the one kept, SILENT: `bool kept = keeps<Item>();` (spec
+  // kpp/server_global_that_ran_a_function_with_a_requires_expression_has_its_new_value).
   std::unordered_set<const ParsedFile*> found;
   std::vector<std::vector<const Decl*>> reading(std::size(impl->declDependencies));
   forEachParallel(std::size(impl->declDependencies), [&](size_t i)
@@ -7026,6 +7021,21 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
       if (reads(*deps))
         reading[i].push_back(reinterpret_cast<const Decl*>(key & ~uintptr_t(7)));
   });
+  if (!ran.empty() || !lists.empty() || !decls.empty() || names.any())
+  {
+    std::unordered_set<const void*> walkedAgain;
+    for (const std::vector<const Decl*>& shardReading : reading)
+      walkedAgain.insert(shardReading.begin(), shardReading.end());
+    if (instances)
+      for (const void* r : *instances)
+        walkedAgain.insert(static_cast<const Impl::InstanceRecord*>(r)->body);
+    impl->forgetCachedAnswers([&](const CollectedUse& u)
+                              { return (u.first == 0 && names.readsName(RecordedName(reinterpret_cast<uintptr_t>(u.second)))) ||
+                                       (u.first == USE_RanBody && (ran.count(u.second) || walkedAgain.count(u.second))) ||
+                                       (u.first == USE_ClassMembers && lists.count(u.second)) ||
+                                       (u.first == USE_DeclaredType && types.count(u.second)) ||
+                                       (u.first == USE_MeasuredLayout && !lists.empty()); });
+  }
   for (const std::vector<const Decl*>& shardReading : reading)
     for (const Decl* d : shardReading)
     {
@@ -7111,6 +7121,11 @@ namespace
               out.insert(out.end(), recorded.begin(), recorded.end());
               break;
             }
+            // (their answers. Until 2026-12-23 not compared, SILENT: `if constexpr (keeps<Item>())`, with `template<typename T> constexpr
+            // bool keeps() { return requires (const T& t) { t.hidden(); }; }`, went on after an edit that gave Item a hidden: spec
+            // kpp/server_requires_expression_in_a_constexpr_function_follows_an_edit)
+            case NodeKind::RequiresExpr: out.push_back(reinterpret_cast<const void*>(uintptr_t(static_cast<RequiresExpr*>(n)->value + 2))); break;
+            case NodeKind::NoexceptExpr: out.push_back(reinterpret_cast<const void*>(uintptr_t(static_cast<NoexceptExpr*>(n)->value + 2))); break;
             default: break;
           }
         });

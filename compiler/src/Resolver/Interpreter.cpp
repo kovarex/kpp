@@ -221,6 +221,13 @@ auto GlobalScope::Impl::ranDeclaredDefault(FunctionDecl* f, size_t i, const Subs
     readInstanceInitializer(f, i, own);
 }
 
+auto GlobalScope::Impl::readEnumerator(const Decl* enumerator) -> void
+{
+  if (const ConstHooks* h = constHooks(); h && h->read)
+    h->read(enumerator);
+  recordUse(USE_RanBody, enumerator); // (and into a cached answer's collection)
+}
+
 auto GlobalScope::Impl::ranInChecker(const void* copy) -> void
 {
   // For the walk that asked, the innermost on this thread; outside any walk (a class instance's static_assert, checked after
@@ -318,12 +325,14 @@ auto GlobalScope::Impl::forgetComputedAnswers(const std::function<bool(const Col
 
 auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses) -> void
 {
-  // (a run's use is a function's body or a constant's initializer, by its declaration)
+  // (a run's use is a function's body, a constant's initializer or an enumerator's written value, by its declaration)
   auto ran = [&](const void* what)
   {
     auto* d = static_cast<const Decl*>(what);
     if (d->kind == NodeKind::VariableDecl)
       readInitializer(static_cast<const VariableDecl*>(d));
+    else if (d->kind == NodeKind::EnumeratorDecl)
+      readEnumerator(d);
     else
       ranBody(currentCopy(static_cast<const FunctionDecl*>(d)));
   };
@@ -354,7 +363,33 @@ auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses) -> voi
       measuredLayout(static_cast<const Ty*>(what));
     else if (kind == USE_UsedCopy)
       useCopy(what);
+    else if (kind == USE_TakenValue)
+      tookValue(*static_cast<const TakenValue*>(what));
   replayCollected(uses);
+}
+
+auto GlobalScope::Impl::tookValue(const TakenValue& taken) -> void
+{
+  collectTaken(&taken);
+  const ConstHooks* h = constHooks();
+  if (!h || (taken.source ? !h->variable : !h->trait))
+    return;
+  if (!taken.source)
+  {
+    if (std::optional<bool> value = keptTraitValue(taken.trait, taken.types))
+      h->trait(taken.trait, taken.types, *value);
+    return;
+  }
+  std::vector<const void*> key{taken.source}; // (variableInstanceValue's)
+  for (const auto& [param, type] : taken.args)
+  {
+    key.push_back(param);
+    key.push_back(type);
+  }
+  // (it is kept as long as the answer is, whose reads hold its own; one that is not, told as no value, is taken for changed)
+  const MemberConstant* kept = variableTemplateValues.find(key);
+  h->variable(taken.source, taken.args, kept ? kept->value : ConstValue());
+  ++variablesTold; // (keptCalls)
 }
 
 auto GlobalScope::Impl::measuredLayout(const Ty* t) -> void

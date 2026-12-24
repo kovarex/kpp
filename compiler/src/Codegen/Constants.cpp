@@ -136,7 +136,7 @@ auto codegen::Emitter::foldHooks(Node* at, bool& layoutFailed) -> ConstHooks
   hooks.used = [this](const void* copy) { useCopy(copy); };
   // So is a constant's initializer it read: the folded value changes with an edit of it, which no walk of the code holding the
   // value need have named (`*pointer` of a pointer to it, another constant made of it).
-  hooks.read = [this](const VariableDecl* v) { noteInlined(v); };
+  hooks.read = [this](const Decl* v) { noteInlined(v); };
   // And so is a variable template's value it takes, which an edit of what computing it read can change with no walk of the
   // code reading any of that (a compile server's build looks it up again: Shared::variableValues). Only a server's.
   if (GlobalScope::recordsDependencies())
@@ -290,14 +290,43 @@ auto codegen::Emitter::enumeratorValue(EnumeratorDecl* en, const Ty* type) -> in
   // Of an instance (`Tm<3>::value`): as the interpreter computes it from the instance's arguments.
   if (const Ty* instance = enumInstance(type))
   {
+    // What takes the value depends on the written values that lead to it and on what evaluating them ran and read: a compile server
+    // emits it again once one of them read a change (rebuildModules' edited and rechecked), and generates the program in full when a text
+    // written once for the program holds one (Shared::enumeratorsHeld). Until 2026-12-23 the code kept the value it had where its
+    // function read nothing of the change, SILENT: `i32(Holds<Item>::Kind::First)` in main, with `First = requires (const T& t) {
+    // t.hidden(); } ? 8 : 4` (spec kpp/server_enumerator_of_an_instance_that_reads_a_change_has_its_new_value).
+    auto taken = [&](const InstanceEnumerator& e)
+    {
+      for (const void* d : e.read)
+        noteHeld(d);
+      if ((emittingShared || enumeratorsShared) && GlobalScope::recordsDependencies())
+      {
+        std::lock_guard lock(sh.variableValuesMutex);
+        sh.enumeratorsHeld.insert(e.read.begin(), e.read.end());
+      }
+      return e.value;
+    };
     std::pair<Decl*, const Ty*> key{en, instance};
     if (auto known = instanceEnumerators.find(key); known != instanceEnumerators.end())
-      return known->second;
+      return taken(known->second);
     bool layoutFailed = false;
     ConstContextScope context(*this, en->parent);
     GlobalScope::clearConstantReason();
     GlobalScope::EnumeratorReads reads(global, static_cast<EnumDecl*>(en->parent)); // (as those below)
-    std::optional<ConstValue> v = global.evaluateEnumerator(en, instance, foldHooks(en, layoutFailed));
+    InstanceEnumerator found;
+    for (Decl* d : static_cast<EnumDecl*>(en->parent)->enumerators)
+    {
+      if (d->kind == NodeKind::EnumeratorDecl && static_cast<EnumeratorDecl*>(d)->value)
+        found.read.push_back(d);
+      if (d == en)
+        break;
+    }
+    std::optional<ConstValue> v;
+    {
+      Restore<std::vector<const void*>*> notesRestore(notesKept);
+      notesKept = &found.read;
+      v = global.evaluateEnumerator(en, instance, foldHooks(en, layoutFailed));
+    }
     if (!v || v->kind != ConstValue::Kind::Int)
     {
       // An enumerator's value is a constant expression: a signed overflow is an error, said with its reason.
@@ -312,8 +341,10 @@ auto codegen::Emitter::enumeratorValue(EnumeratorDecl* en, const Ty* type) -> in
         unsupported(en, "the enumerator " + sym(en->name) + " of " + of + ", no constant the compiler could evaluate");
       fail(en, "the enumerator " + sym(en->name) + " of " + of + " is no constant the compiler could evaluate: " + why);
     }
-    instanceEnumerators[key] = v->i;
-    return v->i;
+    found.value = v->i;
+    std::sort(found.read.begin(), found.read.end());
+    found.read.erase(std::unique(found.read.begin(), found.read.end()), found.read.end());
+    return taken(instanceEnumerators[key] = std::move(found));
   }
   auto it = enumeratorValues.find(en);
   if (it != enumeratorValues.end())
