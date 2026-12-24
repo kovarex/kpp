@@ -2165,8 +2165,15 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
         fail(&part.list, "a member of an anonymous struct or union of " + writtenName(c) + " that is given a value of its own in one list");
       valueOf[j] = &part.list;
     }
-    if (info.flexible && !valueOf.empty() && valueOf.back())
-      fail(at, "a value for " + writtenName(c) + "::" + sym(static_cast<VariableDecl*>(members.back())->name.last().symbol) + ", a flexible array member, which has no elements of its own to initialize");
+    // (`{}` for a zero-length array, `T data[0]`, is its value; a last member of a class that holds such an array takes one)
+    if (info.flexible && !valueOf.empty() && valueOf.back() && members.back()->kind == NodeKind::VariableDecl)
+      if (auto* last = static_cast<VariableDecl*>(members.back()); last->type && last->type->kind == NodeKind::ArrayType)
+      {
+        bool zero = static_cast<ArrayType*>(last->type)->size;
+        if (!zero || valueOf.back()->kind != NodeKind::BraceInitExpr || !static_cast<BraceInitExpr*>(valueOf.back())->args.empty())
+          fail(at, "a value for " + writtenName(c) + "::" + sym(last->name.last().symbol) + ", " + (zero ? "a zero-length array" : "a flexible array member") +
+                       ", which has no elements of its own to initialize");
+      }
     size_t i = 0;
     std::set<size_t> zeroedUnits; // the storage units of bit fields, each zeroed at its first member
     // A union holds one member: the one a value is for (`{.effectTexture = {bitmap}}`), else

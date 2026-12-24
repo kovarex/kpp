@@ -365,6 +365,24 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   if (!classAlignment)
     return std::nullopt;
   Span<Decl*> members = membersRead(c);
+  // Whether m is declared as an array without elements of its own: its length, under the class's arguments, is absent
+  // (`T data[]`) or 0 (`T data[0]`).
+  auto zeroLength = [&](Decl* m)
+  {
+    Type* declared = static_cast<VariableDecl*>(m)->type;
+    if (!declared || declared->kind != NodeKind::ArrayType)
+      return false;
+    Expr* length = static_cast<ArrayType*>(declared)->size;
+    if (!length)
+      return true;
+    std::optional<int64_t> n = constEval(length, memberCtx, 0);
+    return n && *n == 0;
+  };
+  auto lastDataMember = [&](Decl* m)
+  {
+    auto after = std::find(members.begin(), members.end(), m) + 1;
+    return std::none_of(after, members.end(), [&](Decl* d) { return isDataMember(d) || isAnonymous(d); });
+  };
   ByteLayout out;
   if (c->keyword == Kw::union_)
   {
@@ -372,18 +390,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
     // i128, over-aligned past 16.
     int64_t size = 1, align = 1, required = 1, written = 1; // written: the alignments written on its members
     // An array without a length, `u8 data[0]` or `u8 data[]`, beside the union's other members: no size of its own
-    // (buildStruct's union). Its length as declared, under the class's arguments: absent or 0.
-    auto zeroLength = [&](Decl* m)
-    {
-      Type* declared = static_cast<VariableDecl*>(m)->type;
-      if (!declared || declared->kind != NodeKind::ArrayType)
-        return false;
-      Expr* length = static_cast<ArrayType*>(declared)->size;
-      if (!length)
-        return true;
-      std::optional<int64_t> n = constEval(length, memberCtx, 0);
-      return n && *n == 0;
-    };
+    // (buildStruct's union).
     bool lengthless = false, sized = false;
     for (Decl* m : members)
     {
@@ -688,15 +695,12 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
     const Ty* ft = declaredTypeOf(m, sp, 0);
     if (!known(ft))
       return std::nullopt;
-    // A flexible array member (`char data[];`): the last data member of a struct with others, without a bit width.
+    // A flexible array member (`char data[];`) or a zero-length array (`char data[0];`): the last data member of a struct
+    // with others, without a bit width.
     for (const Ty* a = types.unqualified(ft); a && a->kind == TyKind::Array; a = types.unqualified(a->inner))
       if (a->count == 0 && !(c->file && c->file->isImported))
       {
-        bool unbounded = a == types.unqualified(ft) && v->type && v->type->kind == NodeKind::ArrayType && !static_cast<ArrayType*>(v->type)->size;
-        bool last = true;
-        for (auto after = std::find(members.begin(), members.end(), m) + 1; after != members.end(); ++after)
-          last = last && !isDataMember(*after) && !isAnonymous(*after);
-        if (!unbounded || !last || fieldDecls.empty() || v->bitfield)
+        if (a != types.unqualified(ft) || !zeroLength(m) || !lastDataMember(m) || fieldDecls.empty() || v->bitfield)
           return std::nullopt; // (the code generator's errors)
         out.flexible = true;
       }
@@ -797,7 +801,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   endRun(); // (a zero-width bit field last pads the class to its boundary)
   if (failed)
     return std::nullopt;
-  // Every field's facts, and a member holding a class with a flexible array member (only a pointer may refer to one).
+  // Every field's facts, and a member holding a class with a flexible array member (the last data member may hold one).
   std::vector<FieldBytes> f;
   for (const Ty* x : fieldTypes)
   {
@@ -810,10 +814,14 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
     if (f[fieldIndex[m]].layout && f[fieldIndex[m]].layout->flexible)
     {
       const Ty* held = types.unqualified(fieldTypes[fieldIndex[m]]);
+      bool several = held->kind == TyKind::Array;
       while (held->kind == TyKind::Array)
         held = types.unqualified(held->inner);
-      if (held->kind == TyKind::Class)
-        return std::nullopt;
+      if (held->kind != TyKind::Class)
+        continue;
+      if (several || !lastDataMember(m))
+        return std::nullopt; // (the code generator's error)
+      out.flexible = true;
     }
   // Empty bases take no storage, unless the first member is of the same class.
   std::vector<bool> zero(fieldTypes.size(), false);

@@ -1,0 +1,111 @@
+// spec: a struct's last data member may be a zero-length array, `T data[0]` (the GNU extension clang, g++ and MSVC take), after another data member, and its length may be a constant that is 0 in the instance: it is laid out as a flexible array member `T data[];` is, its elements past the struct, but it has a size: sizeof of it is 0, a range-for over it takes no element and `{}` may stand for it in the struct's braces. A class that has either array is held by value as another class's last data member, whose elements then are past that class too
+// found in Blender: 18 such structs (BlendThumbnail's `char rect[0]`, the memory arena's and the heap's chunks, wmGizmoPropertyType's `char idname[0]`): "is an array whose length is no constant the compiler could evaluate"; NlaEvalChannel holds its base snapshot, whose `float values[]` is last, as its last member
+extern "C" import "stdlib.h";
+extern "C" import "stddef.h";
+extern "C" import "string.h";
+struct Thumbnail
+{
+  i32 width = 0;
+  i32 height = 0;
+  char rect[0];
+};
+struct Chunk
+{
+  Chunk* prev;
+  u8 used;
+  f64 values[0];
+};
+struct Node
+{
+  i32 key = 7;
+  Node() = default;
+  ~Node() { ++Node::ended; }
+  static inline i32 ended = 0;
+};
+struct Nodes
+{
+  i32 count = 0;
+  Node nodes[0];
+};
+template<typename T, i32 N>
+struct Block
+{
+  T first = 3;
+  T more[N];
+};
+struct Snapshot
+{
+  void* channel;
+  i32 length;
+  f32 values[];
+};
+struct Channel
+{
+  i32 index;
+  bool isArray;
+  Snapshot base;
+};
+struct Named
+{
+  i64 id;
+  Thumbnail last;
+};
+struct Header { i64 id = 1; };
+struct AfterBase : Header { u16 items[0]; };
+
+i32 main()
+{
+  std::println(sizeof(Thumbnail), " ", offsetof(Thumbnail, rect), " ", alignof(Thumbnail));
+  std::println(sizeof(Chunk), " ", offsetof(Chunk, values), " ", alignof(Chunk));
+  std::println(sizeof(Block<i32, 0>), " ", sizeof(Block<i32, 2>), " ", sizeof(AfterBase), " ", offsetof(AfterBase, items));
+  std::println(sizeof(Channel), " ", offsetof(Channel, base), " ", offsetof(Snapshot, values), " ", sizeof(Named), " ", alignof(Named));
+
+  auto* image = (Thumbnail*)malloc(sizeof(Thumbnail) + 6);
+  image->width = 2;
+  image->height = 3;
+  memcpy(image->rect, "abcde", 6);
+  i32 passed = 0;
+  for (char c : image->rect)
+    passed += c;
+  std::println(std::StringView(image->rect), " ", image->rect[4], " ", sizeof(image->rect), " ", passed, " ", image->rect - (char*)image);
+  free(image);
+
+  Thumbnail braces{4, 5, {}};
+  Thumbnail none;
+  std::println(braces.width * braces.height, " ", none.width);
+
+  auto* chunk = (Chunk*)malloc(sizeof(Chunk) + 3 * sizeof(f64));
+  chunk->prev = nullptr;
+  chunk->used = 3;
+  for (i32 i = 0; i < chunk->used; ++i)
+    chunk->values[i] = i + 0.5;
+  f64 sum = 0;
+  for (i32 i = 0; i < chunk->used; ++i)
+    sum += chunk->values[i];
+  std::println(sum);
+  free(chunk);
+
+  {
+    Nodes nodes;
+    nodes.count = 1;
+    Nodes copy = nodes;
+    std::println(copy.count, " ", sizeof(Nodes));
+  }
+  std::println(Node::ended);
+
+  Block<i32, 0> empty;
+  Block<i32, 2> two{1, {2, 3}};
+  std::println(empty.first, " ", two.first + two.more[0] + two.more[1]);
+
+  auto* channel = (Channel*)calloc(1, sizeof(Channel) + 4 * sizeof(f32));
+  channel->base.channel = channel;
+  channel->base.length = 4;
+  for (i32 i = 0; i < 4; ++i)
+    channel->base.values[i] = f32(i) * 1.5f;
+  f32 total = 0;
+  for (i32 i = 0; i < channel->base.length; ++i)
+    total += channel->base.values[i];
+  std::println(total, " ", (char*)channel->base.values - (char*)channel, " ", channel->base.channel == channel);
+  free(channel);
+  return 0;
+}
