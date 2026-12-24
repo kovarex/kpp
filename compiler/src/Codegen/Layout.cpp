@@ -742,9 +742,16 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
           continue; // (a `when` member this instance does not have)
         ft = global.typeOfDeclIn(m, args);
         // An alternative of an `inline(N)` typed union larger than N: its address (design.md 8.5).
+        // (measured: a compile server lays the union out again when the alternative's class is another size. Until 2026-12-23 one that
+        // an edit made small enough again stayed the pointer's size in the layout, which --verify-incremental says: spec
+        // kpp/server_typed_union_s_alternative_grown_past_its_inline_bytes)
         if (ClassDecl* u = typedUnionOfStorage(m); u && u->inlineLimit && ft && ft->isKnown() && !types.isDependent(ft) &&
                                                     boxesAlternative(u, args, ft, at))
+        {
+          if (measured)
+            info.measured.push_back(ft);
           ft = types.pointer(ft);
+        }
       }
       else if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.empty() && static_cast<ClassDecl*>(m)->isDefinition)
         ft = types.classType(m, key->args); // an anonymous struct takes the enclosing instantiation's arguments

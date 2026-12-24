@@ -971,6 +971,7 @@ auto codegen::Emitter::forgetLayoutAnswers() -> void
   destructionCallCounts.clear();
   memberwiseCallCounts.clear();
   objectCopies.clear();
+  boxedAlternatives.clear();
   throwingDestructionCache.clear();
   bitwiseRelocation.clear();
   bitwiseAssignment.clear();
@@ -991,6 +992,7 @@ auto codegen::Emitter::forgetDeclarationAnswers() -> void
   dataMemberPointerHolders.clear();
   baseAtOffsetCache.clear();
   objectCopies.clear();
+  boxedAlternatives.clear();
 }
 
 auto codegen::Emitter::noteLayout(const Ty* classTy) -> void

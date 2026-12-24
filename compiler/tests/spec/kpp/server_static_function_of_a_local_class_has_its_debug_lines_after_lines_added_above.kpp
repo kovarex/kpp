@@ -1,0 +1,311 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"), with --debug-info: a function added above a function in its file (its callers in another) moves the debug lines of the static member function of a class written in that function's body, a plain function's, a member function's and a function template's in each instance, and taken out moves them back; until 2026-12-22 a plain function's and a member function's kept the lines they had (--verify-incremental: "what it wrote differs"): the debugger showed them in the lines above
+// found by replaying a program's commits through one compile server
+// steps: incremental
+// kpp: --debug-info
+//--- step: the program
+i32 main()
+{
+  std::println(plain(3), " ", Scaled().run(3), " ", made(3), " ", made(i64(4)));
+  return 0;
+}
+// expect: 12 18 15 20
+//--- file: functions.kpp
+i32 plain(i32 x)
+{
+  struct Local
+  {
+    static i32 call(i32 value)
+    {
+      i32 sum = 0;
+      for (i32 i = 0; i < 4; ++i)
+        sum += value;
+      return sum;
+    }
+  };
+  i32 (*pointer)(i32) = &Local::call;
+  return pointer(x);
+}
+
+struct Scaled
+{
+  i32 factor = 2;
+  i32 run(i32 x) const
+  {
+    struct Inner
+    {
+      static i32 call(i32 value)
+      {
+        i32 sum = 0;
+        for (i32 i = 0; i < 3; ++i)
+          sum += value;
+        return sum;
+      }
+    };
+    i32 (*pointer)(i32) = &Inner::call;
+    return pointer(x) * this.factor;
+  }
+};
+
+template<typename T> T made(T x)
+{
+  struct Local
+  {
+    static T call(T value)
+    {
+      T sum = 0;
+      for (i32 i = 0; i < 5; ++i)
+        sum += value;
+      return sum;
+    }
+  };
+  T (*pointer)(T) = &Local::call;
+  return pointer(x);
+}
+//--- step: a function added above them, in their file
+i32 main()
+{
+  std::println(plain(3), " ", Scaled().run(3), " ", made(3), " ", made(i64(4)));
+  return 0;
+}
+// expect: 12 18 15 20
+//--- file: functions.kpp
+i32 spare(i32 x)
+{
+  return x + 2;
+}
+
+i32 plain(i32 x)
+{
+  struct Local
+  {
+    static i32 call(i32 value)
+    {
+      i32 sum = 0;
+      for (i32 i = 0; i < 4; ++i)
+        sum += value;
+      return sum;
+    }
+  };
+  i32 (*pointer)(i32) = &Local::call;
+  return pointer(x);
+}
+
+struct Scaled
+{
+  i32 factor = 2;
+  i32 run(i32 x) const
+  {
+    struct Inner
+    {
+      static i32 call(i32 value)
+      {
+        i32 sum = 0;
+        for (i32 i = 0; i < 3; ++i)
+          sum += value;
+        return sum;
+      }
+    };
+    i32 (*pointer)(i32) = &Inner::call;
+    return pointer(x) * this.factor;
+  }
+};
+
+template<typename T> T made(T x)
+{
+  struct Local
+  {
+    static T call(T value)
+    {
+      T sum = 0;
+      for (i32 i = 0; i < 5; ++i)
+        sum += value;
+      return sum;
+    }
+  };
+  T (*pointer)(T) = &Local::call;
+  return pointer(x);
+}
+//--- step: a line added in the function before the class
+i32 main()
+{
+  std::println(plain(3), " ", Scaled().run(3), " ", made(3), " ", made(i64(4)));
+  return 0;
+}
+// expect: 16 18 15 20
+//--- file: functions.kpp
+i32 spare(i32 x)
+{
+  return x + 2;
+}
+
+i32 plain(i32 x)
+{
+  ++x;
+  struct Local
+  {
+    static i32 call(i32 value)
+    {
+      i32 sum = 0;
+      for (i32 i = 0; i < 4; ++i)
+        sum += value;
+      return sum;
+    }
+  };
+  i32 (*pointer)(i32) = &Local::call;
+  return pointer(x);
+}
+
+struct Scaled
+{
+  i32 factor = 2;
+  i32 run(i32 x) const
+  {
+    struct Inner
+    {
+      static i32 call(i32 value)
+      {
+        i32 sum = 0;
+        for (i32 i = 0; i < 3; ++i)
+          sum += value;
+        return sum;
+      }
+    };
+    i32 (*pointer)(i32) = &Inner::call;
+    return pointer(x) * this.factor;
+  }
+};
+
+template<typename T> T made(T x)
+{
+  struct Local
+  {
+    static T call(T value)
+    {
+      T sum = 0;
+      for (i32 i = 0; i < 5; ++i)
+        sum += value;
+      return sum;
+    }
+  };
+  T (*pointer)(T) = &Local::call;
+  return pointer(x);
+}
+//--- step: the function taken out again
+i32 main()
+{
+  std::println(plain(3), " ", Scaled().run(3), " ", made(3), " ", made(i64(4)));
+  return 0;
+}
+// expect: 16 18 15 20
+//--- file: functions.kpp
+i32 plain(i32 x)
+{
+  ++x;
+  struct Local
+  {
+    static i32 call(i32 value)
+    {
+      i32 sum = 0;
+      for (i32 i = 0; i < 4; ++i)
+        sum += value;
+      return sum;
+    }
+  };
+  i32 (*pointer)(i32) = &Local::call;
+  return pointer(x);
+}
+
+struct Scaled
+{
+  i32 factor = 2;
+  i32 run(i32 x) const
+  {
+    struct Inner
+    {
+      static i32 call(i32 value)
+      {
+        i32 sum = 0;
+        for (i32 i = 0; i < 3; ++i)
+          sum += value;
+        return sum;
+      }
+    };
+    i32 (*pointer)(i32) = &Inner::call;
+    return pointer(x) * this.factor;
+  }
+};
+
+template<typename T> T made(T x)
+{
+  struct Local
+  {
+    static T call(T value)
+    {
+      T sum = 0;
+      for (i32 i = 0; i < 5; ++i)
+        sum += value;
+      return sum;
+    }
+  };
+  T (*pointer)(T) = &Local::call;
+  return pointer(x);
+}
+//--- step: the line too
+i32 main()
+{
+  std::println(plain(3), " ", Scaled().run(3), " ", made(3), " ", made(i64(4)));
+  return 0;
+}
+// expect: 12 18 15 20
+//--- file: functions.kpp
+i32 plain(i32 x)
+{
+  struct Local
+  {
+    static i32 call(i32 value)
+    {
+      i32 sum = 0;
+      for (i32 i = 0; i < 4; ++i)
+        sum += value;
+      return sum;
+    }
+  };
+  i32 (*pointer)(i32) = &Local::call;
+  return pointer(x);
+}
+
+struct Scaled
+{
+  i32 factor = 2;
+  i32 run(i32 x) const
+  {
+    struct Inner
+    {
+      static i32 call(i32 value)
+      {
+        i32 sum = 0;
+        for (i32 i = 0; i < 3; ++i)
+          sum += value;
+        return sum;
+      }
+    };
+    i32 (*pointer)(i32) = &Inner::call;
+    return pointer(x) * this.factor;
+  }
+};
+
+template<typename T> T made(T x)
+{
+  struct Local
+  {
+    static T call(T value)
+    {
+      T sum = 0;
+      for (i32 i = 0; i < 5; ++i)
+        sum += value;
+      return sum;
+    }
+  };
+  T (*pointer)(T) = &Local::call;
+  return pointer(x);
+}

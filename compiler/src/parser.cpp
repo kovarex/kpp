@@ -6602,12 +6602,14 @@ namespace
             }
             type = parseTypeSuffixes(type);
           }
+          const uint32_t alternativeEnd = pos;
           expect(P::RBrace, "expected '}' after the alternative");
           currentParent = tag;
           EnumeratorDecl* en = decl<EnumeratorDecl>(nameToken);
           en->name = name;
           currentParent = storage;
           VariableDecl* field = decl<VariableDecl>(nameToken);
+          field->endToken = alternativeEnd;
           field->type = type;
           if (type->kind == NodeKind::BuiltinType && static_cast<BuiltinType*>(type)->keyword == Kw::void_)
           {

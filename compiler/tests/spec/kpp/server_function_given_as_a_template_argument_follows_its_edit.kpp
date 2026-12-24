@@ -1,4 +1,5 @@
-// spec: a compile server's build of an instance whose template argument is a function (`pair<&Obj::a, &Obj::b>`, `applied<&twice>`) calls the function as it is after an edit of its signature, as a build from scratch does: the instance is named by its argument's spelling, which the edited function keeps, so the server generates the program in full (said so in its log); until 2026-12-12 the instance kept calling the function as it had been: b's result made an i64 was read as the i32 it had been (`705032706` printed for `5000000002`), and b's parameter made an i64 left a call of `Obj::b(int32)`, which no module defined (clang rejected the module)
+// spec: a compile server's build of an instance whose template argument is a function (`pair<&Obj::a, &Obj::b>`, `applied<&twice>`, one of the list `methods(T)`) calls the function as it is after an edit of its signature, as a build from scratch does: the instance is named by its argument's spelling, which the edited function keeps, so the instances of the function as it was go and new ones are made; until 2026-12-12 the instance kept calling the function as it had been: b's result made an i64 was read as the i32 it had been (`705032706` printed for `5000000002`), and b's parameter made an i64 left a call of `Obj::b(int32)`, which no module defined (clang rejected the module), and until 2026-12-22 such an edit generated the whole program's code
+// steps: incremental in debug builds
 // found by an edit fuzzer: spec snippets edited step by step through one compile server, each build checked by --verify-incremental (templates/member_function_pointer_auto_template_arguments_compared, `i32 b(i32 x)` edited to `i32 b(i64 x)`)
 //--- step: the program
 class Obj
@@ -7,6 +8,7 @@ public:
   virtual ~Obj() {}
   i32 a(i32 x) { return x; }
   i32 b(i32 x) { return x + 1; }
+  i32 readFirst() const { return 1; }
 };
 i32 twice(i32 x) { return 2 * x; }
 template<auto first, auto second> i64 pair()
@@ -15,12 +17,29 @@ template<auto first, auto second> i64 pair()
   return i64((o.*first)(1)) + i64((o.*second)(1));
 }
 template<auto f> i64 applied() { return i64(f(3)); }
+template<auto f> struct Applied
+{
+  static i64 run(i32 x) { i64 sum = 0; for (i32 i = 0; i < 2; ++i) sum += i64(f(x)); return sum; }
+};
+template<typename T> struct Reads
+{
+  using Read = i64 (*)(const T& object);
+  template<auto f> static Read readOf() { return [](const T& object) -> i64 { return i64((object.*f)()); }; }
+  static i64 all(const T& object)
+  {
+    i64 sum = 0;
+    for constexpr (auto f : methods(T))
+      if constexpr (f.name[0] == 'r')
+        sum += Reads<T>::readOf<f.pointer>()(object);
+    return sum;
+  }
+};
 int main()
 {
-  std::println(pair<&Obj::a, &Obj::b>(), " ", applied<&twice>());
+  std::println(pair<&Obj::a, &Obj::b>(), " ", applied<&twice>(), " ", Applied<&twice>::run(1), " ", Reads<Obj>::all(Obj()));
   return 0;
 }
-// expect: 3 6
+// expect: 3 6 4 1
 //--- step: the results made i64
 class Obj
 {
@@ -28,6 +47,7 @@ public:
   virtual ~Obj() {}
   i32 a(i32 x) { return x; }
   i64 b(i32 x) { return i64(x) + 5000000000; }
+  i32 readFirst() const { return 1; }
 };
 i64 twice(i32 x) { return i64(x) * 2000000000; }
 template<auto first, auto second> i64 pair()
@@ -36,13 +56,29 @@ template<auto first, auto second> i64 pair()
   return i64((o.*first)(1)) + i64((o.*second)(1));
 }
 template<auto f> i64 applied() { return i64(f(3)); }
+template<auto f> struct Applied
+{
+  static i64 run(i32 x) { i64 sum = 0; for (i32 i = 0; i < 2; ++i) sum += i64(f(x)); return sum; }
+};
+template<typename T> struct Reads
+{
+  using Read = i64 (*)(const T& object);
+  template<auto f> static Read readOf() { return [](const T& object) -> i64 { return i64((object.*f)()); }; }
+  static i64 all(const T& object)
+  {
+    i64 sum = 0;
+    for constexpr (auto f : methods(T))
+      if constexpr (f.name[0] == 'r')
+        sum += Reads<T>::readOf<f.pointer>()(object);
+    return sum;
+  }
+};
 int main()
 {
-  std::println(pair<&Obj::a, &Obj::b>(), " ", applied<&twice>());
+  std::println(pair<&Obj::a, &Obj::b>(), " ", applied<&twice>(), " ", Applied<&twice>::run(1), " ", Reads<Obj>::all(Obj()));
   return 0;
 }
-// expect: 5000000002 6000000000
-// log: is a template argument's value that an instance's code names
+// expect: 5000000002 6000000000 4000000000 1
 //--- step: b's parameter made i64
 class Obj
 {
@@ -50,6 +86,7 @@ public:
   virtual ~Obj() {}
   i32 a(i32 x) { return x; }
   i64 b(i64 x) { return x + 5000000000; }
+  i32 readFirst() const { return 1; }
 };
 i64 twice(i32 x) { return i64(x) * 2000000000; }
 template<auto first, auto second> i64 pair()
@@ -58,13 +95,29 @@ template<auto first, auto second> i64 pair()
   return i64((o.*first)(1)) + i64((o.*second)(1));
 }
 template<auto f> i64 applied() { return i64(f(3)); }
+template<auto f> struct Applied
+{
+  static i64 run(i32 x) { i64 sum = 0; for (i32 i = 0; i < 2; ++i) sum += i64(f(x)); return sum; }
+};
+template<typename T> struct Reads
+{
+  using Read = i64 (*)(const T& object);
+  template<auto f> static Read readOf() { return [](const T& object) -> i64 { return i64((object.*f)()); }; }
+  static i64 all(const T& object)
+  {
+    i64 sum = 0;
+    for constexpr (auto f : methods(T))
+      if constexpr (f.name[0] == 'r')
+        sum += Reads<T>::readOf<f.pointer>()(object);
+    return sum;
+  }
+};
 int main()
 {
-  std::println(pair<&Obj::a, &Obj::b>(), " ", applied<&twice>());
+  std::println(pair<&Obj::a, &Obj::b>(), " ", applied<&twice>(), " ", Applied<&twice>::run(1), " ", Reads<Obj>::all(Obj()));
   return 0;
 }
-// expect: 5000000002 6000000000
-// log: is a template argument's value that an instance's code names
+// expect: 5000000002 6000000000 4000000000 1
 //--- step: the program again
 class Obj
 {
@@ -72,6 +125,7 @@ public:
   virtual ~Obj() {}
   i32 a(i32 x) { return x; }
   i32 b(i32 x) { return x + 1; }
+  i32 readFirst() const { return 1; }
 };
 i32 twice(i32 x) { return 2 * x; }
 template<auto first, auto second> i64 pair()
@@ -80,10 +134,183 @@ template<auto first, auto second> i64 pair()
   return i64((o.*first)(1)) + i64((o.*second)(1));
 }
 template<auto f> i64 applied() { return i64(f(3)); }
+template<auto f> struct Applied
+{
+  static i64 run(i32 x) { i64 sum = 0; for (i32 i = 0; i < 2; ++i) sum += i64(f(x)); return sum; }
+};
+template<typename T> struct Reads
+{
+  using Read = i64 (*)(const T& object);
+  template<auto f> static Read readOf() { return [](const T& object) -> i64 { return i64((object.*f)()); }; }
+  static i64 all(const T& object)
+  {
+    i64 sum = 0;
+    for constexpr (auto f : methods(T))
+      if constexpr (f.name[0] == 'r')
+        sum += Reads<T>::readOf<f.pointer>()(object);
+    return sum;
+  }
+};
 int main()
 {
-  std::println(pair<&Obj::a, &Obj::b>(), " ", applied<&twice>());
+  std::println(pair<&Obj::a, &Obj::b>(), " ", applied<&twice>(), " ", Applied<&twice>::run(1), " ", Reads<Obj>::all(Obj()));
   return 0;
 }
-// expect: 3 6
-// log: is a template argument's value that an instance's code names
+// expect: 3 6 4 1
+//--- step: a function that the list of methods gives
+class Obj
+{
+public:
+  virtual ~Obj() {}
+  i32 a(i32 x) { return x; }
+  i32 b(i32 x) { return x + 1; }
+  i32 readFirst() const { return 1; }
+  i64 readLast() const { return 7000000000; }
+};
+i32 twice(i32 x) { return 2 * x; }
+template<auto first, auto second> i64 pair()
+{
+  Obj o;
+  return i64((o.*first)(1)) + i64((o.*second)(1));
+}
+template<auto f> i64 applied() { return i64(f(3)); }
+template<auto f> struct Applied
+{
+  static i64 run(i32 x) { i64 sum = 0; for (i32 i = 0; i < 2; ++i) sum += i64(f(x)); return sum; }
+};
+template<typename T> struct Reads
+{
+  using Read = i64 (*)(const T& object);
+  template<auto f> static Read readOf() { return [](const T& object) -> i64 { return i64((object.*f)()); }; }
+  static i64 all(const T& object)
+  {
+    i64 sum = 0;
+    for constexpr (auto f : methods(T))
+      if constexpr (f.name[0] == 'r')
+        sum += Reads<T>::readOf<f.pointer>()(object);
+    return sum;
+  }
+};
+int main()
+{
+  std::println(pair<&Obj::a, &Obj::b>(), " ", applied<&twice>(), " ", Applied<&twice>::run(1), " ", Reads<Obj>::all(Obj()));
+  return 0;
+}
+// expect: 3 6 4 7000000001
+//--- step: its result a bool
+class Obj
+{
+public:
+  virtual ~Obj() {}
+  i32 a(i32 x) { return x; }
+  i32 b(i32 x) { return x + 1; }
+  i32 readFirst() const { return 1; }
+  bool readLast() const { return true; }
+};
+i32 twice(i32 x) { return 2 * x; }
+template<auto first, auto second> i64 pair()
+{
+  Obj o;
+  return i64((o.*first)(1)) + i64((o.*second)(1));
+}
+template<auto f> i64 applied() { return i64(f(3)); }
+template<auto f> struct Applied
+{
+  static i64 run(i32 x) { i64 sum = 0; for (i32 i = 0; i < 2; ++i) sum += i64(f(x)); return sum; }
+};
+template<typename T> struct Reads
+{
+  using Read = i64 (*)(const T& object);
+  template<auto f> static Read readOf() { return [](const T& object) -> i64 { return i64((object.*f)()); }; }
+  static i64 all(const T& object)
+  {
+    i64 sum = 0;
+    for constexpr (auto f : methods(T))
+      if constexpr (f.name[0] == 'r')
+        sum += Reads<T>::readOf<f.pointer>()(object);
+    return sum;
+  }
+};
+int main()
+{
+  std::println(pair<&Obj::a, &Obj::b>(), " ", applied<&twice>(), " ", Applied<&twice>::run(1), " ", Reads<Obj>::all(Obj()));
+  return 0;
+}
+// expect: 3 6 4 2
+//--- step: it and b taken out
+class Obj
+{
+public:
+  virtual ~Obj() {}
+  i32 a(i32 x) { return x; }
+  i32 readFirst() const { return 1; }
+};
+i32 twice(i32 x) { return 2 * x; }
+template<auto first, auto second> i64 pair()
+{
+  Obj o;
+  return i64((o.*first)(1)) + i64((o.*second)(1));
+}
+template<auto f> i64 applied() { return i64(f(3)); }
+template<auto f> struct Applied
+{
+  static i64 run(i32 x) { i64 sum = 0; for (i32 i = 0; i < 2; ++i) sum += i64(f(x)); return sum; }
+};
+template<typename T> struct Reads
+{
+  using Read = i64 (*)(const T& object);
+  template<auto f> static Read readOf() { return [](const T& object) -> i64 { return i64((object.*f)()); }; }
+  static i64 all(const T& object)
+  {
+    i64 sum = 0;
+    for constexpr (auto f : methods(T))
+      if constexpr (f.name[0] == 'r')
+        sum += Reads<T>::readOf<f.pointer>()(object);
+    return sum;
+  }
+};
+int main()
+{
+  std::println(pair<&Obj::a, &Obj::a>(), " ", applied<&twice>(), " ", Applied<&twice>::run(1), " ", Reads<Obj>::all(Obj()));
+  return 0;
+}
+// expect: 2 6 4 1
+//--- step: b virtual, twice with another parameter type
+class Obj
+{
+public:
+  virtual ~Obj() {}
+  i32 a(i32 x) { return x; }
+  virtual i32 b(i32 x) { return x + 4; }
+  i32 readFirst() const { return 1; }
+};
+i32 twice(i64 x) { return i32(x + x + x); }
+template<auto first, auto second> i64 pair()
+{
+  Obj o;
+  return i64((o.*first)(1)) + i64((o.*second)(1));
+}
+template<auto f> i64 applied() { return i64(f(3)); }
+template<auto f> struct Applied
+{
+  static i64 run(i32 x) { i64 sum = 0; for (i32 i = 0; i < 2; ++i) sum += i64(f(x)); return sum; }
+};
+template<typename T> struct Reads
+{
+  using Read = i64 (*)(const T& object);
+  template<auto f> static Read readOf() { return [](const T& object) -> i64 { return i64((object.*f)()); }; }
+  static i64 all(const T& object)
+  {
+    i64 sum = 0;
+    for constexpr (auto f : methods(T))
+      if constexpr (f.name[0] == 'r')
+        sum += Reads<T>::readOf<f.pointer>()(object);
+    return sum;
+  }
+};
+int main()
+{
+  std::println(pair<&Obj::a, &Obj::b>(), " ", applied<&twice>(), " ", Applied<&twice>::run(1), " ", Reads<Obj>::all(Obj()));
+  return 0;
+}
+// expect: 6 9 6 1

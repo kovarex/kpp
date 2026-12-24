@@ -948,7 +948,8 @@
     std::mutex mutex;
     std::unordered_map<std::string, std::unique_ptr<InstanceRecord>, PointerKeyHash, std::equal_to<>> map; // key: f, this type, sorted argument pointers
   };
-  InstanceShard instanceShards[64];
+  static constexpr size_t instanceShardCount = 64;
+  InstanceShard instanceShards[instanceShardCount];
   // An initializer that a constant evaluation reads in an instance (readInstanceInitializer), of that no walk need have checked:
   // of's, a variable's, or the default argument of its parameter, where of declares a function whose definition stands elsewhere
   // (the instance that runs is the definition's, which has none). One for each and the instance's arguments, whose address the
@@ -1069,7 +1070,7 @@
     }
     InstanceKey(const InstanceKey&) = delete;
     std::string_view view() const { return std::string_view(this->bytes, this->size); }
-    size_t shard() const { return (this->hash >> 58) % std::size(static_cast<Impl*>(nullptr)->instanceShards); } // the top bits: the map inside buckets by the low ones
+    size_t shard() const { return (this->hash >> 58) % instanceShardCount; } // the top bits: the map inside buckets by the low ones
 
     char few[16 + 16 * 8];
     std::string many;

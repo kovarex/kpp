@@ -72,6 +72,17 @@ static void mergeIn(std::vector<T>& list, size_t added, const Less& less)
   }
 }
 
+// The functions that the emitters write once for the program and for one class, each named by its layout after what it does: destroys
+// an object of it (Emitter::destructorThunk) or what a typed union holds (alternativeDestructorHelper), copies, moves or assigns one
+// (copyHelper).
+static std::vector<std::string> classHelpers(const StructInfo& info)
+{
+  std::vector<std::string> names;
+  for (std::string_view kind : {"@kpp.dtor.", "@kpp.dtor.alt.", "@kpp.copy.", "@kpp.move.", "@kpp.assign.", "@kpp.moveassign."})
+    names.push_back(std::string(kind) + info.name.substr(std::min<size_t>(8, info.name.size())));
+  return names;
+}
+
 // The elements of list at places, in order, go: the others keep their order.
 template<typename T>
 static void takeOutAt(std::vector<T>& list, const std::vector<uint32_t>& places)
@@ -3593,16 +3604,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // A function run at startup (a test's registration, added, removed or renamed) changes module 0's list of the
   // startup functions (ctorsText): an added one's emission puts it in, a removed one goes here.
   bool startupsChanged = false;
-  // A function taken out that an instance's code names through a template argument's value (Shared::functionArguments): the
+  // The functions taken out that an instance's code names through a template argument's value (Shared::functionArguments): the
   // instance asked for with the function added again has the same name, and the one kept (or emitted again from its record)
-  // names the old function, with its old signature. Until 2026-12-12 a member function given as `&Obj::b` whose result became
-  // an i64 was called as the i32 it had been (the program printed 705032706 for 5000000002).
+  // names the old function, with its old signature. So those instances go as those made of a class taken out do (goneClasses,
+  // below). Until 2026-12-12 a member function given as `&Obj::b` whose result became an i64 was called as the i32 it had been
+  // (the program printed 705032706 for 5000000002), and until 2026-12-22 codegen ran in full.
+  std::vector<const Decl*> goneArguments;
   for (FunctionDecl* f : removed)
-    if (sh.functionArguments.count(f))
-    {
-      out.declined = "the function " + e.global.writtenName(f) + ", taken out, is a template argument's value that an instance's code names";
-      return out;
-    }
+    if (sh.functionArguments.erase(f))
+      goneArguments.push_back(f);
   for (FunctionDecl* f : removed)
     if (e.isProgramFunction(f))
     {
@@ -3836,11 +3846,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       d.asked.ownsItself = d.name == d.owner;
     return d.asked.ownsItself != 0;
   };
+  // (A static member function of a class declared in a function is one too, though it has neither arguments nor a class: until
+  // 2026-12-22 its lines stayed when lines were added above the function, silently: with --debug-info the debugger showed them
+  // where they had been; spec kpp/server_static_function_of_a_local_class_has_its_debug_lines_after_lines_added_above.)
   auto isInstance = [](const Shared::Definition& d)
   {
     if (d.asked.isInstance < 0)
     {
-      d.asked.isInstance = !d.emitted->args.empty() || d.emitted->classTy;
+      d.asked.isInstance = !d.emitted->args.empty() || d.emitted->classTy || Emitter::declaredInFunction(d.emitted->f);
       d.asked.function = d.emitted->f;
     }
     return d.asked.isInstance != 0;
@@ -4171,17 +4184,21 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       });
       return name;
     };
+    // (The class's own helpers go with its layout, and the code emitted again writes them anew. Until 2026-12-22 one that copies
+    // or assigns an object was codegen in full: a data member put into a class that a `union Held { Small small; Big big; None none; }`
+    // holds, whose copies are such a function's; spec kpp/server_class_of_a_typed_unions_alternative_given_a_member_is_incremental.)
+    NameKeySet ownHelpers;
+    for (const Ty* key : droppedKeys)
+      for (std::string& helper : classHelpers(sh.structs[key]))
+        ownHelpers.insert(std::move(helper));
     for (auto& [name, done] : sh.emittedShared)
       for (const auto& [dropped, key] : keyNamed)
         if (name.find(dropped.substr(8)) != std::string::npos)
         {
-          if (name == "@kpp.dtor." + std::string(dropped.substr(8)))
-          {
-            if (done)
-              droppedHelpers.push_back(name);
-            continue;
-          }
-          return decline("a changed layout that " + name + " was made for");
+          if (!ownHelpers.count(name))
+            return decline("a changed layout that " + name + " was made for");
+          if (done)
+            droppedHelpers.push_back(name);
         }
     // A pointer to a virtual member function's thunk reads a slot of a table laid out again here, which may have moved (a
     // virtual function added before it, an override of another base's function given a slot of its own in the class's
@@ -4396,7 +4413,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // SetupData it had inlined (a removed function, so an edited one), which read its member initializer's literal at a token of
   // the new text, SILENT: the 9 of `k = 9` for the 2 of `p.size * 2`
   // (kpp/server_instance_of_a_struct_moved_below_its_use_is_made_for_the_new_one).
-  std::unordered_set<const Decl*> goneClasses;
+  std::unordered_set<const Decl*> goneClasses(goneArguments.begin(), goneArguments.end());
   for (const Ty* t : droppedClasses)
     if (t && t->decl && t->args.empty() && !goneDecl(t->decl))
       goneClasses.insert(t->decl);
@@ -5295,6 +5312,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         continue;
       if (droppedText)
         *droppedText = defs[i].text;
+      irNamesIn(text, [&](size_t from, size_t length) { noteLost(text.substr(from, length), helper); });
       was.definitions.insert(std::upper_bound(was.definitions.begin(), was.definitions.end(), defs[i].text), defs[i].text);
       defs.erase(defs.begin() + ptrdiff_t(i));
       --was.keptDefinitions;
@@ -5427,8 +5445,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       tablesTakenOut[k].push_back(name);
     }
   };
-  // A shared function or constant (Shared::emittedShared) made for a class laid out under key, its destructor helper aside, which goes
-  // with its layout; empty when there is none. (Named by its layout's name, or by the class's own where it is a pointer's:
+  // A shared function or constant (Shared::emittedShared) made for a class laid out under key, its helpers aside (classHelpers), which
+  // go with its layout; empty when there is none. (Named by its layout's name, or by the class's own where it is a pointer's:
   // `@"kpp.ti.Boom*"`.)
   auto sharedMadeFor = [&](const Ty* key) -> std::string
   {
@@ -5442,9 +5460,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     };
     const std::string& structName = sh.structs[key].name;
     const std::string own = structName.substr(std::min<size_t>(8, structName.size())), shown = e.types.toString(key, &e.symbols);
+    const std::vector<std::string> helpers = classHelpers(sh.structs[key]);
     std::string made;
     for (const auto& [name, done] : sh.emittedShared)
-      if (done && name != "@kpp.dtor." + own && (made.empty() || name < made) && (names(name, own) || names(name, shown)))
+      if (done && (made.empty() || name < made) && (names(name, own) || names(name, shown)) &&
+          std::find(helpers.begin(), helpers.end(), name) == helpers.end())
         made = name;
     return made;
   };
@@ -5705,13 +5725,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       forgetSpellings(goneLayouts);
       for (const Ty* key : goneKeys)
       {
-        std::string helper = "@kpp.dtor." + sh.structs[key].name.substr(std::min<size_t>(8, sh.structs[key].name.size()));
-        if (sh.definedIn.count(helper))
-          goneHelpers.push_back(helper);
-        if (!dropDestructorHelper(helper))
+        for (const std::string& helper : classHelpers(sh.structs[key]))
         {
-          out.declined = "the destructor helper of " + e.types.toString(key, &e.symbols) + ", which nothing uses now, is in every module's shared definitions";
-          return out;
+          if (sh.definedIn.count(helper))
+            goneHelpers.push_back(helper);
+          if (!dropDestructorHelper(helper))
+          {
+            out.declined = "the helper " + helper + " of " + e.types.toString(key, &e.symbols) + ", which nothing uses now, is in every module's shared definitions";
+            return out;
+          }
         }
         if (sh.structs[key].complete)
           --sh.result.structs;
@@ -6494,7 +6516,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     lostLayouts.insert(sh.layoutsUnchecked.begin(), sh.layoutsUnchecked.end());
     std::erase_if(lostLayouts, [&](const Ty* t) { return !sh.structs.count(t); });
     const bool open = sh.onDemandUnchecked; // (an earlier build left the question to this one: every text is asked)
-    const bool ask = open || !candidates.empty() || !lostLayouts.empty();
+    bool ask = open || !candidates.empty() || !lostLayouts.empty();
     // (a check writes no module: the pass over the definitions is left to the first build that does, an editor's checks
     // between two builds being many)
     sh.onDemandUnchecked = ask && (failing || !assembleModules);
@@ -6619,13 +6641,19 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           out.declined = "a shared helper " + helper + " that no text names now, which is in every module's shared definitions";
           return out;
         }
-        // (the helpers its text named are asked again: this one may have been the last to name one)
+        // (the helpers its text named are asked again, and the functions made on demand: this one may have been the last to name one)
         irNamesIn(text, [&](size_t at, size_t length)
         {
           std::string name(std::string_view(text).substr(at, length));
-          if (name != helper)
-            if (auto it = sh.emittedShared.find(name); it != sh.emittedShared.end() && it->second && !sh.requested.contains(name))
-              sh.helpersUnchecked.insert(std::move(name));
+          if (name == helper)
+            return;
+          if (sh.requested.contains(name))
+          {
+            if (!sh.programFunctions.count(name) && sh.definedIn.count(name))
+              ask = candidates.insert(std::move(name)).second || ask;
+          }
+          else if (auto it = sh.emittedShared.find(name); it != sh.emittedShared.end() && it->second)
+            sh.helpersUnchecked.insert(std::move(name));
         });
       }
     }
@@ -6958,6 +6986,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // (what the next rebuild drops is no code the build keeps: the constructor of a polymorphic class instance taken out, which
   // stores the table that went with it)
   const NameKeySet goingNext(unreachedNow.begin(), unreachedNow.end());
+  // A function whose text names one that is no more, for the reason of codegen in full that the log gives.
+  auto namerOf = [&](const std::string& name) -> std::string
+  {
+    for (unsigned k = 0; k < sh.moduleCount; ++k)
+      for (const Shared::Definition& d : sh.definitions[k])
+        if (d.name != name)
+          for (auto [at, length] : d.names)
+            if (std::string_view(d.text).substr(at, length) == name)
+              return d.name.empty() ? "a shared function" : d.name;
+    return "kept code";
+  };
   // Whether code the build keeps names a helper that went (droppedHelpers, goneHelpers) and that nothing made again:
   // a build from scratch defines it, and the link would find it undefined.
   auto keptNamesGone = [&](const std::string& helper)
@@ -7018,7 +7057,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (const std::string& helper : droppedHelpers)
       if (keptNamesGone(helper))
       {
-        out.declined = "a changed layout's helper " + helper + ", which kept code names and nothing made again";
+        out.declined = "a changed layout's helper " + helper + ", which nothing made again and " + namerOf(helper) + " names";
         return out;
       }
   }
@@ -7195,12 +7234,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
             out.declined = "a polymorphic class instance that no text uses any more, " + e.types.toString(t, &e.symbols) + ", has " + made + " made for it";
             return out;
           }
-        // (and its destructor helper: a base's of a fixture class taken out, which only the fixture class's helper called)
-        if (!dropDestructorHelper("@kpp.dtor." + sh.structs[t].name.substr(std::min<size_t>(8, sh.structs[t].name.size()))))
-        {
-          out.declined = "the destructor helper of " + e.types.toString(t, &e.symbols) + ", which nothing uses now, is in every module's shared definitions";
-          return out;
-        }
+        // (and its helpers: the destructor's of a fixture class's base, taken out, which only the fixture class's called)
+        for (const std::string& helper : classHelpers(sh.structs[t]))
+          if (!dropDestructorHelper(helper))
+          {
+            out.declined = "the helper " + helper + " of " + e.types.toString(t, &e.symbols) + ", which nothing uses now, is in every module's shared definitions";
+            return out;
+          }
         if (sh.structs[t].complete)
           --sh.result.structs;
         sh.typeLinesGone.insert(sh.structs[t].name);
@@ -7402,7 +7442,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           for (size_t i = 0; i < unknown.size(); ++i)
             if (named[i] & (unknown[i].starts_with("@.") ? NamedByShared : NamedByShared | NamedByModule))
             {
-              out.declined = "the global " + unknown[i] + ", made for a type that is no more, which kept code names and nothing made again";
+              out.declined = "the global " + unknown[i] + ", made for a type that is no more, which nothing made again and " + namerOf(unknown[i]) + " names";
               return out;
             }
       for (const std::string& name : gone)
@@ -7733,7 +7773,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   for (const std::string& helper : goneHelpers)
     if (keptNamesGone(helper))
     {
-      out.declined = "the destructor helper " + helper + " of a type taken out, which kept code names and nothing made again";
+      out.declined = "the helper " + helper + " of a type taken out, which nothing made again and " + namerOf(helper) + " names";
       return out;
     }
   // (module 0 lists the startup functions: one added or removed changes its text)

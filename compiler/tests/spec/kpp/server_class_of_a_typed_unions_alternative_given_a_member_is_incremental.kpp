@@ -1,0 +1,435 @@
+// spec: a compile server's build after a data member is put into a class or taken out whose objects a function of its own copies, moves and assigns (that of a typed union of more than two alternatives, one of which holds the class; that of a class of more than eight parts copied by a call) makes that function again, with what uses it, and one that nothing calls any more goes; and any edit of a file that declares a typed union is followed as other files' are: until 2026-12-22 the first generated the whole program's code ("a changed layout that @kpp.copy.ef573db977da85b8 was made for"), and a function or a data member put into such a file was a build from scratch, the end of each alternative having been noted nowhere
+// steps: incremental in debug builds
+//--- step: the program
+struct Small
+{
+  i32 a = 1;
+};
+
+struct Big
+{
+  std::String name = "big";
+  i32 b = 2;
+};
+
+union enum Held : u8
+{
+  { {Number, i32}, {Text, std::String}, {Bigger, Big}, {Smaller, Small} }
+};
+
+class Address
+{
+public:
+  std::String first = "a", last = "bc", street = "def", number = "4", city = "g", code = "56", state = "h", country = "ij", phone = "7";
+  i32 kind = 1;
+};
+
+i32 shown(const Held& held)
+{
+  if (held == Held::Text)
+    return i32(held[Held::Text].size());
+  return held == Held::Bigger ? held[Held::Bigger].b : -1;
+}
+
+i32 main()
+{
+  Held held;
+  held[Held::Bigger] = Big();
+  Address address;
+  std::Vector<Held> all;
+  all.push_back(held);
+  Held other = held;
+  other[Held::Text] = "four";
+  all.push_back(other);
+  all[0] = all[1];
+  Held moved = std::move(other);
+  held = std::move(moved);
+  Address copy = address;
+  copy.city = "gggg";
+  address = copy;
+  Address taken = std::move(copy);
+  taken.kind = 5;
+  address = std::move(taken);
+  std::println(shown(all[0]), " ", shown(all[1]), " ", all.size(), " ", address.city, " ", address.kind);
+
+  std::println(shown(held), " ", i32(address.city.size() + address.phone.size()));
+  return 0;
+}
+// expect: 4 4 2 gggg 5
+// expect: 4 5
+//--- step: a data member put into a class that an alternative holds
+struct Small
+{
+  i32 a = 1;
+};
+
+struct Big
+{
+  i64 wide = 9;
+  std::String name = "big";
+  i32 b = 2;
+};
+
+union enum Held : u8
+{
+  { {Number, i32}, {Text, std::String}, {Bigger, Big}, {Smaller, Small} }
+};
+
+class Address
+{
+public:
+  std::String first = "a", last = "bc", street = "def", number = "4", city = "g", code = "56", state = "h", country = "ij", phone = "7";
+  i32 kind = 1;
+};
+
+i32 shown(const Held& held)
+{
+  if (held == Held::Text)
+    return i32(held[Held::Text].size());
+  return held == Held::Bigger ? held[Held::Bigger].b + i32(held[Held::Bigger].wide) : -1;
+}
+
+i32 main()
+{
+  Held held;
+  held[Held::Bigger] = Big();
+  Address address;
+  std::Vector<Held> all;
+  all.push_back(held);
+  Held other = held;
+  other[Held::Text] = "four";
+  all.push_back(other);
+  all[0] = all[1];
+  Held moved = std::move(other);
+  held = std::move(moved);
+  Address copy = address;
+  copy.city = "gggg";
+  address = copy;
+  Address taken = std::move(copy);
+  taken.kind = 5;
+  address = std::move(taken);
+  std::println(shown(all[0]), " ", shown(all[1]), " ", all.size(), " ", address.city, " ", address.kind);
+
+  std::println(shown(held), " ", i32(address.city.size() + address.phone.size()));
+  return 0;
+}
+// expect: 4 4 2 gggg 5
+// expect: 4 5
+//--- step: one put into the class copied part by part
+struct Small
+{
+  i32 a = 1;
+};
+
+struct Big
+{
+  i64 wide = 9;
+  std::String name = "big";
+  i32 b = 2;
+};
+
+union enum Held : u8
+{
+  { {Number, i32}, {Text, std::String}, {Bigger, Big}, {Smaller, Small} }
+};
+
+class Address
+{
+public:
+  std::String first = "a", last = "bc", street = "def", number = "4", city = "g", code = "56", state = "h", country = "ij", phone = "7";
+  std::String note = "klm";
+  i32 kind = 1;
+};
+
+i32 shown(const Held& held)
+{
+  if (held == Held::Text)
+    return i32(held[Held::Text].size());
+  return held == Held::Bigger ? held[Held::Bigger].b + i32(held[Held::Bigger].wide) : -1;
+}
+
+i32 main()
+{
+  Held held;
+  held[Held::Bigger] = Big();
+  Address address;
+  std::Vector<Held> all;
+  all.push_back(held);
+  Held other = held;
+  other[Held::Text] = "four";
+  all.push_back(other);
+  all[0] = all[1];
+  Held moved = std::move(other);
+  held = std::move(moved);
+  Address copy = address;
+  copy.city = "gggg";
+  address = copy;
+  Address taken = std::move(copy);
+  taken.kind = 5;
+  address = std::move(taken);
+  std::println(shown(all[0]), " ", shown(all[1]), " ", all.size(), " ", address.city, " ", address.kind);
+
+  std::println(shown(held), " ", i32(address.city.size() + address.phone.size()) + i32(address.note.size()));
+  return 0;
+}
+// expect: 4 4 2 gggg 5
+// expect: 4 8
+//--- step: no object is copied any more
+struct Small
+{
+  i32 a = 1;
+};
+
+struct Big
+{
+  i64 wide = 9;
+  std::String name = "big";
+  i32 b = 2;
+};
+
+union enum Held : u8
+{
+  { {Number, i32}, {Text, std::String}, {Bigger, Big}, {Smaller, Small} }
+};
+
+class Address
+{
+public:
+  std::String first = "a", last = "bc", street = "def", number = "4", city = "g", code = "56", state = "h", country = "ij", phone = "7";
+  std::String note = "klm";
+  i32 kind = 1;
+};
+
+i32 shown(const Held& held)
+{
+  if (held == Held::Text)
+    return i32(held[Held::Text].size());
+  return held == Held::Bigger ? held[Held::Bigger].b + i32(held[Held::Bigger].wide) : -1;
+}
+
+i32 main()
+{
+  Held held;
+  held[Held::Bigger] = Big();
+  Address address;
+
+  std::println(shown(held), " ", i32(address.city.size() + address.phone.size()) + i32(address.note.size()));
+  return 0;
+}
+// expect: 11 5
+//--- step: both data members taken out
+struct Small
+{
+  i32 a = 1;
+};
+
+struct Big
+{
+  std::String name = "big";
+  i32 b = 2;
+};
+
+union enum Held : u8
+{
+  { {Number, i32}, {Text, std::String}, {Bigger, Big}, {Smaller, Small} }
+};
+
+class Address
+{
+public:
+  std::String first = "a", last = "bc", street = "def", number = "4", city = "g", code = "56", state = "h", country = "ij", phone = "7";
+  i32 kind = 1;
+};
+
+i32 shown(const Held& held)
+{
+  if (held == Held::Text)
+    return i32(held[Held::Text].size());
+  return held == Held::Bigger ? held[Held::Bigger].b : -1;
+}
+
+i32 main()
+{
+  Held held;
+  held[Held::Bigger] = Big();
+  Address address;
+
+  std::println(shown(held), " ", i32(address.city.size() + address.phone.size()));
+  return 0;
+}
+// expect: 2 2
+//--- step: objects copied again, a string put into the other alternative
+struct Small
+{
+  std::String text = "s";
+  i32 a = 1;
+};
+
+struct Big
+{
+  std::String name = "big";
+  i32 b = 2;
+};
+
+union enum Held : u8
+{
+  { {Number, i32}, {Text, std::String}, {Bigger, Big}, {Smaller, Small} }
+};
+
+class Address
+{
+public:
+  std::String first = "a", last = "bc", street = "def", number = "4", city = "g", code = "56", state = "h", country = "ij", phone = "7";
+  i32 kind = 1;
+};
+
+i32 shown(const Held& held)
+{
+  if (held == Held::Text)
+    return i32(held[Held::Text].size());
+  return held == Held::Bigger ? held[Held::Bigger].b : -1;
+}
+
+i32 main()
+{
+  Held held;
+  held[Held::Bigger] = Big();
+  Address address;
+  std::Vector<Held> all;
+  all.push_back(held);
+  Held other = held;
+  other[Held::Text] = "four";
+  all.push_back(other);
+  all[0] = all[1];
+  Held moved = std::move(other);
+  held = std::move(moved);
+  Address copy = address;
+  copy.city = "gggg";
+  address = copy;
+  Address taken = std::move(copy);
+  taken.kind = 5;
+  address = std::move(taken);
+  std::println(shown(all[0]), " ", shown(all[1]), " ", all.size(), " ", address.city, " ", address.kind);
+
+  std::println(shown(held), " ", i32(address.city.size() + address.phone.size()));
+  return 0;
+}
+// expect: 4 4 2 gggg 5
+// expect: 4 5
+//--- step: a function put in
+struct Small
+{
+  std::String text = "s";
+  i32 a = 1;
+};
+
+struct Big
+{
+  std::String name = "big";
+  i32 b = 2;
+};
+
+union enum Held : u8
+{
+  { {Number, i32}, {Text, std::String}, {Bigger, Big}, {Smaller, Small} }
+};
+
+class Address
+{
+public:
+  std::String first = "a", last = "bc", street = "def", number = "4", city = "g", code = "56", state = "h", country = "ij", phone = "7";
+  i32 kind = 1;
+};
+
+i32 lengthOf(const Address& address) { i32 all = 0; for (i32 i = 0; i < 2; ++i) all += i32(address.city.size()); return all; }
+
+i32 shown(const Held& held)
+{
+  if (held == Held::Text)
+    return i32(held[Held::Text].size());
+  return held == Held::Bigger ? held[Held::Bigger].b : -1;
+}
+
+i32 main()
+{
+  Held held;
+  held[Held::Bigger] = Big();
+  Address address;
+  std::Vector<Held> all;
+  all.push_back(held);
+  Held other = held;
+  other[Held::Text] = "four";
+  all.push_back(other);
+  all[0] = all[1];
+  Held moved = std::move(other);
+  held = std::move(moved);
+  Address copy = address;
+  copy.city = "gggg";
+  address = copy;
+  Address taken = std::move(copy);
+  taken.kind = 5;
+  address = std::move(taken);
+  std::println(shown(all[0]), " ", shown(all[1]), " ", all.size(), " ", address.city, " ", address.kind);
+
+  std::println(shown(held), " ", lengthOf(address));
+  return 0;
+}
+// expect: 4 4 2 gggg 5
+// expect: 4 8
+//--- step: the program again
+struct Small
+{
+  i32 a = 1;
+};
+
+struct Big
+{
+  std::String name = "big";
+  i32 b = 2;
+};
+
+union enum Held : u8
+{
+  { {Number, i32}, {Text, std::String}, {Bigger, Big}, {Smaller, Small} }
+};
+
+class Address
+{
+public:
+  std::String first = "a", last = "bc", street = "def", number = "4", city = "g", code = "56", state = "h", country = "ij", phone = "7";
+  i32 kind = 1;
+};
+
+i32 shown(const Held& held)
+{
+  if (held == Held::Text)
+    return i32(held[Held::Text].size());
+  return held == Held::Bigger ? held[Held::Bigger].b : -1;
+}
+
+i32 main()
+{
+  Held held;
+  held[Held::Bigger] = Big();
+  Address address;
+  std::Vector<Held> all;
+  all.push_back(held);
+  Held other = held;
+  other[Held::Text] = "four";
+  all.push_back(other);
+  all[0] = all[1];
+  Held moved = std::move(other);
+  held = std::move(moved);
+  Address copy = address;
+  copy.city = "gggg";
+  address = copy;
+  Address taken = std::move(copy);
+  taken.kind = 5;
+  address = std::move(taken);
+  std::println(shown(all[0]), " ", shown(all[1]), " ", all.size(), " ", address.city, " ", address.kind);
+
+  std::println(shown(held), " ", i32(address.city.size() + address.phone.size()));
+  return 0;
+}
+// expect: 4 4 2 gggg 5
+// expect: 4 5

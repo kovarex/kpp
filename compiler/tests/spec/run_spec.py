@@ -97,8 +97,10 @@ them, however late its compile server started.
 `// steps: incremental` in the header: every step after the first must be built from the program the
 server kept, front end and codegen alike; a line of the server's log saying otherwise ("not
 incremental: ...", "codegen in full: ...", "rebuildLLVM declined ...") fails the step, however right its
-program (a silent build from scratch is right and slow). With `// kpp: --check` each step is an editor's check
-(kpp --lsp's): a step without `// error:` lines must find no error, and no program runs.
+program (a silent build from scratch is right and slow). `// steps: incremental in debug builds`: not with
+--release, where each module holds the shared functions it reaches and codegen runs in full after some edits.
+With `// kpp: --check` each step is an editor's check (kpp --lsp's): a step without `// error:` lines must
+find no error, and no program runs.
 
 --out DIR and --snippets DIR replace build\\spec and compiler\\tests\\spec (tests\\specfiles.ps1 runs the
 runner itself on a snippet that passes and one that fails).
@@ -733,7 +735,9 @@ def run_steps(path, info, work, options, result):
     # `// steps: incremental`: every step after the first is built from the program the server kept, front end and codegen
     # alike: a server's log line saying otherwise ("not incremental: ...", "codegen in full: ...", "rebuildLLVM declined ...")
     # fails the step, whatever the program printed (a silent fallback to a build from scratch is right and slow).
-    incremental = info.get("steps", "").split()[:1] == ["incremental"]
+    # `// steps: incremental in debug builds`: a release build may fall back.
+    how = info.get("steps", "").split()
+    incremental = how[:1] == ["incremental"] and not (how[1:] == ["in", "debug", "builds"] and "--release" in arguments)
     # `// kpp: --check`: each step is an editor's check (kpp --lsp's), which generates code and writes none: no program runs
     checks = "--check" in arguments
     last_written = set() # (the `//--- file:` files the step before wrote)

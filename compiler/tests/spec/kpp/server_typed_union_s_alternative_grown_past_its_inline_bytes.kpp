@@ -1,0 +1,358 @@
+// spec: an alternative of a typed union that an edit makes larger than the union's inline bytes is held in the heap by all code from then on, and in the union again once it fits
+// steps: incremental
+//--- step: the program
+struct Load
+{
+  i32 values[2];
+
+  Load()
+  {
+    for (i32 i = 0; i < 2; ++i)
+      this.values[i] = i + 1;
+  }
+};
+union enum Action : u8 inline(16)
+{
+  { {Count, i32}, {Heavy, Load} }
+};
+i32 main()
+{
+  std::println("", make1(), " ", make2(), " ", make3(), " ", make4());
+  return 0;
+}
+// expect: 444 555 666 777
+//--- file: user1.kpp
+i32 sum1(const Action& a)
+{
+  i32 total = 1;
+  if (a.tag() == Action::Heavy)
+    for (i32 v : a[Action::Heavy].values)
+      total += v;
+  return total;
+}
+i32 make1()
+{
+  Action a(Action::Heavy, Load());
+  Action b = a;
+  Action c(Action::Count, 5);
+  c = b;
+  return sum1(a) + sum1(b) * 10 + sum1(c) * 100;
+}
+//--- file: user2.kpp
+i32 sum2(const Action& a)
+{
+  i32 total = 2;
+  if (a.tag() == Action::Heavy)
+    for (i32 v : a[Action::Heavy].values)
+      total += v;
+  return total;
+}
+i32 make2()
+{
+  Action a(Action::Heavy, Load());
+  Action b = a;
+  Action c(Action::Count, 5);
+  c = b;
+  return sum2(a) + sum2(b) * 10 + sum2(c) * 100;
+}
+//--- file: user3.kpp
+i32 sum3(const Action& a)
+{
+  i32 total = 3;
+  if (a.tag() == Action::Heavy)
+    for (i32 v : a[Action::Heavy].values)
+      total += v;
+  return total;
+}
+i32 make3()
+{
+  Action a(Action::Heavy, Load());
+  Action b = a;
+  Action c(Action::Count, 5);
+  c = b;
+  return sum3(a) + sum3(b) * 10 + sum3(c) * 100;
+}
+//--- file: user4.kpp
+i32 sum4(const Action& a)
+{
+  i32 total = 4;
+  if (a.tag() == Action::Heavy)
+    for (i32 v : a[Action::Heavy].values)
+      total += v;
+  return total;
+}
+i32 make4()
+{
+  Action a(Action::Heavy, Load());
+  Action b = a;
+  Action c(Action::Count, 5);
+  c = b;
+  return sum4(a) + sum4(b) * 10 + sum4(c) * 100;
+}
+//--- step: larger than the inline bytes
+struct Load
+{
+  i32 values[8];
+
+  Load()
+  {
+    for (i32 i = 0; i < 8; ++i)
+      this.values[i] = i + 1;
+  }
+};
+union enum Action : u8 inline(16)
+{
+  { {Count, i32}, {Heavy, Load} }
+};
+i32 main()
+{
+  std::println("", make1(), " ", make2(), " ", make3(), " ", make4());
+  return 0;
+}
+// expect: 4107 4218 4329 4440
+//--- file: user1.kpp
+i32 sum1(const Action& a)
+{
+  i32 total = 1;
+  if (a.tag() == Action::Heavy)
+    for (i32 v : a[Action::Heavy].values)
+      total += v;
+  return total;
+}
+i32 make1()
+{
+  Action a(Action::Heavy, Load());
+  Action b = a;
+  Action c(Action::Count, 5);
+  c = b;
+  return sum1(a) + sum1(b) * 10 + sum1(c) * 100;
+}
+//--- file: user2.kpp
+i32 sum2(const Action& a)
+{
+  i32 total = 2;
+  if (a.tag() == Action::Heavy)
+    for (i32 v : a[Action::Heavy].values)
+      total += v;
+  return total;
+}
+i32 make2()
+{
+  Action a(Action::Heavy, Load());
+  Action b = a;
+  Action c(Action::Count, 5);
+  c = b;
+  return sum2(a) + sum2(b) * 10 + sum2(c) * 100;
+}
+//--- file: user3.kpp
+i32 sum3(const Action& a)
+{
+  i32 total = 3;
+  if (a.tag() == Action::Heavy)
+    for (i32 v : a[Action::Heavy].values)
+      total += v;
+  return total;
+}
+i32 make3()
+{
+  Action a(Action::Heavy, Load());
+  Action b = a;
+  Action c(Action::Count, 5);
+  c = b;
+  return sum3(a) + sum3(b) * 10 + sum3(c) * 100;
+}
+//--- file: user4.kpp
+i32 sum4(const Action& a)
+{
+  i32 total = 4;
+  if (a.tag() == Action::Heavy)
+    for (i32 v : a[Action::Heavy].values)
+      total += v;
+  return total;
+}
+i32 make4()
+{
+  Action a(Action::Heavy, Load());
+  Action b = a;
+  Action c(Action::Count, 5);
+  c = b;
+  return sum4(a) + sum4(b) * 10 + sum4(c) * 100;
+}
+//--- step: it fits again
+struct Load
+{
+  i32 values[3];
+
+  Load()
+  {
+    for (i32 i = 0; i < 3; ++i)
+      this.values[i] = i + 1;
+  }
+};
+union enum Action : u8 inline(16)
+{
+  { {Count, i32}, {Heavy, Load} }
+};
+i32 main()
+{
+  std::println("", make1(), " ", make2(), " ", make3(), " ", make4());
+  return 0;
+}
+// expect: 777 888 999 1110
+//--- file: user1.kpp
+i32 sum1(const Action& a)
+{
+  i32 total = 1;
+  if (a.tag() == Action::Heavy)
+    for (i32 v : a[Action::Heavy].values)
+      total += v;
+  return total;
+}
+i32 make1()
+{
+  Action a(Action::Heavy, Load());
+  Action b = a;
+  Action c(Action::Count, 5);
+  c = b;
+  return sum1(a) + sum1(b) * 10 + sum1(c) * 100;
+}
+//--- file: user2.kpp
+i32 sum2(const Action& a)
+{
+  i32 total = 2;
+  if (a.tag() == Action::Heavy)
+    for (i32 v : a[Action::Heavy].values)
+      total += v;
+  return total;
+}
+i32 make2()
+{
+  Action a(Action::Heavy, Load());
+  Action b = a;
+  Action c(Action::Count, 5);
+  c = b;
+  return sum2(a) + sum2(b) * 10 + sum2(c) * 100;
+}
+//--- file: user3.kpp
+i32 sum3(const Action& a)
+{
+  i32 total = 3;
+  if (a.tag() == Action::Heavy)
+    for (i32 v : a[Action::Heavy].values)
+      total += v;
+  return total;
+}
+i32 make3()
+{
+  Action a(Action::Heavy, Load());
+  Action b = a;
+  Action c(Action::Count, 5);
+  c = b;
+  return sum3(a) + sum3(b) * 10 + sum3(c) * 100;
+}
+//--- file: user4.kpp
+i32 sum4(const Action& a)
+{
+  i32 total = 4;
+  if (a.tag() == Action::Heavy)
+    for (i32 v : a[Action::Heavy].values)
+      total += v;
+  return total;
+}
+i32 make4()
+{
+  Action a(Action::Heavy, Load());
+  Action b = a;
+  Action c(Action::Count, 5);
+  c = b;
+  return sum4(a) + sum4(b) * 10 + sum4(c) * 100;
+}
+//--- step: larger again
+struct Load
+{
+  i32 values[6];
+
+  Load()
+  {
+    for (i32 i = 0; i < 6; ++i)
+      this.values[i] = i + 1;
+  }
+};
+union enum Action : u8 inline(16)
+{
+  { {Count, i32}, {Heavy, Load} }
+};
+i32 main()
+{
+  std::println("", make1(), " ", make2(), " ", make3(), " ", make4());
+  return 0;
+}
+// expect: 2442 2553 2664 2775
+//--- file: user1.kpp
+i32 sum1(const Action& a)
+{
+  i32 total = 1;
+  if (a.tag() == Action::Heavy)
+    for (i32 v : a[Action::Heavy].values)
+      total += v;
+  return total;
+}
+i32 make1()
+{
+  Action a(Action::Heavy, Load());
+  Action b = a;
+  Action c(Action::Count, 5);
+  c = b;
+  return sum1(a) + sum1(b) * 10 + sum1(c) * 100;
+}
+//--- file: user2.kpp
+i32 sum2(const Action& a)
+{
+  i32 total = 2;
+  if (a.tag() == Action::Heavy)
+    for (i32 v : a[Action::Heavy].values)
+      total += v;
+  return total;
+}
+i32 make2()
+{
+  Action a(Action::Heavy, Load());
+  Action b = a;
+  Action c(Action::Count, 5);
+  c = b;
+  return sum2(a) + sum2(b) * 10 + sum2(c) * 100;
+}
+//--- file: user3.kpp
+i32 sum3(const Action& a)
+{
+  i32 total = 3;
+  if (a.tag() == Action::Heavy)
+    for (i32 v : a[Action::Heavy].values)
+      total += v;
+  return total;
+}
+i32 make3()
+{
+  Action a(Action::Heavy, Load());
+  Action b = a;
+  Action c(Action::Count, 5);
+  c = b;
+  return sum3(a) + sum3(b) * 10 + sum3(c) * 100;
+}
+//--- file: user4.kpp
+i32 sum4(const Action& a)
+{
+  i32 total = 4;
+  if (a.tag() == Action::Heavy)
+    for (i32 v : a[Action::Heavy].values)
+      total += v;
+  return total;
+}
+i32 make4()
+{
+  Action a(Action::Heavy, Load());
+  Action b = a;
+  Action c(Action::Count, 5);
+  c = b;
+  return sum4(a) + sum4(b) * 10 + sum4(c) * 100;
+}

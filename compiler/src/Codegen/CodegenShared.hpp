@@ -380,7 +380,7 @@ namespace codegen
         bool ownerHashed = false;
         bool hasLambda = false; // its instance is made of a lambda's closure
         int8_t ownsItself = -1, inFunction = -1, madeOfLocals = -1; // -1: not taken yet
-        int8_t isInstance = -1; // emitted for arguments or a class
+        int8_t isInstance = -1; // emitted for arguments or a class, or a member of a class declared in a function
       };
       mutable Asked asked;
       // Folding (foldInstances, Codegen/FoldInstances.cpp): what its text is made of, taken by the first fold after it was

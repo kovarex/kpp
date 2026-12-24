@@ -397,6 +397,12 @@ void collectFunctions(Span<Decl*> decls, Decl* container, bool inTemplate, std::
     if (!d)
       continue;
     bool templated = inTemplate || d->isTemplate || !d->templateParams.empty();
+    // The enumeration of a `union enum`'s tags and the union that holds its alternatives, which the parser declares in it at its
+    // own first token, are no containers of their own: a container is found by its first token's place (graftFunctions). Until
+    // 2026-12-23 the typed union's was taken for one of them, and a function or a data member put in, taken out or changed
+    // anywhere in its file was a build from scratch (spec kpp/server_class_of_a_typed_unions_alternative_given_a_member_is_incremental).
+    const bool generated = container && container->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(container)->isTypedUnion &&
+                           d->token == container->token;
     switch (d->kind)
     {
       case NodeKind::NamespaceDecl:
@@ -404,11 +410,13 @@ void collectFunctions(Span<Decl*> decls, Decl* container, bool inTemplate, std::
         collectFunctions(static_cast<NamespaceDecl*>(d)->decls, d, inTemplate, out, containers, members);
         break;
       case NodeKind::ClassDecl:
-        containers.push_back(d);
+        if (!generated)
+          containers.push_back(d);
         collectFunctions(static_cast<ClassDecl*>(d)->members, d, templated, out, containers, members);
         break;
       case NodeKind::EnumDecl:
-        containers.push_back(d);
+        if (!generated)
+          containers.push_back(d);
         collectFunctions(static_cast<EnumDecl*>(d)->members, d, templated, out, containers, members);
         break;
       case NodeKind::FunctionDecl:
