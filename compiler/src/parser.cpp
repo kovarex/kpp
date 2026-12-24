@@ -9289,7 +9289,10 @@ namespace
         expect(P::Semi, "expected ';' after check or require");
         return s;
       }
-      if ((atIdent(kwAssert) || atIdent(kwReleaseAssert)) && at(P::LParen, 1))
+      // (C's and C++'s `assert(n > 0), ++n;`, a macro's use that begins a comma expression, is one, where kpp's assert is a
+      // statement: until 2026-12-24 a conversion's parse error, "expected ';' after assert")
+      const bool assertInComma = !isKpp() && atIdent(kwAssert) && at(P::LParen, 1) && at(P::Comma, int(closingToken(pos + 1) + 1 - pos));
+      if ((atIdent(kwAssert) || atIdent(kwReleaseAssert)) && at(P::LParen, 1) && !assertInComma)
       {
         noteWord(pos);
         AssertStmt* s = node<AssertStmt>(start);
