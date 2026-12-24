@@ -5257,26 +5257,26 @@ lists the files with their stamps, collectFiles), and FreeBSD as a host (host.cp
   llvm.memmove, llvm.memset), `__builtin_return_address` and `__builtin_frame_address` of a constant level,
   `__builtin_trap` (which does not return, as abort), `__builtin_unreachable` (which ends the program where it is
   reached, as `__builtin_trap`: C++ leaves that undefined), `__builtin_nanf` and `__builtin_nan` (the quiet NaN of a
-  narrow string literal, `""` the default one and a number its payload, as clang folds it; another argument is an
-  error), clang's bit reversals `__builtin_bitreverse8` to `64` and its `__builtin_readcyclecounter`; the code generator
-  emits each as clang does, beside MSVC's intrinsics (gccBuiltin), and the bit counts, byte swaps and bit reversals of a
-  constant and the NaNs are constants (the interpreter evaluates them). cpuid.h's `__get_cpuid_max`, `__get_cpuid` and
-  `__get_cpuid_count` are its cpuid instruction, as MSVC's `__cpuid` is, and so are its macros
-  `__cpuid(leaf, a, b, c, d)` and `__cpuid_count(leaf, subleaf, a, b, c, d)`, which store eax, ebx, ecx and edx into the
-  four variables (the import brings no function-like macro: they are names the walker leaves undeclared, as GCC's
-  atomic builtins below).
+  narrow string literal, `""` the default one and a number its payload, as clang folds it; any other argument is given
+  to the C library's `nanf` or `nan`), clang's bit reversals `__builtin_bitreverse8` to `64` and its
+  `__builtin_readcyclecounter`; the code generator emits each as clang does, beside MSVC's intrinsics (gccBuiltin), and
+  the bit counts, byte swaps and bit reversals of a constant and the NaNs are constants (the interpreter evaluates
+  them). cpuid.h's `__get_cpuid_max`, `__get_cpuid` and `__get_cpuid_count` are its cpuid instruction, as MSVC's
+  `__cpuid` is, and so are its macros `__cpuid(leaf, a, b, c, d)` and `__cpuid_count(leaf, subleaf, a, b, c, d)`, which
+  store eax, ebx, ecx and edx into the four variables (the import brings no function-like macro: they are names the
+  walker leaves undeclared, as GCC's atomic builtins below).
   `__builtin_constant_p(x)` is 1 where x is a constant expression kpp folds, an integer's or a floating value's, and 0
   for any other value, x not evaluated, as clang decides it without optimizing (an optimizer may make clang's 1 where
   inlining gave x a constant value: code that asks chooses between two ways to one value).
 - **GCC's atomic builtins** (`__sync_bool_compare_and_swap`, `__atomic_load_n`, ...), generic over the integer or
-  pointer their first argument points to, as no C declaration could be, are names the walker leaves undeclared
-  without an error, as the SSE macros, and types a call to by what it gives (gcc_atomics.hpp: the type the first
-  argument points to, bool or void); the code generator builds each as clang does (atomicBuiltin: cmpxchg, atomicrmw,
-  an atomic load or store, a fence) on an integer or a pointer of 1, 2, 4 or 8 bytes. The __sync_ forms are
-  sequentially consistent, but lock_test_and_set (acquire) and lock_release (release); the __atomic_ ones take their
-  memory order, one that is no constant as __ATOMIC_SEQ_CST, and an order the operation has none of (a load's
-  release) is an error, where GCC warns and takes another. The generic forms that pass values through pointers
-  (`__atomic_load`, `__atomic_compare_exchange`) and arithmetic on a pointer are "codegen does not support ... yet".
+  pointer their first argument points to, as no C declaration could be, are names the walker leaves undeclared without
+  an error, as the SSE macros, and types a call to by what it gives (gcc_atomics.hpp: the type the first argument points
+  to, bool or void); the code generator builds each as clang does (atomicBuiltin: cmpxchg, atomicrmw, an atomic load or
+  store, a fence) on an integer or a pointer of 1, 2, 4 or 8 bytes or a bool. The __sync_ forms are sequentially
+  consistent, but lock_test_and_set (acquire) and lock_release (release); the __atomic_ ones take their memory order,
+  one that is no constant as __ATOMIC_SEQ_CST, and an order the operation has none of (a load's release) is an error,
+  where GCC warns and takes another. The generic forms (`__atomic_load`, `__atomic_compare_exchange`) take the addresses
+  of their values. Arithmetic on a pointer or a bool is "codegen does not support ... yet".
 - **GCC's overflow builtins** `__builtin_add_overflow`, `__builtin_sub_overflow` and `__builtin_mul_overflow` are
   generic over their two operands' integer types and the one the third argument points to. Each gives whether the
   result, as if computed with integers of no bounds, does not fit there, and stores it there wrapped, whatever the

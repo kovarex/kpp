@@ -1,0 +1,27 @@
+// spec: __builtin_nanf and __builtin_nan of an argument that is no narrow string literal of a number are calls of the C library's nanf and nan, as clang's are: a text known at run time, a word, a radix without digits and a sign; clang and g++ print the same
+// found by Blender's abseil (charconv.cc: FloatTraits<double>::MakeNan(const char*))
+extern "C" import "stdint.h";
+
+f32 given(const char* text) { return __builtin_nanf(text); }
+f64 givenWide(const char* text) { return __builtin_nan(text); }
+f64 word() { return __builtin_nan("payload"); }
+f32 noDigits() { return __builtin_nanf("0x"); }
+f32 negative() { return __builtin_nanf("-1"); }
+
+// (abseil's FloatTraits: a text of the caller's)
+template<typename T>
+T made(const char* text)
+{
+  if constexpr (sizeof(T) == 4)
+    return __builtin_nanf(text);
+  else
+    return __builtin_nan(text);
+}
+
+i32 main()
+{
+  std::println(std::isnan(given("")), " ", std::isnan(given("1")), " ", std::isnan(givenWide("0x5")), " ", std::isnan(givenWide("words")));
+  std::println(std::isnan(word()), " ", std::isnan(noDigits()), " ", std::isnan(negative()));
+  std::println(std::isnan(made<f32>("")), " ", std::isnan(made<f64>("7")), " ", std::isnan(made<f64>("7") + 1));
+  return 0;
+}

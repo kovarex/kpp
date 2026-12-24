@@ -2782,8 +2782,8 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
   if (base == "nanf" || base == "nan")
   {
     // A quiet NaN, a float of nanf and a double of nan, of a narrow string literal, as clang folds it (nanBuiltinBits: ""
-    // the default one, a number its payload); clang calls the C library's nanf or nan for any other argument, which is an
-    // error here.
+    // the default one, a number its payload), and for any other argument what the C library's nanf or nan makes of the text,
+    // as clang calls it (abseil's MakeNan(const char*); until 2026-12-23 an error).
     arguments(1, 1);
     Expr* argument = c->args[0];
     while (argument->kind == NodeKind::ParenExpr)
@@ -2805,8 +2805,18 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
         bits = nanBuiltinBits(bytes, width);
     }
     if (!bits)
-      fail(c->args[0], name + "'s argument is no string literal of a number, \"\" or a payload as \"0x1\": clang calls the C library's " +
-                           base + " for it, which kpp does not");
+    {
+      const Ty* declared = n->resolved ? declType(n->resolved) : nullptr;
+      const Ty* text = declared && declared->kind == TyKind::Function && declared->args.size() == 1 ? declared->args[0] : nullptr;
+      if (!text || text->kind != TyKind::Pointer)
+        unsupported(c, name + " without its declaration");
+      std::string given = convert(rvalue(c->args[0]), text, c).text, r = newTemp();
+      const char* result = width == 32 ? "float" : "double";
+      if (declaredNames.claim("@" + base))
+        append(decls, "declare ", result, " @", base, "(ptr)\n");
+      append(fn, "  ", r, " = call ", result, " @", base, "(ptr ", given, ")\n");
+      return Value{r, types.floatType(uint8_t(width))};
+    }
     // (LLVM writes a float as the double of its value: a float NaN's significand in the double's top bits)
     uint64_t raw = width == 32 ? (0x7FFull << 52) | (uint64_t(*bits & 0x7FFFFF) << 29) : *bits;
     char text[32];
@@ -2930,8 +2940,8 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
   return std::nullopt;
 }
 
-// GCC's atomic builtins (gcc_atomics.hpp) on an integer or a pointer of 1, 2, 4 or 8 bytes, each the LLVM instruction
-// clang emits for it: cmpxchg, atomicrmw, an atomic load or store, a fence. The __sync_ forms are sequentially
+// GCC's atomic builtins (gcc_atomics.hpp) on an integer or a pointer of 1, 2, 4 or 8 bytes, or a bool, each the LLVM
+// instruction clang emits for it: cmpxchg, atomicrmw, an atomic load or store, a fence. The __sync_ forms are sequentially
 // consistent, but __sync_lock_test_and_set, which acquires, and __sync_lock_release, which releases; the __atomic_
 // forms take their memory order (__ATOMIC_RELAXED 0 to __ATOMIC_SEQ_CST 5), one that is no constant as
 // __ATOMIC_SEQ_CST, the strongest; an order the operation has none of (a load's release) is an error, where GCC warns.
@@ -3007,20 +3017,38 @@ auto codegen::Emitter::atomicBuiltin(NameExpr* n, CallExpr* c) -> std::optional<
     return Value{r, types.boolType(), false};
   }
   // The others act on the object the first argument points to: an integer or a pointer of 1, 2, 4 or 8 bytes, at its
-  // own alignment (as GCC asks).
+  // own alignment (as GCC asks), or a bool, whose byte is 0 or 1 (glog's `__sync_val_compare_and_swap(&flag, false, true)`;
+  // until 2026-12-23 an error).
   if (c->args.empty())
     unsupported(c, name + " without arguments");
   const Ty* place = c->args[0]->ty ? types.unqualified(types.stripRef(c->args[0]->ty)) : nullptr;
   if (!place || place->kind != TyKind::Pointer || !place->inner)
     fail(c, name + " of something that is no pointer");
   const Ty* t = types.unqualified(place->inner);
-  bool pointer = t->kind == TyKind::Pointer;
-  uint64_t size = pointer || t->kind == TyKind::Int || t->kind == TyKind::Char || t->kind == TyKind::Enum ? sizeOf(t, c) : 0;
+  bool pointer = t->kind == TyKind::Pointer, truth = t->kind == TyKind::Bool;
+  uint64_t size = pointer || truth || t->kind == TyKind::Int || t->kind == TyKind::Char || t->kind == TyKind::Enum ? sizeOf(t, c) : 0;
   if (size != 1 && size != 2 && size != 4 && size != 8)
-    unsupported(c, name + " of " + types.toString(t, &symbols) + " (an integer or a pointer of 1, 2, 4 or 8 bytes it builds)");
-  std::string ty = llType(t, c), align = ", align " + std::to_string(size);
+    unsupported(c, name + " of " + types.toString(t, &symbols) + " (an integer or a pointer of 1, 2, 4 or 8 bytes, or a bool, it builds)");
+  std::string ty = truth ? "i8" : llType(t, c), align = ", align " + std::to_string(size);
   std::string at = convert(rvalue(c->args[0]), types.pointer(types.voidType()), c, true).text;
-  auto value = [&](size_t i) { return convert(rvalue(c->args[i]), t, c).text; };
+  auto value = [&](size_t i) -> std::string
+  {
+    std::string v = convert(rvalue(c->args[i]), t, c).text;
+    if (!truth)
+      return v;
+    std::string byte = newTemp();
+    append(fn, "  ", byte, " = zext i1 ", v, " to i8\n");
+    return byte;
+  };
+  // What the operation read from the object.
+  auto read = [&](const std::string& v) -> Value
+  {
+    if (!truth)
+      return Value{v, t, false};
+    std::string r = newTemp();
+    append(fn, "  ", r, " = icmp ne i8 ", v, ", 0\n");
+    return Value{r, t, false};
+  };
   // __sync_fetch_and_add and __atomic_fetch_add give the value before, __sync_add_and_fetch and __atomic_add_fetch the
   // value after (nand: ~(old & v))
   std::string op;
@@ -3035,8 +3063,8 @@ auto codegen::Emitter::atomicBuiltin(NameExpr* n, CallExpr* c) -> std::optional<
         op = o, after = true;
   if (!op.empty())
   {
-    if (pointer)
-      unsupported(c, name + " of a pointer");
+    if (pointer || truth)
+      unsupported(c, name + (pointer ? " of a pointer" : " of a bool"));
     bool sync = name.starts_with("__sync_");
     arguments(sync ? 2 : 3);
     std::string v = value(1), old = newTemp();
@@ -3063,7 +3091,7 @@ auto codegen::Emitter::atomicBuiltin(NameExpr* n, CallExpr* c) -> std::optional<
           align, "\n");
     bool success = name == "__sync_bool_compare_and_swap";
     append(fn, "  ", r, " = extractvalue { ", ty, ", i1 } ", pair, (success ? ", 1\n" : ", 0\n"));
-    return Value{r, success ? types.boolType() : t, false};
+    return success ? Value{r, types.boolType(), false} : read(r);
   }
   if (name == "__sync_lock_test_and_set" || name == "__atomic_exchange_n")
   {
@@ -3071,7 +3099,7 @@ auto codegen::Emitter::atomicBuiltin(NameExpr* n, CallExpr* c) -> std::optional<
     arguments(sync ? 2 : 3);
     std::string v = value(1), r = newTemp();
     append(fn, "  ", r, " = atomicrmw xchg ptr ", at, ", ", ty, " ", v, " ", (sync ? "acquire" : order(2, {})), align, "\n");
-    return Value{r, t, false};
+    return read(r);
   }
   if (name == "__sync_lock_release")
   {
@@ -3084,7 +3112,7 @@ auto codegen::Emitter::atomicBuiltin(NameExpr* n, CallExpr* c) -> std::optional<
     arguments(2);
     std::string r = newTemp();
     append(fn, "  ", r, " = load atomic ", ty, ", ptr ", at, " ", order(1, {3, 4}), align, "\n");
-    return Value{r, t, false};
+    return read(r);
   }
   if (name == "__atomic_store_n")
   {
