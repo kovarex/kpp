@@ -1,0 +1,32 @@
+// spec: C++26 [temp.spec.general] 1, [class.local]: each instance of a class template has its own members' initializers, and a class that a lambda in one declares is that instance's own, with functions and static variables of its own
+// found 2026-12-24 beside the classes that lambdas in loops declare: the class had one name in all instances, so that what the first of them called served the others, silently: `sizeOf(Own())` of `struct Own { T t[3]; };` was 3 for Field<i8> and for Field<i32>, C++ 3 and 12
+i32 started = 0;
+i32 start() { return started; }
+template<typename X> i32 sizeOf(const X& x) { return i32(sizeof(x)) + start(); }
+template<typename X> struct Kept { X x = {}; i32 size() const { return i32(sizeof(this.x)) + start(); } static i32 add() { static i32 n = 0; return n += i32(sizeof(X)); } };
+
+template<typename T> struct Field { i32 v = [] { struct Own { T t[3] = {}; }; return sizeOf(Own()); }(); };
+template<typename T> struct FieldKept { i32 v = [] { struct Own { T t[3] = {}; }; return Kept<Own>().size(); }(); };
+template<typename T> struct FieldStatic { i32 v = [] { struct Own { T t[3] = {}; }; return Kept<Own>::add(); }(); };
+template<typename T> struct FieldEnum { i32 v = [] { enum class Own : T { A, B }; return sizeOf(Own::A); }(); };
+template<typename T> struct FieldMethod { i32 v = [] { struct Own { static i32 add() { static i32 n = 0; return n += i32(sizeof(T)); } }; return Own::add(); }(); };
+template<typename T> struct FieldLambda { i32 v = [] { struct Own { T t[3] = {}; }; auto f = [](const Own& o) { return sizeOf(o); }; return f(Own()); }(); };
+template<typename T> struct Static { static i32 v; };
+template<typename T> i32 Static<T>::v = [] { struct Own { T t[3] = {}; }; return sizeOf(Own()); }();
+template<typename T> struct Inline { inline static i32 v = [] { struct Own { T t[3] = {}; }; return sizeOf(Own()); }(); };
+template<typename T> struct Outer { struct Inner { i32 v = [] { struct Own { T t[3] = {}; }; return sizeOf(Own()); }(); }; };
+template<i32 N> struct Count { i32 v = [] { struct Own { i8 t[N] = {}; }; return sizeOf(Own()); }(); };
+template<typename T> struct Init { i32 v; Init() : v([] { struct Own { T t[3] = {}; }; return sizeOf(Own()); }()) {} };
+template<typename T> i32 argument(i32 n = [] { struct Own { T t[3] = {}; }; return sizeOf(Own()); }()) { return n; }
+
+i32 main()
+{
+  std::println("field     ", Field<i8>().v, " ", Field<i32>().v, " ", FieldKept<i8>().v, " ", FieldKept<i32>().v);
+  std::println("static    ", FieldStatic<i8>().v, " ", FieldEnum<i8>().v, " ", FieldMethod<i8>().v);
+  std::println("static    ", FieldStatic<i32>().v, " ", FieldEnum<i32>().v, " ", FieldMethod<i32>().v);
+  std::println("lambda    ", FieldLambda<i8>().v, " ", FieldLambda<i32>().v);
+  std::println("member    ", Static<i8>::v, " ", Static<i32>::v, " ", Inline<i8>::v, " ", Inline<i32>::v, " ", Outer<i8>::Inner().v, " ", Outer<i32>::Inner().v);
+  std::println("count     ", Count<3>().v, " ", Count<9>().v);
+  std::println("elsewhere ", Init<i8>().v, " ", Init<i32>().v, " ", argument<i8>(), " ", argument<i32>());
+  return 0;
+}

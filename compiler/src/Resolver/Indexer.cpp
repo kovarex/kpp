@@ -756,6 +756,10 @@ auto GlobalScope::Impl::indexLambdaBodies(Node* e, Scope* scope, const Subst* in
     {
       own->attributes |= ATTR_InstanceCopy;
       recordInstanceSubst(own, *instance);
+      // (which their names tell, as those of a function's instance. Until 2026-12-24 not: `struct Own { T v; };` in a
+      // lambda of a class template's member default had one name in all instances, so one function served them all,
+      // silently: a static member function of Own, or `sizeOf(Own())` of a function template)
+      own->instanceMark = instanceMarkOf(*instance);
     }
     indexLocalTypes(l->body, scope, own);
   });
