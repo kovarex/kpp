@@ -9986,6 +9986,7 @@ namespace
     // comma < assignment/ternary < || < && < | < ^ < & < ==,!= < <,>,<=,>= < <=> < <<,>> < +,- < *,/,% < .*,->* < unary < postfix
     Expr* parseExpression()
     {
+      GreaterAllowed greater(noGreater); // (in brackets or a statement, never a template argument's own level)
       DepthGuard guard(*this);
       if (depth > 400)
       {
@@ -10092,6 +10093,7 @@ namespace
 
     BraceInitExpr* parseBraceInit()
     {
+      GreaterAllowed greater(noGreater);
       uint32_t start = pos;
       BraceInitExpr* b = node<BraceInitExpr>(start);
       expect(P::LBrace, "expected '{'");
@@ -10338,8 +10340,10 @@ namespace
       }
       return lhs;
     }
-    // Inside parentheses, brackets or an argument list `>` and `>>` are operators again, whatever
-    // encloses them: `b < ((i >> 8) & 3)` read as a trial template argument list.
+    // Inside parentheses, brackets, braces or an argument list `>` and `>>` are operators again, whatever
+    // encloses them: `b < ((i >> 8) & 3)` read as a trial template argument list. (Until 2026-12-23 not in the braces of a lambda, a
+    // value or a requires-expression that is a template argument: `Pick<[] { return N > 3; }()>` was a parse error, and
+    // `Pick<requires { requires N > 3; }>` was read as `requires N`, SILENT.)
     struct GreaterAllowed
     {
       explicit GreaterAllowed(bool& flag) : flag(flag), saved(flag) { flag = false; }
@@ -10726,6 +10730,7 @@ namespace
             // requires(params) { expr; typename T::x; { expr } -> Constraint; requires expr; }
             advance();
             RequiresExpr* r = node<RequiresExpr>(start);
+            GreaterAllowed greater(noGreater);
             // Its parameters and requirements are ordinary declarations and expressions, also
             // inside a requires clause (`requires requires (T t) { (int)t; }`).
             bool savedRequires = inRequires;
@@ -10804,6 +10809,9 @@ namespace
                 }
                 if (!accept(P::Semi))
                 {
+                  // (what follows a requirement that is none: until 2026-12-23 skipped without a word)
+                  if (!at(P::RBrace))
+                    error("expected ';' after a requirement");
                   while (!at(P::Semi) && !at(P::RBrace) && !at(TokenKind::End))
                     advance();
                   accept(P::Semi);
@@ -11366,7 +11374,6 @@ namespace
           {
             advance();
             ParenExpr* p = node<ParenExpr>(start);
-            GreaterAllowed greater(noGreater);
             p->inner = parseExpression();
             expect(P::RParen, "expected ')'");
             return p;
@@ -11641,6 +11648,7 @@ namespace
       // (the declarations of its body are not the one whose initializer it stands in: until 2026-12-23 they took that one's
       // alignment away, and `alignas(128) const Table table = [] { ... }();` had its type's, silently)
       const MarksOfItsOwn marks(*this);
+      GreaterAllowed greater(noGreater);
       LambdaExpr* l = node<LambdaExpr>(start);
       expect(P::LBracket, "expected '['");
       std::vector<LambdaCapture> captures;

@@ -1,0 +1,74 @@
+// spec: a `>` or `>>` in brackets of a template argument is an operator, as in C++, where the first one outside brackets ends the list: in the braces of a requires-expression, a lambda, a value, in `[...]`, in a default argument or a capture of the lambda. Until 2026-12-23 it ended the argument in braces: `Pick<requires { requires N > 3; }>` was read as `Pick<requires { requires N; }>`, silently, true for every N but 0, and the others were parse errors (`requires 1 2, ...` for N = 3 and 4)
+template<bool B>
+struct Pick
+{
+  static constexpr i32 N = 1;
+};
+
+template<>
+struct Pick<true>
+{
+  static constexpr i32 N = 2;
+};
+
+struct Whole
+{
+  bool value = false;
+};
+
+template<typename T>
+concept Wide = Pick<requires { requires sizeof(T) > 4; }>::N == 2;
+
+template<typename T>
+concept Shown = requires (const T& t) { t > 0; };
+
+constexpr bool TABLE[2] = { false, true };
+
+template<i32 N>
+struct Sized
+{
+  static constexpr i32 NESTED = Pick<requires { requires N > 3; }>::N;
+  static constexpr i32 SECOND = Pick<requires { requires N > 0; requires N > 3; }>::N;
+  static constexpr i32 SHIFTED = Pick<requires { requires N >> 2 != 0; }>::N;
+  static constexpr i32 RESULT = Pick<requires { { N > 3 } -> Shown; requires N > 3; }>::N;
+  static constexpr i32 VALUE = Pick<Whole{ N > 3 }.value>::N;
+  static constexpr i32 INDEX = Pick<TABLE[N > 3]>::N;
+  u8 bytes[Pick<requires { requires N > 3; }>::N];
+};
+
+template<i32 N>
+i32 lambda() { return Pick<[] { return N > 3; }()>::N; }
+
+template<i32 N>
+i32 statements()
+{
+  return Pick<[]
+  {
+    for (i32 i = 4; i > N; --i)
+      if (i >> 2 == 1 && i > 3)
+        return true;
+    return false;
+  }()>::N;
+}
+
+template<i32 N>
+i32 parameter() { return Pick<[](i32 x, bool wide = N > 3) { return wide && x > 3; }(N)>::N; }
+
+template<i32 N>
+i32 capture() { return Pick<[wide = N > 3] { return wide; }()>::N; }
+
+template<i32 N>
+void show()
+{
+  using S = Sized<N>;
+  std::println("requires ", S::NESTED, ", ", S::SECOND, ", ", S::SHIFTED, ", ", S::RESULT, ", bytes ", sizeof(S), ", value ", S::VALUE, ", index ", S::INDEX,
+               ", lambda ", lambda<N>(), ", statements ", statements<N>(), ", parameter ", parameter<N>(), ", capture ", capture<N>());
+}
+
+i32 main()
+{
+  show<3>();
+  show<4>();
+  std::println("wide: ", Wide<i32>, " ", Wide<i64>);
+  return 0;
+}
