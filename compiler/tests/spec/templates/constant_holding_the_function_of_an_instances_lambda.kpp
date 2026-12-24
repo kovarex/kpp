@@ -43,7 +43,7 @@ struct Doubling { i32 operator()(i32 x) const { return x * 2; } };
 struct Negating { i32 operator()(i32 x) const { return -x; } };
 struct Erased
 {
-  template<typename F> constexpr Erased(F) : call([](i32 x) { return F()(x); }) { this.twice = [](i32 x) { return F()(F()(x)); }; }
+  template<typename F> implicit constexpr Erased(F) : call([](i32 x) { return F()(x); }) { this.twice = [](i32 x) { return F()(F()(x)); }; }
   i32 (*call)(i32 x);
   i32 (*twice)(i32 x) = nullptr;
 };

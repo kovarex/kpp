@@ -1,0 +1,41 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a static constant of a class template's instance that holds a pointer to a lambda's function goes with its last use, and the lambda's call operator and the function that the pointer names go with it; a use made again makes them anew
+// steps: incremental
+//--- step: the program
+template<typename T> struct Table
+{
+  static constexpr i32 (*small)(i32) = [](i32 v) -> i32 { return v + i32(sizeof(T)); };
+};
+template<typename T> constexpr i32 (*twice)(i32) = [](i32 v) -> i32 { return v * 2 + i32(sizeof(T)); };
+i32 call(i32 (*f)(i32), i32 v) { return f(v); }
+i32 main()
+{
+  std::println(call(Table<i64>::small, 1), " ", call(Table<u8>::small, 1), " ", call(twice<i64>, 5), " ", call(twice<u8>, 5));
+  return 0;
+}
+// expect: 9 2 18 11
+//--- step: one instance of each used no more
+template<typename T> struct Table
+{
+  static constexpr i32 (*small)(i32) = [](i32 v) -> i32 { return v + i32(sizeof(T)); };
+};
+template<typename T> constexpr i32 (*twice)(i32) = [](i32 v) -> i32 { return v * 2 + i32(sizeof(T)); };
+i32 call(i32 (*f)(i32), i32 v) { return f(v); }
+i32 main()
+{
+  std::println(call(Table<i64>::small, 1), " ", call(twice<i64>, 5));
+  return 0;
+}
+// expect: 9 18
+//--- step: used again
+template<typename T> struct Table
+{
+  static constexpr i32 (*small)(i32) = [](i32 v) -> i32 { return v + i32(sizeof(T)); };
+};
+template<typename T> constexpr i32 (*twice)(i32) = [](i32 v) -> i32 { return v * 2 + i32(sizeof(T)); };
+i32 call(i32 (*f)(i32), i32 v) { return f(v); }
+i32 main()
+{
+  std::println(call(Table<i64>::small, 2), " ", call(Table<u8>::small, 2), " ", call(twice<i64>, 6), " ", call(twice<u8>, 6));
+  return 0;
+}
+// expect: 10 3 20 13
