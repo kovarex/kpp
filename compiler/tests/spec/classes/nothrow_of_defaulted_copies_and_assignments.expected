@@ -1,0 +1,14 @@
+Text: copies 0, moves 1, assigns 0, assigns what ends 1
+Plan: copies 0, moves 1, assigns 0, assigns what ends 0
+Moved: copies 0, moves 1, assigns 0, assigns what ends 1
+Data: copies 0, moves 1, assigns 0, assigns what ends 0
+Row: copies 0, moves 1, assigns 0, assigns what ends 0
+Derived: copies 0, moves 1, assigns 0, assigns what ends 0
+Promise: copies 1, moves 1, assigns 1, assigns what ends 1
+Perhaps: copies 0, moves 0, assigns 0, assigns what ends 0
+AsItsPart<i16>: copies 1, moves 1, assigns 1, assigns what ends 1
+AsItsPart<i32>: copies 0, moves 0, assigns 0, assigns what ends 0
+HoldsPromise: copies 1, moves 1, assigns 1, assigns what ends 1
+Fixed: assigns 00, copies 1
+the swap throws: 1
+caught 13: 1 13

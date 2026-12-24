@@ -1,0 +1,256 @@
+// spec: an error in a static member function of a class that a function template's instance declares goes with its correction in the compile server's build too: the new copy's function has the old one's name
+// steps: any
+// factorio: none; a class's own static function in an instance, as classes/private_name_in_a_one_line_member_of_a_local_class_is_error
+//--- step: each may do what it does
+i32 main()
+{
+  std::println(inFunction<i32>(), " ", Holder<i32>().reads(), " ", inLambda<i32>(), " ", ofAnother(Shut(5)));
+  return 0;
+}
+// expect: 6 6 6 4
+//--- file: helper.kpp
+template<typename T>
+i32 inFunction()
+{
+  class Local { public: static i32 of() { return i32(sizeof(T) * 1.5); } };
+  return Local::of();
+}
+template<typename T>
+class Holder
+{
+public:
+  i32 reads() const
+  {
+    class Local { public: static i32 of() { return i32(sizeof(T) * 1.5); } };
+    return Local::of();
+  }
+};
+template<typename T>
+i32 inLambda()
+{
+  auto reads = []() -> i32
+  {
+    class Local { public: static i32 of() { return i32(sizeof(T) * 1.5); } };
+    return Local::of();
+  };
+  return reads();
+}
+template<typename T>
+i32 ofAnother(const T& t)
+{
+  class Local { public: static i32 of(const T& u) { return u.open; } };
+  return Local::of(t);
+}
+class Shut
+{
+public:
+  Shut(i32 n) : n(n) {}
+
+  i32 open = 4;
+
+private:
+  i32 n;
+};
+//--- step: each has an error
+i32 main()
+{
+  std::println(inFunction<i32>(), " ", Holder<i32>().reads(), " ", inLambda<i32>(), " ", ofAnother(Shut(5)));
+  return 0;
+}
+// error: helper.kpp:4: error: a brace initialization narrows double to int32
+// error: helper.kpp:13: error: a brace initialization narrows double to int32
+// error: helper.kpp:22: error: a brace initialization narrows double to int32
+// error: helper.kpp:30: error: Shut::n is private
+//--- file: helper.kpp
+template<typename T>
+i32 inFunction()
+{
+  class Local { public: static i32 of() { return i32{sizeof(T) * 1.5}; } };
+  return Local::of();
+}
+template<typename T>
+class Holder
+{
+public:
+  i32 reads() const
+  {
+    class Local { public: static i32 of() { return i32{sizeof(T) * 1.5}; } };
+    return Local::of();
+  }
+};
+template<typename T>
+i32 inLambda()
+{
+  auto reads = []() -> i32
+  {
+    class Local { public: static i32 of() { return i32{sizeof(T) * 1.5}; } };
+    return Local::of();
+  };
+  return reads();
+}
+template<typename T>
+i32 ofAnother(const T& t)
+{
+  class Local { public: static i32 of(const T& u) { return u.n; } };
+  return Local::of(t);
+}
+class Shut
+{
+public:
+  Shut(i32 n) : n(n) {}
+
+  i32 open = 4;
+
+private:
+  i32 n;
+};
+//--- step: each is corrected
+i32 main()
+{
+  std::println(inFunction<i32>(), " ", Holder<i32>().reads(), " ", inLambda<i32>(), " ", ofAnother(Shut(5)));
+  return 0;
+}
+// expect: 6 6 6 4
+//--- file: helper.kpp
+template<typename T>
+i32 inFunction()
+{
+  class Local { public: static i32 of() { return i32(sizeof(T) * 1.5); } };
+  return Local::of();
+}
+template<typename T>
+class Holder
+{
+public:
+  i32 reads() const
+  {
+    class Local { public: static i32 of() { return i32(sizeof(T) * 1.5); } };
+    return Local::of();
+  }
+};
+template<typename T>
+i32 inLambda()
+{
+  auto reads = []() -> i32
+  {
+    class Local { public: static i32 of() { return i32(sizeof(T) * 1.5); } };
+    return Local::of();
+  };
+  return reads();
+}
+template<typename T>
+i32 ofAnother(const T& t)
+{
+  class Local { public: static i32 of(const T& u) { return u.open; } };
+  return Local::of(t);
+}
+class Shut
+{
+public:
+  Shut(i32 n) : n(n) {}
+
+  i32 open = 4;
+
+private:
+  i32 n;
+};
+//--- step: one has it again
+i32 main()
+{
+  std::println(inFunction<i32>(), " ", Holder<i32>().reads(), " ", inLambda<i32>(), " ", ofAnother(Shut(5)));
+  return 0;
+}
+// error: helper.kpp:22: error: a brace initialization narrows double to int32
+//--- file: helper.kpp
+template<typename T>
+i32 inFunction()
+{
+  class Local { public: static i32 of() { return i32(sizeof(T) * 1.5); } };
+  return Local::of();
+}
+template<typename T>
+class Holder
+{
+public:
+  i32 reads() const
+  {
+    class Local { public: static i32 of() { return i32(sizeof(T) * 1.5); } };
+    return Local::of();
+  }
+};
+template<typename T>
+i32 inLambda()
+{
+  auto reads = []() -> i32
+  {
+    class Local { public: static i32 of() { return i32{sizeof(T) * 1.5}; } };
+    return Local::of();
+  };
+  return reads();
+}
+template<typename T>
+i32 ofAnother(const T& t)
+{
+  class Local { public: static i32 of(const T& u) { return u.open; } };
+  return Local::of(t);
+}
+class Shut
+{
+public:
+  Shut(i32 n) : n(n) {}
+
+  i32 open = 4;
+
+private:
+  i32 n;
+};
+//--- step: and is corrected again
+i32 main()
+{
+  std::println(inFunction<i32>(), " ", Holder<i32>().reads(), " ", inLambda<i32>(), " ", ofAnother(Shut(5)));
+  return 0;
+}
+// expect: 6 6 6 4
+//--- file: helper.kpp
+template<typename T>
+i32 inFunction()
+{
+  class Local { public: static i32 of() { return i32(sizeof(T) * 1.5); } };
+  return Local::of();
+}
+template<typename T>
+class Holder
+{
+public:
+  i32 reads() const
+  {
+    class Local { public: static i32 of() { return i32(sizeof(T) * 1.5); } };
+    return Local::of();
+  }
+};
+template<typename T>
+i32 inLambda()
+{
+  auto reads = []() -> i32
+  {
+    class Local { public: static i32 of() { return i32(sizeof(T) * 1.5); } };
+    return Local::of();
+  };
+  return reads();
+}
+template<typename T>
+i32 ofAnother(const T& t)
+{
+  class Local { public: static i32 of(const T& u) { return u.open; } };
+  return Local::of(t);
+}
+class Shut
+{
+public:
+  Shut(i32 n) : n(n) {}
+
+  i32 open = 4;
+
+private:
+  i32 n;
+};

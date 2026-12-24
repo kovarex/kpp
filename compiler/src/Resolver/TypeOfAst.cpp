@@ -1277,13 +1277,40 @@ auto GlobalScope::Impl::isNoexcept(FunctionDecl* f, const Subst* subst) -> std::
   return *v != 0;
 }
 
+namespace
+{
+// The key of an answer that traitValue keeps: the trait's name and the addresses of the types it is asked of, on the stack where
+// they fit (an answer is looked up far more often than it is computed).
+struct TraitKey
+{
+  TraitKey(std::string_view name, const std::vector<const Ty*>& a)
+  {
+    const size_t types = a.size() * sizeof(const Ty*), size = name.size() + 1 + types;
+    char* at = room;
+    if (size > sizeof room)
+    {
+      longer.resize(size);
+      at = longer.data();
+    }
+    memcpy(at, name.data(), name.size());
+    at[name.size()] = '\0';
+    if (types)
+      memcpy(at + name.size() + 1, a.data(), types);
+    text = std::string_view(at, size);
+  }
+
+  TraitKey(const TraitKey&) = delete;
+
+  std::string_view text;
+  std::string longer;
+  char room[96];
+};
+}
+
 auto GlobalScope::Impl::traitValue(std::string_view name, const std::vector<const Ty*>& a) -> std::optional<bool>
 {
-  std::string key(name);
-  key.push_back('\0');
-  for (const Ty* t : a)
-    key.append(reinterpret_cast<const char*>(&t), sizeof t);
-  TraitShard& shard = traitShards[(PointerKeyHash()(key) >> 58) % std::size(traitShards)];
+  const TraitKey key(name, a);
+  TraitShard& shard = traitShards[(PointerKeyHash()(key.text) >> 58) % std::size(traitShards)];
   // (the code generator's hook told each value it takes: ConstHooks::trait)
   auto told = [&](std::optional<bool> answer)
   {
@@ -1294,9 +1321,9 @@ auto GlobalScope::Impl::traitValue(std::string_view name, const std::vector<cons
   std::optional<bool> kept;
   {
     std::shared_lock lock(shard.mutex);
-    if (auto it = shard.answers.find(key); it != shard.answers.end())
+    if (auto it = shard.answers.find(key.text); it != shard.answers.end())
     {
-      if (auto u = shard.uses.find(key); u != shard.uses.end())
+      if (auto u = shard.uses.find(key.text); u != shard.uses.end())
         replayUses(u->second);
       if (!cachedNestingFits(it->second.needed))
         return std::nullopt;
@@ -1316,21 +1343,18 @@ auto GlobalScope::Impl::traitValue(std::string_view name, const std::vector<cons
   {
     std::unique_lock lock(shard.mutex);
     if (!collected.uses.empty())
-      shard.uses.emplace(key, collected.uses);
-    shard.answers.emplace(std::move(key), TraitShard::Answer{*answer, evaluation.needed()});
+      shard.uses.emplace(std::string(key.text), collected.uses);
+    shard.answers.emplace(std::string(key.text), TraitShard::Answer{*answer, evaluation.needed()});
   }
   return told(answer);
 }
 
 auto GlobalScope::Impl::keptTraitValue(std::string_view name, const std::vector<const Ty*>& a) -> std::optional<bool>
 {
-  std::string key(name); // (traitValue's)
-  key.push_back('\0');
-  for (const Ty* t : a)
-    key.append(reinterpret_cast<const char*>(&t), sizeof t);
-  TraitShard& shard = traitShards[(PointerKeyHash()(key) >> 58) % std::size(traitShards)];
+  const TraitKey key(name, a);
+  TraitShard& shard = traitShards[(PointerKeyHash()(key.text) >> 58) % std::size(traitShards)];
   std::shared_lock lock(shard.mutex);
-  if (auto it = shard.answers.find(key); it != shard.answers.end())
+  if (auto it = shard.answers.find(key.text); it != shard.answers.end())
     return it->second.value;
   return std::nullopt;
 }
@@ -1564,6 +1588,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
   if (name == "initializes") return initializes(a[0], a[1], true);
   if (name == "closesParts") return closesPartsUncached(a[0]);
   if (name == "closesObject") return closesObjectUncached(a[0]);
+  if (name == "closesConverted") return closesConvertedUncached(a[0]);
   if (name == "isFundamental")
     return one() && ((isArithmeticKind(one()) && one()->kind != TyKind::Enum) || one()->kind == TyKind::Void || one() == types.nullptrType());
   // The categories of [meta.unary.cat] and [meta.unary.comp] and volatile of [meta.unary.prop] (std::is_lvalue_reference_v,
@@ -2296,17 +2321,23 @@ auto GlobalScope::Impl::chosenByConstraints(FunctionDecl* f, FunctionDecl* g, co
 auto GlobalScope::Impl::eligibleDestructor(ClassDecl* def, const Ty* of) -> FunctionDecl*
 {
   of = of ? types.unqualified(types.stripRef(of)) : nullptr;
-  Subst args = of && of->kind == TyKind::Class && !of->args.empty() ? substFor(of) : Subst{};
+  std::optional<Subst> known; // (made where a destructor has constraints alone: this is asked of every object that ends)
+  auto args = [&]() -> const Subst&
+  {
+    if (!known)
+      known = of && of->kind == TyKind::Class && !of->args.empty() ? substFor(of) : Subst{};
+    return *known;
+  };
   FunctionDecl* chosen = nullptr;
   for (Decl* m : membersRead(def))
   {
     if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Destructor))
       continue;
     auto* f = static_cast<FunctionDecl*>(m);
-    if (f->requiresClause && !args.pairs.empty())
-      if (std::optional<bool> holds = constraintValue(f->requiresClause, f, args); holds && !*holds)
+    if (f->requiresClause && !args().pairs.empty())
+      if (std::optional<bool> holds = constraintValue(f->requiresClause, f, args()); holds && !*holds)
         continue;
-    if (!chosen || chosenByConstraints(f, chosen, args))
+    if (!chosen || chosenByConstraints(f, chosen, args()))
       chosen = f;
   }
   return chosen;
@@ -2352,11 +2383,18 @@ auto GlobalScope::Impl::publicBaseOf(const Ty* derived, const Ty* base, int dept
   return undecided ? std::nullopt : std::optional<bool>(false);
 }
 
+// Whether a declared special member is as the implicit one, by the class's parts: a defaulted one, but for whether it throws where
+// it says so itself (`W& operator=(W&&) noexcept = default;`, [dcl.fct.def.default] 4).
+static bool asImplicit(const FunctionDecl* f, bool throwing)
+{
+  return defaultedWhereDeclared(f) && !(throwing && (f->flags & DF_Noexcept));
+}
+
 auto GlobalScope::Impl::declaredSpecial(FunctionDecl* f, TraitForm form, const Ty* of) -> std::optional<bool>
 {
   if (f->flags & DF_Delete)
     return false;
-  if (defaultedWhereDeclared(f))
+  if (asImplicit(f, form == TraitForm::Nothrow))
     return std::nullopt;
   if (form == TraitForm::Trivially)
     return false; // (a user-provided one, defaulted after its declaration too: FunctionDecl::defaultedOutOfLine)
@@ -2516,8 +2554,8 @@ auto GlobalScope::Impl::constructibleFrom(const Ty* t, GlobalScope::Given given,
     if (chosen->access == Access::Private || (depth == 0 && chosen->access == Access::Protected))
       if (!callerReaches() && !(from && classReaches(chosen, def, u, from)))
         return false;
-    if (!defaultedWhereDeclared(chosen))
-      return declaredSpecial(chosen, form, u);
+    if (!asImplicit(chosen, form == TraitForm::Nothrow))
+      return declaredSpecial(chosen, form, u); // (objectCopy asked the parts of a defaulted one)
   }
   if (form == TraitForm::Plain)
     return true; // (objectCopy asked its parts)
@@ -3079,6 +3117,12 @@ auto GlobalScope::Impl::assignableFromSelf(const Ty* t, bool move, TraitForm for
     return moves ? assignableFromSelf(t, false, form, depth, from, isBase) : std::nullopt;
   else if (move && form == TraitForm::Plain)
     return moves;
+  // (a defaulted one that says itself whether it throws: where its parts are assigned at all)
+  if (chosen && !asImplicit(chosen, form == TraitForm::Nothrow))
+  {
+    const std::optional<bool> assigns = move ? std::optional<bool>(true) : parts(TraitForm::Plain);
+    return assigns && *assigns ? declaredSpecial(chosen, form, u) : assigns;
+  }
   return parts(form);
 }
 

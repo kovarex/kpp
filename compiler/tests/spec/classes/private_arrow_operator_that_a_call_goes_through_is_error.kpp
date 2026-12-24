@@ -1,0 +1,60 @@
+// spec: `p->f()` calls p's class's `operator->`, which the code around it must be allowed to name, as `p->n` does; each class's on the way ([over.ref] 1, [class.access.general] 7)
+// factorio: none; until 2026-12-24 `p->n` with a private operator-> was refused in a plain function and `p->f()` compiled, silently
+// error: private_arrow_operator_that_a_call_goes_through_is_error.kpp:44: error: Constant::operator-> is private, named in the function called (in T = const Constant)
+// error: private_arrow_operator_that_a_call_goes_through_is_error.kpp:44: error: Shut::operator-> is private, named in the function called (in T = Shut)
+// error: private_arrow_operator_that_a_call_goes_through_is_error.kpp:44: error: Shut::operator-> is private, named in the function called (in T = Way)
+// error: private_arrow_operator_that_a_call_goes_through_is_error.kpp:45: error: Shut::operator-> is private, named in the function read (in T = Shut)
+// error: private_arrow_operator_that_a_call_goes_through_is_error.kpp:53: error: Shut::operator-> is private, named in the function main
+// error: private_arrow_operator_that_a_call_goes_through_is_error.kpp:54: error: Shut::operator-> is private, named in the function main
+// error: private_arrow_operator_that_a_call_goes_through_is_error.kpp:55: error: Shut::operator-> is private, named in the function main
+// error: private_arrow_operator_that_a_call_goes_through_is_error.kpp:56: error: Constant::operator-> is private, named in the function main
+class Part
+{
+public:
+  i32 n = 1;
+  i32 get() const { return this.n; }
+};
+class Shut
+{
+public:
+  i32 open = 1;
+  static i32 own(Shut& s) { return s->get() + s->n; }
+
+private:
+  Part part;
+  Part* operator->() { return &this.part; }
+};
+class Way
+{
+public:
+  Shut& operator->() { return this.shut; }
+
+private:
+  Shut shut;
+};
+class Constant
+{
+public:
+  Part* operator->() { return &this.part; }
+
+private:
+  Part part;
+  const Part* operator->() const { return &this.part; }
+};
+template<typename T> i32 called(T& t) { return t->get(); }
+template<typename T> i32 read(T& t) { return t->n; }
+i32 main()
+{
+  Shut shut;
+  Way way;
+  Constant constant;
+  const Constant& same = constant;
+  i32 sum = Shut::own(shut) + constant->get() + called(constant);
+  sum += shut->get();
+  sum += shut->n;
+  sum += way->get();
+  sum += same->get();
+  sum += called(shut) + called(way) + called(same);
+  sum += read(shut);
+  return sum;
+}

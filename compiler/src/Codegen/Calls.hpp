@@ -186,8 +186,9 @@
         unsupported(at, "an inlined call whose result is returned in memory");
       noteInlined(written);
       // Its instance's errors count, as an emitted function's do: until 2026-12-01 an instance inlined at each call was never
-      // emitted, so `: small{y}` narrowing in Small<i32>'s constructor built silently.
-      if (def != written)
+      // emitted, so `: small{y}` narrowing in Small<i32>'s constructor built silently. A static member of a class declared in a
+      // template's function too, which has no arguments of its own: until 2026-12-24 what is wrong in a one-line one was not said.
+      if (def != written || GlobalScope::declaredInCopy(def))
         useCopy(def);
       size_t first = s.hasThis ? 1 : 0;
       std::vector<std::string> texts;

@@ -870,7 +870,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
     return; // conditional(false): the function does not exist in this build
   Restore<const FunctionDecl*> restore(checkerChecked);
   checkerChecked = checked;
-  if (args.empty()) // (no instance's: its own definition says that it is emitted, GlobalScope::countingUses)
+  if (args.empty() && !GlobalScope::declaredInCopy(checked)) // (no instance's: its own definition says that it is emitted, GlobalScope::countingUses)
     global.copyUsed(checked);
   else
     useCopy(checked);

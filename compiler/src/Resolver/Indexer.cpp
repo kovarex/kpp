@@ -632,17 +632,24 @@ auto GlobalScope::Impl::collectLambdaBodyAliases(Decl* context, uint32_t at, Loc
     collectVisibleLocalAliases(l->body, at, out);
 }
 
-auto GlobalScope::Impl::collectInitializerLambdaAliases(FunctionDecl* f, uint32_t at, LocalStack& out, uint32_t element) -> void
+auto GlobalScope::Impl::initializerLambdaBody(FunctionDecl* f, uint32_t at) -> Stmt*
 {
   if (!f || f->ctorInits.empty() || (f->body && f->body->token <= at))
-    return;
+    return nullptr;
+  Stmt* found = nullptr;
   for (const FunctionDecl::CtorInit& init : f->ctorInits)
     for (Expr* a : init.args)
       forEachLambda(a, [&](LambdaExpr* l)
       {
         if (l->body && l->body->kind == NodeKind::BlockStmt && l->body->token <= at && at <= static_cast<BlockStmt*>(l->body)->endToken)
-          collectVisibleLocalAliases(l->body, at, out, 0, element);
+          found = l->body;
       });
+  return found;
+}
+
+auto GlobalScope::Impl::collectInitializerLambdaAliases(FunctionDecl* f, uint32_t at, LocalStack& out, uint32_t element) -> void
+{
+  collectVisibleLocalAliases(initializerLambdaBody(f, at), at, out, 0, element);
 }
 
 auto GlobalScope::Impl::pushLocalUsingEnum(UsingNameDecl* u, Scope* scope, LocalStack& locals) -> void
@@ -908,13 +915,14 @@ auto GlobalScope::Impl::pushEnclosingLocals(const Decl* d, LocalStack& out) -> v
       continue;
     auto* f = static_cast<FunctionDecl*>(chain[i]);
     const Decl* nested = i > 0 ? chain[i - 1] : d; // the declaration in f's body that holds d
-    if (!f->body || f->body->token > nested->token || (f->endToken && nested->token >= f->endToken))
-      continue; // (not in the body: a lambda's in a constructor's initializers, a default argument's)
+    Stmt* body = f->body && f->body->token <= nested->token ? f->body : initializerLambdaBody(f, nested->token);
+    if (!body || (f->endToken && nested->token >= f->endToken))
+      continue; // (a lambda's in a default argument)
     inBody = true;
     for (Decl* p : f->params)
       if (p && p->kind == NodeKind::ParamDecl)
         out.push(static_cast<ParamDecl*>(p)->name, p);
-    collectVisibleLocalAliases(f->body, nested->token, out, 0, element, true);
+    collectVisibleLocalAliases(body, nested->token, out, 0, element, true);
     for (size_t j = i; j-- > 0 && chain[j]->kind != NodeKind::FunctionDecl;)
       frame(chain[j]);
   }

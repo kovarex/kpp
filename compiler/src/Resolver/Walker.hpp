@@ -369,6 +369,10 @@
     // template's body, whose instances decide them.)
     void checkSpecializationConstants(Decl* d, const QualifiedName& name);
 
+    // The function's copy by whose use what is wrong in the code walked counts; none where it counts by something else: plain
+    // code's, a generic lambda's for a call, an initializer's check's.
+    FunctionDecl* countedBy() const;
+
     // An error in an instance's body: counts once its function is emitted (an `if constexpr` branch
     // the walk could not decide may be the discarded one, and a member of a class template's
     // instance that nothing calls is never instantiated in C++: Array<const char, N>::fill).
@@ -881,8 +885,8 @@
     // Whether this walk's uses are checked for their access.
     bool notesAccess() const { return impl.accessErrors && !probing && !substituting && !retypingElements && file && !file->isImported; }
     // Checks the access of what root names, a part of the declaration d that no function's check comes to: d's code is a class (its
-    // bases), an alias, an enumeration, ... outside every function or in a class declared in one.
-    void checkDeclaredAccess(Decl* d, Node* root);
+    // bases), an alias, an enumeration, ... outside every function or in a class declared in one. apart: what is not looked into.
+    void checkDeclaredAccess(Decl* d, Node* root, std::vector<const Node*> apart = {});
     // The access of what the function f just walked names. own: f is what is instantiated, no function of a class in its body.
     void checkFunctionAccess(FunctionDecl* f, bool own);
     // The access of what an instance's copy names, a function's or a generic lambda's for a call (copy, its parameters params), as
@@ -1015,8 +1019,8 @@
       Why why = Why::None;
     };
 
-    // Follows operator-> on class types for `a->b`.
-    const Ty* objectForArrow(const Ty* t, int depth = 0, const Expr* objectExpr = nullptr);
+    // The object whose member m, `a->b`, names, a being of type t: follows operator-> on class types (depth: past the first one).
+    const Ty* objectForArrow(const Ty* t, const MemberExpr* m, int depth = 0);
     // The object of an operator function as overload resolution takes it, a class's with its value category: an lvalue T&,
     // anything else T&& ([over.match.funcs] 4: `Ops()(0)` calls `operator()(int) &&`). A plain T says nothing of it.
     const Ty* objectOperand(const Expr* e, const Ty* t);
