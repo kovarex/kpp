@@ -1,0 +1,33 @@
+// spec: a conversion function is a member, so its call by name says on which object, `this.operator Stamp()`; C++'s bare `operator Stamp()` is an error that names the fix (design.md 23c), and outside a class, where no object is meant, one that says so
+// found by lemon's Timer in Blender's quadriflow, `return operator TimeStamp().userTime();`, which was only the code generator's "a call that did not resolve yet" until 2026-12-22
+// error: conversion_function_called_by_its_bare_name_is_an_error.kpp:22: error: operator Stamp is a member function: write `this.operator Stamp`, not `operator Stamp` (design.md 23c)
+// error: conversion_function_called_by_its_bare_name_is_an_error.kpp:23: error: operator const char* is a member function: write `this.operator const char*`, not `operator const char*` (design.md 23c)
+// error: conversion_function_called_by_its_bare_name_is_an_error.kpp:29: error: operator Stamp is called on an object: `x.operator Stamp()` (design.md 23c)
+class Stamp
+{
+  i32 value;
+
+public:
+  Stamp(i32 value) : value(value) {}
+  i32 user() const { return this.value; }
+};
+
+class Timer
+{
+  i32 at = 5;
+
+public:
+  implicit operator Stamp() const { return Stamp(this.at); }
+  implicit operator const char*() const { return "five"; }
+  i32 user() const { return operator Stamp().user(); }
+  const char *text() const { return operator const char*(); }
+  i32 right() const { return this.operator Stamp().user(); }
+};
+
+i32 main()
+{
+  i32 none = operator Stamp().user();
+  Timer t;
+  std::println(t.user() + t.right() + none, t.text());
+  return 0;
+}

@@ -15257,6 +15257,28 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         return leftUnchosen(c, n, n->resolved);
       }
     }
+    if (n->name.requiresThis && n->name.last().special == 3 && n->name.last().convType)
+    {
+      // `operator Stamp()` alone, C++'s call of the object's own conversion function by its name (`return operator
+      // TimeStamp().userTime();`, lemon's Timer): a member by its bare name (design.md 23c). Until 2026-12-22 nothing here, and
+      // "a call that did not resolve yet" in the code generator.
+      walkType(n->name.last().convType);
+      const ParsedFile* where = file ? file : probedFile;
+      if (where && where->tokens && !activeSubst && thisRuleNoted.insert(n).second)
+      {
+        uint32_t end = n->token + 1;
+        while (end + 1 < where->tokens->size() && !(*where->tokens)[end + 1].is(P::LParen))
+          ++end;
+        std::string old = Impl::spelledTokens(where, n->token, end);
+        bool inClass = false;
+        for (const Scope* s = scope; s && !inClass; s = s->parent)
+          inClass = s->kind == ScopeKind::Class;
+        impl.reportCheckerError(where, n->token, old + (inClass ? " is a member function: write `this." + old + "`, not `" + old + "` (design.md 23c)"
+                                                                : " is called on an object: `x." + old + "()` (design.md 23c)"));
+      }
+      record(n, types.unknown());
+      return types.unknown();
+    }
     if (n->name.parts.size() > 1 && n->name.last().special == 3 && n->name.last().convType)
     {
       // `super::operator bool()`: the conversion function of the class the qualifier names.
