@@ -581,10 +581,20 @@ std::optional<ConstValue> ConstArith::literal(TokenKind kind, std::string_view s
 
 // --- operators ---
 
+bool ConstValue::truthKnown() const
+{
+  const Decl* d = isAddress() && target && target->path.empty() ? target->decl : nullptr;
+  if (d && d->kind == NodeKind::FunctionDecl)
+    return !static_cast<const FunctionDecl*>(d)->weak || static_cast<const FunctionDecl*>(d)->body;
+  if (d && d->kind == NodeKind::VariableDecl)
+    return !static_cast<const VariableDecl*>(d)->weak || !(d->flags & DF_Extern) || static_cast<const VariableDecl*>(d)->init;
+  return true;
+}
+
 std::optional<ConstValue> ConstArith::unary(P op, const ConstValue& v)
 {
   if (op == P::Bang && (v.isScalar() || v.isPointer() || v.isAddress() || v.isMemberPointer()))
-    return ConstValue::integer(!v.truthy(), types.boolType());
+    return v.truthKnown() ? std::optional(ConstValue::integer(!v.truthy(), types.boolType())) : fail(ConstValue::unknownTruth);
   if (!v.isScalar())
     return fail("an operator on an object or a pointer"); // the evaluator's own (pointer arithmetic, class operators)
   if (v.isFloat())
@@ -610,6 +620,8 @@ std::optional<ConstValue> ConstArith::binary(P op, const ConstValue& l, const Co
 {
   bool comparison = op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq || op == P::EqEq || op == P::NotEq;
   auto truth = [](const ConstValue& v) { return v.isScalar() || v.isPointer() || v.isAddress() || v.isMemberPointer(); };
+  if ((op == P::AndAnd || op == P::OrOr) && (!l.truthKnown() || !r.truthKnown()))
+    return fail(ConstValue::unknownTruth);
   if ((op == P::AndAnd || op == P::OrOr) && truth(l) && truth(r))
     return ConstValue::integer(op == P::AndAnd ? l.truthy() && r.truthy() : l.truthy() || r.truthy(), types.boolType());
   if (!l.isScalar() || !r.isScalar())
@@ -716,7 +728,8 @@ std::optional<ConstValue> ConstArith::convert(const ConstValue& v, const Ty* to)
     return std::nullopt;
   const Ty* t = types.unqualified(types.stripRef(to));
   if ((v.isPointer() || v.isAddress() || v.isMemberPointer()) && t->kind == TyKind::Bool)
-    return ConstValue::integer(1, types.boolType()); // a pointer into an array, an address: never null
+    return v.truthKnown() ? std::optional(ConstValue::integer(1, types.boolType())) // a pointer into an array, an address: never null
+                          : fail(ConstValue::unknownTruth);
   if (!v.isScalar())
     return fail("a conversion of an object or a pointer to a number");
   switch (t->kind)
