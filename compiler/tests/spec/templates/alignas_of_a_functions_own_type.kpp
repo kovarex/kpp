@@ -1,0 +1,39 @@
+// spec: alignas of a function's own type, in a class it declares, is that type's alignment, whatever the program calls by its name, and the same in a constant and in the code
+// found by a review of alignas for Blender: in a function template an error until 2026-12-23
+struct Local { u8 x = 0; };
+using Unit = u8;
+template<typename T> i32 inClass()
+{
+  using Local = T;
+  struct Kept { u8 a = 0; alignas(Local) u8 room[sizeof(Local)] = {}; };
+  constexpr i32 constant = i32(alignof(Kept)) * 100 + i32(sizeof(Kept));
+  Kept kept;
+  return constant * 10000 + i32(alignof(Kept)) * 100 + i32(sizeof(Kept)) + kept.a;
+}
+i32 plain()
+{
+  using Local = f64;
+  typedef i32 Unit;
+  struct Kept { u8 a = 0; alignas(Local) u8 room[sizeof(Local)] = {}; alignas(Unit) u8 last = 0; Unit whole = 0; };
+  constexpr i32 constant = i32(alignof(Kept)) * 100 + i32(sizeof(Kept));
+  Kept kept;
+  return constant * 10000 + i32(alignof(Kept)) * 100 + i32(sizeof(Kept)) + kept.a;
+}
+template<typename T> i32 members()
+{
+  struct Inner
+  {
+    using Unit = T;
+    u8 a = 0;
+    alignas(Unit) u8 room[sizeof(Unit)] = {};
+  };
+  constexpr i32 constant = i32(alignof(Inner)) * 100 + i32(sizeof(Inner));
+  Inner inner;
+  return constant * 10000 + i32(alignof(Inner)) * 100 + i32(sizeof(Inner)) + inner.a;
+}
+i32 main()
+{
+  std::println(inClass<f64>(), " ", inClass<i16>());
+  std::println(plain());
+  std::println(members<f64>(), " ", members<i16>());
+}
