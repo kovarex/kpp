@@ -472,7 +472,11 @@ void GlobalScope::finishIndex()
     LocalStack params(v);
     for (Decl* p : v->templateParams)
       params.push(static_cast<TemplateParamDecl*>(p)->name, p);
-    Lookup l = impl->lookupQualified(qualifier, context, &params, 0);
+    Lookup l;
+    if (qualifier.parts.empty())
+      l.scope = &impl->root; // (`const auto ::limit = 7;`: namesTheGlobal)
+    else
+      l = impl->lookupQualified(qualifier, context, &params, 0);
     // `int Flag<true>::counter = 100;`, `template<class T> int Box<T*>::made = 20;`: the specialisation's member, or that of a
     // class nested in it, never the primary's (its initializer reads that one's members too: declContextFor, the walk)
     if (!l.scope || l.scope->kind == ScopeKind::Class)
@@ -485,6 +489,8 @@ void GlobalScope::finishIndex()
       if (tied)
         impl->reportTiedSpecializations(v, v->name);
     }
+    if (l.scope)
+      impl->checkDefinedAround(v, v->name, context, l.scope);
     // (a kpp enum's static data member too, `const std::Array<Dir, 2> Dir::vertical = {...};`: until 2026-11-11 the definition was
     // another variable, and the member read zeros, silently)
     // `template<> constexpr i32 Plain::rank<f64> = 3;`, `template<typename T> constexpr i32 Plain::rank<T*> = 5;`: a

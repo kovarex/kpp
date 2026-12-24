@@ -4661,6 +4661,10 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   gives it a value ([temp.expl.spec] 14). kpp does not take yet a class, a class template or a static data member
   template of a class template specialized for one instance of it (`template<> struct Outer<f64>::Inner {...}`), nor a
   partial specialization of the latter outside the class: errors that say so.
+- **A definition outside its scope stands in a namespace around it** ([namespace.memdef] 2, [class.mfct.non-inline] 1).
+  `i32 Box::size() const {...}` of a class of namespace `tools` stands in `tools` or a namespace around it, written with
+  the names from there on (`tools::Box::size`), and a `::name` in the global namespace alone. Elsewhere it is an error:
+  "tools::twice is defined in namespace shapes, which is not around tools".
 - **Argument-dependent lookup, as in C++.** An unqualified call `f(args)`, and an operator, also finds the functions
   of its name that the namespaces associated with its arguments declare ([basic.lookup.argdep]): the innermost
   enclosing namespace of each argument's class or enumeration (through pointers, references and arrays), of its

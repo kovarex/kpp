@@ -1,0 +1,13 @@
+// spec: a function of the compiler's own, `__builtin_…` of the C headers, has no address: only a call names it (C++'s compilers: "builtin functions must be directly called")
+// found by Blender's converted Eigen, whose macro `#define EIGEN_ALLOCA alloca` became a constant of `__builtin_alloca`: only the link said so, "undefined symbol"
+// error: the_address_of_a_compilers_builtin_is_an_error.kpp:6: error: __builtin_expect is a function of the compiler's own, which has no address: only a call names it
+// error: the_address_of_a_compilers_builtin_is_an_error.kpp:10: error: __builtin_popcount is a function of the compiler's own, which has no address: only a call names it
+extern "C" import "stdio.h";
+private const auto EXPECT = __builtin_expect;
+
+i32 main()
+{
+  auto ones = __builtin_popcount;
+  printf("%d %d\n", __builtin_popcount(255u), EXPECT(3 > 2, 1) ? 1 : 0);
+  return ones(7u) - 3;
+}
