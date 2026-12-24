@@ -64,6 +64,25 @@ nothing is named Box::volum in the program of <project> (branch query-tests); na
   function Box::volume  src/Box.kpp:10
 [exit 1]
 
+> declaration Atlas::Page::Corner Atlas::Page::turned Page::Corner::x
+struct Atlas::Page::Corner  src/Nested.kpp:13
+  struct Corner
+
+function Atlas::Page::turned  src/Nested.kpp:19
+  i32 turned() const
+
+field Atlas::Page::Corner::x  src/Nested.kpp:15
+  i32 x = 0
+
+> find Page
+src/Ledger.kpp
+  48 field Ledger::Archive::PAGE
+  50 field Ledger::Archive::pages
+src/Nested.kpp
+  5 class Atlas::Page
+  10 class Atlas::Page
+  7 field Atlas::pages
+
 > declaration twice
 function twice  src/Doubling.kpp:2
   private i32 twice(i32 x)
@@ -2055,6 +2074,198 @@ changeIt calls 4 functions in its own code (a virtual call: every override; the 
   Wrapped::changed  src/Kept.kpp:73  (called at src/Kept.kpp:78, an override of Signal::changed)
 calls deeper than depth 1, not followed (3)
 
+> callees noPacks --sites
+noPacks calls 1 function at 1 place in its own code (a virtual call: every override; the destructors it runs too)
+  std::Vector::empty  <std>/core/Vector.kpp:125  (called at src/Reached.kpp:20:89, on robot.packs (parameter))
+
+> path sortNamed byName
+sortNamed reaches byName through 1 call, a shortest chain (calls at: the line of the next call):
+src/Reached.kpp
+  58 sortNamed, calls at 58
+  56 byName
+
+> path sortNamed bySize
+sortNamed cannot reach bySize (through the calls that can be followed: 24 functions reached, a virtual call's every override and the destructors run among them)
+calls it cannot follow (11): through a function pointer or a std::Function, any of which may call it
+  std::heapSiftDown  <std>/core/Algorithm.kpp:808: if (child + 1 < count && less(first[child], first[child + 1]))
+  std::heapSiftDown  <std>/core/Algorithm.kpp:810: if (!less(value, first[child]))
+  std::insertionSort  <std>/core/Algorithm.kpp:771: if (!less(*next, *(next - 1)))
+  std::insertionSort  <std>/core/Algorithm.kpp:779: } while (hole > first && less(value, *(hole - 1)));
+  std::moveMedianToFirst  <std>/core/Algorithm.kpp:724: if (less(*a, *b))
+  std::moveMedianToFirst  <std>/core/Algorithm.kpp:726: if (less(*b, *c))
+  std::moveMedianToFirst  <std>/core/Algorithm.kpp:728: else if (less(*a, *c))
+  std::moveMedianToFirst  <std>/core/Algorithm.kpp:733: else if (less(*a, *c))
+  std::moveMedianToFirst  <std>/core/Algorithm.kpp:735: else if (less(*b, *c))
+  std::partitionAroundFirst  <std>/core/Algorithm.kpp:751: while (less(*left, *first))
+  std::partitionAroundFirst  <std>/core/Algorithm.kpp:754: while (less(*first, *right))
+
+> callees AtEnd::~AtEnd endsCounted --lambdas --depth 2 --cut "std::*"
+AtEnd::~AtEnd calls 4 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+  endsBuilt::lambda#1  src/Reached.kpp:80  (a value called at src/Reached.kpp:67)
+  endsCounted::lambda#1  src/Reached.kpp:74  (a value called at src/Reached.kpp:67)
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:128  (called at src/Reached.kpp:67)  cut
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called at src/Reached.kpp:67)  cut
+calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
+  AtEnd::~AtEnd  src/Reached.kpp:67: ~AtEnd() { this.action(); }
+
+endsCounted calls 8 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+depth 1 (4):
+  AtEnd::AtEnd  src/Reached.kpp:66  (called at src/Reached.kpp:74)
+  AtEnd::~AtEnd  src/Reached.kpp:67  (called at src/Reached.kpp:74)
+  endsCounted::lambda#1  src/Reached.kpp:74  (written at src/Reached.kpp:74, stored in counted)
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:50  (called at src/Reached.kpp:74)  cut
+depth 2 (4):
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:93  (called in AtEnd::AtEnd at src/Reached.kpp:66)  cut
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:128  (called in AtEnd::~AtEnd at src/Reached.kpp:67)  cut
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called in AtEnd::AtEnd at src/Reached.kpp:66)  cut
+  std::move  <std>/core/Utility.kpp:6  (called in AtEnd::AtEnd at src/Reached.kpp:66)  cut
+calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
+  AtEnd::~AtEnd  src/Reached.kpp:67: ~AtEnd() { this.action(); }
+
+> path clampBoth Stamp::Stamp
+clampBoth cannot reach Stamp::Stamp (through the calls that can be followed: 6 functions reached, a virtual call's every override and the destructors run among them)
+
+> callees clampBoth copyStamps --depth 3 --cut "std::forward,std::TupleLeaf::*,std::Tuple::get*"
+clampBoth calls 6 functions through 3 calls or fewer (a virtual call: every override; the destructors it runs too)
+depth 1 (2):
+  std::Tuple::Tuple  <std>/core/Tuple.kpp:71  (called at src/Reached.kpp:52)
+  std::Tuple::operator=  <std>/core/Tuple.kpp:135  (called at src/Reached.kpp:52)
+depth 2 (4):
+  std::Tuple::Tuple  <std>/core/Tuple.kpp:63  (called in std::Tuple::Tuple at <std>/core/Tuple.kpp:71)
+  std::Tuple::getRvalue  <std>/core/Tuple.kpp:118  (called in std::Tuple::operator= at <std>/core/Tuple.kpp:137)  cut
+  std::TupleLeaf::TupleLeaf  <std>/core/Tuple.kpp:33  (called in std::Tuple::Tuple at <std>/core/Tuple.kpp:71)  cut
+  std::forward  <std>/core/Utility.kpp:11  (called in std::Tuple::Tuple at <std>/core/Tuple.kpp:71)  cut
+
+copyStamps calls 2 functions through 3 calls or fewer (a virtual call: every override; the destructors it runs too)
+  Folder::Folder  src/Reached.kpp:108  (called at src/Reached.kpp:115)
+  Stamp::Stamp  src/Reached.kpp:89  (called at src/Reached.kpp:115)
+
+> callees passNotice --types Welder --types-under Robot
+passNotice calls 2 functions in its own code (a virtual call: the overrides of the types given; the destructors it runs too)
+  Notified::notify  src/Reached.kpp:129  (called at src/Reached.kpp:144)
+  Welder::notify  src/Reached.kpp:135  (called at src/Reached.kpp:144, an override of Notified::notify)
+
+> callees Laboratory::update --depth 2 --cut-call "Laboratory::update -> Machine::stop" --cut "Pass::*"
+Laboratory::update calls 9 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+depth 1 (3):
+  Laboratory::addProgress  src/Passes.kpp:80  (called at src/Passes.kpp:72)
+  Laboratory::transmit  src/Passes.kpp:90  (called at src/Passes.kpp:73)
+  Machine::update  src/Passes.kpp:43  (called at src/Passes.kpp:71)
+depth 2 (6):
+  Machine::work  src/Passes.kpp:52  (called in Machine::update at src/Passes.kpp:43)
+  Pass::defer  src/Passes.kpp:6  (called in Laboratory::transmit at src/Passes.kpp:92)  cut
+  showAlert  src/Passes.kpp:31  (called in Laboratory::addProgress at src/Passes.kpp:87)
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:50  (called in Laboratory::transmit at src/Passes.kpp:92)
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called in Laboratory::transmit at src/Passes.kpp:92)
+  std::Vector::push_back  <std>/core/Vector.kpp:273  (called in Laboratory::addProgress at src/Passes.kpp:84)
+calls deeper than depth 2, not followed (6)
+calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:98: this.operations->destroy(&this.storage);
+note: `Laboratory::update -> Machine::stop`: 1 call left out
+
+> callees Factory::run --types-at "Factory::run -> Machine::update = Miner"
+Factory::run calls 6 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Machine::update  src/Passes.kpp:43  (called at src/Passes.kpp:170)
+  std::FunctionImpl::operator bool  <std>/core/Function.kpp:124  (called at src/Passes.kpp:171)
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:128  (called at src/Passes.kpp:172)
+  std::UniquePtr::operator->  <std>/core/UniquePtr.kpp:75  (called at src/Passes.kpp:170)
+  std::Vector::begin  <std>/core/Vector.kpp:165  (called at src/Passes.kpp:169)
+  std::Vector::end  <std>/core/Vector.kpp:166  (called at src/Passes.kpp:169)
+calls deeper than depth 1, not followed (2)
+calls it cannot follow (2): through a function pointer or a std::Function, whose target is not listed
+  Factory::run  src/Passes.kpp:172: this.onDone();
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:132: return this.invoke((void*)&this.storage, forward<Args>(args)...);
+note: `Factory::run -> Machine::update = Miner`: 2 calls kept to its classes
+
+> reach Factory::run --lambdas --cut-file edits/cuts.txt --cut "std::*"
+Factory::run can run 17 functions at any depth (a virtual call: every override; the destructors it runs too)
+depth 1 (7):
+  Factory::watch::lambda#1  src/Passes.kpp:175  (a value called at src/Passes.kpp:172)
+  Laboratory::update  src/Passes.kpp:69  (called at src/Passes.kpp:170, an override of Machine::update)
+  std::FunctionImpl::operator bool  <std>/core/Function.kpp:124  (called at src/Passes.kpp:171)  cut
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:128  (called at src/Passes.kpp:172)  cut
+  std::UniquePtr::operator->  <std>/core/UniquePtr.kpp:75  (called at src/Passes.kpp:170)  cut
+  std::Vector::begin  <std>/core/Vector.kpp:165  (called at src/Passes.kpp:169)  cut
+  std::Vector::end  <std>/core/Vector.kpp:166  (called at src/Passes.kpp:169)  cut
+depth 2 (4):
+  Laboratory::addProgress  src/Passes.kpp:80  (called in Laboratory::update at src/Passes.kpp:72)
+  Laboratory::transmit  src/Passes.kpp:90  (called in Laboratory::update at src/Passes.kpp:73)
+  Machine::update  src/Passes.kpp:43  (called in Laboratory::update at src/Passes.kpp:71)
+  showAlert  src/Passes.kpp:31  (called in Factory::watch::lambda#1 at src/Passes.kpp:175)
+depth 3 (6):
+  Laboratory::transmit::lambda#1  src/Passes.kpp:92  (written in Laboratory::transmit at src/Passes.kpp:92, passed to Pass::defer (argument 1))  cut
+  Machine::work  src/Passes.kpp:52  (called in Machine::update at src/Passes.kpp:43)
+  Pass::defer  src/Passes.kpp:6  (called in Laboratory::transmit at src/Passes.kpp:92)  cut
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:50  (called in Laboratory::transmit at src/Passes.kpp:92)  cut
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:95  (called in Laboratory::transmit at src/Passes.kpp:92)  cut
+  std::Vector::push_back  <std>/core/Vector.kpp:273  (called in Laboratory::addProgress at src/Passes.kpp:84)  cut
+calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
+  Factory::run  src/Passes.kpp:172: this.onDone();
+note: `Laboratory::update -> Machine::stop`: 1 call left out
+note: `Factory::run -> Machine::update = Laboratory`: 2 calls kept to its classes
+
+> callees Factory::run --cut-call "Factory::watch -> showAlert" --types-at "Factory::run -> Machine::work = Miner"
+Factory::run calls 7 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Laboratory::update  src/Passes.kpp:69  (called at src/Passes.kpp:170, an override of Machine::update)
+  Machine::update  src/Passes.kpp:43  (called at src/Passes.kpp:170)
+  std::FunctionImpl::operator bool  <std>/core/Function.kpp:124  (called at src/Passes.kpp:171)
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:128  (called at src/Passes.kpp:172)
+  std::UniquePtr::operator->  <std>/core/UniquePtr.kpp:75  (called at src/Passes.kpp:170)
+  std::Vector::begin  <std>/core/Vector.kpp:165  (called at src/Passes.kpp:169)
+  std::Vector::end  <std>/core/Vector.kpp:166  (called at src/Passes.kpp:169)
+calls deeper than depth 1, not followed (5)
+calls it cannot follow (2): through a function pointer or a std::Function, whose target is not listed
+  Factory::run  src/Passes.kpp:172: this.onDone();
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:132: return this.invoke((void*)&this.storage, forward<Args>(args)...);
+note: no call reached is one of `Factory::watch -> showAlert`: the rule left nothing out
+note: no call reached is one of `Factory::run -> Machine::work = Miner`: the rule left nothing out
+
+> callees Factory::run --cut-call "Factory::run showAlert"
+cutCall: a caller and what it calls, `Inserter::update -> Entity::dump`, not Factory::run showAlert
+[exit 1]
+
+> callees Factory::run --types-at "Factory::run -> Machine::update"
+typesAt: a caller, a virtual function and its receivers' classes, `Inserter::update -> Entity::onMoved = Inserter,Loader`, not Factory::run -> Machine::update
+[exit 1]
+
+> callees sortNamed --depth 3 --format jsonl --cut "std::String::*,std::Vector::*,std::move,std::swap,std::heap*,std::moveMedian*,std::partition*"
+{"record":"function","id":"sortNamed(std::Vector<Item>&)","name":"sortNamed","kind":"function","file":"src/Reached.kpp","line":58,"endLine":58,"depth":0}
+{"record":"function","id":"std::sort(It, It, F)","name":"std::sort","kind":"function","file":"<std>/core/Algorithm.kpp","line":681,"endLine":692,"depth":1,"instances":["F = bool(const Item&, const Item&)*, It = Item*"],"from":"sortNamed(std::Vector<Item>&)"}
+{"record":"function","id":"std::Vector::begin()","name":"std::Vector::begin","kind":"member function","file":"<std>/core/Vector.kpp","line":165,"endLine":165,"depth":1,"from":"sortNamed(std::Vector<Item>&)","cut":true}
+{"record":"function","id":"std::Vector::end()","name":"std::Vector::end","kind":"member function","file":"<std>/core/Vector.kpp","line":166,"endLine":166,"depth":1,"from":"sortNamed(std::Vector<Item>&)","cut":true}
+{"record":"function","id":"byName(const Item&, const Item&)","name":"byName","kind":"function","file":"src/Reached.kpp","line":56,"endLine":56,"depth":1,"from":"sortNamed(std::Vector<Item>&)"}
+{"record":"function","id":"std::introSortLoop(It, It, i32, F&)","name":"std::introSortLoop","kind":"function","file":"<std>/core/Algorithm.kpp","line":702,"endLine":718,"depth":2,"instances":["F = bool(const Item&, const Item&)*, It = Item*"],"from":"std::sort(It, It, F)"}
+{"record":"function","id":"std::insertionSort(It, It, F&)","name":"std::insertionSort","kind":"function","file":"<std>/core/Algorithm.kpp","line":763,"endLine":782,"depth":2,"instances":["F = bool(const Item&, const Item&)*, It = Item*"],"from":"std::sort(It, It, F)"}
+{"record":"function","id":"std::String::operator<(const S&) const","name":"std::String::operator<","kind":"member function","file":"<std>/core/String.kpp","line":729,"endLine":735,"depth":2,"from":"byName(const Item&, const Item&)","cut":true}
+{"record":"function","id":"std::heapSort(It, It, F&)","name":"std::heapSort","kind":"function","file":"<std>/core/Algorithm.kpp","line":784,"endLine":795,"depth":3,"from":"std::introSortLoop(It, It, i32, F&)","cut":true}
+{"record":"function","id":"std::moveMedianToFirst(It, It, It, It, F&)","name":"std::moveMedianToFirst","kind":"function","file":"<std>/core/Algorithm.kpp","line":721,"endLine":739,"depth":3,"from":"std::introSortLoop(It, It, i32, F&)","cut":true}
+{"record":"function","id":"std::partitionAroundFirst(It, It, F&)","name":"std::partitionAroundFirst","kind":"function","file":"<std>/core/Algorithm.kpp","line":744,"endLine":761,"depth":3,"from":"std::introSortLoop(It, It, i32, F&)","cut":true}
+{"record":"function","id":"std::move(T&&)","name":"std::move","kind":"function","file":"<std>/core/Utility.kpp","line":5,"endLine":6,"depth":3,"from":"std::insertionSort(It, It, F&)","cut":true}
+{"record":"function","id":"std::String::String(std::String&&)","name":"std::String::String","kind":"constructor","file":"<std>/core/String.kpp","line":88,"endLine":100,"depth":3,"from":"std::insertionSort(It, It, F&)","cut":true}
+{"record":"function","id":"std::String::operator=(std::String&&)","name":"std::String::operator=","kind":"member function","file":"<std>/core/String.kpp","line":120,"endLine":137,"depth":3,"from":"std::insertionSort(It, It, F&)","cut":true}
+{"record":"function","id":"std::String::~String()","name":"std::String::~String","kind":"member function","file":"<std>/core/String.kpp","line":102,"endLine":111,"depth":3,"from":"std::insertionSort(It, It, F&)","cut":true}
+{"record":"call","from":"sortNamed(std::Vector<Item>&)","to":"std::sort(It, It, F)","how":"call","instance":"F = bool(const Item&, const Item&)*, It = Item*","file":"src/Reached.kpp","line":58,"column":49,"depth":1}
+{"record":"call","from":"sortNamed(std::Vector<Item>&)","to":"std::Vector::begin()","how":"call","instance":"T = Item","file":"src/Reached.kpp","line":58,"column":60,"depth":1,"receiverClass":"std::Vector","object":"items","root":"parameter"}
+{"record":"call","from":"sortNamed(std::Vector<Item>&)","to":"std::Vector::end()","how":"call","instance":"T = Item","file":"src/Reached.kpp","line":58,"column":75,"depth":1,"receiverClass":"std::Vector","object":"items","root":"parameter"}
+{"record":"call","from":"sortNamed(std::Vector<Item>&)","to":"byName(const Item&, const Item&)","how":"named","file":"src/Reached.kpp","line":58,"column":82,"depth":1}
+{"record":"call","from":"std::sort(It, It, F)","to":"std::introSortLoop(It, It, i32, F&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","instance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":690,"column":3,"depth":2}
+{"record":"call","from":"std::sort(It, It, F)","to":"std::insertionSort(It, It, F&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","instance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":691,"column":3,"depth":2}
+{"record":"call","from":"byName(const Item&, const Item&)","to":"std::String::operator<(const S&) const","how":"operator","instance":"S = std::String","file":"src/Reached.kpp","line":56,"column":59,"depth":2,"receiverClass":"std::String","object":"a.name","root":"parameter"}
+{"record":"call","from":"std::introSortLoop(It, It, i32, F&)","to":"std::heapSort(It, It, F&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","instance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":709,"column":7,"depth":3}
+{"record":"call","from":"std::introSortLoop(It, It, i32, F&)","to":"std::moveMedianToFirst(It, It, It, It, F&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","instance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":713,"column":5,"depth":3}
+{"record":"call","from":"std::introSortLoop(It, It, i32, F&)","to":"std::partitionAroundFirst(It, It, F&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","instance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":714,"column":14,"depth":3}
+{"record":"call","from":"std::introSortLoop(It, It, i32, F&)","to":"std::introSortLoop(It, It, i32, F&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","instance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":715,"column":5,"depth":3}
+{"record":"call","from":"std::insertionSort(It, It, F&)","to":"std::move(T&&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":773,"column":15,"depth":3}
+{"record":"call","from":"std::insertionSort(It, It, F&)","to":"std::move(T&&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":777,"column":15,"depth":3}
+{"record":"call","from":"std::insertionSort(It, It, F&)","to":"std::move(T&&)","how":"call","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":780,"column":13,"depth":3}
+{"record":"call","from":"std::insertionSort(It, It, F&)","to":"std::String::String(std::String&&)","how":"construction","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":773,"column":5,"depth":3,"receiverClass":"std::String"}
+{"record":"call","from":"std::insertionSort(It, It, F&)","to":"std::String::operator=(std::String&&)","how":"operator","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":777,"column":13,"depth":3,"receiverClass":"std::String"}
+{"record":"call","from":"std::insertionSort(It, It, F&)","to":"std::String::operator=(std::String&&)","how":"operator","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":780,"column":11,"depth":3,"receiverClass":"std::String"}
+{"record":"call","from":"std::insertionSort(It, It, F&)","to":"std::String::~String()","how":"destruction","fromInstance":"F = bool(const Item&, const Item&)*, It = Item*","file":"<std>/core/Algorithm.kpp","line":773,"column":5,"depth":3,"receiverClass":"std::String"}
+{"record":"unfollowed","in":"std::insertionSort(It, It, F&)","why":"function value","file":"<std>/core/Algorithm.kpp","line":771,"column":10}
+{"record":"unfollowed","in":"std::insertionSort(It, It, F&)","why":"function value","file":"<std>/core/Algorithm.kpp","line":779,"column":30}
+{"record":"end","functions":15,"deeper":0}
+
 > callees runsLater --lambdas --depth 3 --cut "std::*"
 runsLater calls 5 functions through 3 calls or fewer (a virtual call: every override; the destructors it runs too)
 depth 1 (2):
@@ -2602,11 +2813,11 @@ src/Box.kpp at before: 9 declarations
 src/nowhere.kpp is not at before
 
 > find grow --rev before --limit 3
-8 declarations at before named like grow, as the files there declare them (nothing resolved: no instantiations, no members the compiler adds)
+9 declarations at before named like grow, as the files there declare them (nothing resolved: no instantiations, no members the compiler adds)
 function Box::grow  src/Box.kpp:12
 function Box::grow  src/Box.kpp:15
 function geometry::Shape::grow  src/geometry/Shape.kpp:9
-... 5 more (limit shows more)
+... 6 more (limit shows more)
 
 > find Stock::ch --rev before
 1 declaration at before named like Stock::ch, as the files there declare them (nothing resolved: no instantiations, no members the compiler adds)
@@ -2793,10 +3004,10 @@ usage: kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VA
   replace NAME [--text TEXT] [--from FILE] [--line N]
   insertAfter NAME [--text TEXT] [--from FILE] [--line N]
   edit NAME [--old TEXT] [--new TEXT] [--old-from FILE] [--new-from FILE] [--line N]
-  effects NAME... [--line N] [--limit N] [--reads] [--functions] [--depth N] [--sites] [--assume EXPRESSION] [--as TEXT] [--types TEXT] [--types-under TEXT] [--instantiation TEXT] [--lambdas] [--without-lambdas-passed-to TEXT] [--cut TEXT] [--cut-file FILE] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
-  callees NAME... [--line N] [--limit N] [--depth N] [--sites] [--assume EXPRESSION] [--as TEXT] [--types TEXT] [--types-under TEXT] [--instantiation TEXT] [--lambdas] [--without-lambdas-passed-to TEXT] [--cut TEXT] [--cut-file FILE] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
-  path NAME... [--assume EXPRESSION] [--as TEXT] [--types TEXT] [--types-under TEXT] [--instantiation TEXT] [--lambdas] [--without-lambdas-passed-to TEXT] [--cut TEXT] [--cut-file FILE] [--max-chars N] [--cursor TEXT]
-  reach NAME... [--line N] [--limit N] [--depth N] [--effects] [--reads] [--assume EXPRESSION] [--as TEXT] [--types TEXT] [--types-under TEXT] [--instantiation TEXT] [--lambdas] [--without-lambdas-passed-to TEXT] [--cut TEXT] [--cut-file FILE] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
+  effects NAME... [--line N] [--limit N] [--reads] [--functions] [--depth N] [--sites] [--assume EXPRESSION] [--as TEXT] [--types TEXT] [--types-under TEXT] [--instantiation TEXT] [--lambdas] [--without-lambdas-passed-to TEXT] [--cut TEXT] [--cut-file FILE] [--cut-call TEXT] [--types-at TEXT] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
+  callees NAME... [--line N] [--limit N] [--depth N] [--sites] [--assume EXPRESSION] [--as TEXT] [--types TEXT] [--types-under TEXT] [--instantiation TEXT] [--lambdas] [--without-lambdas-passed-to TEXT] [--cut TEXT] [--cut-file FILE] [--cut-call TEXT] [--types-at TEXT] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
+  path NAME... [--assume EXPRESSION] [--as TEXT] [--types TEXT] [--types-under TEXT] [--instantiation TEXT] [--lambdas] [--without-lambdas-passed-to TEXT] [--cut TEXT] [--cut-file FILE] [--cut-call TEXT] [--types-at TEXT] [--max-chars N] [--cursor TEXT]
+  reach NAME... [--line N] [--limit N] [--depth N] [--effects] [--reads] [--assume EXPRESSION] [--as TEXT] [--types TEXT] [--types-under TEXT] [--instantiation TEXT] [--lambdas] [--without-lambdas-passed-to TEXT] [--cut TEXT] [--cut-file FILE] [--cut-call TEXT] [--types-at TEXT] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
   graph [--under TEXT] [--limit N] [--lambdas] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
   owners NAME... [--line N] [--limit N] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
   changed [--since REV|FILE] [--stamp FILE] [--limit N] [--format text|jsonl] [--max-chars N] [--cursor TEXT]
@@ -3046,7 +3257,7 @@ function Ledger::add  src/Ledger.kpp:80-84
   }
 
 > changed --stamp stamp.txt
-note: the stamp of 300 functions and classes is written to <project>/stamp.txt
+note: the stamp of 346 functions and classes is written to <project>/stamp.txt
 
 > changed --since stamp.txt
 functions whose code changed (0)

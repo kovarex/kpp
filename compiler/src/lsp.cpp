@@ -4125,6 +4125,17 @@ namespace
           // its parent and its own name alone): named so, not as a top-level f.
           bool moved = d->parent != owner && d->parent && d->parent->kind == NodeKind::NamespaceDecl;
           std::string container = moved ? namespaceName(d->parent, *program.symbols) : written;
+          // `class Atlas::Page {...}` outside the class that declares it is that class's, and its members are named through it.
+          if (d->parent != owner && d->parent && d->parent->kind == NodeKind::ClassDecl && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl))
+          {
+            container.clear();
+            const Decl* p = d->parent;
+            for (; p && p->kind == NodeKind::ClassDecl; p = p->parent)
+              if (std::string own = declarationName(const_cast<Decl*>(p), *program.symbols); !own.empty())
+                container = container.empty() ? own : own + "::" + container;
+            if (std::string outer = namespaceName(p, *program.symbols); !outer.empty())
+              container = outer + "::" + container;
+          }
           // An out-of-line definition goes by its declaration.
           if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1 && program.global->declarationOf(static_cast<FunctionDecl*>(d)))
             continue;
@@ -6298,19 +6309,27 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
     Queries q{server, program, folder};
     bool records = text("format") == "jsonl";
     size_t limit = size_t(std::max<int64_t>(1, number("limit", tool == "find" || tool == "tests" ? 50 : tool == "body" ? 400 : 200)));
-    // The queries that walk the calls, and every answer as records: one of them for each name, with the request's rules.
+    // The queries that walk the calls, and every answer as records: one of them for each name, with the request's rules,
+    // which are read once (an assumption's names are looked up in the whole program).
+    std::optional<CallQueries> taken;
+    std::string takenWrong;
     auto calls = [&](std::string& wrong)
     {
-      CallQueries c(q);
-      c.asked.limit = limit;
-      c.asked.records = records;
-      c.asked.walks = tool != "references";
-      c.asked.reads = args["reads"].boolean;
-      c.asked.functions = args["functions"].boolean;
-      c.asked.effects = args["effects"].boolean;
-      c.asked.depth = number("depth", tool == "callees" ? 1 : -1);
-      c.take(args, wrong);
-      return c;
+      if (!taken)
+      {
+        CallQueries c(q);
+        c.asked.limit = limit;
+        c.asked.records = records;
+        c.asked.walks = tool != "references";
+        c.asked.reads = args["reads"].boolean;
+        c.asked.functions = args["functions"].boolean;
+        c.asked.effects = args["effects"].boolean;
+        c.asked.depth = number("depth", tool == "callees" ? 1 : -1);
+        c.take(args, takenWrong);
+        taken.emplace(std::move(c));
+      }
+      wrong = takenWrong;
+      return *taken;
     };
     if (tool == "reach" || tool == "graph" || tool == "changed")
     {

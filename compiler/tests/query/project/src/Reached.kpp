@@ -1,0 +1,144 @@
+// What a walk must not reach: a cast down to a reference makes no object, a function's value called in a template is the
+// one its instance was given, and a list assigned to a tuple runs that tuple's constructor.
+i32 buildersGone = 0;
+i32 receiptsGone = 0;
+
+class Robot
+{
+public:
+  virtual i32 weight() const { return 1; }
+};
+
+class BuilderRobot : public Robot
+{
+public:
+  ~BuilderRobot() { ++buildersGone; }
+
+  std::Vector<i32> packs;
+};
+
+bool noPacks(const Robot& robot) { return static_cast<const BuilderRobot&>(robot).packs.empty(); }
+
+struct Item
+{
+  std::String name;
+};
+
+struct Carton
+{
+  i32 grown() const { return this.size + 1; }
+
+  i32 size = 0;
+};
+
+void sortByName(std::Vector<Item>& items)
+{
+  std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.name < b.name; });
+}
+
+void sortBySize(std::Vector<Carton>& cartons)
+{
+  std::sort(cartons.begin(), cartons.end(), [](const Carton& a, const Carton& b) { return a.grown() < b.grown(); });
+}
+
+using Checked = explicit bool;
+
+class Receipt
+{
+public:
+  ~Receipt() { ++receiptsGone; }
+};
+
+void clampBoth(std::Tuple<Checked, Checked, i32>& result) { result = { Checked(true), Checked(false), 1 }; }
+void keepReceipt(std::Tuple<Receipt, Checked, i32>& kept) { kept = { Receipt(), Checked(true), 2 }; }
+
+// Two functions given to one template: each instance calls its own.
+bool byName(const Item& a, const Item& b) { return a.name < b.name; }
+bool bySize(const Carton& a, const Carton& b) { return a.grown() < b.grown(); }
+void sortNamed(std::Vector<Item>& items) { std::sort(items.begin(), items.end(), byName); }
+void sortSized(std::Vector<Carton>& cartons) { std::sort(cartons.begin(), cartons.end(), bySize); }
+
+// A class template that keeps what it is given: the instance of a std::Function has the lambdas given to that instance.
+template<class F>
+class AtEnd
+{
+public:
+  AtEnd(F action) : action(std::move(action)) {}
+  ~AtEnd() { this.action(); }
+
+  F action;
+};
+
+void endsCounted()
+{
+  AtEnd<std::Function<void()>> counted([] { ++receiptsGone; });
+  (void)counted;
+}
+
+void endsBuilt()
+{
+  AtEnd built([] { ++buildersGone; });
+  (void)built;
+}
+
+// A class template's copy written `= default` is its instance's.
+class Stamp
+{
+public:
+  Stamp() = default;
+  Stamp(const Stamp& other) : ink(other.ink) { ++receiptsGone; }
+
+  i32 ink = 0;
+};
+
+class Signet
+{
+public:
+  Signet() = default;
+  Signet(const Signet& other) : wax(other.wax) { ++buildersGone; }
+
+  i32 wax = 0;
+};
+
+template<class T>
+class Folder
+{
+public:
+  Folder() = default;
+  Folder(const Folder& other) = default;
+
+  T held;
+};
+
+void copyStamps(const Folder<Stamp>& from)
+{
+  Folder<Stamp> copy(from);
+  (void)copy;
+}
+
+void copySignets(const Folder<Signet>& from)
+{
+  Folder<Signet> copy(from);
+  (void)copy;
+}
+
+// A class of two bases: a call through the one the classes given say nothing of runs its override only when it is one of them.
+class Notified
+{
+public:
+  virtual void notify() {}
+};
+
+class Welder : public Robot, public Notified
+{
+public:
+  virtual void notify() override { ++buildersGone; }
+};
+
+class Painter : public Robot, public Notified
+{
+public:
+  virtual void notify() override { ++receiptsGone; }
+};
+
+void passNotice(Notified& notified) { notified.notify(); }

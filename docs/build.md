@@ -313,7 +313,8 @@ compiler/src/Project/ and projectlib/Project.kpp; tests/project.ps1 in run_tests
     assembly of a build" above);
   - `--set NAME=VALUE` gives a setting, and `--stop-server` stops
     the project's servers, every one whose arguments name a file of the project (a build with options of its own,
-    `--verbose` or another `--toolchain`, has a server of its own), and says which it stopped; `--verbose` shows
+    `--verbose` or another `--toolchain`, has a server of its own) and those that answer its code queries (`kpp query`,
+    `kpp --mcp`), and says which it stopped; `--verbose` shows
     kpp's report of each build (its phases' times), which a project's builds otherwise keep quiet; `--registry URL`
     takes registry libraries from a registry over HTTPS, `--registry DIR` from a store in a directory, and `--locked`
     makes a change of build.lock an error ("build.lock and the copies");

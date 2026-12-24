@@ -1,0 +1,5 @@
+# What a walk from Factory::run leaves out.
+Pass::*                          # a pattern
+Laboratory::transmit::lambda#1
+Laboratory::update -> Machine::stop
+Factory::run -> Machine::update = Laboratory

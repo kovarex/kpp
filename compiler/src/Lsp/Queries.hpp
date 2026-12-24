@@ -178,6 +178,8 @@ const std::vector<QueryTool>& queryTools()
       {"withoutLambdasPassedTo", "strings", same},
       {"cut", "strings", same},
       {"cutFile", "string", same},
+      {"cutCall", "strings", same},
+      {"typesAt", "strings", same},
       {"format", "string", "jsonl: a JSON object a line, every item", false, false, "text,jsonl"}}},
     {"callees",
      "What a function calls, without reading its code. "
@@ -195,7 +197,9 @@ const std::vector<QueryTool>& queryTools()
       {"lambdas", "boolean", "A lambda is a function of its own, with where it goes; calls of stored ones are followed"},
       {"withoutLambdasPassedTo", "strings", "Functions whose lambda arguments are left out (they run later)"},
       {"cut", "strings", "Functions not entered: names, patterns (*::getDump), or paths (src/Gui/)"},
-      {"cutFile", "string", "A file of them, one a line, # before a comment"},
+      {"cutFile", "string", "A file of them, one a line, # before a comment; a line with ` -> ` is a cutCall, with ` = ` too a typesAt"},
+      {"cutCall", "strings", "One caller's calls left out: `Inserter::update -> Entity::dump`, each side a name, a pattern or a path"},
+      {"typesAt", "strings", "One caller's virtual calls of a function run these classes' alone: `Inserter::update -> Entity::onMoved = Inserter,Loader`"},
       {"format", "string", "jsonl: a JSON object a line, every item", false, false, "text,jsonl"}}},
     {"path",
      "How one function reaches another, or that it cannot: whether update can end in save. "
@@ -209,7 +213,9 @@ const std::vector<QueryTool>& queryTools()
       {"lambdas", "boolean", same},
       {"withoutLambdasPassedTo", "strings", same},
       {"cut", "strings", same},
-      {"cutFile", "string", same}}},
+      {"cutFile", "string", same},
+      {"cutCall", "strings", same},
+      {"typesAt", "strings", same}}},
     {"reach",
      "Everything some functions can run, under what is known of the state and the objects: one walk from all of them. "
      "Each function once, with the call that reaches it first.",
@@ -228,6 +234,8 @@ const std::vector<QueryTool>& queryTools()
       {"withoutLambdasPassedTo", "strings", same},
       {"cut", "strings", same},
       {"cutFile", "string", same},
+      {"cutCall", "strings", same},
+      {"typesAt", "strings", same},
       {"format", "string", "jsonl: a JSON object a line, every item", false, false, "text,jsonl"}}},
     {"graph",
      "The calls, reads and writes of every function, for a script: the whole program at once instead of a query a function. "
@@ -290,6 +298,9 @@ struct Queries
   const KeptProgram& program;
   fs::path folder; // places are written from it
   BodyCut cut;     // body's
+  // The graph the request's walks read with, one for all its names: what it finds out of a function's code under the
+  // request's assumptions is found once.
+  std::shared_ptr<CallGraph> walkGraph;
 
   GlobalScope& global() const { return *this->program.global; }
 
