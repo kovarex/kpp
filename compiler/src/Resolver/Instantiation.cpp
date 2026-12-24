@@ -4921,16 +4921,25 @@ auto GlobalScope::Impl::initializerListOfElements(const BraceInitExpr* list) -> 
   if (!il || !list || list->args.empty() || !list->designators.empty())
     return nullptr;
   const Ty* element = nullptr;
+  auto isElement = [&](const Ty* t)
+  {
+    if (!t->isKnown() || t->kind == TyKind::Pack || types.isDependent(t))
+      return false;
+    t = types.unqualified(types.decay(types.stripRef(t)));
+    if (element && t != element)
+      return false;
+    element = t;
+    return true;
+  };
   for (const Expr* a : list->args)
   {
-    if (!a || a->kind == NodeKind::BraceInitExpr || !a->ty || !a->ty->isKnown() || a->ty->kind == TyKind::Pack || types.isDependent(a->ty))
+    if (!a || a->kind == NodeKind::BraceInitExpr || !a->ty)
       return nullptr;
-    const Ty* t = types.unqualified(types.decay(types.stripRef(a->ty)));
-    if (element && t != element)
+    // (each that an expansion stands for, `{args..., last}`: until 2026-12-23 such a list had no type here)
+    if (a->ty->kind == TyKind::Pack ? !std::all_of(a->ty->args.begin(), a->ty->args.end(), isElement) : !isElement(a->ty))
       return nullptr;
-    element = t;
   }
-  return types.classType(il, Span<const Ty*>{&element, 1});
+  return element ? types.classType(il, Span<const Ty*>{&element, 1}) : nullptr; // (`{args...}` of no element: no type)
 }
 
 auto GlobalScope::Impl::deduceAuto(const Ty* pattern, const Ty* init, const Expr* initExpr) -> const Ty*
@@ -6231,9 +6240,7 @@ auto GlobalScope::Impl::packDeducible(FunctionDecl* f, Decl* pack) -> bool
 
 auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, FormingNote* note) -> bool
 {
-  LocalStack own(f);
-  for (Decl* p : f->templateParams)
-    own.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  LocalStack own(f); // (each parameter once its default is made: below)
   std::vector<Decl*> defaulted; // (the parameters this call gives their defaults)
   std::vector<NamedType*> inDefaults; // (the qualified names those defaults write in template argument lists)
   std::vector<TemplateParamDecl*> writing; // (those whose default may not form though it has a type: writtenForms)
@@ -6247,19 +6254,24 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Formi
   for (Decl* d : f->templateParams)
   {
     auto* p = static_cast<TemplateParamDecl*>(d);
-    if (s.find(d) || !p->defaultArg || p->isPack)
-      continue;
-    TypeContext ctx = contextOf(f, own, &s);
-    const Ty* t = templateArgument(p->defaultArg, d, ctx, 0);
-    // (`class = EnableIfT<SameT<U, int>::value>` for a char names EnableIf<false>'s missing type: a substitution failure,
-    // until 2026-11-10 a candidate, so two such member templates were "ambiguous" and one alone was called)
-    if (!t || !t->isKnown() || namesMissingMember(t))
-      return false;
-    s.pairs.push_back({d, t});
-    defaulted.push_back(d);
-    qualifiedNamesInArguments(p->defaultArg, inDefaults);
-    if (writes(p, f) & WRITES_Forming)
-      writing.push_back(p);
+    if (!s.find(d) && p->defaultArg && !p->isPack)
+    {
+      TypeContext ctx = contextOf(f, own, &s);
+      const Ty* t = templateArgument(p->defaultArg, d, ctx, 0);
+      // (`class = EnableIfT<SameT<U, int>::value>` for a char names EnableIf<false>'s missing type: a substitution failure,
+      // until 2026-11-10 a candidate, so two such member templates were "ambiguous" and one alone was called)
+      if (!t || !t->isKnown() || namesMissingMember(t))
+        return false;
+      s.pairs.push_back({d, t});
+      defaulted.push_back(d);
+      qualifiedNamesInArguments(p->defaultArg, inDefaults);
+      if (writes(p, f) & WRITES_Forming)
+        writing.push_back(p);
+    }
+    // In scope from here on, its default before it ([basic.scope.pdecl] 10). Until 2026-12-23 every default saw all of the
+    // parameters, its own and the later ones without an argument yet, so that a walk of it took itself for the template's own:
+    // `bool B = requires(T t) { t.f(); }` was false for every T, silently, and `bool B = noexcept(T())` did not form.
+    own.push(p->name, d);
   }
   // A constant parameter's type under the arguments, a defaulted one's too, must form ([temp.deduct] 7, 8):
   // `EnableIfT<(sizeof(T) > 2), int> = 0` (or `typename EnableIf<...>::type = 0`) names no type for a char, so

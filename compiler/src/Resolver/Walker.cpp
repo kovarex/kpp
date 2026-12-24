@@ -4722,10 +4722,7 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
       if (l.found == Found::Local)
         if (const Ty* walked = locals.deducedTypeOf(d))
           return walked; // a lambda's parameter as this walk typed it
-      const Ty* t = declaredHere(d);
-      // A function parameter pack in the pattern of one element's expansion: that element.
-      if (static_cast<ParamDecl*>(d)->isPack && elementPacks && !elementPacks->empty() && t && t->kind == TyKind::Pack && elementIndex < t->args.size())
-        t = t->args[elementIndex];
+      const Ty* t = elementHere(d, declaredHere(d));
       if (l.found == Found::Local && static_cast<ParamDecl*>(d)->isPack && t && t->kind != TyKind::Pack && locals.holdsConstCopies(d))
         t = types.qualified(types.stripRef(t), true, types.stripRef(t)->isVolatile); // (the copy that a lambda holds of it)
       return impl.containsAuto(t) ? unknown(Why::Auto) : t;
@@ -25414,7 +25411,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         if (l.decl && (l.decl->kind == NodeKind::VariableDecl || l.decl->kind == NodeKind::ParamDecl) && !(l.decl->flags & DF_Typedef))
         {
           t->operandDecl = l.decl;
-          t->operandType = declaredHere(l.decl);
+          t->operandType = elementHere(l.decl, declaredHere(l.decl)); // (`((typeid(args) == typeid(i32)) && ...)`: each element's)
         }
         else
           t->operandType = typeOf(static_cast<Type*>(t->operand));

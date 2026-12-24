@@ -1032,7 +1032,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       }
       if (namePtr.empty())
       {
-        if (!staticTy || !staticTy->isKnown() || types.isDependent(staticTy))
+        if (!staticTy || !staticTy->isKnown() || staticTy->kind == TyKind::Pack || types.isDependent(staticTy))
           unsupported(e, "typeid of an unknown type (operand: " + std::string(t->operand ? nodeKindName(t->operand->kind) : "none") + ", " +
                              (staticTy ? types.toString(staticTy, &symbols) : std::string("no type")) + ")");
         namePtr = cStringConstant(types.toString(types.unqualified(staticTy), &symbols));

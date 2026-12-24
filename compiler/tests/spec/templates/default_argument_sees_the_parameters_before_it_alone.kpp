@@ -1,0 +1,48 @@
+// spec: [basic.scope.pdecl] 10: a template parameter's name is in scope after its own default argument, so a function template's default sees the parameters before it and an outer entity that a later parameter has the name of; a requires-expression or a noexcept in one is decided for the arguments of the parameters before it; clang's output
+// found by reading: until 2026-12-23 every default saw all parameters: `bool B = requires(T t) { t.f(); }` was false for every T, silently, and `bool B = noexcept(T())` did not form
+struct Quiet
+{
+  Quiet() noexcept {}
+  void act() {}
+};
+
+struct Loud
+{
+  Loud() {}
+  i32 count = 3;
+};
+
+template<typename T, bool B = requires(T t) { t.act(); }> bool acts(T) { return B; }
+template<typename T, bool B = noexcept(T())> bool quiet(T) { return B; }
+template<typename T, bool B = noexcept(T()), i32 N = B ? 8 : 9> i32 named() { return N; }
+template<typename T, i32 N = requires { T().count; } ? 1 : 2, i32 M = requires(T t) { t.act(); } ? N * 10 + 1 : N * 10 + 2> i32 chosen(T) { return M; }
+template<typename T, typename U = std::Conditional<noexcept(T()), i8, i64>> i32 sized(T) { return i32(sizeof(U)); }
+template<typename T, typename... Rest, bool B = (requires(Rest r) { r.act(); } && ...)> bool rest(T, Rest...) { return B; }
+
+constexpr i32 Count = 7;
+template<i32 First = Count, i32 Count = 3> i32 outer() { return First * 10 + Count; }
+
+struct Holder
+{
+  template<typename T, bool B = noexcept(T())> bool member(T) const { return B; }
+  template<typename T, bool B = requires(T t) { t.act(); }> static bool shared(T) { return B; }
+};
+
+template<typename H>
+struct Around
+{
+  template<typename T, bool B = noexcept(T()) && noexcept(H())> bool both(T) const { return B; }
+};
+
+i32 main()
+{
+  std::println(acts(Quiet()), " ", acts(Loud()), " ", acts(5));
+  std::println(quiet(Quiet()), " ", quiet(Loud()), " ", quiet(5));
+  std::println(named<Quiet>(), " ", named<Loud>(), " ", chosen(Quiet()), " ", chosen(Loud()));
+  std::println(sized(Quiet()), " ", sized(Loud()), " ", rest(1, Quiet(), Quiet()), " ", rest(1, Quiet(), Loud()));
+  std::println(outer(), " ", outer<2>(), " ", outer<2, 4>());
+  Holder h;
+  std::println(h.member(Quiet()), " ", h.member(Loud()), " ", Holder::shared(Quiet()), " ", Holder::shared(Loud()));
+  std::println(Around<Quiet>().both(Quiet()), " ", Around<Loud>().both(Quiet()), " ", Around<Quiet>().both(Loud()));
+  return 0;
+}

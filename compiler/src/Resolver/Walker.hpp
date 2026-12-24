@@ -1233,6 +1233,14 @@
     };
     // The type of the variable or parameter d where the walk names it.
     const Ty* declaredHere(Decl* d) { return impl.declaredTypeOf(d, locals.substOf(d, activeSubst), 0); }
+    // t, the type of the variable or parameter d as the walk has it: of a function's parameter pack that the pattern of one
+    // element's expansion names, that element's.
+    const Ty* elementHere(const Decl* d, const Ty* t) const
+    {
+      const bool element = d->kind == NodeKind::ParamDecl && static_cast<const ParamDecl*>(d)->isPack && elementPacks && !elementPacks->empty() && t &&
+                           t->kind == TyKind::Pack && elementIndex < t->args.size();
+      return element ? t->args[elementIndex] : t;
+    }
     // Walks the pattern of an expansion in a type (`Tuple<View<Ts>...>`), in an instance for each element of its packs.
     void walkExpansionPattern(Node* pattern);
     // Whether a pattern names a pack to expand, a function's (`args`) or a template's (`sizeof(Ts)`), in this instance.

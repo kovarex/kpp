@@ -87,6 +87,13 @@ auto codegen::Emitter::packsIn(Node* n, std::vector<Decl*>& out, int depth) -> v
 {
   if (!n || depth > maxExpressionNesting)
     return;
+  auto inArguments = [&](const QualifiedName& name)
+  {
+    packsIn(name.typeQualifier, out, depth + 1);
+    for (const NamePart& part : name.parts)
+      for (Node* a : part.templateArgs)
+        packsIn(a, out, depth + 1);
+  };
   switch (n->kind)
   {
     case NodeKind::NameExpr:
@@ -94,6 +101,8 @@ auto codegen::Emitter::packsIn(Node* n, std::vector<Decl*>& out, int depth) -> v
       Decl* d = static_cast<NameExpr*>(n)->resolved;
       if (d && packLocals.count(d) && std::find(out.begin(), out.end(), d) == out.end())
         out.push_back(d);
+      // (`(size<decltype(args)>() + ...)`: until 2026-12-23 a type that names a pack counted for none)
+      inArguments(static_cast<NameExpr*>(n)->name);
       return;
     }
     case NodeKind::ParenExpr: packsIn(static_cast<ParenExpr*>(n)->inner, out, depth + 1); return;
@@ -103,9 +112,18 @@ auto codegen::Emitter::packsIn(Node* n, std::vector<Decl*>& out, int depth) -> v
         return;
       packsIn(static_cast<UnaryExpr*>(n)->operand, out, depth + 1);
       return;
-    case NodeKind::CastExpr: packsIn(static_cast<CastExpr*>(n)->operand, out, depth + 1); return;
-    case NodeKind::NamedCastExpr: packsIn(static_cast<NamedCastExpr*>(n)->operand, out, depth + 1); return;
-    case NodeKind::MemberExpr: packsIn(static_cast<MemberExpr*>(n)->base, out, depth + 1); return;
+    case NodeKind::CastExpr:
+      packsIn(static_cast<CastExpr*>(n)->operand, out, depth + 1);
+      packsIn(static_cast<CastExpr*>(n)->type, out, depth + 1);
+      return;
+    case NodeKind::NamedCastExpr:
+      packsIn(static_cast<NamedCastExpr*>(n)->operand, out, depth + 1);
+      packsIn(static_cast<NamedCastExpr*>(n)->type, out, depth + 1);
+      return;
+    case NodeKind::MemberExpr:
+      packsIn(static_cast<MemberExpr*>(n)->base, out, depth + 1);
+      inArguments(static_cast<MemberExpr*>(n)->member);
+      return;
     case NodeKind::BinaryExpr:
       packsIn(static_cast<BinaryExpr*>(n)->lhs, out, depth + 1);
       packsIn(static_cast<BinaryExpr*>(n)->rhs, out, depth + 1);
@@ -129,6 +147,7 @@ auto codegen::Emitter::packsIn(Node* n, std::vector<Decl*>& out, int depth) -> v
     case NodeKind::FunctionalCastExpr:
       for (Expr* a : static_cast<FunctionalCastExpr*>(n)->args)
         packsIn(a, out, depth + 1);
+      packsIn(static_cast<FunctionalCastExpr*>(n)->type, out, depth + 1);
       return;
     case NodeKind::BraceInitExpr: // (`Box{args}`)
       for (Expr* a : static_cast<BraceInitExpr*>(n)->args)
@@ -162,12 +181,7 @@ auto codegen::Emitter::packsIn(Node* n, std::vector<Decl*>& out, int depth) -> v
       if (s->isPack)
         return;
       packsIn(s->operand, out, depth + 1);
-      if (s->type && s->type->kind == NodeKind::NamedType && static_cast<NamedType*>(s->type)->name.parts.size() == 1)
-      {
-        Decl* d = static_cast<NamedType*>(s->type)->resolved;
-        if (d && packLocals.count(d) && std::find(out.begin(), out.end(), d) == out.end())
-          out.push_back(d);
-      }
+      packsIn(s->type, out, depth + 1);
       return;
     }
     // Those that any other expression names in what it holds, as Walker::packParamIn finds them: `(delete args, ...)`,
