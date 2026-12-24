@@ -288,6 +288,19 @@ auto GlobalScope::Impl::instantiatedBy(ExplicitInstantiationDecl* d, const TypeC
   return out;
 }
 
+auto GlobalScope::Impl::foundInjectedClass(const Lookup& l) -> bool
+{
+  if (l.found == Found::No || !l.decl || l.decl->kind != NodeKind::ClassDecl || l.injectedAlso || l.twiceIn)
+    return false;
+  return l.injectedOf || (l.found == Found::Member && l.foundIn && l.foundIn->owner == l.decl && !effectiveParams(l.decl).empty());
+}
+
+auto GlobalScope::Impl::injectedClassIn(const Ty* of, const Lookup& l, int depth) -> const Ty*
+{
+  Scope* cls = foundInjectedClass(l) && depth <= maxNestedLevels ? classScopeOf(of) : nullptr;
+  return cls ? instantiationOfBase(types.unqualified(types.stripRef(of)), cls, l.injectedOf ? l.injectedOf : l.foundIn, depth + 1) : nullptr;
+}
+
 auto GlobalScope::Impl::memberTypeOf(const Ty* t, uint32_t symbol, int depth) -> const Ty*
 {
   Scope* inside = classScopeOf(t);
@@ -298,6 +311,8 @@ auto GlobalScope::Impl::memberTypeOf(const Ty* t, uint32_t symbol, int depth) ->
   lookupThroughBaseInstances(t, symbol, inner, depth + 1); // (in the specialisation a base instance is)
   if (inner.found != Found::No && inner.decl)
   {
+    if (const Ty* base = injectedClassIn(t, inner, depth + 1))
+      return base;
     Subst s2 = memberSubst(t, inner.foundIn, depth + 1); // a member of a base: that base's arguments
     TypeContext c2{inside, nullptr, &s2};
     NamePart part{};
@@ -345,6 +360,8 @@ auto GlobalScope::Impl::typeNamedInClass(const Ty* t, const NamePart& part, cons
               (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef));
   if (!type)
     return nullptr;
+  if (const Ty* base = part.hasTemplateArgs ? nullptr : injectedClassIn(t, l, depth + 1))
+    return base;
   Subst under = memberSubst(t, l.foundIn, depth + 1);
   NamePart named{};
   named.symbol = part.symbol;
@@ -3620,6 +3637,33 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       }
       if (!l.decl)
         return types.unknown();
+      if ((n->name.parts.size() > 1 || n->name.typeQualifier) && !n->name.last().hasTemplateArgs && foundInjectedClass(l))
+      {
+        // `using super_type = MapParams::Common;` in `struct MapParams : Common<K, Policy<D>>`, `typename T::Common`,
+        // `Outside<i32>::Common`: a base by its injected class name, through the class derived from it: the instance the
+        // qualifier's class derives from, whatever class this code is in. Until 2026-12-22 the template's own parameters,
+        // Common<K, P>, so that a member type through it was unknown (abseil's btree_map: `super_type::slot_type`), and in a
+        // class with a base of the template that base, silently: spec
+        // templates/base_named_through_the_class_derived_from_it_is_that_class_s_instance.
+        const Ty* qualifier = nullptr;
+        qualifierSubst(n->name, ctx, depth, l.foundIn, &qualifier);
+        qualifier = qualifier ? types.unqualified(types.stripRef(qualifier)) : nullptr;
+        if (qualifier && qualifier->kind == TyKind::DependentMember)
+          return types.dependentMember(qualifier, n->name.last().symbol);
+        if (qualifier && qualifier->kind == TyKind::Class && qualifier->decl)
+        {
+          if (!types.isDependent(qualifier))
+          {
+            if (const Ty* base = memberTypeOf(qualifier, n->name.last().symbol, depth + 1))
+              return base;
+          }
+          else if ((qualifier->decl->attributes & ATTR_Specialized) && !(qualifier->decl->flags & DF_Specialization) &&
+                   qualifier != selfType(qualifier->decl) && !partialSpecializationSelf(qualifier, depth + 1))
+            return types.dependentMember(qualifier, n->name.last().symbol); // (whichever class the arguments pick)
+          else if (const Ty* base = injectedClassIn(qualifier, l, depth + 1))
+            return base;
+        }
+      }
       if ((n->name.parts.size() > 1 || n->name.typeQualifier) &&
           (l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef)) ||
            (l.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(l.decl)->isEnum) ||

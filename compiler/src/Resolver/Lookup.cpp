@@ -4110,7 +4110,8 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       // so that its bases are the ones Outer<false>'s arguments pick. Until 2026-12-02 no class, and a member found in a base
       // was the static lookup's: the primary's, where the base is a member template of a class with a specialization
       // (`struct Picked : SelectIfImpl<C>::template Apply<T1, T2> {};`), silently.
-      if (currentTy && currentTy->kind == TyKind::Class && step.foundIn != step.scope)
+      // (And `Outside<i32>::Common::kind`, a base by its injected class name: the instance Outside<i32> derives from.)
+      if (currentTy && currentTy->kind == TyKind::Class)
         if (const Ty* t = memberTypeOf(currentTy, part.symbol, depth + 1);
             t && t->kind == TyKind::Class && !types.isDependent(t) && classScopeOf(t) == step.scope)
           stepTy = t;
