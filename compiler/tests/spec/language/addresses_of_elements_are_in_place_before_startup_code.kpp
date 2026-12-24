@@ -1,0 +1,89 @@
+// spec: the address of an array's element whose index is a constant expression of any form, and a pointer or reference to a type alike but for the const of its levels, are constants, C++ [expr.const] 13, [conv.qual], [basic.start.static] 2
+// found by a comparison of Blender's variables in both builds (its tables' ends, `&items[ARRAY_SIZE(items)]`, were made at startup)
+struct Kind
+{
+  i32 id;
+  i32 marks[3];
+};
+
+struct Early
+{
+  Early();
+  i32 passes = 0;
+};
+Early early;
+
+template<typename T, usize N>
+constexpr usize count(const T (&)[N]) { return N; }
+constexpr usize two() { return 2; }
+
+const i32 numbers[] = {1, 2, 3};
+const Kind kinds[] = {{1, {1, 2, 3}}, {2, {4, 5, 6}}};
+Kind loose[] = {{3, {1, 2, 3}}, {4, {4, 5, 6}}};
+i32 grid[2][3] = {{1, 2, 3}, {4, 5, 6}};
+constexpr std::Array<Kind, 2> box = {Kind{5, {1, 2, 3}}, Kind{6, {4, 5, 6}}};
+char letters[4] = {'a', 'b', 'c', 0};
+char* words[2] = {letters, letters + 1};
+
+// An element whose index has a call, a cast by the type's name or a sizeof, the one past the end, a part of one.
+const Kind* end = &kinds[count(kinds)];
+const Kind* last = &kinds[count(kinds) - 1];
+const i32* id = &kinds[count(kinds) - 1].id;
+const i32* mark = &kinds[usize(1)].marks[count(numbers) - 1];
+i32* looseMark = &loose[count(loose) - 1].marks[two()];
+i32* cell = &grid[count(grid) - 1][usize(2)];
+i32* row = grid[count(grid) - 1];
+i32 (*wholeRow)[3] = &grid[sizeof(i16) - 1];
+const Kind* boxed = &box[box.size() - 1];
+const Kind* boxedByNumber = &box[1];
+const Kind& lastKind = kinds[count(kinds) - 1];
+const i32& looseId = loose[count(loose) - 1].id;
+
+// Pointers and references to a type alike but for the const of its levels.
+const char* const* allWords = words;
+const char* const* lastWord = &words[1];
+const char* const (&boundWords)[2] = words;
+const i32 (*constRows)[3] = grid;
+const i32 (*constRow)[3] = &grid[1];
+const i32 (&boundRow)[3] = grid[1];
+
+// And in constants.
+constexpr const i32* third = &numbers[usize(2)];
+constexpr const i32* thirdByCall = &numbers[two()];
+constexpr const i32* thirdBySize = &numbers[sizeof(i32) - 2];
+constexpr i32* looseCell = &grid[two() - 1][two()];
+constexpr const i32 (*rows)[3] = grid;
+constexpr const char* const* everyWord = words;
+constexpr const Kind* boxedKind = &box[two() - 1];
+static_assert(third == thirdByCall && third == thirdBySize && third == numbers + 2);
+static_assert(looseCell == &grid[1][2] && boxedKind->id == 6);
+
+Early::Early()
+{
+  this.passes += end == kinds + 2;
+  this.passes += last == kinds + 1;
+  this.passes += id == &kinds[1].id;
+  this.passes += mark == &kinds[1].marks[2];
+  this.passes += looseMark == &loose[1].marks[2];
+  this.passes += cell == &grid[1][2];
+  this.passes += row == &grid[1][0];
+  this.passes += wholeRow == grid + 1;
+  this.passes += boxed != nullptr && boxed == boxedByNumber;
+  this.passes += &lastKind == kinds + 1;
+  this.passes += &looseId == &loose[1].id;
+  this.passes += allWords == words;
+  this.passes += lastWord == words + 1;
+  this.passes += boundWords == words;
+  this.passes += constRows == grid;
+  this.passes += constRow == grid + 1;
+  this.passes += &boundRow == &grid[1];
+}
+
+i32 main()
+{
+  std::println(early.passes, " of 17 in place before the first constructor ran");
+  std::println(last->id, " ", *id, " ", *mark, " ", *looseMark, " ", *cell, " ", row[1], " ", (*wholeRow)[0], " ", boxed->id, " ", boxedByNumber->marks[0]);
+  std::println(lastKind.id, " ", looseId, " ", allWords[1], " ", *lastWord, " ", boundWords[0], " ", constRows[1][1], " ", (*constRow)[2], " ", boundRow[0]);
+  std::println(*third, " ", *looseCell, " ", rows[0][1], " ", everyWord[0], " ", boxedKind->marks[2]);
+  return 0;
+}
