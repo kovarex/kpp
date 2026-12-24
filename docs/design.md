@@ -1789,9 +1789,11 @@ name-checked, so it may name what only the other configuration declares.
   namespace-scope one alike, so it is the enclosing scope's (a later group's use sees it, an object lives to the end of
   its block, a member is in the layout where the configuration has it); one declaration in each that differs only in
   its initializer as one choosing, `static constexpr u32 ITERATIONS = config::debug ? 16 : 128;`; and the statements
-  between as `if constexpr (config::debug) { ... }` blocks, in order. Comments alone, no code in either text, of one
-  configuration or the same in both (white space aside), are the comment, once, in no block; comments that differ keep
-  their conditions. A macro's use as a statement is `if constexpr (config::debug) { debug; } else { release; }`. A
+  between as `if constexpr (config::debug) { ... }` blocks, in order. A declaration ends at its `;` or at the `}` of its
+  body; the braces of its value are inside it (`int more = Pair{n, 7}.second;`, a lambda's). Comments alone, no code in
+  either text, of one configuration or the same in both (white space aside), are the comment, once, in no block;
+  comments that differ keep their conditions. A macro's use as a statement is `if constexpr (config::debug) { debug; }
+  else { release; }`; one that is nothing in both, as the statement of an `if`, an `else` or a loop, is `{}`. A
   difference anywhere else is reported, never chosen silently.
 - A group whose debug text is its release text with asserts (`(lua_assert(c), (e))` in debug and `(e)` in release) is
   written as the debug one: kpp's assert is the configuration's own (nothing, its expression unchecked, where
@@ -2758,6 +2760,9 @@ by one, again at every upstream update.
   Constants in it keep their names, and so do system headers' macros. A use whose text has a count (`__COUNTER__`) or
   makes a name of its line's number stays, and so does a statement that the parse reads neither way: a parse error,
   converted word by word.
+- An assert where an expression stands, in a comma expression, a conditional or a for's step, a macro's or the file's
+  own (`(assert(i < n), v[i])`), is written as a lambda that asserts, called there: `(([&] { assert(i < n); }()), v[i])`,
+  since kpp's assert is a statement.
 - The conversion's last pass over each output file's text drops every `static` at namespace scope the conversion left
   (one a macro's use writes, one in a declaration the C++ parse did not read, one in a named namespace or a header),
   which kpp refuses: the name stays global, and the report counts them.
