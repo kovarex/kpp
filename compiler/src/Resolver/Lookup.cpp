@@ -2372,8 +2372,11 @@ auto GlobalScope::Impl::hiddenFriends(const Ty* t, uint32_t symbol, std::vector<
   // [basic.lookup.argdep] 3), with the instance's arguments.
   auto enclosing = [&](const Decl* member)
   {
+    // (Until 2026-12-22 the class was made of the member's arguments as they stand: for `enum { Sizes = sizeof...(Is) };` in
+    // `struct Layout<std::Tuple<Ts...>, std::IndexSequence<Is...>>` a Layout whose first pack held every argument, an instance
+    // of nothing the program names, whose static assertions could not be evaluated: abseil's layout.h.)
     if (member && member->parent && member->parent->kind == NodeKind::ClassDecl && !types.isDependent(t))
-      hiddenFriends(types.classType(member->parent, t->args), symbol, out, depth + 1, visited);
+      hiddenFriends(enclosingInstance(t, depth + 1), symbol, out, depth + 1, visited);
   };
   if (t && t->kind == TyKind::Enum && t->decl)
   {

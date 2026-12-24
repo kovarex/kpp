@@ -1,0 +1,153 @@
+// spec: a hidden friend of the class template around a member template is the one of the instance around, for each of the member template's instances: `Table<i32>`'s for a `Table<i32>::Iterator<false>` and an `Iterator<true>`, one function with its static variables ([basic.lookup.argdep] 3); also around a member template with a pack, of a class that is no template, of an explicit and of a partial specialization
+// found by Blender's conversion (tsl::robin_map, which OpenImageIO uses). Until 2026-12-24 the class around was made of all arguments of the member template's instance, a `Table<i32, false>` and a `Table<i32, true>`, which the program does not have: each had a `ticket` with a variable of its own, silently ("103 104 203"), `cells(last)` found a friend of a Row that no Cell converts to, and the declarations of such a class were checked: "Table::Wide is private, named in Table::Kept".
+extern "C" i32 printf(const char* format, ...);
+
+template<typename T, bool Large>
+struct Entry
+{
+  static constexpr i32 Bytes = Large ? i32(sizeof(T)) * 2 : i32(sizeof(T));
+};
+
+struct Place
+{
+  i32 at;
+};
+
+template<typename T>
+class Table
+{
+  static constexpr bool Wide = true;
+  using Kept = Entry<T, This::Wide>;
+
+public:
+  template<bool Const>
+  class Iterator
+  {
+  public:
+    Iterator(i32 start) : at(start) {}
+    implicit operator Place() const { return Place{this.at}; }
+    friend bool same(const Iterator& a, const Iterator& b) { return a.at == b.at; }
+    friend i32 bytes(const Iterator& i) { return i.at * Kept::Bytes; }
+
+  private:
+    i32 at;
+  };
+
+  friend i32 ticket(const Place& p)
+  {
+    static i32 given = 0;
+    given += 1;
+    return given * 100 + p.at;
+  }
+};
+
+template<typename... Ts>
+struct Layout
+{
+  template<i32 N, typename... Us>
+  struct Row
+  {
+    i32 at;
+    template<bool Last>
+    struct Cell
+    {
+      i32 at;
+      implicit operator Row() const { return Row{this.at}; }
+    };
+    friend i32 cells(const Row& r)
+    {
+      static i32 asked = 0;
+      asked += 1;
+      return asked * 1000 + r.at * 100 + N * 10 + i32(sizeof...(Us));
+    }
+  };
+  friend i32 columns(const Row<2, i8>& r)
+  {
+    static i32 asked = 0;
+    asked += 1;
+    return asked * 1000 + r.at * 10 + i32(sizeof...(Ts));
+  }
+};
+
+struct Plain
+{
+  template<typename U>
+  struct Held
+  {
+    U value;
+    implicit operator Place() const { return Place{i32(this.value)}; }
+  };
+  friend i32 counted(const Place& p)
+  {
+    static i32 calls = 0;
+    calls += 1;
+    return calls * 100 + p.at;
+  }
+};
+
+template<typename T>
+struct Box
+{
+  template<typename U>
+  struct Lid
+  {
+    U value;
+  };
+};
+
+template<>
+struct Box<i8>
+{
+  template<typename U>
+  struct Lid
+  {
+    U value;
+    implicit operator Place() const { return Place{i32(this.value)}; }
+  };
+  friend i32 opened(const Place& p)
+  {
+    static i32 times = 0;
+    times += 1;
+    return times * 100 + p.at;
+  }
+};
+
+template<typename T>
+struct Box<T*>
+{
+  template<typename U>
+  struct Lid
+  {
+    U value;
+    implicit operator Place() const { return Place{i32(this.value)}; }
+  };
+  friend i32 lifted(const Place& p)
+  {
+    static i32 times = 0;
+    times += i32(sizeof(T));
+    return times * 100 + p.at;
+  }
+};
+
+i32 main()
+{
+  Table<i32>::Iterator<false> a(3);
+  Table<i32>::Iterator<true> b(4);
+  printf("%d %d %d\n", same(a, a), bytes(a), bytes(b));
+  const i32 first = ticket(a), second = ticket(b), third = ticket(a);
+  printf("%d %d %d\n", first, second, third);
+  Layout<i32, i64, u8>::Row<2, i8> row{5};
+  Layout<i32, i64, u8>::Row<2, i8>::Cell<true> last{6};
+  Layout<i32, i64, u8>::Row<2, i8>::Cell<false> cell{7};
+  const i32 whole = cells(row), end = cells(last), middle = cells(cell);
+  printf("%d %d %d\n", whole, end, middle);
+  const i32 once = columns(row), twice = columns(row);
+  printf("%d %d\n", once, twice);
+  const i32 one = counted(Plain::Held<i8>{1}), two = counted(Plain::Held<i64>{2});
+  printf("%d %d\n", one, two);
+  const i32 open = opened(Box<i8>::Lid<i8>{1}), wide = opened(Box<i8>::Lid<i64>{2});
+  printf("%d %d\n", open, wide);
+  const i32 up = lifted(Box<i16*>::Lid<i8>{1}), higher = lifted(Box<i16*>::Lid<i64>{2});
+  printf("%d %d\n", up, higher);
+  return 0;
+}
