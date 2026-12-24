@@ -1150,8 +1150,11 @@ static NameKeyMap<std::string> definedNames(const Shared& sh)
 // definition's recorded layouts), names one of its tables (a constructor stores the vtable's address, a constant object
 // holds it), or is the layout of a class that holds it (a base, a member). Otherwise the class's member functions and its
 // tables would keep each other: the functions named by the tables, the layout used by the functions.
+// failed: the instances whose emission failed, each reached or not as the others; failedAsks: what functions asked for (each: by, name),
+// as the text of one whose emission failed would have named it: a use by the program, or by the instance that it is.
 static std::vector<std::string> unreachedOnDemand(Shared& sh, unsigned threads, bool moduleTexts, const std::vector<const Ty*>& asked = {},
-                                                  std::vector<const Ty*>* unusedAsked = nullptr, const std::vector<std::string>& failed = {})
+                                                  std::vector<const Ty*>* unusedAsked = nullptr, const std::vector<std::string>& failed = {},
+                                                  const std::vector<std::pair<std::string, std::string>>& failedAsks = {})
 {
   // Those that have a definition: each module's found on the threads (Shared::requested is asked of every definition's name,
   // the game's 265,000), each with its name's hash, then numbered in the modules' order.
@@ -1355,6 +1358,8 @@ static std::vector<std::string> unreachedOnDemand(Shared& sh, unsigned threads, 
   onThreads(workers, scanTexts);
   for (const Shared::Startup& s : sh.startups)
     note(found[0], none, s.function);
+  for (const auto& [by, name] : failedAsks)
+    note(found[0], numberOf(by), name);
   if (!layouts.empty())
   {
     // An asked layout's own uses: the functions its vtables name; and what holds it, a class laid out (one asked about
@@ -6087,7 +6092,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   std::set<std::string> globalsUnnamed;     // (those of Shared::globalsGone that this build found named by no text)
   std::vector<std::string> startupsUnnamed; // (the functions that build or destroy one that no other text names: the next rebuild drops them)
   if (!lost.empty() || sh.onDemandUnchecked || !lostLayouts.empty() || !sh.helpersUnchecked.empty() || !lostGlobals.empty() ||
-      !sh.globalsUnchecked.empty())
+      !sh.globalsUnchecked.empty() || !erroredInstances.empty())
   {
     auto named = [&](std::string_view name)
     {
@@ -6386,11 +6391,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     unreachedNow.insert(unreachedNow.end(), startupsUnnamed.begin(), startupsUnnamed.end());
     // An instance whose emission failed is no error of the program once no text reaches it: the edit took its last naming
     // away (main's call takes an overload added since, or fails before it now), and a build from scratch does not make it. A
-    // build with errors asks it of the instances whose emission failed that no program function asked for now, when a naming
-    // was lost, and runs codegen in full when one is not reached (the texts of the functions that failed are missing: one they
-    // would name is not reached either, and codegen in full gives its error). Until 2026-12-13 the server's build failed with
-    // the error of an instance nothing used, and gave an instance's errors that a build from scratch, whose main fails before
-    // asking for it, does not.
+    // build with errors asks it of the instances whose emission failed that no program function asked for now, and runs codegen
+    // in full when one is not reached (the functions that failed have no text, and were all emitted again: what they asked for
+    // counts as what it would name). Until 2026-12-13 the server's build failed with the error of an instance nothing used, and
+    // gave an instance's errors that a build from scratch, whose main fails before asking for it, does not. Until 2026-12-24 it
+    // asked only when a function that has a definition had lost a naming, which an instance that failed has none of:
+    // `total(Bad())` made `total(Good())`, the error in total's body, went on failing the build
+    // (kpp/server_error_in_an_instance_goes_when_its_call_is_corrected).
     if (failing)
     {
       NameKeySet askedByProgram;
@@ -6404,12 +6411,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
             failedInstances.push_back(name);
       std::sort(failedInstances.begin(), failedInstances.end());
       failedInstances.erase(std::unique(failedInstances.begin(), failedInstances.end()), failedInstances.end());
-      bool namingLost = !candidates.empty() || std::any_of(failedInstances.begin(), failedInstances.end(), [&](const std::string& name)
-      {
-        return lost.count(name) != 0;
-      });
-      if (!failedInstances.empty() && namingLost)
-        for (const std::string& name : unreachedOnDemand(sh, session.threads, false, {}, nullptr, failedInstances))
+      std::vector<const Ty*> unusedLayouts; // (a virtual function of a class instance that nothing uses now: its tables alone name it)
+      if (!failedInstances.empty())
+        for (const std::string& name : unreachedOnDemand(sh, session.threads, false, std::vector<const Ty*>(lostLayouts.begin(), lostLayouts.end()),
+                                                         &unusedLayouts, failedInstances, askedNow))
           if (std::binary_search(failedInstances.begin(), failedInstances.end(), name))
           {
             out.declined = "the instance with an error " + name + " is one no text reaches now";

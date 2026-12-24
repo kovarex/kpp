@@ -1,0 +1,242 @@
+// spec: an edit elsewhere while two instances have an error, one of which asks for the other through a third that has none, generates the edited function's code alone in a compile server's build: an instance that failed has no text, and what it asked for counts as what its text would name.
+//--- step: two templates, a third between them
+i32 main()
+{
+  std::println("", used(), " ", other());
+  return 0;
+}
+// expect: 36 5
+//--- file: items.kpp
+struct Good
+{
+  i32 value = 3;
+
+  i32 level() const { return this.value; }
+};
+struct Bad
+{
+  i32 value = 4;
+};
+//--- file: other.kpp
+i32 other() { return 5; }
+//--- file: total.kpp
+template<typename T>
+i32 inner(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+template<typename T>
+i32 middle(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += inner(t);
+  return sum;
+}
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = middle(t);
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+//--- file: used.kpp
+i32 used() { return total(Good()); }
+//--- step: an argument that both bodies cannot take
+i32 main()
+{
+  std::println("", used(), " ", other());
+  return 0;
+}
+// error: total.kpp:6: error: Bad has no member 'level' (in T = Bad)
+// error: total.kpp:22: error: Bad has no member 'level' (in T = Bad)
+// log: the session kept across 2 error(s)
+//--- file: items.kpp
+struct Good
+{
+  i32 value = 3;
+
+  i32 level() const { return this.value; }
+};
+struct Bad
+{
+  i32 value = 4;
+};
+//--- file: other.kpp
+i32 other() { return 5; }
+//--- file: total.kpp
+template<typename T>
+i32 inner(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+template<typename T>
+i32 middle(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += inner(t);
+  return sum;
+}
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = middle(t);
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+//--- file: used.kpp
+i32 used() { return total(Bad()); }
+//--- step: another function edited: the errors stay, and the other code as it is
+i32 main()
+{
+  std::println("", used(), " ", other());
+  return 0;
+}
+// error: total.kpp:6: error: Bad has no member 'level' (in T = Bad)
+// error: total.kpp:22: error: Bad has no member 'level' (in T = Bad)
+// log: the session kept across 2 error(s)
+//--- file: items.kpp
+struct Good
+{
+  i32 value = 3;
+
+  i32 level() const { return this.value; }
+};
+struct Bad
+{
+  i32 value = 4;
+};
+//--- file: other.kpp
+i32 other() { return 6; }
+//--- file: total.kpp
+template<typename T>
+i32 inner(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+template<typename T>
+i32 middle(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += inner(t);
+  return sum;
+}
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = middle(t);
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+//--- file: used.kpp
+i32 used() { return total(Bad()); }
+//--- step: and once more
+i32 main()
+{
+  std::println("", used(), " ", other());
+  return 0;
+}
+// error: total.kpp:6: error: Bad has no member 'level' (in T = Bad)
+// error: total.kpp:22: error: Bad has no member 'level' (in T = Bad)
+// log: the session kept across 2 error(s)
+//--- file: items.kpp
+struct Good
+{
+  i32 value = 3;
+
+  i32 level() const { return this.value; }
+};
+struct Bad
+{
+  i32 value = 4;
+};
+//--- file: other.kpp
+i32 other() { return 7; }
+//--- file: total.kpp
+template<typename T>
+i32 inner(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+template<typename T>
+i32 middle(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += inner(t);
+  return sum;
+}
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = middle(t);
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+//--- file: used.kpp
+i32 used() { return total(Bad()); }
+//--- step: the call corrected
+i32 main()
+{
+  std::println("", used(), " ", other());
+  return 0;
+}
+// expect: 36 7
+//--- file: items.kpp
+struct Good
+{
+  i32 value = 3;
+
+  i32 level() const { return this.value; }
+};
+struct Bad
+{
+  i32 value = 4;
+};
+//--- file: other.kpp
+i32 other() { return 7; }
+//--- file: total.kpp
+template<typename T>
+i32 inner(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+template<typename T>
+i32 middle(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += inner(t);
+  return sum;
+}
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = middle(t);
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+//--- file: used.kpp
+i32 used() { return total(Good()); }

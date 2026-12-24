@@ -1,0 +1,249 @@
+// spec: an error in the body of a function template's instance goes once the call that asked for the instance is corrected (`total(Bad())` made `total(Good())`) or taken out, in a compile server's build as in one from scratch; it stays while another call has the instance. Until 2026-12-24 a server went on giving it where the template itself had not been edited, and refused a program that a build from scratch takes.
+//--- step: two calls of a template
+i32 main()
+{
+  std::println("", used(), " ", also());
+  return 0;
+}
+// expect: 9 10
+//--- file: also.kpp
+i32 also() { return total(Good()) + 1; }
+//--- file: items.kpp
+struct Good
+{
+  i32 value = 3;
+
+  i32 level() const { return this.value; }
+};
+struct Bad
+{
+  i32 value = 4;
+};
+//--- file: total.kpp
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+//--- file: used.kpp
+i32 used() { return total(Good()); }
+//--- step: one of them with an argument that its body cannot take
+i32 main()
+{
+  std::println("", used(), " ", also());
+  return 0;
+}
+// error: total.kpp:6: error: Bad has no member 'level' (in T = Bad)
+//--- file: also.kpp
+i32 also() { return total(Good()) + 1; }
+//--- file: items.kpp
+struct Good
+{
+  i32 value = 3;
+
+  i32 level() const { return this.value; }
+};
+struct Bad
+{
+  i32 value = 4;
+};
+//--- file: total.kpp
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+//--- file: used.kpp
+i32 used() { return total(Bad()); }
+//--- step: corrected where it is called
+i32 main()
+{
+  std::println("", used(), " ", also());
+  return 0;
+}
+// expect: 9 10
+//--- file: also.kpp
+i32 also() { return total(Good()) + 1; }
+//--- file: items.kpp
+struct Good
+{
+  i32 value = 3;
+
+  i32 level() const { return this.value; }
+};
+struct Bad
+{
+  i32 value = 4;
+};
+//--- file: total.kpp
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+//--- file: used.kpp
+i32 used() { return total(Good()); }
+//--- step: the same mistake once more
+i32 main()
+{
+  std::println("", used(), " ", also());
+  return 0;
+}
+// error: total.kpp:6: error: Bad has no member 'level' (in T = Bad)
+//--- file: also.kpp
+i32 also() { return total(Good()) + 1; }
+//--- file: items.kpp
+struct Good
+{
+  i32 value = 3;
+
+  i32 level() const { return this.value; }
+};
+struct Bad
+{
+  i32 value = 4;
+};
+//--- file: total.kpp
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+//--- file: used.kpp
+i32 used() { return total(Bad()); }
+//--- step: and the call taken out
+i32 main()
+{
+  std::println("", used(), " ", also());
+  return 0;
+}
+// expect: 4 10
+//--- file: also.kpp
+i32 also() { return total(Good()) + 1; }
+//--- file: items.kpp
+struct Good
+{
+  i32 value = 3;
+
+  i32 level() const { return this.value; }
+};
+struct Bad
+{
+  i32 value = 4;
+};
+//--- file: total.kpp
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+//--- file: used.kpp
+i32 used() { return 4; }
+//--- step: both calls with that argument
+i32 main()
+{
+  std::println("", used(), " ", also());
+  return 0;
+}
+// error: total.kpp:6: error: Bad has no member 'level' (in T = Bad)
+//--- file: also.kpp
+i32 also() { return total(Bad()) + 1; }
+//--- file: items.kpp
+struct Good
+{
+  i32 value = 3;
+
+  i32 level() const { return this.value; }
+};
+struct Bad
+{
+  i32 value = 4;
+};
+//--- file: total.kpp
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+//--- file: used.kpp
+i32 used() { return total(Bad()); }
+//--- step: one of them corrected: the other still has the error
+i32 main()
+{
+  std::println("", used(), " ", also());
+  return 0;
+}
+// error: total.kpp:6: error: Bad has no member 'level' (in T = Bad)
+//--- file: also.kpp
+i32 also() { return total(Bad()) + 1; }
+//--- file: items.kpp
+struct Good
+{
+  i32 value = 3;
+
+  i32 level() const { return this.value; }
+};
+struct Bad
+{
+  i32 value = 4;
+};
+//--- file: total.kpp
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+//--- file: used.kpp
+i32 used() { return total(Good()); }
+//--- step: and the other
+i32 main()
+{
+  std::println("", used(), " ", also());
+  return 0;
+}
+// expect: 9 10
+//--- file: also.kpp
+i32 also() { return total(Good()) + 1; }
+//--- file: items.kpp
+struct Good
+{
+  i32 value = 3;
+
+  i32 level() const { return this.value; }
+};
+struct Bad
+{
+  i32 value = 4;
+};
+//--- file: total.kpp
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += t.level();
+  return sum;
+}
+//--- file: used.kpp
+i32 used() { return total(Good()); }

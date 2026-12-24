@@ -596,12 +596,13 @@ lines the statements that asked for it are at now: codegen keeps those as offset
 its edits' runs of kept tokens, which carry an offset to where its token is now; a statement in a body an edit
 replaced may ask for something else now, so a note at one runs codegen in full. An instance whose emission fails
 and that no program function asks for now may be one the edit left unused (an overload added that the call takes now,
-the caller failing before the call): when the edit took a naming away, it is asked about with the functions made on
-demand, and one that no text reaches is no error of the program (codegen in full, which counts the errors of what it
-emits only). What the checker found wrong in an instance's copy counts by the definitions and constants that use the
-copy: after each edit the uses of the wrong ones are looked for among what the program is made of now, and where one
-counts no more, codegen runs in full. A copy that a constant ran and an edit has checked again counts by that constant
-still, though the edit changed only what a branch that the constant did not take reads. A check (`--check`,
+its argument corrected, the caller failing before the call): it is asked about with the functions made on demand, and
+one that no text names, nor a function that failed asked for, is no error of the program (codegen in full, which
+counts the errors of what it emits only). What the checker found wrong in an instance's copy counts by the definitions
+and constants that use the copy: after each edit the uses of the wrong ones are looked for among what the program is
+made of now, and where one counts no more, codegen runs in full. A copy that a constant ran and an edit has checked
+again counts by that constant still, though the edit changed only what a branch that the constant did not take reads.
+A check (`--check`,
 an editor's) with the checker's errors generates no code, its kept session left as it
 was: codegen keeps no session across an error that follows from a checker's, so that check and the clean one after it
 would each generate the whole program. Errors of names declared and never used alone are no such errors: codegen runs
