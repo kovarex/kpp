@@ -3010,7 +3010,7 @@ static PrivateNames collectPrivateNames(const std::vector<ConvertInput>& inputs,
 // Blender's itasc_plugin.cc has `enum IK_SegmentAxis { IK_X = 0, ... };` in namespace blender, IK_solver.h the same at global
 // scope, and until 2026-12-23 iksolver_plugin.cc, of that namespace too, took itasc_plugin.cc's. Such a type is written
 // private (FileConverter::ownTypes), its file's own as in C++ (design.md 15), unless another file may mean it: one that
-// declares the name in that namespace, that names it as a friend, or that says `struct Name` and declares none itself.
+// declares the name in that namespace, that names it as a friend, or that says `struct Name` where its unit declares none.
 static void collectHidingTypes(const std::vector<ConvertInput>& inputs, const std::vector<std::vector<size_t>>& includedInputs,
                                const NamespaceFiles& namespaceFiles, const std::unordered_map<std::string, std::vector<uint32_t>>& namespaceNameFiles,
                                const std::unordered_map<std::string, std::vector<uint32_t>>& globalFunctionFiles, const SymbolTable& symbols,
@@ -3093,6 +3093,19 @@ static void collectHidingTypes(const std::vector<ConvertInput>& inputs, const st
   }
   if (candidates.empty())
     return;
+  std::map<size_t, std::set<size_t>> units; // (a file, and those that it includes, directly or not)
+  auto unitOf = [&](size_t k) -> const std::set<size_t>&
+  {
+    auto [unit, added] = units.try_emplace(k);
+    for (std::vector<size_t> next(added, k); !next.empty();)
+    {
+      const size_t at = next.back();
+      next.pop_back();
+      if (unit->second.insert(at).second)
+        next.insert(next.end(), includedInputs[at].begin(), includedInputs[at].end());
+    }
+    return unit->second;
+  };
   std::set<const Decl*> meant; // (by another file)
   for (size_t k = 0; k < inputs.size(); ++k)
     if (const ConvertInput& in = inputs[k]; !in.c && in.tokens)
@@ -3107,7 +3120,8 @@ static void collectHidingTypes(const std::vector<ConvertInput>& inputs, const st
         if (!isFriend && (after.is(P::LBrace) || after.is(P::Colon) || after.is(P::Semi) || after.is(P::Greater) || after.is(P::Assign)))
           continue;
         for (auto [c, end] = candidates.equal_range(in.text.substr(t.offset, t.length)); c != end; ++c)
-          if (c->second.file != k && (isFriend || !declaredAround(c->second.scope, c->first, [&](uint32_t file) { return file == k; })))
+          if (c->second.file != k &&
+              (isFriend || !declaredAround(c->second.scope, c->first, [&](uint32_t file) { return unitOf(k).count(file) != 0; })))
             meant.insert(c->second.decl);
       }
   for (const auto& [name, c] : candidates)

@@ -1,0 +1,25 @@
+namespace app {
+template<typename T, i32 N> struct VecBase {
+  T x, y;
+  VecBase() = delete;
+  VecBase(T a, T b) : x(a), y(b) {}
+  template<typename U> VecBase(const VecBase<U, N> &o) : x(T(o.x)), y(T(o.y)) {}
+  friend VecBase operator/(const VecBase &a, const VecBase &b) { return VecBase(a.x / b.x, a.y / b.y); }
+};
+
+using float2 = VecBase<f32, 2>;
+using int2 = VecBase<i32, 2>;
+
+namespace math {
+template<typename T, i32 N> inline VecBase<T, N> abs(const VecBase<T, N> &a)
+{
+  return VecBase<T, N>(a.x < 0 ? -a.x : a.x, a.y < 0 ? -a.y : a.y);
+}
+
+template<typename T, i32 N> inline T length(const VecBase<T, N> &a) { return a.x + a.y; }
+
+/* (another result than the C library's, which shows the function called) */
+inline f32 sqrt(f32 a) { return a * 1000; }
+inline f32 floor(f32 a) { return a + 100; }
+}
+}

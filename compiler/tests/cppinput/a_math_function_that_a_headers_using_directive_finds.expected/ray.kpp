@@ -1,0 +1,21 @@
+// cppinput: a function of <cmath>'s name that C++ finds in the program, through a using-directive that a header writes in a namespace: the call stays bare, and one beside a using-declaration of std's is the library's
+
+namespace app::render {
+f32 setup(const int2 extent)
+{
+  f32 left = 1, right = 3, bottom = 5, top = 2;
+  return length(abs(float2(left - right, bottom - top)) / float2(extent));
+}
+
+f32 root(f32 x) { return sqrt(x) + floor(x); }
+f32 library(f32 x) { return std::sqrt(x) + std::floor(x); }
+}
+
+/* (outside the namespace the directive reaches nothing) */
+f64 plain(f64 x) { return std::sqrt(x) + std::floor(x); }
+
+i32 main()
+{
+  std::print(std::significant(app::render::setup(app::int2(2, 3)), 6), " ", std::significant(app::render::root(4), 6), " ", std::significant(app::render::library(4), 6), " ", std::significant(plain(9), 6), "\n");
+  return 0;
+}

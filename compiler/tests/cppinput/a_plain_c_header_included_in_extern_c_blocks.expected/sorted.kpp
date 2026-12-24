@@ -1,0 +1,16 @@
+namespace sorted {
+extern "C" {
+}
+
+i32 order(const char *left, const char *right)
+{
+  i32 found = word_order(left, right);
+  return found < 0 ? -1 : found > 0 ? 1 : 0;
+}
+
+i32 weighed(i32 length)
+{
+  Word word = {length, 1.5f};
+  return word_weight(word, WORD_LONG);
+}
+}

@@ -1138,9 +1138,9 @@ int compile(int argc, char** argv)
         writeOutNamespaceMacros(editTexts);
         writeOutNamespaceNameMacros(editTexts, editPaths);
         writeOutStatementHeadMacros(editTexts);
-        // (and the headers that every #include of them reads inside one namespace written inside it: glog's
-        // log_severity.h, which logging.h includes inside `namespace google {`)
-        writeHeadersInTheirIncludersNamespace(editPaths, editTexts);
+        // (and the headers that every #include of them reads inside one namespace, or inside `extern "C" {`, written
+        // inside it: glog's log_severity.h, which logging.h includes inside `namespace google {`)
+        writeHeadersInTheirIncludersBlocks(editPaths, editTexts);
         braceMacros = cppBraceMacroNames(editTexts, &codeBraceMacros);
       }
     }
