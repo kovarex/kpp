@@ -1,0 +1,75 @@
+// spec: [temp.variadic] 5: a pattern names a function's parameter pack in a type or a template argument alone too, `sizeof(decltype(args))`, `size<decltype(args)>()`, `Tag<decltype(args)>::value`, and typeid(args) is each element's; clang's output
+// found by reading: until 2026-12-23 "a fold expression that expands no parameter pack", and typeid(args) was that of the pack as a whole for every element, silently
+template<typename T> struct Tag { static constexpr i32 value = i32(sizeof(T)); };
+template<typename T> i32 size() { return i32(sizeof(T)); }
+template<typename... Ts> i32 add(Ts... args) { return (args + ...); }
+
+struct Sizer
+{
+  template<typename T> i32 of() const { return i32(sizeof(T)) + 1; }
+};
+
+template<typename... Ts> i32 alignments(Ts... args)
+{
+  i32 n = 0;
+  ((n = n * 10 + i32(alignof(decltype(args)))), ...);
+  return n;
+}
+template<typename... Ts> i32 references(const Ts &...args)
+{
+  i32 n = 0;
+  ((n = n * 10 + i32(std::isSame<decltype(args), const i32 &>)), ...);
+  return n;
+}
+template<typename... Ts> i32 called(Ts... args) { return (size<decltype(args)>() + ...); }
+template<typename... Ts> i32 members(Ts... args) { return (Tag<decltype(args)>::value + ...); }
+template<typename... Ts> i32 casts(Ts... args) { return (i32(decltype(args)(5.5) * 2) + ...); }
+template<typename... Ts> i32 pointers(Ts... args) { return (size<Tag<decltype(args)> *>() + ...); }
+template<typename... Ts> i32 arguments(Ts... args) { return add(size<decltype(args)>()...); }
+template<typename... Ts> i32 memberTemplates(Ts... args)
+{
+  Sizer sizer;
+  return (sizer.of<decltype(args)>() + ...);
+}
+
+class Base
+{
+public:
+  virtual ~Base() = default;
+};
+
+class Derived : public Base
+{
+};
+
+template<typename... Ts> i32 derived(const Ts &...args)
+{
+  i32 n = 0;
+  ((n = n * 10 + i32(typeid(args) == typeid(Derived))), ...);
+  return n;
+}
+template<typename... Ts> i32 doubles(Ts... args)
+{
+  i32 n = 0;
+  ((n = n * 10 + i32(typeid(args) == typeid(f64))), ...);
+  return n;
+}
+template<typename... Ts> i32 each(Ts... args)
+{
+  bool are[] = {(typeid(args) == typeid(f64))...};
+  i32 n = 0;
+  for (bool is : are)
+    n = n * 10 + i32(is);
+  return n;
+}
+
+i32 main()
+{
+  std::println(alignments(1, 2.5, u8(3)), " ", references(1, 2.5, 3), " ", called(1, 2.5, u8(3)), " ", members(1, 2.5, u8(3)));
+  std::println(casts(1, 2.5, u8(3)), " ", pointers(1, 2.5, u8(3)), " ", arguments(1, 2.5, u8(3)), " ", memberTemplates(1, 2.5, u8(3)));
+  Derived d;
+  Base b;
+  const Base &asBase = d;
+  std::println(derived(d, b, asBase, d), " ", doubles(1, 2.5, u8(3), 4.5), " ", each(1, 2.5, u8(3), 4.5));
+  return 0;
+}
