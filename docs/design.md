@@ -5957,14 +5957,15 @@ follow the same rule.
 ### The noexcept operator
 
 As in C++ ([except.spec] 6), it answers for any operand: what the operand names and what it calls without naming it
-(Walker::canThrow): a class's operators, constructions, implicit and defaulted constructors by their parts and
-default member initializers, a by-value parameter's copy or conversion, a conversion operator, default arguments, a
-temporary's destructor, new (an allocation function that may throw, unless it is a placement one), a dynamic_cast to
-a reference that needs a check, typeid through a pointer. A lambda expression copies what it captures by copy where
-it is made (a variable's copy from it as an lvalue, an init-capture from its initializer), and its closure, a
-temporary, is destroyed. In a template's own walk it stays undecided; a noexcept-specifier's
-`noexcept(noexcept(a = b))` is answered under the instance's arguments, by a copy of the expression typed under them
-(the evaluator's NoexceptExpr, as typeOfSignatureExpression does for decltype).
+(Walker::canThrow): a class's operators, constructions, implicit and defaulted constructors by their parts and default
+member initializers, a by-value parameter's copy or conversion (a template's parameters as the call deduces them, a
+function object's and a lambda's too), a conversion operator, default arguments (a template's under its arguments), a
+temporary's destructor, new (an allocation function that may throw, unless it is a placement one), a dynamic_cast to a
+reference that needs a check, typeid through a pointer. A lambda expression copies what it captures by copy where it is
+made (a variable's copy from it as an lvalue, an init-capture from its initializer), and its closure, a temporary, is
+destroyed. In a template's own walk it stays undecided; a noexcept-specifier's `noexcept(noexcept(a = b))` is answered
+under the instance's arguments, by a copy of the expression typed under them (the evaluator's NoexceptExpr, as
+typeOfSignatureExpression does for decltype).
 - A function written `= default` may throw where one that it calls may ([except.spec] 11): an operator= by those of the
   bases and members, a comparison by theirs, an `==` that a defaulted `<=>` declares and a struct's implicit one too. One
   that says noexcept itself is what it says. Its address has the type that this makes.
