@@ -357,6 +357,10 @@
     // declares is an error, as in C++ (until 2026-11-10 the specialization silently matched nothing, and its instances were
     // the primary's); one whose qualifier depends on a parameter is its instances' to judge. A class's: walkClass.
     void checkSpecializationNames(Decl* d, const QualifiedName& name);
+    // The constants that a specialization's arguments write (`template<> struct Spec<held>`, a function's, a variable's): one
+    // that the compiler cannot evaluate is an error, for which of the template's uses it is for is not known. (Not in a class
+    // template's body, whose instances decide them.)
+    void checkSpecializationConstants(Decl* d, const QualifiedName& name);
 
     // An error in an instance's body: counts once its function is emitted (an `if constexpr` branch
     // the walk could not decide may be the discarded one, and a member of a class template's
@@ -685,11 +689,6 @@
     std::string valueNarrowingMessage(const std::string& narrows, const TemplateParamDecl* p, const std::string& owner);
     // The same of one whose type does not convert to p's (Impl::argumentForms' mismatch).
     std::string valueMismatchMessage(const std::string& mismatch, const TemplateParamDecl* p, const std::string& owner);
-    // The template whose parameters the arguments of t's last part meet, as these checks have it (an alias's own name in
-    // its type is what is around the alias; a class template's parameters are its primary's, an enclosing class template's
-    // first, first of them, which the name does not write; a variable template's its primary's): null where t names no
-    // class, alias or variable template.
-    Decl* argumentsTemplate(NamedType* t, const Lookup& found, Span<Decl*>& params, size_t& first);
 
     // `Box<5>` of `template<typename T>`, `Pick<i32>` of `template<bool B>`: a written argument of the other kind than its
     // parameter, a value for a type parameter ([temp.arg.type] 1), a type for a constant one ([temp.arg.nontype] 2), an

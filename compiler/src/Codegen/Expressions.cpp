@@ -1611,6 +1611,9 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           return storeZero(t, r, e);
         forEachPackElement(pattern, e, [&](size_t) { initializeFrom(r, t, pattern, e); });
       };
+      // `new T(x)` and `new T{x}` initialize directly ([expr.new] 24): a scalar takes an explicit conversion function of a
+      // class value too, as a member's initializer does (initializeMembers).
+      auto direct = [&](const Value& value) { return isClass(value.ty) ? convert(value, t, e, true, ConversionContext::Direct) : value; };
       if ((isClass(t) || enumConstructor || closureCopy) && (n->placement.empty() || n->deallocator))
       {
         // A constructor that throws gives the memory back, as C++'s new does: freed while the
@@ -1663,7 +1666,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         else if (count != 1)
           unsupported(e, "a scalar built from a pack of several elements");
         else
-          forEachPackElement(pattern, e, [&](size_t) { store(rvalue(pattern), r, t, e); });
+          forEachPackElement(pattern, e, [&](size_t) { store(direct(rvalue(pattern)), r, t, e); });
       }
       else if (!n->args.empty())
       {
@@ -1678,7 +1681,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           bool list = a->kind == NodeKind::BraceInitExpr;
           if (list)
             a = static_cast<BraceInitExpr*>(a)->args[0];
-          Value value = rvalue(a);
+          Value value = direct(rvalue(a));
           if (list && valueMakesEnum(t, a))
             value = convert(value, t, e, true, ConversionContext::Direct); // `new Feature{byte}`, as `Feature x{byte}` (initializeFrom)
           store(value, r, t, e);

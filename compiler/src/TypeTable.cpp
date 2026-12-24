@@ -1062,6 +1062,28 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
         return written;
     return "/spec" + numberInFile(p);
   };
+  // name, with the namespaces, classes and functions around d before it; local: d is in a function's body.
+  auto withPath = [&](Decl* d, std::string name, bool& local) -> std::string
+  {
+    for (Decl* p = d->parent; p; p = p->parent)
+      if (p->kind == NodeKind::NamespaceDecl && symbols && static_cast<NamespaceDecl*>(p)->name != UINT32_MAX)
+        name = namespaceName(p, *symbols) + "::" + name;
+      else if (p->kind == NodeKind::ClassDecl || p->kind == NodeKind::EnumDecl)
+        name = ownName(p) + elementOf(p) + specialisationOf(p) + "::" + name;
+      else if (p->kind == NodeKind::FunctionDecl)
+      {
+        std::string function = ownName(p);
+        if (uint64_t mark = static_cast<FunctionDecl*>(p)->instanceMark)
+        {
+          char buf[24];
+          snprintf(buf, sizeof buf, "#%llx", (unsigned long long)mark); // the instantiation it is local to
+          function += buf;
+        }
+        name = function + "::" + name;
+        local = true;
+      }
+    return name;
+  };
   // A class or enum with the namespaces and classes around it (qualified), and a class declared
   // in a function with its number in its file, since its path alone may not be unique.
   auto declName = [&](Decl* d) -> std::string
@@ -1081,24 +1103,7 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
     if (!qualified || !d || (d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl && d->kind != NodeKind::UsingAliasDecl))
       return name;
     bool local = name == "?"; // an anonymous class is told apart by where it is declared too
-    name += elementOf(d);
-    for (Decl* p = d->parent; p; p = p->parent)
-      if (p->kind == NodeKind::NamespaceDecl && symbols && static_cast<NamespaceDecl*>(p)->name != UINT32_MAX)
-        name = namespaceName(p, *symbols) + "::" + name;
-      else if (p->kind == NodeKind::ClassDecl || p->kind == NodeKind::EnumDecl)
-        name = ownName(p) + elementOf(p) + specialisationOf(p) + "::" + name;
-      else if (p->kind == NodeKind::FunctionDecl)
-      {
-        std::string function = ownName(p);
-        if (uint64_t mark = static_cast<FunctionDecl*>(p)->instanceMark)
-        {
-          char buf[24];
-          snprintf(buf, sizeof buf, "#%llx", (unsigned long long)mark); // the instantiation it is local to
-          function += buf;
-        }
-        name = function + "::" + name;
-        local = true;
-      }
+    name = withPath(d, name + elementOf(d), local);
     // Its number in its file, not its place, which a line added above it would change while a compile
     // server keeps the code that names it (`f::Local@6c1f0e2a_3`, ClassDecl::number). (Not a lambda's closure,
     // whose name is its file's tag and its number, `__lambda_6c1f0e2a_1`.)
@@ -1214,18 +1219,33 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
       }
       else if (t->decl)
       {
-        // A function as the argument, named with its namespaces and classes: `Functions::add` and
-        // `Folding::add` are different arguments (and instantiation names).
+        // A function, a variable or a member as the argument, named with its namespaces and classes: `Functions::add` and
+        // `Folding::add` are different arguments (and instantiation names). In the IR's names (qualified) by all that tells
+        // it apart, as one name there is one function: its type before it, `(int32(int8)*)&pick`, as a number's (two
+        // overloads; a conversion function), its enumeration, the function its class is in, and its file's tag where it is
+        // private. Until 2026-12-23 the namespaces and classes alone there too: one `call<&pick>` served pick(i8) and
+        // pick(i16), two files' private functions of one name and two enumerations' methods, silently.
+        const bool whole = qualified && !DebuggerSpelling::current;
         std::string path = ownName(t->decl);
-        for (Decl* p = t->decl->parent; p; p = p->parent)
-          if (p->kind == NodeKind::NamespaceDecl && symbols && static_cast<NamespaceDecl*>(p)->name != UINT32_MAX)
-            path = namespaceName(p, *symbols) + "::" + path;
-          else if (p->kind == NodeKind::ClassDecl)
-            path = ownName(p) + (qualified ? specialisationOf(p) : std::string()) + "::" + path;
+        if (whole)
+        {
+          bool local = false;
+          path = filePrivatePrefix(t->decl) + withPath(t->decl, std::move(path), local);
+          // (a local class's by the number of the class, as declName has it: two blocks of a function may each have a Local)
+          if (Decl* around = t->decl->parent; local && around)
+            path += "@" + numberInFile(around->kind == NodeKind::ClassDecl || around->kind == NodeKind::EnumDecl ? around : t->decl);
+          s += "(" + toString(t->inner, symbols, qualified) + ")";
+        }
+        else
+          for (Decl* p = t->decl->parent; p; p = p->parent)
+            if (p->kind == NodeKind::NamespaceDecl && symbols && static_cast<NamespaceDecl*>(p)->name != UINT32_MAX)
+              path = namespaceName(p, *symbols) + "::" + path;
+            else if (p->kind == NodeKind::ClassDecl || p->kind == NodeKind::EnumDecl)
+              path = ownName(p) + (qualified ? specialisationOf(p) : std::string()) + "::" + path;
         s += "&" + path;
         // (a member of a class template's instance: the declaration is every instance's)
         if (t->inner && t->inner->kind == TyKind::MemberPointer && !t->inner->args.empty() && t->inner->args[0] && !t->inner->args[0]->args.empty())
-          s += " of " + toString(t->inner->args[0], symbols, qualified);
+          s += whole ? std::string() : " of " + toString(t->inner->args[0], symbols, qualified);
         else if (const Ty* instance = t->functionInstance())
           s += " of " + toString(instance, symbols, qualified);
       }

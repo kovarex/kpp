@@ -1,0 +1,28 @@
+// spec: a specialization of a variable template takes a constant argument by the constant's name alone, as a class template's does ([temp.expl.spec] 1): a number, an enumerator, a function pointer, beside a type that it deduces
+// found 2026-12-23 beside clang: the name was asked for as a type, so `template<> constexpr i32 width<limit> = 2;` was for no arguments and `width<5>` the general template's value, silently
+constexpr i32 limit = 5;
+enum class Color { Red, Green };
+constexpr Color best = Color::Green;
+i32 one() { return 1; }
+i32 two() { return 2; }
+constexpr i32 (*held)() = &two;
+
+template<i32 N> constexpr i32 width = 1;
+template<> constexpr i32 width<limit> = 2;
+template<Color C> constexpr i32 rank = 1;
+template<> constexpr i32 rank<best> = 2;
+template<auto F> constexpr i32 kind = 1;
+template<> constexpr i32 kind<held> = 2;
+template<typename T, i32 N> constexpr i32 pair = 1;
+template<typename T> constexpr i32 pair<T*, limit> = 2;
+template<i32 N> struct Width { static constexpr i32 value = 1; };
+template<> struct Width<limit> { static constexpr i32 value = 2; };
+
+i32 main()
+{
+  constexpr i32 a = width<5>, b = width<4>;
+  std::println(a, " ", b, " ", i32(width<5>), " ", i32(width<limit>), " ", i32(width<4>));
+  std::println(i32(rank<Color::Green>), " ", i32(rank<Color::Red>), " ", i32(kind<&two>), " ", i32(kind<&one>));
+  std::println(i32(pair<i8*, 5>), " ", i32(pair<i8*, 4>), " ", i32(pair<i8, 5>), " ", Width<5>::value, " ", Width<4>::value);
+  return 0;
+}

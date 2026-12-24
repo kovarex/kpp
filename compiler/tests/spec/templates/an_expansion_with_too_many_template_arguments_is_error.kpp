@@ -1,0 +1,39 @@
+// spec: in a template's instance an expansion that gives a class template more arguments than it has parameters, or fewer than those without a default, is an error where the type is named ([temp.arg] 4)
+// found 2026-12-23: `Row<All...>` of three arguments for Row's two was a class of its own, silently
+// error: an_expansion_with_too_many_template_arguments_is_error.kpp:17: error: Row takes 1 to 2 template arguments, 3 given (in All = int32, Heap, int8)
+// error: an_expansion_with_too_many_template_arguments_is_error.kpp:24: error: Row takes 1 to 2 template arguments, 3 given (in All = int32, Heap, int8)
+// error: an_expansion_with_too_many_template_arguments_is_error.kpp:30: error: Fixed takes 2 to 3 template arguments, 1 given (in T = int32, extra = )
+struct Heap { };
+
+template<typename T, typename Allocator = Heap>
+struct Row { T first; };
+
+template<typename T, i32 count, i32 alignment = -1>
+struct Fixed { };
+
+template<typename... All>
+i32 local()
+{
+  Row<All...> row{};
+  return i32(sizeof(row));
+}
+
+template<typename... All>
+struct Holder
+{
+  static i32 size() { return i32(sizeof(Row<All...>)); }
+};
+
+template<typename T, i32... extra>
+i32 fixed()
+{
+  return i32(sizeof(Fixed<T, extra...>));
+}
+
+i32 main()
+{
+  std::println(local<i32, Heap, i8>());
+  std::println(Holder<i32, Heap, i8>::size());
+  std::println(fixed<i32>());
+  return 0;
+}

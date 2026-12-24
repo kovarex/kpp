@@ -1,0 +1,7 @@
+private i32 helper() { return 4; }
+private i32 number = 6;
+
+i32 otherFile()
+{
+  return call<&helper>() * 10000 + Counter<&number>::next();
+}

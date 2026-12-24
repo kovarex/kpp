@@ -1,0 +1,84 @@
+// spec: an expansion given to a template whose parameters are no packs stands for as many arguments as its pack has, and the parameters that it leaves take their defaults once it has them ([temp.arg] 1, [temp.variadic] 5): in a pattern `Fixed<T, extra...>` deduces its pack from all the arguments of the instance, those that a default gave too, and in an instance `Row<Ts...>` is the type that its arguments name
+// found 2026-12-23: Unreal's Lyra; the defaults were added behind the expansion, so `Fixed<T, extra...>` was never taken for a Fixed<i8, 2, 4> and deduced one constant for the two of a Fixed<i8, 2>, silently
+struct Heap { };
+struct Arena { };
+
+template<typename T, i32 count, i32 alignment = -1>
+struct Fixed { };
+
+template<typename T, typename Allocator = Heap>
+struct Row { T first; };
+
+template<typename T, i32 count = i32(sizeof(T)), i32 capacity = count * 2>
+struct Computed { };
+
+template<typename T, typename Allocator = Heap, i32 capacity = 7>
+struct Mixed { };
+
+template<typename... Ts>
+struct List { };
+
+template<typename T>
+struct IsFixed { static constexpr i32 value = -1; };
+template<typename T, i32... extra>
+struct IsFixed<Fixed<T, extra...>> { static constexpr i32 value = ((i32(sizeof...(extra)) * 100) + ... + extra); };
+
+template<typename T>
+struct IsMixed { static constexpr i32 value = 0; };
+template<typename T, typename... Rest>
+struct IsMixed<Mixed<T, Rest...>> { static constexpr i32 value = 1; };
+
+template<typename T>
+constexpr i32 rowOf = -1;
+template<typename... All>
+constexpr i32 rowOf<Row<All...>> = i32(sizeof...(All));
+
+template<typename T, i32... extra>
+i32 extras(const Fixed<T, extra...>&) { return ((i32(sizeof...(extra)) * 100) + ... + extra); }
+
+template<typename T, i32... sizes>
+i32 computed(const Computed<T, sizes...>&) { return ((i32(sizeof...(sizes)) * 100) + ... + sizes); }
+
+template<typename T>
+i32 mixed(const T&) { return 0; }
+template<typename T, typename... Rest>
+i32 mixed(const Mixed<T, Rest...>&) { return 1; }
+
+template<typename T, typename... Rest>
+Row<T, Rest...> made(T value, List<Rest...>) { return Row<T, Rest...>{value}; }
+
+template<typename O>
+struct Outer
+{
+  template<typename T, typename U = O>
+  struct Inner { };
+  template<typename... All>
+  using Of = Inner<All...>;
+};
+
+template<typename... All>
+struct Holder
+{
+  Row<All...> row;
+  using Type = Row<All...>;
+  static i32 of(const Row<All...>&) { return 1; }
+  static i32 of(...) { return 2; }
+};
+
+template<typename... All>
+constexpr bool forms = requires { typename Row<All...>; };
+
+i32 main()
+{
+  std::println(IsFixed<i8>::value, " ", IsFixed<Fixed<i8, 2>>::value, " ", IsFixed<Fixed<i8, 2, 4>>::value);
+  std::println(rowOf<i8>, " ", rowOf<Row<i8>>, " ", rowOf<Row<i8, Arena>>);
+  std::println(extras(Fixed<i8, 3>()), " ", extras(Fixed<i8, 3, 8>()));
+  std::println(computed(Computed<i16>()), " ", computed(Computed<i16, 3>()), " ", computed(Computed<i16, 3, 4>()));
+  std::println(std::isSame<decltype(made(1, List<>())), Row<i32>>, " ", std::isSame<decltype(made(1, List<Arena>())), Row<i32, Arena>>);
+  std::println(std::isSame<Outer<i8>::Of<i16>, Outer<i8>::Inner<i16, i8>>, " ", std::isSame<Outer<i8>::Of<i16, i32>, Outer<i8>::Inner<i16, i32>>);
+  std::println(std::isSame<Holder<i8>::Type, Row<i8>>, " ", std::isSame<Holder<i8, Arena>::Type, Row<i8, Arena>>);
+  std::println(Holder<i32>{{5}}.row.first, " ", Holder<i32>::of(Row<i32>{1}), " ", Holder<i32, Arena>::of(Row<i32, Arena>{1}));
+  std::println(IsMixed<Mixed<i8>>::value, " ", IsMixed<Mixed<i8, Arena, 3>>::value, " ", mixed(Mixed<i8>()), " ", mixed(Mixed<i8, Arena, 3>())); // (no pack of types takes a constant)
+  std::println(forms<i8>, " ", forms<i8, Heap>, " ", forms<i8, Heap, i8>, " ", forms<>);
+  return 0;
+}

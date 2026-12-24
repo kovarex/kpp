@@ -1,0 +1,22 @@
+// spec: a specialization's constant argument that the compiler cannot evaluate says for which arguments it is to no one: an error where it is written, with the reason, of a class, a variable and a function template, explicit and partial
+// found 2026-12-23: such a specialization was for none of the uses, silently
+// error: a_specialization_for_what_is_no_constant_is_error.kpp:10: error: the argument for N of this specialization of Kind is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
+// error: a_specialization_for_what_is_no_constant_is_error.kpp:12: error: the argument for N of this specialization of Pair is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
+// error: a_specialization_for_what_is_no_constant_is_error.kpp:14: error: the argument for N of this specialization of kind is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
+// error: a_specialization_for_what_is_no_constant_is_error.kpp:16: error: the argument for N of this specialization of give is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
+extern "C" i32 getpid();
+
+template<i32 N> struct Kind { static constexpr i32 value = 1; };
+template<> struct Kind<getpid()> { static constexpr i32 value = 2; };
+template<typename T, i32 N> struct Pair { static constexpr i32 value = 1; };
+template<typename T> struct Pair<T*, getpid()> { static constexpr i32 value = 2; };
+template<i32 N> constexpr i32 kind = 1;
+template<> constexpr i32 kind<getpid()> = 2;
+template<i32 N> i32 give() { return 1; }
+template<> i32 give<getpid()>() { return 2; }
+
+i32 main()
+{
+  std::println(Kind<1>::value, " ", Pair<i8*, 1>::value, " ", i32(kind<1>), " ", give<1>());
+  return 0;
+}

@@ -540,8 +540,8 @@
 
   // Whether an object is true in a condition (`if (optional)`, `!*this`): its conversion to bool
   // (or to an arithmetic type), explicit or not, its own or a base's.
-  // at: where the object is, on which the conversion runs (none: on v).
-  std::optional<bool> constTruth(const ConstValue& v, int depth, const ConstPlace* at = nullptr);
+  // at: where the object is, on which the conversion runs (none: on v). object: as constByConversionOperator's.
+  std::optional<bool> constTruth(const ConstValue& v, int depth, const ConstPlace* at = nullptr, const Ty* object = nullptr);
   // The condition e, whose value is v: a class prvalue a temporary of the full expression (constTemporary).
   std::optional<bool> constTruthOf(Expr* e, const std::optional<ConstValue>& v, int depth);
   // Where e's value v is that a conversion function converts next (`i32(wrapper())`, `if (wrapper())`) when e is a prvalue of
@@ -552,14 +552,19 @@
   // one, but in an explicit cast, `u8(token)`), its result converted to t.
   // at: where v is, on which the function runs (none: on v, wherever its value says it is). A reference it gives
   // (`operator const Text&()`) is copied or moved into the object wanted, and is itself what a reference type t wants.
-  std::optional<ConstValue> constByConversionOperator(const ConstValue& v, const Ty* t, int depth, bool explicitCast = false, const ConstPlace* at = nullptr);
+  // object: the object as the choice takes it, `const T&` of a const lvalue (constObjectOf, constObjectAt), which only a const
+  // function is called on; null: v's class, const where `at` says so, its category not known.
+  std::optional<ConstValue> constByConversionOperator(const ConstValue& v, const Ty* t, int depth, bool explicitCast = false, const ConstPlace* at = nullptr,
+                                                      const Ty* object = nullptr);
+  // The type of the object v that stands at `at` (none: not known), an lvalue (category 1) or an rvalue; readOnly: a const one.
+  const Ty* constObjectAt(const ConstValue& v, const std::optional<struct ConstPlace>& at, uint8_t category, bool readOnly = false);
   // referenceConversion's function, where the evaluator can run it.
   FunctionDecl* constReferenceConversion(const Ty* type, const Ty* given, Subst& subst, bool explicitCast = false);
   // An explicit conversion's value (`u8(token)`, `(u8)token`, `static_cast<u8>(token)`, `UnderlyingType<E>(value)`): a class
   // object's to a scalar type by its conversion function, an explicit one's too (the cast direct-initializes, [expr.static.cast]
   // 4), then the standard conversion to t, as code generation converts it; else constConverted's. (Until 2026-12-02 a class
   // object's was no constant: `static_assert(u8(three) == 3)` of uLang's SToken.)
-  std::optional<ConstValue> constCastTo(std::optional<ConstValue> v, const Ty* t, int depth, const ConstPlace* at = nullptr);
+  std::optional<ConstValue> constCastTo(std::optional<ConstValue> v, const Ty* t, int depth, const ConstPlace* at = nullptr, const Ty* object = nullptr);
   // The same of an expression, a class prvalue a temporary of the full expression.
   std::optional<ConstValue> constCastOf(Expr* e, const Ty* t, const TypeContext& ctx, int depth);
 
@@ -936,9 +941,11 @@
   std::optional<std::optional<ConstValue>> constClassCast(FunctionalCastExpr* f, const Ty* t, const TypeContext& ctx, int depth,
                                                           const ConstPlace* target = nullptr);
 
-  std::optional<ConstValue> constInitialize(const Ty* t, Expr* init, const TypeContext& ctx, int depth, const ConstPlace* target = nullptr);
+  // direct: a direct-initialization, a member's by its constructor's `m(x)` or `new T(x)` (one of a declaration, `T x{v}`,
+  // says so itself, BraceInitExpr::direct): its conversion may be by an explicit function.
+  std::optional<ConstValue> constInitialize(const Ty* t, Expr* init, const TypeContext& ctx, int depth, const ConstPlace* target = nullptr, bool direct = false);
 
-  std::optional<ConstValue> constInitializeIn(const Ty* t, Expr* init, const TypeContext& ctx, int depth, const ConstPlace* target = nullptr);
+  std::optional<ConstValue> constInitializeIn(const Ty* t, Expr* init, const TypeContext& ctx, int depth, const ConstPlace* target, bool direct);
 
   // `char name[8] = "pipe";`, `char text[] = "1.57";`: the literal's characters and its terminating
   // zero, the rest of the array zero ([dcl.init.string]); a literal longer than the array is no
@@ -1011,7 +1018,8 @@
 
   // A value given type t where an initialization converts implicitly: an object of t as it is; to
   // a class, by a constructor marked implicit taking the value; else the scalar conversions.
-  std::optional<ConstValue> constConvertTo(std::optional<ConstValue> v, const Ty* t, int depth);
+  // direct: as constInitialize's; object: as constByConversionOperator's.
+  std::optional<ConstValue> constConvertTo(std::optional<ConstValue> v, const Ty* t, int depth, bool direct = false, const Ty* object = nullptr);
 
   // `T(args)`: the object the constructor the arguments choose makes (only one marked implicit
   // when the construction is an implicit conversion); an object of T given alone is taken as it
@@ -1332,6 +1340,7 @@
   {
     std::optional<ConstPlace> place;
     uint8_t category = 1;
+    bool readOnly = false; // its expression's type is const (whether or not its place is known)
   };
   // A free operator function template's arguments, for an enumeration's operator the checker chose
   // (Walker::enumOperator, enumUnaryOperator), as the operands' types deduce them there (enumOperatorCall): false

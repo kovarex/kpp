@@ -76,24 +76,44 @@ auto codegen::Emitter::queueInstantiation(FunctionDecl* f, const TemplateArgs& a
   worklist.push_back({f, args, classTy, module, currentFunctionName, name, currentDepth + 1, currentContext, nullptr, std::move(spelled)});
 }
 
+auto codegen::Emitter::holdsUnknown(const Ty* t, int depth) -> bool
+{
+  if (!t || depth > 16)
+    return false;
+  if (!t->isKnown() || (t->kind == TyKind::Class && t->decl && (t->decl->attributes & ATTR_Draft)))
+    return true;
+  return holdsUnknown(t->inner, depth + 1) || std::any_of(t->args.begin(), t->args.end(), [&](const Ty* a) { return holdsUnknown(a, depth + 1); });
+}
+
+auto codegen::Emitter::unknownArgument(const Ty* t, int depth) -> std::string
+{
+  if (!t || !t->isKnown() || depth > 16)
+    return {};
+  // (the innermost class says it: Box's argument, of `Of<Box<held>>`)
+  if (std::string inside = unknownArgument(t->inner, depth + 1); !inside.empty())
+    return inside;
+  for (const Ty* a : t->args)
+    if (std::string inside = unknownArgument(a, depth + 1); !inside.empty())
+      return inside;
+  if (t->kind != TyKind::Class || !t->decl)
+    return {};
+  Span<Decl*> params = instanceParamsOf(t->decl);
+  for (size_t i = 0; i < t->args.size(); ++i)
+    if (holdsUnknown(t->args[i]))
+    {
+      auto* p = i < params.size() ? static_cast<TemplateParamDecl*>(params[i]) : nullptr;
+      return (p && p->name != UINT32_MAX ? "the argument for " + sym(p->name) : "argument " + std::to_string(i + 1)) + " of " + writtenName(t->decl) +
+             (p && p->isType ? " is a type the compiler could not resolve" : " is a constant the compiler could not evaluate");
+    }
+  return {};
+}
+
 auto codegen::Emitter::notAnInstance(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy) -> std::string
 {
-  std::function<bool(const Ty*, int)> unknownIn = [&](const Ty* t, int depth) {
-    if (!t || depth > 16)
-      return false;
-    if (!t->isKnown() || (t->kind == TyKind::Class && t->decl && (t->decl->attributes & ATTR_Draft)))
-      return true;
-    if (unknownIn(t->inner, depth + 1))
-      return true;
-    for (const Ty* a : t->args)
-      if (unknownIn(a, depth + 1))
-        return true;
-    return false;
-  };
   // (A constant argument is its value: `ZeroHandling::KeepZeros`, whose enum is a class template's
   // own, names the instance as 0.)
   auto usable = [&](const Ty* t) {
-    return t && (t->kind == TyKind::Value ? t->inner && !unknownIn(t->inner, 0) : !types.isDependent(t) && !unknownIn(t, 0));
+    return t && (t->kind == TyKind::Value ? t->inner && !holdsUnknown(t->inner) : !types.isDependent(t) && !holdsUnknown(t));
   };
   auto boundTo = [&](Decl* p) -> const Ty* {
     for (auto& [d, t] : args.pairs)
@@ -102,9 +122,23 @@ auto codegen::Emitter::notAnInstance(FunctionDecl* f, const TemplateArgs& args, 
     return nullptr;
   };
   for (Decl* p : f->templateParams)
-    if (!static_cast<TemplateParamDecl*>(p)->isPack && !usable(boundTo(p)))
-      return "the function template " + writtenName(f) + " without its argument " + sym(static_cast<TemplateParamDecl*>(p)->name) +
-             (boundTo(p) ? " (" + types.toString(boundTo(p), &symbols) + ")" : std::string());
+  {
+    const Ty* t = boundTo(p);
+    std::string which = sym(static_cast<TemplateParamDecl*>(p)->name);
+    if (!static_cast<TemplateParamDecl*>(p)->isPack)
+    {
+      if (!usable(t))
+        return "the function template " + writtenName(f) + " without its argument " + which + (t ? " (" + types.toString(t, &symbols) + ")" : std::string());
+      continue;
+    }
+    // (an element of a pack: until 2026-12-23 `next<i32, held>()` and `next<i32, other>()` of a `template<typename T, auto... Fs>
+    // i32 next()` whose body does not use Fs were one instance, silently, where the compiler could evaluate neither constant)
+    if (t && t->kind == TyKind::Pack)
+      for (size_t i = 0; i < t->args.size(); ++i)
+        if (!usable(t->args[i]))
+          return "the function template " + writtenName(f) + " without element " + std::to_string(i + 1) + " of its argument " + which +
+                 (t->args[i] ? " (" + types.toString(t->args[i], &symbols) + ")" : std::string());
+  }
   if (classTy && !usable(classTy))
     return writtenName(f) + " of " + types.toString(classTy, &symbols) + ", a class not instantiated";
   if (!classTy)
@@ -601,6 +635,7 @@ auto codegen::Emitter::calleeArgs(FunctionDecl* f, const Ty* classTy, CallExpr* 
             if (!e || !e->isKnown()) return true;
         return false;
       };
+      const auto recorded = args.pairs;
       args.pairs.erase(
         std::remove_if(args.pairs.begin(), args.pairs.end(),
           [&](const auto& p) { return isUnresolved(p.second); }),
@@ -620,6 +655,13 @@ auto codegen::Emitter::calleeArgs(FunctionDecl* f, const Ty* classTy, CallExpr* 
           argTypes.push_back(a ? argumentType(a, a->ty, types) : nullptr);
       }
       global.deduceArgs(f, argTypes, args);
+      // (`next<i32, held>()` with a constant the compiler could not evaluate for a pack that no parameter names: as many
+      // elements as were written, one of them not known, the call's error. Until 2026-12-23 none at all, silently.)
+      for (auto& [p, t] : args.pairs)
+        if (t && t->kind == TyKind::Pack)
+          for (const auto& [q, written] : recorded)
+            if (q == p && written && written->kind == TyKind::Pack && written->args.size() > t->args.size())
+              t = written;
     }
   }
   return args;
@@ -937,6 +979,10 @@ auto codegen::Emitter::trivialDefinition(FunctionDecl* f, const TemplateArgs& ar
 {
   if ((f->flags & (DF_Constructor | DF_Destructor | DF_Variadic | DF_Default | DF_Delete)) || (f->attributes & ATTR_NoInline) ||
       f->builtin || global.isExternC(f))
+    return nullptr;
+  // (an argument that is not known: the call's error, useFunctionOnce's. Until 2026-12-23 the template's body stood for the
+  // call, silently, an explicit specialization's for the argument too.)
+  if (!f->templateParams.empty() && !notAnInstance(f, args, classTy).empty())
     return nullptr;
   // The definition the call would emit (useFunctionOnce): an explicit specialisation for these
   // arguments (`template<> const char* name<bool>()`), an out-of-line definition, the instance

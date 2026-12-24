@@ -610,6 +610,16 @@
   // lengths, which expand to nothing.
   std::optional<bool> forEachElement(Type* pattern, const TypeContext& ctx, const std::function<void(const TypeContext&)>& each);
 
+  // Whether t stands for any number of types or constants in a list of them: a pack's parameter, whole, or a reference or a
+  // pointer to it, whose expansion the type itself is.
+  static bool standsForAny(const Ty* t);
+  // Whether count arguments are as many as a template with these parameters has, defaults included.
+  static bool countFits(Span<Decl*> params, size_t count);
+  // The arguments of the class template def once an expansion among them has its elements (`Fixed<T, extra...>` with an extra
+  // of 3): the defaults of the parameters that they leave. enclosing: how many are the template's around it. False where they
+  // are too many or too few, and the type does not form.
+  bool completeArguments(Decl* def, size_t enclosing, std::vector<const Ty*>& args, int depth);
+
   // Whether a written type names something its generic conversion cannot keep for the
   // substitution to fill in later: a decltype, a built-in type trait (`RemoveReference<T>`), a
   // template argument computed from the parameters (`Conditional<(sizeof(A) < sizeof(B)), B,

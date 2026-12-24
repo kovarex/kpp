@@ -1,0 +1,66 @@
+// spec: two class objects given as template arguments are one argument where their classes and all their parts are the same, two instances' functions and members of one class template where the instances are ([temp.type] 1, 2): an explicit specialization, a partial one that names a parameter twice and a parameter deduced from two arguments tell them apart
+// found 2026-12-23 beside clang: `template<> struct S<Point{1, 2}>` was taken for S<Point{3, 4}>, and one for &Holder<i8>::show for &Holder<i16>::show, silently
+struct Point { i32 x; i32 y; };
+struct Pixel { i32 x; i32 y; };
+
+template<typename T>
+struct Holder
+{
+  i32 field = 0;
+  static i32 show() { return i32(sizeof(T)); }
+  i32 get() { return i32(sizeof(T)); }
+};
+
+template<Point point>
+struct Named { static i32 value() { return 0; } };
+template<>
+struct Named<Point{1, 2}> { static i32 value() { return 12; } };
+
+template<auto constant>
+struct Any { static i32 value() { return 0; } };
+template<>
+struct Any<Point{1, 2}> { static i32 value() { return 1; } };
+template<>
+struct Any<Pixel{1, 2}> { static i32 value() { return 2; } };
+template<>
+struct Any<&Holder<i8>::show> { static i32 value() { return 3; } };
+template<>
+struct Any<&Holder<i8>::get> { static i32 value() { return 4; } };
+template<>
+struct Any<&Holder<i8>::field> { static i32 value() { return 5; } };
+
+template<auto constant>
+constexpr i32 number = 0;
+template<>
+constexpr i32 number<Point{1, 2}> = 1;
+template<>
+constexpr i32 number<&Holder<i8>::show> = 2;
+
+template<auto first, auto second>
+struct Same { static i32 value() { return 0; } };
+template<auto constant>
+struct Same<constant, constant> { static i32 value() { return 1; } };
+
+struct Else { template<typename T> implicit Else(T) { } };
+template<auto constant>
+i32 both(Any<constant>, Any<constant>) { return 1; }
+i32 both(Else, Else) { return 0; }
+
+i32 main()
+{
+  std::println(Named<Point{1, 2}>::value(), " ", Named<Point{3, 4}>::value(), " ", Named<Point{1, 0}>::value());
+  std::println(Any<Point{1, 2}>::value(), " ", Any<Point{2, 1}>::value(), " ", Any<Pixel{1, 2}>::value(), " ", Any<Pixel{0, 2}>::value());
+  std::println(Any<&Holder<i8>::show>::value(), " ", Any<&Holder<i16>::show>::value());
+  std::println(Any<&Holder<i8>::get>::value(), " ", Any<&Holder<i16>::get>::value());
+  std::println(Any<&Holder<i8>::field>::value(), " ", Any<&Holder<i16>::field>::value());
+  i32 point = number<Point{1, 2}>;
+  i32 otherPoint = number<Point{1, 3}>;
+  i32 function = number<&Holder<i8>::show>;
+  i32 otherFunction = number<&Holder<i16>::show>;
+  std::println(point, " ", otherPoint, " ", function, " ", otherFunction);
+  std::println(Same<Point{1, 2}, Point{1, 2}>::value(), " ", Same<Point{1, 2}, Point{1, 3}>::value(), " ", Same<Point{1, 2}, Pixel{1, 2}>::value());
+  std::println(Same<&Holder<i8>::show, &Holder<i8>::show>::value(), " ", Same<&Holder<i8>::show, &Holder<i16>::show>::value());
+  std::println(both(Any<Point{1, 2}>(), Any<Point{1, 2}>()), " ", both(Any<Point{1, 2}>(), Any<Point{3, 4}>()));
+  std::println(both(Any<&Holder<i8>::show>(), Any<&Holder<i8>::show>()), " ", both(Any<&Holder<i8>::show>(), Any<&Holder<i16>::show>()));
+  return 0;
+}

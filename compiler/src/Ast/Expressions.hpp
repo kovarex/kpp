@@ -161,7 +161,9 @@ struct LambdaExpr : Expr
 // indexes: in the C the converter reads, the element's index per argument (C's `[N] = value`), null for none; empty when
 // no argument has one.
 // text: the arguments a call gives a Text parameter (design.md 14), packed by the type checker, the Text built from them.
-struct BraceInitExpr : Expr { Span<Expr*> args; Span<uint32_t> designators; Span<Expr*> indexes; bool text = false; };
+// direct: the initializer of a declaration without a `=`, `T x{v}` (VariableDecl::bracedInit): a direct-list-initialization, whose
+// one value may convert by an explicit conversion function.
+struct BraceInitExpr : Expr { Span<Expr*> args; Span<uint32_t> designators; Span<Expr*> indexes; bool text = false; bool direct = false; };
 struct ThrowExpr : Expr { Expr* operand; };
 struct FunctionalCastExpr : Expr { Type* type; Span<Expr*> args; bool braced; };
 // operandType and operandDecl are filled by the type checker: the type named, or the variable the
