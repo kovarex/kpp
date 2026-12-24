@@ -1,0 +1,98 @@
+// spec: an edit that gives a class another base, or takes it out and puts it back, and gives an enumeration that one of its functions declares other enumerators: the enumeration's str() is its own. Until 2026-12-24 a compile server's build kept the function written for the old one, silently: the new names were never printed
+// steps: incremental in debug builds
+//--- step: a class with a function that declares an enumeration
+struct Device
+{
+  i32 number = 1;
+};
+struct Lamp
+{
+  i32 watts = 5;
+  const char* state(i32 x) const
+  {
+    enum class Mode : u8 { Off, On };
+    return Mode(x).str();
+  }
+};
+i32 main()
+{
+  i32 one = 1;
+  std::println("", Lamp().state(one), " ", Lamp().watts);
+  return 0;
+}
+// expect: On 5
+//--- step: the class has a base now, and the enumeration another enumerator
+struct Device
+{
+  i32 number = 1;
+};
+struct Lamp : public Device
+{
+  i32 watts = 5;
+  const char* state(i32 x) const
+  {
+    enum class Mode : u8 { Off, Dimmed };
+    return Mode(x).str();
+  }
+};
+i32 main()
+{
+  i32 one = 1;
+  std::println("", Lamp().state(one), " ", Lamp().watts);
+  return 0;
+}
+// expect: Dimmed 5
+//--- step: no base, and one more enumerator
+struct Device
+{
+  i32 number = 1;
+};
+struct Lamp
+{
+  i32 watts = 5;
+  const char* state(i32 x) const
+  {
+    enum class Mode : u8 { Off, Low, High };
+    return Mode(x).str();
+  }
+};
+i32 main()
+{
+  i32 one = 1;
+  std::println("", Lamp().state(one), " ", Lamp().watts);
+  return 0;
+}
+// expect: Low 5
+//--- step: the class is gone
+struct Device
+{
+  i32 number = 1;
+};
+i32 main()
+{
+  i32 one = 1;
+  std::println("", one);
+  return 0;
+}
+// expect: 1
+//--- step: it is back, with the enumerators it had at first
+struct Device
+{
+  i32 number = 1;
+};
+struct Lamp
+{
+  i32 watts = 5;
+  const char* state(i32 x) const
+  {
+    enum class Mode : u8 { Off, On };
+    return Mode(x).str();
+  }
+};
+i32 main()
+{
+  i32 one = 1;
+  std::println("", Lamp().state(one), " ", Lamp().watts);
+  return 0;
+}
+// expect: On 5

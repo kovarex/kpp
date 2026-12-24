@@ -910,6 +910,18 @@ static bool declaresLocalType(const Node* n)
   return (n->kind == NodeKind::ClassDecl && !static_cast<const ClassDecl*>(n)->lambda) || n->kind == NodeKind::EnumDecl;
 }
 
+// Where a node that goes declares a type: code generation's layout and names of it go too, and what it made of it (Build::droppedClasses).
+static void dropTypeOf(Build& kept, Node* n)
+{
+  if (!declaresLocalType(n))
+    return;
+  auto* d = static_cast<Decl*>(n);
+  if (n->kind == NodeKind::EnumDecl)
+    kept.droppedClasses.push_back(kept.global->types().enumType(d));
+  else if (static_cast<ClassDecl*>(n)->isDefinition && d->templateParams.empty())
+    kept.droppedClasses.push_back(kept.global->types().classType(d, {}));
+}
+
 // Gives kept function keptF the definition of newF, the same function in the file's new parse (its tokens keptF's file's once the
 // graft is done): the definition's declarations (locals, lambdas' closures) are the kept file's now, and their parent the kept
 // function where it was the new parse's. A class or enumeration the new definition declares gets its scope
@@ -918,16 +930,7 @@ static bool declaresLocalType(const Node* n)
 // function), and what is made of the new ones is made as from scratch, by their first use.
 static void graftDefinition(Build& kept, ParsedFile& file, FunctionDecl* keptF, FunctionDecl* newF)
 {
-  forEachDefinitionNode(keptF, [&](Node* n)
-  {
-    if (!declaresLocalType(n))
-      return;
-    auto* d = static_cast<Decl*>(n);
-    if (n->kind == NodeKind::EnumDecl)
-      kept.droppedClasses.push_back(kept.global->types().enumType(d));
-    else if (static_cast<ClassDecl*>(n)->isDefinition && d->templateParams.empty())
-      kept.droppedClasses.push_back(kept.global->types().classType(d, {}));
-  });
+  forEachDefinitionNode(keptF, [&](Node* n) { dropTypeOf(kept, n); });
   bool declaresTypes = false;
   forEachDefinitionNode(newF, [&](Node* n) { declaresTypes = declaresTypes || declaresLocalType(n); });
   keptF->body = newF->body;
@@ -3170,7 +3173,10 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
         if (m->kind == NodeKind::FunctionDecl)
           kept.removedFunctions.push_back(static_cast<FunctionDecl*>(m));
       }
-      kept.droppedClasses.push_back(global.types().classType(cls, {}));
+      // (and so do the types that its functions' bodies declare. Until 2026-12-24 they stayed: an enumeration in a member function given
+      // other enumerators by the edit that gave its class a base, or taken out with the class and put back so, kept its functions, and
+      // `mode.str()` gave the old names, silently: spec kpp/server_enumeration_in_a_function_of_a_class_put_in_anew_has_its_own_names)
+      forEachNode(cls, [&](Node* n) { dropTypeOf(kept, n); });
     }
     for (auto& [cls, container] : c.addedClasses)
       for (Decl* m : cls->members)
