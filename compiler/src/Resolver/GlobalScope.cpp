@@ -1282,6 +1282,14 @@ void GlobalScope::forgetUsedCopies()
   impl->constCountedStale = true;
 }
 
+bool GlobalScope::declaredInCopy(const FunctionDecl* f)
+{
+  for (const Decl* p = f ? f->parent : nullptr; p; p = p->parent)
+    if (p->kind == NodeKind::FunctionDecl && (p->attributes & ATTR_InstanceCopy))
+      return true;
+  return false;
+}
+
 std::vector<const void*> GlobalScope::countingUses(std::vector<const FunctionDecl*>& functions)
 {
   std::lock_guard lock(impl->checkerErrorsMutex);
@@ -1291,7 +1299,7 @@ std::vector<const void*> GlobalScope::countingUses(std::vector<const FunctionDec
     return {};
   for (const auto* table : {&impl->instanceAssertErrors, &impl->instanceNameErrors, &impl->instanceWarnings})
     for (const auto& [f, found] : *table)
-      if (!f->instanceMark && reached.erase(f) && impl->usedCopies.contains(f))
+      if (!f->instanceMark && !declaredInCopy(f) && reached.erase(f) && impl->usedCopies.contains(f))
         functions.push_back(f);
   std::unordered_map<const void*, std::vector<const void*>> usersOf;
   for (const auto& [read, check] : impl->initializerChecks)

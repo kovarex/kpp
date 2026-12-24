@@ -281,10 +281,10 @@
       bool value;
       Nesting needed; // how much deeper computing it nested (CachedEvaluation)
     };
-    std::unordered_map<std::string, Answer, PointerKeyHash> answers;
+    std::unordered_map<std::string, Answer, PointerKeyHash, std::equal_to<>> answers; // (looked up by a TraitKey's text)
     // What computing an answer read (a recording build's, when it read anything): replayed to each
     // asker it answers.
-    std::unordered_map<std::string, std::vector<CollectedUse>, PointerKeyHash> uses;
+    std::unordered_map<std::string, std::vector<CollectedUse>, PointerKeyHash, std::equal_to<>> uses;
   };
   TraitShard traitShards[64];
 

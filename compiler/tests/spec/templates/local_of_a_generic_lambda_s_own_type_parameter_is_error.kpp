@@ -1,0 +1,68 @@
+// spec: a local whose type names a type parameter that a lambda declares itself (`[]<typename U>(const U& u) { U v{1.5}; }`) is initialized as any local is: what a call's arguments make of it is checked ([dcl.init], [temp.res.general] 6)
+// factorio: none; until 2026-12-24 nothing checked such a local's initializer: `U v{1.5};` of an i32 U, `Strict<U> s = 5;` by an unmarked constructor, `U v[2] = {1, 2.5};` and a private constructor compiled, silently
+// error: local_of_a_generic_lambda_s_own_type_parameter_is_error.kpp:27: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in U = int32)
+// error: local_of_a_generic_lambda_s_own_type_parameter_is_error.kpp:32: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in U = int32)
+// error: local_of_a_generic_lambda_s_own_type_parameter_is_error.kpp:37: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in U = int32)
+// error: local_of_a_generic_lambda_s_own_type_parameter_is_error.kpp:42: error: copy-initialising Strict<int32> from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict<int32>(...) takes it (in U = int32)
+// error: local_of_a_generic_lambda_s_own_type_parameter_is_error.kpp:52: error: Shut::Shut is private, named in the function privatelyMade (in U = Shut)
+// error: local_of_a_generic_lambda_s_own_type_parameter_is_error.kpp:57: error: Shut::Shut is private, named in the function privatelyMadeByAList (in U = Shut)
+// error: local_of_a_generic_lambda_s_own_type_parameter_is_error.kpp:47: error: a pointer (const int32*) does not convert to int32* without a cast
+class Shut
+{
+public:
+  i32 n = 1;
+  static Shut make() { return Shut(5); }
+
+private:
+  Shut(i32 n) : n(n) {}
+};
+template<typename T> class Strict
+{
+public:
+  Strict(T n) : n(n) {}
+  T n;
+};
+i32 narrowed()
+{
+  auto of = []<typename U>(const U& u) -> i32 { U v{1.5}; return v + u; };
+  return of(1);
+}
+i32 narrowedInAnArray()
+{
+  auto of = []<typename U>(const U& u) -> i32 { U v[2] = {u, 2.5}; return v[1]; };
+  return of(1);
+}
+i32 narrowedInAStatic()
+{
+  auto of = []<typename U>(const U& u) -> i32 { static U v{1.5}; return v + u; };
+  return of(1);
+}
+i32 converted()
+{
+  auto of = []<typename U>(const U& u) -> i32 { Strict<U> s = u; return s.n; };
+  return of(1);
+}
+i32 dropsConst()
+{
+  auto of = []<typename U>(const U& u) -> i32 { U* p = &u; return *p; };
+  return of(1);
+}
+i32 privatelyMade()
+{
+  auto of = []<typename U>(const U& u) -> i32 { U v(3); return v.n + u.n; };
+  return of(Shut::make());
+}
+i32 privatelyMadeByAList()
+{
+  auto of = []<typename U>(const U& u) -> i32 { U v{3}; return v.n + u.n; };
+  return of(Shut::make());
+}
+i32 allowed()
+{
+  auto of = []<typename U>(const U& u) -> i32 { U v{2}; Strict<U> s(u); const U* p = &u; static U k{3}; U a[2] = {u, 4}; return v + s.n + *p + k + a[1]; };
+  return of(1);
+}
+i32 main()
+{
+  return narrowed() + narrowedInAnArray() + narrowedInAStatic() + converted() + dropsConst() + privatelyMade() + privatelyMadeByAList() + allowed();
+}

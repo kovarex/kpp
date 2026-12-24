@@ -937,11 +937,18 @@ auto GlobalScope::Impl::Walker::checkTestStatementName(const AssertStmt* a) -> v
     impl.reportCheckerError(file, a->token, message);
 }
 
-auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string message, bool codegenSays) -> void
+auto GlobalScope::Impl::Walker::countedBy() const -> FunctionDecl*
 {
   // (a constructor's member initializers are its instance's as its body is: until 2026-12-01 none was reported, `: held(x)`
-  // of a `T held` that two constructors take equally well, or `: small{y}` narrowing, ran silently)
-  FunctionDecl* owner = bodyOf ? bodyOf : initializedBy;
+  // of a `T held` that two constructors take equally well, or `: small{y}` narrowing, ran silently. And the functions of a class
+  // that a lambda in a checked initializer declares are the check's: until 2026-12-24 what is wrong in them was filed by their
+  // copies, which are the check's own, that no one emits, and counted for nobody.)
+  return initializerOf ? nullptr : bodyOf ? bodyOf : initializedBy;
+}
+
+auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string message, bool codegenSays) -> void
+{
+  FunctionDecl* owner = countedBy();
   if ((!owner && !initializerOf && !lambdaCopy && !defaultArgumentOf && !instanceDeclarations) || undecidedBranches > 0)
     return;
   // (not where the instance was asked for: the first request to claim it, which varies with the
@@ -949,17 +956,17 @@ auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string mes
   std::string instance = instanceDescription();
   if (!instance.empty())
     message += " (in " + instance + ")";
+  if (initializerOf || (!owner && !lambdaCopy && !defaultArgumentOf))
+  {
+    impl.reportCheckerError(CheckerError{file, token, message, false, codegenSays}); // (an initializer's check's: Impl::initializerChecked)
+    return;
+  }
   if (defaultArgumentOf)
   {
     // (an instance's default argument: until 2026-12-01 its walk had no owner, its errors going nowhere, and `T u = 5` with
     // T = Number ran Number(i64) silently)
     std::lock_guard lock(impl.checkerErrorsMutex);
     impl.instanceDefaultErrors[defaultArgumentOf].push_back(CheckerError{file, token, message, false, codegenSays});
-    return;
-  }
-  if (!owner && !lambdaCopy)
-  {
-    impl.reportCheckerError(CheckerError{file, token, message, false, codegenSays}); // (an initializer's check's: Impl::initializerChecked)
     return;
   }
   std::lock_guard lock(impl.checkerErrorsMutex);
@@ -995,7 +1002,7 @@ auto GlobalScope::Impl::Walker::reportWarning(uint32_t token, const std::string&
 {
   if (undecidedBranches > 0)
     return;
-  if (FunctionDecl* owner = bodyOf ? bodyOf : initializedBy; activeSubst && owner)
+  if (FunctionDecl* owner = countedBy(); activeSubst && owner)
   {
     std::lock_guard lock(impl.checkerErrorsMutex);
     impl.instanceWarnings[owner].push_back(CheckerError{file, token, message});
@@ -5152,7 +5159,7 @@ auto GlobalScope::Impl::Walker::noteDefaultConstructor(const Node* at, const Ty*
   const Ty* made = types.unqualified(base ? base : t);
   if (made->kind != TyKind::Class || !made->isKnown() || types.isDependent(made) || Impl::mentionsUnknown(made) || Impl::lambdaOf(made))
     return;
-  if (ClassDecl* def = impl.classDefinition(made); def && !def->isTypedUnion && impl.closesConstruction(def))
+  if (ClassDecl* def = impl.classDefinition(made); def && !def->isTypedUnion && impl.closesObject(made) && impl.closesConstruction(made, def))
     noteCalled(at, impl.chooseConstructor(made, {}, nullptr, nullptr), t, base);
 }
 
@@ -5477,11 +5484,23 @@ auto GlobalScope::Impl::Walker::noteCaptures(const LambdaExpr* l, const Ty* clos
         noteConversion(l, types.lref(p.type), types.unqualified(p.type), false);
 }
 
-auto GlobalScope::Impl::Walker::checkDeclaredAccess(Decl* d, Node* root) -> void
+auto GlobalScope::Impl::Walker::checkDeclaredAccess(Decl* d, Node* root, std::vector<const Node*> apart) -> void
 {
-  const bool ofFunction = (bodyOf || !returnFrames.empty()) && !(d->parent && d->parent->kind == NodeKind::ClassDecl); // (checked with the function)
-  if (root && (impl.accessWarnings || impl.accessErrors) && !ofFunction && !activeSubst && !probing && !retypingElements && file && !file->isImported)
-    impl.checkAccessIn(d, namingClasses, nullptr, root);
+  Decl* cls = d->kind == NodeKind::ClassDecl ? d : d->parent;
+  const bool ofClass = cls && cls->kind == NodeKind::ClassDecl; // (else a local, checked with its function)
+  if (!root || (!impl.accessWarnings && !impl.accessErrors) || ((bodyOf || !returnFrames.empty()) && !ofClass) || probing || retypingElements || !file ||
+      file->isImported)
+    return;
+  if (!activeSubst)
+  {
+    impl.checkAccessIn(d, namingClasses, nullptr, root, apart);
+    return;
+  }
+  // A class that an instance's code declares, made with that code ([temp.inst] 3 and the locals'). Until 2026-12-24 no one checked
+  // what its declarations name: its bases, its members' types, bounds and widths, its aliases, enumerators and static_asserts.
+  if (ofClass)
+    impl.checkAccessIn(d, namingClasses, impl.substitute(impl.selfType(cls), *activeSubst), root, apart,
+                       [&](uint32_t token, const std::string& message) { reportInInstance(token, message); });
 }
 
 auto GlobalScope::Impl::Walker::checkFunctionAccess(FunctionDecl* f, bool own) -> void
@@ -5512,7 +5531,8 @@ auto GlobalScope::Impl::Walker::checkInstanceAccess(Decl* code, Node* copy, Span
       if (p->inheritedDefault)
         continue; // (the declaration's, checked there)
       Restore owner(defaultArgumentOf);
-      defaultArgumentOf = p;
+      if (!defaultArgumentOf) // (one of a class that a default argument declares is that one's)
+        defaultArgumentOf = p;
       impl.checkAccessIn(code, namingClasses, self, p->defaultValue, {}, report);
     }
   impl.checkAccessIn(code, namingClasses, self, copy, apart, report);
@@ -7113,7 +7133,7 @@ auto GlobalScope::Impl::Walker::objectOperand(const Expr* e, const Ty* t) -> con
   return isLvalueExpression(e) || e->ty->kind == TyKind::LRef || t->kind == TyKind::LRef ? types.lref(object) : types.rref(object);
 }
 
-auto GlobalScope::Impl::Walker::objectForArrow(const Ty* t, int depth, const Expr* objectExpr) -> const Ty*
+auto GlobalScope::Impl::Walker::objectForArrow(const Ty* t, const MemberExpr* m, int depth) -> const Ty*
 {
   t = types.stripRef(t);
   if (!t)
@@ -7137,8 +7157,8 @@ auto GlobalScope::Impl::Walker::objectForArrow(const Ty* t, int depth, const Exp
             (!pick || ((entry.decl->flags & DF_Const) != 0) == t->isConst))
           pick = entry.decl;
       // (`&` beside `&&`: the object's value category chooses, as for any operator; the next `->`'s object is a call's result)
-      if (std::vector<const Ty*> none; objectExpr)
-        if (bool ambiguous; FunctionDecl* chosen = pickOverload(arrow.decl, arrow.overloads, none, &arrow.subst, objectOperand(objectExpr, t), ambiguous))
+      if (std::vector<const Ty*> none; depth == 0)
+        if (bool ambiguous; FunctionDecl* chosen = pickOverload(arrow.decl, arrow.overloads, none, &arrow.subst, objectOperand(m->base, t), ambiguous))
           pick = chosen;
       if (pick)
       {
@@ -7146,16 +7166,16 @@ auto GlobalScope::Impl::Walker::objectForArrow(const Ty* t, int depth, const Exp
         arrow.type = impl.declaredTypeOf(pick, arrow.subst.pairs.empty() ? nullptr : &arrow.subst, 0);
       }
     }
-    if (arrow.decl && arrow.decl->kind == NodeKind::FunctionDecl && current && current->kind == NodeKind::MemberExpr)
-      noteCalled(current, static_cast<FunctionDecl*>(arrow.decl), t);
+    if (arrow.decl && arrow.decl->kind == NodeKind::FunctionDecl)
+      noteCalled(m, static_cast<FunctionDecl*>(arrow.decl), t);
     // `auto operator->() { return this->idIterator.operator->(); }`: what the body returns.
     if (arrow.decl && arrow.decl->kind == NodeKind::FunctionDecl &&
         (arrow.why == Why::Auto || (arrow.type && arrow.type->kind == TyKind::Function && impl.containsAuto(arrow.type->inner))))
       return objectForArrow(returnTypeOfCall(static_cast<FunctionDecl*>(arrow.decl), arrow.subst.pairs.empty() ? nullptr : &arrow.subst,
                                              Span<Expr*>{}, nullptr),
-                            depth + 1);
+                            m, depth + 1);
     if (arrow.type && arrow.type->kind == TyKind::Function)
-      return objectForArrow(arrow.type->inner, depth + 1);
+      return objectForArrow(arrow.type->inner, m, depth + 1);
     return types.unknown();
   }
   return t;
@@ -7961,7 +7981,7 @@ auto GlobalScope::Impl::Walker::typeOfMember(MemberExpr* m) -> const Ty*
   {
     // `object.[m]`: the data member the descriptor m names (reflection, design.md 8.3).
     const Ty* d = types.stripRef(walkExpr(m->dynamicMember));
-    const Ty* object = m->op == P::Arrow || m->op == P::SafeArrow ? objectForArrow(base, 0, m->base) : base;
+    const Ty* object = m->op == P::Arrow || m->op == P::SafeArrow ? objectForArrow(base, m) : base;
     if (!d || !d->isKnown())
       return unknown(Why::Base);
     if (d->kind != TyKind::Member || !d->decl)
@@ -7993,16 +8013,16 @@ auto GlobalScope::Impl::Walker::typeOfMember(MemberExpr* m) -> const Ty*
     if (last.special == 1)
     {
       // obj.~Foo()
-      checkDestroyedType(last, m->op == P::Arrow || m->op == P::SafeArrow ? objectForArrow(base, 0, m->base) : base, m->token);
+      checkDestroyedType(last, m->op == P::Arrow || m->op == P::SafeArrow ? objectForArrow(base, m) : base, m->token);
       ++stats.membersBound;
-      checkDestructorName(m, m->op == P::Arrow || m->op == P::SafeArrow ? objectForArrow(base, 0, m->base) : base);
+      checkDestructorName(m, m->op == P::Arrow || m->op == P::SafeArrow ? objectForArrow(base, m) : base);
       return types.function(types.voidType(), {}, false);
     }
     return unknown(Why::Unsupported);
   }
   const Ty* object = base;
   if (m->op == P::Arrow || m->op == P::SafeArrow)
-    object = objectForArrow(base, 0, m->base);
+    object = objectForArrow(base, m);
   if (!object || !object->isKnown())
   {
     ++stats.membersUnknownBase;
@@ -15692,7 +15712,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     for (const NamePart& part : m->member.parts)
       for (Node* arg : part.templateArgs)
         walkTemplateArgument(arg);
-    const Ty* object = (m->op == P::Arrow || m->op == P::SafeArrow) ? objectForArrow(base, 0, m->base) : base;
+    const Ty* object = (m->op == P::Arrow || m->op == P::SafeArrow) ? objectForArrow(base, m) : base;
     if (m->member.empty())
     {
       record(m, types.unknown());
@@ -20891,7 +20911,7 @@ auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p, bool instanceDefault) ->
     bool outer = inDefaultArgument;
     inDefaultArgument = true;
     const ParamDecl* outerDefault = defaultArgumentOf;
-    if (instanceDefault && p->defaultValue)
+    if (instanceDefault && p->defaultValue && !outerDefault)
       defaultArgumentOf = p; // (an instance's own parameter: its errors count where a call uses it)
     {
       Restore objectRestore(thisType);
@@ -21552,6 +21572,10 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         scope = semanticScopeFor(c, c->name);
       if (!activeSubst || c->ownScope != scope)
         thisType = computeThisType();
+      else if (c->ownScope)
+        // (a class that an instance's code declares. Until 2026-12-24 its members were walked with the `this` around it: the `this.x`
+        // of a data member's default initializer was looked for in the class of the function that declares it)
+        thisType = impl.thisTypeOf(impl.substitute(impl.selfType(c), *activeSubst));
       // A class declared in a function body: its member functions find the class's members and
       // bases before the function's locals, which are below this frame (lookupUnqualified).
       bool local = bodyOf && c->ownScope;
@@ -21977,6 +22001,21 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       // codegen then emitted a second time).
       if (retypingElements && !activeSubst && v->type && Impl::astMentionsAuto(v->type))
         declared = typeOf(v->type);
+      bool isDraft = declared && declared->kind == TyKind::Class && declared->decl && (declared->decl->attributes & ATTR_Draft);
+      if ((!declared || isDraft || Impl::mentionsUnknown(declared)) && v->type && !probesSharedNodes())
+      {
+        // A type only the function's locals know (`using Match = Pair<int, int>;` in the body, `Map<Key, int>` with a local
+        // class Key, `U v{1.5};` in a lambda written `[]<typename U>`): resolved here, where the locals are, and cached for
+        // everyone asking later. Before the initializer's checks: until 2026-12-24 they ran first and, without the type, let
+        // everything pass, silently: `U v{1.5};` of an i32 U narrowed, `Holder<U> v = U();` took an unmarked constructor.
+        const Ty* local = typeOf(v->type);
+        if (local && local->isKnown() && (!declared || !declared->isKnown() || isDraft || !Impl::mentionsUnknown(local)))
+        {
+          v->cachedType.store(local, std::memory_order_release);
+          declared = local;
+          deducedLocal = local; // kept with the local by walkLocalDecl, for this walk's uses of it
+        }
+      }
       if (v->init && declared && declared->isKnown() && !impl.containsAuto(declared) && !probesSharedNodes())
       {
         const Ty* asWalked = v->init->ty;
@@ -21992,20 +22031,6 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         noteCharSignConversion(v->init, declared); // `int n = c;`
       }
       checkInitialization(v, v->init, initTy, declared);
-      bool isDraft = declared && declared->kind == TyKind::Class && declared->decl && (declared->decl->attributes & ATTR_Draft);
-      if ((!declared || isDraft || Impl::mentionsUnknown(declared)) && v->type && !probesSharedNodes())
-      {
-        // A type only the function's locals know (`using Match = Pair<int, int>;` in the body,
-        // `Map<Key, int>` with a local class Key): resolved here, where the locals are, and
-        // cached for everyone asking later.
-        const Ty* local = typeOf(v->type);
-        if (local && local->isKnown() && (!declared || !declared->isKnown() || isDraft || !Impl::mentionsUnknown(local)))
-        {
-          v->cachedType.store(local, std::memory_order_release);
-          declared = local;
-          deducedLocal = local; // kept with the local by walkLocalDecl, for this walk's uses of it
-        }
-      }
       // (`NP p;` has no initializer. A template's own walk leaves it to its instances: the name there may
       // be the class's own, which means the instance.)
       bool defaultInitialized = !v->init && !(v->flags & (DF_Extern | DF_Typedef)) && !inGenericTemplate() &&
@@ -22145,14 +22170,14 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
           !retypingElements && !probing)
       {
         const Ty* type = deducedLocal ? deducedLocal : declared;
-        impl.checkConstexprVariable(v, type, ctx(), activeSubst && !plainElementWalks ? bodyOf : nullptr, file);
+        impl.checkConstexprVariable(v, type, ctx(), activeSubst && !plainElementWalks && !initializerOf ? bodyOf : nullptr, file);
       }
       checkAbstractObject(v, deducedLocal ? deducedLocal : declared);
       if (!(v->flags & DF_Typedef) && (v->init || (!member && !(v->flags & DF_Extern))) && (!member || (v->flags & DF_Static)))
         noteDestroyed(v, deducedLocal ? deducedLocal : declared); // (one of static storage too, [class.dtor] 14)
-      // (a local, also a lambda's in a member initializer: with the function it is in, but not a member of a class declared there)
-      if ((impl.accessWarnings || impl.accessErrors) && !probing && !retypingElements && ((!bodyOf && returnFrames.empty()) || (member && !activeSubst)))
-        impl.checkAccessIn(v, namingClasses);
+      // (a local, also a lambda's in a member initializer: with the function it is in, but not a member of a class declared there; an
+      // instance's member's default where it is used, Impl::checkInitializer)
+      checkDeclaredAccess(v, v, member && activeSubst ? std::vector<const Node*>{v->init} : std::vector<const Node*>{});
       scope = saved;
       break;
     }
@@ -22219,7 +22244,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
           instance += ", asked for at " + Impl::locationOf(requestFile, requestToken);
         // In an instance's function, it counts if the program uses the function (C++ does not
         // instantiate the members, or the calls in the branches, nobody uses).
-        impl.checkStaticAssert(s, ctx(), instance, activeSubst && !plainElementWalks ? bodyOf : nullptr);
+        impl.checkStaticAssert(s, ctx(), instance, activeSubst && !plainElementWalks && !initializerOf ? bodyOf : nullptr);
       }
       checkDeclaredAccess(s, s);
       break;

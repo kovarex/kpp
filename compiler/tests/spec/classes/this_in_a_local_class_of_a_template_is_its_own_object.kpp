@@ -1,0 +1,109 @@
+// spec: in a class that an instance's code declares, a data member's default value and the member functions have the class's own object as `this`, not the object of the code around ([expr.prim.this] 1, [class.local] 1)
+// factorio: none; until 2026-12-24 `i32 twice = this.count * 2;` in a class declared in a member function of a class template looked for `count` in the class template's instance ("Host<int32> has no member 'count'"), and in a default argument's lambda `this` was refused
+class Part
+{
+public:
+  i32 n = 7;
+  i32 get() const { return this.n; }
+};
+template<typename T> class Host
+{
+public:
+  T n = T(1);
+  i64 twice = 2;
+  i32 inDefaults() const
+  {
+    class Local
+    {
+    public:
+      i32 count = 5;
+      i32 twice = this.count * 2;
+      i32 sum = this.count + this.twice;
+    };
+    return Local().sum + i32(this.n);
+  }
+  i32 inFunctions()
+  {
+    class Local : public T::Type
+    {
+    public:
+      i32 more = this.n + this.get();
+      i32 of() { this.more += 1; return this.more + this.n; }
+    };
+    return Local().of();
+  }
+  i32 inALambda()
+  {
+    return [&]() -> i32
+    {
+      class Local
+      {
+      public:
+        Part part;
+        i32 n = this.part.n + 1;
+        i32 of() const { return this.n + this.part.get(); }
+      };
+      return Local().of() + i32(this.twice);
+    }();
+  }
+  i32 defaulted = []() -> i32
+  {
+    class Local
+    {
+    public:
+      i32 count = 5;
+      i32 twice = this.count * 2;
+      i32 of() const { return this.count + this.twice; }
+    };
+    return Local().of();
+  }();
+  static i32 shared;
+};
+template<typename T> i32 Host<T>::shared = []() -> i32
+{
+  class Local
+  {
+  public:
+    i32 count = 6;
+    i32 twice = this.count * 2;
+    i32 of() const { return this.count + this.twice; }
+  };
+  return Local().of();
+}();
+class Number
+{
+public:
+  using Type = Part;
+  Number(i32 n) : n(n) {}
+  operator i32() const { return this.n; }
+  i32 n;
+};
+template<typename T> i32 defaulted(i32 n = []() -> i32
+{
+  class Local : public T
+  {
+  public:
+    i32 more = this.n + 1;
+    i32 of() const { return this.n + this.more; }
+  };
+  return Local().of();
+}())
+{
+  return n;
+}
+template<typename T> i32 free()
+{
+  class Local : public T
+  {
+  public:
+    i32 more = this.n + 1;
+    i32 of() const { return this.n * 10 + this.more; }
+  };
+  return Local().of();
+}
+i32 main()
+{
+  Host<Number> host;
+  std::println(host.inDefaults(), " ", host.inFunctions(), " ", host.inALambda(), " ", host.defaulted, " ", Host<Number>::shared);
+  std::println(defaulted<Part>(), " ", free<Part>());
+}

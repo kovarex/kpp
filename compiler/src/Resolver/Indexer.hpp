@@ -65,6 +65,8 @@
   // {...}; Box box; ... }()) {}`): the declarations before it there, which the body of f does not hold. Nothing for an `at`
   // anywhere else.
   void collectInitializerLambdaAliases(FunctionDecl* f, uint32_t at, LocalStack& out, uint32_t element = 0);
+  // The body of that lambda; null for none.
+  static Stmt* initializerLambdaBody(FunctionDecl* f, uint32_t at);
 
   // `using enum UndoActionDescription::Type;` in a block: the enumeration's enumerators, as locals
   // of the block (C++20's using-enum-declaration).

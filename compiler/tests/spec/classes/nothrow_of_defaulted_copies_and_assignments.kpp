@@ -1,0 +1,146 @@
+// spec: a defaulted copy or move constructor or assignment may throw where what it runs for a base or a member may, unless a noexcept written on it says otherwise ([except.spec] 11, [dcl.fct.def.default] 4), and an object that ends is assigned by the copy assignment where the class declares no other, so its parts are copied: so say std::isNothrowMoveAssignable and its kin, and noexcept of a std::swap; clang's output
+// factorio: none; until 2026-12-24 a class whose only assignment is `operator=(const Plan&) = default;` counted as moving its parts, so std::isNothrowMoveAssignable was true and std::swap of a class that holds one noexcept, and what a part's copy threw ended the program (the game's BlueprintEntities::EntityData, whose InsertPlan is such a class); a noexcept written on a defaulted one was not asked
+
+// Copying one may throw, moving one does not.
+class Text
+{
+public:
+  Text() = default;
+  Text(i32 n) : n(n) {}
+  Text(const Text& other) : n(other.checked()) {}
+  Text(Text&& other) noexcept : n(other.n) {}
+  Text& operator=(const Text& other)
+  {
+    this.n = other.checked();
+    return this;
+  }
+  Text& operator=(Text&& other) noexcept
+  {
+    this.n = other.n;
+    return this;
+  }
+
+  i32 checked() const
+  {
+    if (this.n == 13)
+      throw this.n;
+    return this.n;
+  }
+
+  i32 n = 0;
+};
+
+// Moved by its constructor, but assigned by its copy assignment alone, from an object that ends too.
+struct Plan
+{
+  Plan() = default;
+  Plan(i32 n) : text(n) {}
+  Plan(const Plan& other) = default;
+  Plan(Plan&& other) = default;
+  Plan& operator=(const Plan& other) = default;
+
+  Text text;
+};
+
+struct Moved
+{
+  Text text;
+};
+
+struct Data
+{
+  Plan plan;
+  i32 count = 0;
+};
+
+struct Row
+{
+  Data cells[2];
+};
+
+struct Derived : Plan
+{
+};
+
+// What it says itself decides.
+struct Promise
+{
+  Promise() = default;
+  Promise(const Promise& other) noexcept = default;
+  Promise& operator=(const Promise& other) noexcept = default;
+
+  Text text;
+};
+
+struct Perhaps
+{
+  Perhaps() = default;
+  Perhaps(Perhaps&& other) noexcept(false) = default;
+  Perhaps& operator=(Perhaps&& other) noexcept(false) = default;
+
+  i32 n = 0;
+};
+
+template<typename T>
+struct AsItsPart
+{
+  AsItsPart() = default;
+  AsItsPart(const AsItsPart& other) noexcept(sizeof(T) < 4) = default;
+  AsItsPart& operator=(const AsItsPart& other) noexcept(sizeof(T) < 4) = default;
+
+  Text text;
+  T value{};
+};
+
+struct HoldsPromise
+{
+  Promise promise;
+  i32 n = 0;
+};
+
+// (its parts are not assigned: neither is it, whatever it says)
+struct Fixed
+{
+  Fixed() = default;
+  Fixed(const Fixed& other) noexcept = default;
+  Fixed& operator=(const Fixed& other) noexcept = default;
+
+  const i32 n = 1;
+};
+
+template<typename T>
+void print(std::StringView name)
+{
+  std::println(name, ": copies ", i32(std::isNothrowCopyConstructible<T>), ", moves ", i32(std::isNothrowMoveConstructible<T>),
+               ", assigns ", i32(std::isNothrowCopyAssignable<T>), ", assigns what ends ", i32(std::isNothrowMoveAssignable<T>));
+}
+
+i32 main()
+{
+  print<Text>("Text");
+  print<Plan>("Plan");
+  print<Moved>("Moved");
+  print<Data>("Data");
+  print<Row>("Row");
+  print<Derived>("Derived");
+  print<Promise>("Promise");
+  print<Perhaps>("Perhaps");
+  print<AsItsPart<i16>>("AsItsPart<i16>");
+  print<AsItsPart<i32>>("AsItsPart<i32>");
+  print<HoldsPromise>("HoldsPromise");
+  std::println("Fixed: assigns ", i32(std::isCopyAssignable<Fixed>), i32(std::isNothrowCopyAssignable<Fixed>), ", copies ",
+               i32(std::isNothrowCopyConstructible<Fixed>));
+
+  Data first{Plan(1), 1};
+  Data second{Plan(13), 2};
+  std::println("the swap throws: ", i32(!noexcept(std::swap(first, second))));
+  try
+  {
+    std::swap(first, second);
+    std::println("swapped");
+  }
+  catch (i32 thrown)
+  {
+    std::println("caught ", thrown, ": ", first.plan.text.n, " ", second.plan.text.n);
+  }
+}

@@ -1,0 +1,230 @@
+// spec: a class declared in a function names in its bases, its members' types, bounds, widths and alignment, its aliases, enumerators, static_asserts and nested classes what the code around it may name, in a function template's instance too ([class.local] 1, [class.access.general] 6)
+// factorio: none; until 2026-12-24 a local class's base clause and alignas were not checked, and in an instance none of its declarations: `class Local : public T::Inner {};` with a private Inner compiled, silently
+// error: private_name_in_a_local_class_s_declarations_is_error.kpp:56: error: Shut::In is private, named in Local
+// error: private_name_in_a_local_class_s_declarations_is_error.kpp:66: error: Shut::In is private, named in Local::Nested
+// error: private_name_in_a_local_class_s_declarations_is_error.kpp:74: error: Shut::LIMIT is private, named in Local
+// error: private_name_in_a_local_class_s_declarations_is_error.kpp:81: error: Shut::LIMIT is private, named in Local
+// error: private_name_in_a_local_class_s_declarations_is_error.kpp:90: error: Shut::In is private, named in Local (in T = Shut)
+// error: private_name_in_a_local_class_s_declarations_is_error.kpp:100: error: Shut::In is private, named in Local::Nested (in T = Shut)
+// error: private_name_in_a_local_class_s_declarations_is_error.kpp:108: error: Shut::LIMIT is private, named in Local (in T = Shut)
+// error: private_name_in_a_local_class_s_declarations_is_error.kpp:115: error: Shut::LIMIT is private, named in Local (in T = Shut)
+// error: private_name_in_a_local_class_s_declarations_is_error.kpp:127: error: Shut::In is private, named in Local::in (in T = Shut)
+// error: private_name_in_a_local_class_s_declarations_is_error.kpp:139: error: Shut::In is private, named in Local::Nested::in (in T = Shut)
+// error: private_name_in_a_local_class_s_declarations_is_error.kpp:149: error: Shut::LIMIT is private, named in Local::values (in T = Shut)
+// error: private_name_in_a_local_class_s_declarations_is_error.kpp:158: error: Shut::LIMIT is private, named in Local::bits (in T = Shut)
+// error: private_name_in_a_local_class_s_declarations_is_error.kpp:167: error: Shut::LIMIT is private, named in Local::n (in T = Shut)
+// error: private_name_in_a_local_class_s_declarations_is_error.kpp:176: error: Shut::In is private, named in Local::Part (in T = Shut)
+// error: private_name_in_a_local_class_s_declarations_is_error.kpp:186: error: Shut::LIMIT is private, named in Local::Kind (in T = Shut)
+// error: private_name_in_a_local_class_s_declarations_is_error.kpp:195: error: Shut::LIMIT is private, named in a static_assert (in T = Shut)
+// error: private_name_in_a_local_class_s_declarations_is_error.kpp:205: error: Shut::In is private, named in Local::make (in T = Shut)
+template<i32 N> class Number
+{
+public:
+  static constexpr i32 value = N;
+};
+class Shut
+{
+public:
+  i32 open = 1;
+
+private:
+  class In
+  {
+  public:
+    i32 x = 3;
+  };
+  using Alias = i32;
+  static constexpr i32 LIMIT = 3;
+};
+class Lets
+{
+public:
+  i32 open = 1;
+
+private:
+  class In
+  {
+  public:
+    i32 x = 3;
+  };
+  using Alias = i32;
+  static constexpr i32 LIMIT = 3;
+  template<typename U> friend i32 all();
+};
+i32 base()
+{
+  class Local : public Shut::In
+  {
+  };
+  return Local().x;
+}
+i32 baseOfNested()
+{
+  class Local
+  {
+  public:
+    class Nested : public Shut::In
+    {
+    };
+  };
+  return Local::Nested().x;
+}
+i32 argumentOfABase()
+{
+  class Local : public Number<Shut::LIMIT>
+  {
+  };
+  return Local::value;
+}
+i32 alignment()
+{
+  class alignas(Shut::LIMIT + 1) Local
+  {
+  public:
+    i32 n = 1;
+  };
+  return Local().n;
+}
+template<typename T> i32 baseOf()
+{
+  class Local : public T::In
+  {
+  };
+  return Local().x;
+}
+template<typename T> i32 baseOfNestedOf()
+{
+  class Local
+  {
+  public:
+    class Nested : public T::In
+    {
+    };
+  };
+  return typename Local::Nested().x;
+}
+template<typename T> i32 argumentOfABaseOf()
+{
+  class Local : public Number<T::LIMIT>
+  {
+  };
+  return Local::value;
+}
+template<typename T> i32 alignmentOf()
+{
+  class alignas(T::LIMIT + 1) Local
+  {
+  public:
+    i32 n = 1;
+  };
+  return Local().n;
+}
+template<typename T> i32 memberOf()
+{
+  class Local
+  {
+  public:
+    typename T::In in;
+  };
+  return Local().in.x;
+}
+template<typename T> i32 memberOfNestedOf()
+{
+  class Local
+  {
+  public:
+    class Nested
+    {
+    public:
+      typename T::In in;
+    };
+  };
+  return typename Local::Nested().in.x;
+}
+template<typename T> i32 boundOf()
+{
+  class Local
+  {
+  public:
+    i32 values[T::LIMIT] = {};
+  };
+  return Local().values[0];
+}
+template<typename T> i32 widthOf()
+{
+  class Local
+  {
+  public:
+    i32 bits : T::LIMIT = 1;
+  };
+  return Local().bits;
+}
+template<typename T> i32 alignmentOfAMemberOf()
+{
+  class Local
+  {
+  public:
+    alignas(T::LIMIT + 1) i32 n = 1;
+  };
+  return Local().n;
+}
+template<typename T> i32 aliasOf()
+{
+  class Local
+  {
+  public:
+    using Part = typename T::In;
+    Part part;
+  };
+  return Local().part.x;
+}
+template<typename T> i32 enumeratorOf()
+{
+  class Local
+  {
+  public:
+    enum class Kind : u8 { First = u8(T::LIMIT) };
+  };
+  return i32(Local::Kind::First);
+}
+template<typename T> i32 assertedOf()
+{
+  class Local
+  {
+  public:
+    static_assert(T::LIMIT == 3);
+    i32 n = 1;
+  };
+  return Local().n;
+}
+template<typename T> i32 pointerOf()
+{
+  class Local
+  {
+  public:
+    i32 (*make)(typename T::In*) = nullptr;
+  };
+  return Local().make ? 1 : 2;
+}
+template<typename U> i32 all()
+{
+  class Local : public U::In, public Number<U::LIMIT>
+  {
+  public:
+    using Part = typename U::In;
+    enum class Kind : u8 { First = u8(U::LIMIT) };
+    static_assert(U::LIMIT == 3);
+    typename U::Alias values[U::LIMIT] = {};
+    i32 bits : U::LIMIT = 1;
+    Part part;
+  };
+  return Local().part.x + Local().bits;
+}
+i32 main()
+{
+  i32 sum = base() + baseOfNested() + argumentOfABase() + alignment() + all<Lets>();
+  sum += baseOf<Shut>() + baseOfNestedOf<Shut>() + argumentOfABaseOf<Shut>() + alignmentOf<Shut>() + memberOf<Shut>();
+  sum += memberOfNestedOf<Shut>() + boundOf<Shut>() + widthOf<Shut>() + alignmentOfAMemberOf<Shut>() + aliasOf<Shut>();
+  sum += enumeratorOf<Shut>() + assertedOf<Shut>() + pointerOf<Shut>();
+  return sum;
+}

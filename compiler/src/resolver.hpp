@@ -451,6 +451,9 @@ public:
   // functions: the plain functions among them, where the error is in an element of a `for constexpr`, each used by its own
   // definition.
   std::vector<const void*> countingUses(std::vector<const FunctionDecl*>& functions);
+  // Whether an instance's copy of a function's code declares f, a member of a class in it: made with that copy, so that the
+  // definition that replaces f's under its name after an edit uses another.
+  static bool declaredInCopy(const FunctionDecl* f);
   // Those of them that no code has now count no more. False: nor does an error or a warning that counted by them.
   bool forgetUses(const std::vector<const void*>& copies);
   // How many static_asserts failed in instances' functions that the program does not use (all of them, when no code is generated).

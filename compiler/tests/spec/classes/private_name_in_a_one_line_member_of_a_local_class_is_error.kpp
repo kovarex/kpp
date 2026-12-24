@@ -1,0 +1,86 @@
+// spec: what a function of a class declared in a template's function names is checked where code generation writes its body into its callers too, a static one's as another's ([temp.inst] 3, [class.access.general] 6)
+// factorio: none; until 2026-12-24 what is wrong in a static function of such a class that only reads a member was not said where the call was replaced by its body: `class Local { public: static i32 of(const T& t) { return i32{t.half}; } };` narrowed, silently
+// error: private_name_in_a_one_line_member_of_a_local_class_is_error.kpp:26: error: Shut::n is private, named in Local::of (in T = Shut)
+// error: private_name_in_a_one_line_member_of_a_local_class_is_error.kpp:38: error: Shut::n is private, named in Local::of (in T = Shut)
+// error: private_name_in_a_one_line_member_of_a_local_class_is_error.kpp:50: error: Shut::n is private, named in Local::of (in T = Shut)
+// error: private_name_in_a_one_line_member_of_a_local_class_is_error.kpp:66: error: Shut::n is private, named in Local::of (in T = Shut)
+// error: private_name_in_a_one_line_member_of_a_local_class_is_error.kpp:78: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in T = Half)
+class Shut
+{
+public:
+  Shut(i32 n) : n(n) {}
+
+private:
+  i32 n;
+};
+class Half
+{
+public:
+  f64 half = 1.5;
+};
+template<typename T> i32 inAFunction(const T& t)
+{
+  class Local
+  {
+  public:
+    static i32 of(const T& t) { return t.n; }
+  };
+  return Local::of(t);
+}
+template<typename T> class Host
+{
+public:
+  i32 inAMember(const T& t) const
+  {
+    class Local
+    {
+    public:
+      static i32 of(const T& t) { return t.n; }
+    };
+    return Local::of(t);
+  }
+};
+template<typename T> i32 inALambda(const T& t)
+{
+  auto of = [&]() -> i32
+  {
+    class Local
+    {
+    public:
+      static i32 of(const T& t) { return t.n; }
+    };
+    return Local::of(t);
+  };
+  return of();
+}
+template<typename T> i32 inALocalClass(const T& t)
+{
+  class Around
+  {
+  public:
+    static i32 of(const T& t)
+    {
+      class Local
+      {
+      public:
+        static i32 of(const T& t) { return t.n; }
+      };
+      return Local::of(t);
+    }
+  };
+  return Around::of(t);
+}
+template<typename T> i32 narrowed(const T& t)
+{
+  class Local
+  {
+  public:
+    static i32 of(const T& t) { return i32{t.half}; }
+  };
+  return Local::of(t);
+}
+i32 main()
+{
+  const Shut shut(1);
+  return inAFunction(shut) + Host<Shut>().inAMember(shut) + inALambda(shut) + inALocalClass(shut) + narrowed(Half());
+}

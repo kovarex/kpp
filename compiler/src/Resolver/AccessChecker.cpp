@@ -481,14 +481,14 @@ auto GlobalScope::Impl::checkAccessUse(Decl* used, Node* at, Decl* d, FunctionDe
 {
   AccessDecision a = accessOf(used, fn, context, naming, self, namingType, d, object);
   // A member of a base that this code may not name: `d.count` of a Derived whose Base with the count is private, `d.Base::count` too.
-  const bool debugValue = fn && !fn->name.empty() && namePartText(fn->name.last()) == "debugValue" && owningClassOf(fn);
   Scope* objectScope = object ? classScopeOf(object) : nullptr;
-  const bool unreached = a.allowed && !debugValue &&
+  const bool unreached = a.allowed &&
                          ((namingType && naming && closesMembers(naming) && !reachesMember(namingType, used, fn, context, self, object)) ||
                           (namingType && objectScope && objectScope != naming && closesMembers(objectScope) && isBaseClass(namingType, object) &&
-                           !baseAccessibleAt(object, namingType, fn, context, self)));
-  if (!a.member && !unreached)
-    return {}; // (allowed without a friend or an audience)
+                           !baseAccessibleAt(object, namingType, fn, context, self))) &&
+                         !(fn && !fn->name.empty() && namePartText(fn->name.last()) == "debugValue" && owningClassOf(fn)); // (as in accessOf)
+  if (!unreached && (!a.member || ((a.byAudience || a.grantedBy) && !accessWarnings)))
+    return {}; // (allowed, by a friend or an audience too, which --access-warnings alone tells of)
   Decl* member = a.member ? a.member : used;
   bool isProtected = a.isProtected;
   std::string where = locationOf(d->file, at->token);
@@ -934,12 +934,21 @@ auto GlobalScope::Impl::addUnnamedBase(const Ty* derived, const Ty* base, std::v
   return true;
 }
 
-auto GlobalScope::Impl::closesConstruction(ClassDecl* def) -> bool
+auto GlobalScope::Impl::closesConstruction(const Ty* t, ClassDecl* def, int depth) -> bool
 {
-  for (const Decl* m : membersRead(def))
-    if (m && (m->kind == NodeKind::FunctionDecl ? (m->flags & DF_Constructor) && (m->access == Access::Private || m->access == Access::Protected)
-                                                : m->kind == NodeKind::UsingNameDecl && inheritsConstructors(static_cast<const UsingNameDecl*>(m), def)))
+  for (Decl* m : membersRead(def))
+  {
+    if (m && m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && (m->access == Access::Private || m->access == Access::Protected))
       return true;
+    auto* u = m && m->kind == NodeKind::UsingNameDecl ? static_cast<UsingNameDecl*>(m) : nullptr;
+    if (!u || !inheritsConstructors(u, def))
+      continue;
+    // (each as accessible as it is in the base, [namespace.udecl] 19; a base that is not known may close one)
+    const Ty* base = depth < maxNestedLevels ? inheritedConstructorBase(def, t, u, 0) : nullptr;
+    ClassDecl* own = base ? classDefinition(base) : nullptr;
+    if (!own || closesConstruction(base, own, depth + 1))
+      return true;
+  }
   return false;
 }
 
@@ -957,7 +966,7 @@ auto GlobalScope::Impl::closesPartsUncached(const Ty* t) -> bool
       p = p->inner;
     p = types.unqualified(p);
     ClassDecl* own = p->kind == TyKind::Class ? classDefinition(p) : nullptr;
-    return own && (closesConstruction(own) || closesEnd(p) || traitValue("isDefaultConstructible", {p}) == std::optional<bool>(false) ||
+    return own && (closesConstruction(p, own) || closesEnd(p) || traitValue("isDefaultConstructible", {p}) == std::optional<bool>(false) ||
                    (aggregateClass(p) == std::optional<bool>(true) && closesParts(p)));
   });
 }
@@ -975,10 +984,32 @@ auto GlobalScope::Impl::closesConversion(const Ty* t, int depth) -> bool
   return std::any_of(bases.begin(), bases.end(), [&](const Ty* b) { return closesConversion(types.unqualified(types.stripRef(b)), depth + 1); });
 }
 
+auto GlobalScope::Impl::closesConvertedUncached(const Ty* t, int depth) -> bool
+{
+  ClassDecl* def = t && t->kind == TyKind::Class ? classDefinition(t) : nullptr;
+  if (!def || depth > maxNestedLevels)
+    return false;
+  const Subst args = substFor(t);
+  for (Decl* m : membersRead(def))
+  {
+    if (!m || m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Conversion))
+      continue;
+    if (m->access == Access::Private || m->access == Access::Protected)
+      return true;
+    // (a template's gives the very type that is asked for, which the asker judges)
+    const Ty* fn = m->templateParams.empty() ? declaredTypeOf(m, args.empty() ? nullptr : &args, 0) : nullptr;
+    if (fn && fn->kind == TyKind::Function && closesUses(fn->inner))
+      return true;
+  }
+  std::vector<const Ty*> bases;
+  directBases(t, def, bases);
+  return std::any_of(bases.begin(), bases.end(), [&](const Ty* b) { return closesConvertedUncached(types.unqualified(types.stripRef(b)), depth + 1); });
+}
+
 auto GlobalScope::Impl::closesObjectUncached(const Ty* t) -> bool
 {
   ClassDecl* def = classDefinition(t);
-  return def && (closesConstruction(def) || closesConversion(t) || closesEnd(t));
+  return def && (closesConstruction(t, def) || closesConversion(t) || closesEnd(t));
 }
 
 auto GlobalScope::Impl::closesUses(const Ty* t) -> bool
@@ -999,11 +1030,14 @@ auto GlobalScope::Impl::closesArguments(const Ty* fnTy, const std::vector<const 
 
 auto GlobalScope::Impl::usedUnnamed(const Ty* given, const Ty* to, bool direct, std::vector<NamingClasses::Unnamed>& out, int depth) -> void
 {
-  if (!given || !to || depth > 4 || !given->isKnown() || !to->isKnown() || types.isDependent(given) || types.isDependent(to) || mentionsUnknown(given) ||
-      mentionsUnknown(to))
+  if (!given || !to || depth > 4 || !given->isKnown() || !to->isKnown() || types.isDependent(given) || types.isDependent(to))
     return;
   const Ty* from = types.unqualified(types.stripRef(given));
   const Ty* target = types.unqualified(types.stripRef(to));
+  if (from->kind != TyKind::Class && target->kind != TyKind::Class && target->kind != TyKind::Pointer && target->kind != TyKind::MemberPointer)
+    return; // (numbers and enumerations alone)
+  if (mentionsUnknown(given) || mentionsUnknown(to))
+    return;
   const Ty* pointer = types.decay(from); // (an array: the pointer to its first element)
   if (pointer->kind == TyKind::Pointer && target->kind == TyKind::Pointer && pointer->inner && target->inner)
   {
@@ -1022,10 +1056,10 @@ auto GlobalScope::Impl::usedUnnamed(const Ty* given, const Ty* to, bool direct, 
   const bool related = made && converted && (from == target || addUnnamedBase(from, target, out));
   if (related && (to->isReference() || (from == target && !given->isReference())))
     return; // (bound to the object, or the object itself, [dcl.init] 17.6.1)
-  const bool closed = made && (closesConstruction(made) || closesEnd(target));
+  const bool closed = made && closesObject(target) && (closesConstruction(target, made) || closesEnd(target));
   if (related && !closed)
     return;
-  if (!related && !closed && !(converted && hasConversionOperator(from)) &&
+  if (!related && !closed && !(converted && closesConverted(from)) &&
       !(converted && closesMembers(classScopeOf(from))) && !(pointer->kind == TyKind::Pointer && closesMembers(classScopeOf(pointer->inner))))
     return; // (nothing between the two that some code may not use)
   using By = GlobalScope::ObjectFrom::By;
@@ -1368,7 +1402,7 @@ auto GlobalScope::Impl::checkAccessIn(Decl* d, const NamingClasses& through, con
   }
   auto skipped = [&](Node* n)
   {
-    return discarded.count(n) || (n != top && n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->isClosure);
+    return (!discarded.empty() && discarded.count(n)) || (n != top && n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->isClosure);
   };
   // A member named through a class of the template's parameters (`Set<W> s; s.storage`) is the primary template's in the walk of
   // the template itself. Where the class has specialisations, theirs is another one, of its own access, so the walk of each

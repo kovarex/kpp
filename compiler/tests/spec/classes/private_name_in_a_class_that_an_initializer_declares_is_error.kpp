@@ -1,0 +1,151 @@
+// spec: a class declared in a lambda of a data member's default value, a static member's or a variable template's initializer, a default argument or a constructor's member initializer names what the code around it may name, and what is wrong in its functions is an error, in an instance too ([class.local] 1, [expr.prim.lambda.closure] 2)
+// factorio: none; until 2026-12-24 what is wrong in the functions of a class that a lambda in an instance's initializer declares counted for no one: `i32 n = [] { class Local { public: i32 of() const { return i32{1.5}; } }; return Local().of(); }();` in a class template compiled, silently
+// error: private_name_in_a_class_that_an_initializer_declares_is_error.kpp:43: error: Shut::LIMIT is private, named in Local::of (in T = Shut)
+// error: private_name_in_a_class_that_an_initializer_declares_is_error.kpp:49: error: Shut::In is private, named in Local (in T = Shut)
+// error: private_name_in_a_class_that_an_initializer_declares_is_error.kpp:52: error: Shut::Alias is private, named in Local::of (in T = Shut)
+// error: private_name_in_a_class_that_an_initializer_declares_is_error.kpp:61: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it
+// error: private_name_in_a_class_that_an_initializer_declares_is_error.kpp:77: error: Shut::LIMIT is private, named in Local::of (in T = Shut)
+// error: private_name_in_a_class_that_an_initializer_declares_is_error.kpp:86: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in T = Shut)
+// error: private_name_in_a_class_that_an_initializer_declares_is_error.kpp:95: error: Shut::LIMIT is private, named in Local::of (in T = Shut)
+// error: private_name_in_a_class_that_an_initializer_declares_is_error.kpp:104: error: Shut::LIMIT is private, named in Local::of (in T = Shut)
+// error: private_name_in_a_class_that_an_initializer_declares_is_error.kpp:121: error: Shut::Alias is private, named in Local::of (in T = Shut)
+// error: private_name_in_a_class_that_an_initializer_declares_is_error.kpp:138: error: Shut::Alias is private, named in Local::of (in T = Shut)
+// error: private_name_in_a_class_that_an_initializer_declares_is_error.kpp:138: error: Shut::LIMIT is private, named in Local::of (in T = Shut)
+class Shut
+{
+public:
+  i32 open = 1;
+
+private:
+  class In
+  {
+  public:
+    i32 x = 3;
+  };
+  using Alias = i32;
+  static constexpr i32 LIMIT = 3;
+};
+class Strict
+{
+public:
+  Strict(i32 n) : n(n) {}
+  i32 n;
+};
+i32 of(const Strict& s) { return s.n; }
+template<typename T> class Defaults
+{
+public:
+  i32 named = []() -> i32
+  {
+    class Local
+    {
+    public:
+      i32 of() const { return T::LIMIT; }
+    };
+    return Local().of();
+  }();
+  i32 declared = []() -> i32
+  {
+    class Local : public T::In
+    {
+    public:
+      typename T::Alias of() const { return this.x; }
+    };
+    return Local().of();
+  }();
+  i32 converted = []() -> i32
+  {
+    class Local
+    {
+    public:
+      i32 of() const { return ::of(sizeof(T) > 0 ? 1 : 2); }
+    };
+    return Local().of();
+  }();
+};
+template<typename T> class Statics
+{
+public:
+  static i32 named;
+  static i32 narrowed;
+};
+template<typename T> i32 Statics<T>::named = []() -> i32
+{
+  class Local
+  {
+  public:
+    static i32 of() { return T::LIMIT; }
+  };
+  return Local::of();
+}();
+template<typename T> i32 Statics<T>::narrowed = []() -> i32
+{
+  class Local
+  {
+  public:
+    i32 of() const { return i32{1.5 * sizeof(T)}; }
+  };
+  return Local().of();
+}();
+template<typename T> i32 variable = []() -> i32
+{
+  class Local
+  {
+  public:
+    i32 of() const { return T::LIMIT; }
+  };
+  return Local().of();
+}();
+template<typename T> i32 defaulted(i32 n = []() -> i32
+{
+  class Local
+  {
+  public:
+    i32 of() const { return T::LIMIT; }
+  };
+  return Local().of();
+}())
+{
+  return n;
+}
+template<typename T> class Constructed
+{
+public:
+  i32 n;
+  Constructed() : n([]() -> i32
+  {
+    using Named = T;
+    class Local
+    {
+    public:
+      i32 of(typename Named::Alias m) const { return m; }
+    };
+    return Local().of(1);
+  }()) {}
+};
+template<typename T> i32 inALocalClass()
+{
+  class Around
+  {
+  public:
+    i32 n;
+    Around() : n([]() -> i32
+    {
+      using Named = T;
+      class Local
+      {
+      public:
+        typename Named::Alias of() const { return Named::LIMIT; }
+      };
+      return Local().of();
+    }()) {}
+  };
+  return Around().n;
+}
+i32 main()
+{
+  Defaults<Shut> defaults;
+  i32 sum = defaults.named + defaults.declared + defaults.converted + Statics<Shut>::named + Statics<Shut>::narrowed;
+  i32 made = variable<Shut>;
+  return sum + made + defaulted<Shut>() + Constructed<Shut>().n + inALocalClass<Shut>();
+}

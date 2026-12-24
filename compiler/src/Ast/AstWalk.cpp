@@ -12,7 +12,8 @@ namespace
   // The nodes a walk has visited: pointers in a table of a power of two of slots, probed linearly and at most half full. A
   // thread keeps its tables from one walk to the next (one per walk under way: a walk's callback may walk too), so a walk of
   // a body allocates nothing: with a std::unordered_set, a node of the set for each node visited, the walks' sets were 2.3%
-  // of the CPU of the game's debug build.
+  // of the CPU of the game's debug build. Each walk begins with the first slots alone, so that the many small ones stay in the
+  // processor's first cache whatever the largest one of the thread took.
   class VisitedNodes
   {
   public:
@@ -39,7 +40,7 @@ namespace
     // Whether n is new.
     bool insert(const Node* n)
     {
-      if ((table.taken.size() + 1) * 2 > table.slots.size())
+      if ((table.taken.size() + 1) * 2 > used)
         grow();
       size_t at = place(n);
       if (table.slots[at])
@@ -55,12 +56,13 @@ namespace
     {
       std::vector<const Node*> slots;
       std::vector<uint32_t> taken; // the slots that hold a node
+      std::vector<const Node*> moved; // (grow's)
     };
 
     // n's slot, or the empty one it would take.
     size_t place(const Node* n) const
     {
-      const size_t last = table.slots.size() - 1;
+      const size_t last = used - 1;
       size_t at = size_t((uint64_t(reinterpret_cast<uintptr_t>(n)) * 0x9E3779B97F4A7C15ull) >> 32) & last;
       while (table.slots[at] && table.slots[at] != n)
         at = (at + 1) & last;
@@ -69,18 +71,22 @@ namespace
 
     void grow()
     {
-      std::vector<const Node*> old(std::max<size_t>(256, table.slots.size() * 2), nullptr);
-      old.swap(table.slots);
-      for (uint32_t& at : table.taken)
+      table.moved.clear();
+      for (uint32_t at : table.taken)
+        table.moved.push_back(std::exchange(table.slots[at], nullptr));
+      used = std::max<size_t>(256, used * 2);
+      if (table.slots.size() < used)
+        table.slots.resize(used, nullptr);
+      for (size_t i = 0; i < table.taken.size(); ++i)
       {
-        const Node* n = old[at];
-        at = uint32_t(place(n));
-        table.slots[at] = n;
+        table.taken[i] = uint32_t(place(table.moved[i]));
+        table.slots[table.taken[i]] = table.moved[i];
       }
     }
 
     static thread_local std::vector<Table> spare;
     Table table;
+    size_t used = 0; // this walk's slots, the first ones of the table's
   };
   thread_local std::vector<VisitedNodes::Table> VisitedNodes::spare;
 

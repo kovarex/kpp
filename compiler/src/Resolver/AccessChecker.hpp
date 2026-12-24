@@ -174,10 +174,14 @@
   void addDestroyed(const Ty* t, std::vector<NamingClasses::Unnamed>& out, const Ty* object = nullptr);
   // Adds the base of class derived whose class is base, where it is one, and not public. Whether it is a base at all.
   bool addUnnamedBase(const Ty* derived, const Ty* base, std::vector<NamingClasses::Unnamed>& out);
-  // Whether a constructor of def may be closed to some code: one that is not public, or one it inherits.
-  bool closesConstruction(ClassDecl* def);
+  // Whether a constructor of class t (its definition: def), one that it inherits too, may be closed to some code. closesObject,
+  // which is kept, answers first where most classes close none.
+  bool closesConstruction(const Ty* t, ClassDecl* def, int depth = 0);
   // Whether a conversion function of class t, a base's too, may be closed to some code.
   bool closesConversion(const Ty* t, int depth = 0);
+  // Whether a conversion function of class t, a base's too, may be closed to some code or give what is (closesUses).
+  bool closesConverted(const Ty* t) { return traitValue("closesConverted", {t}) == std::optional<bool>(true); }
+  bool closesConvertedUncached(const Ty* t, int depth = 0);
   // Whether a constructor, a conversion function or the destructor of class t may be closed to some code.
   bool closesObject(const Ty* t) { return traitValue("closesObject", {t}) == std::optional<bool>(true); }
   bool closesObjectUncached(const Ty* t);

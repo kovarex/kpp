@@ -1,0 +1,97 @@
+// spec: a class declared in a lambda of a constructor's member initializer sees what that lambda declares before it, its constants, aliases, classes and enumerations, as one in a function's body sees the function's, before the program's of their names ([class.local] 1, [basic.scope.block])
+// factorio: none; until 2026-12-24 a member function of such a class, in a constructor of a class declared in a template's function, did not see them: `static constexpr i32 count = 5; class Local { public: i32 of() const { return count; } };` read the program's `count`, silently
+constexpr i32 count = 100;
+using Unit = i64;
+class Part
+{
+public:
+  i32 n = 100;
+  i64 more = 100;
+};
+template<typename T> i32 constant()
+{
+  class Around
+  {
+  public:
+    i32 n;
+    Around() : n([]() -> i32
+    {
+      static constexpr i32 count = 5;
+      class Local
+      {
+      public:
+        i32 of() const { return count + i32(sizeof(T)); }
+      };
+      return Local().of();
+    }()) {}
+  };
+  return Around().n;
+}
+template<typename T> i32 alias()
+{
+  class Around
+  {
+  public:
+    i32 n;
+    Around() : n([]() -> i32
+    {
+      using Unit = T;
+      class Local
+      {
+      public:
+        i32 of() const { return i32(sizeof(Unit)); }
+      };
+      return Local().of();
+    }()) {}
+  };
+  return Around().n;
+}
+template<typename T> i32 another()
+{
+  class Around
+  {
+  public:
+    i32 first;
+    i32 second;
+    Around(i32 given) : first(given), second([](i32 more) -> i32
+    {
+      class Part
+      {
+      public:
+        T n = T(3);
+      };
+      class Local
+      {
+      public:
+        i32 of() const { Part part; return i32(part.n) + i32(sizeof(Part)); }
+      };
+      return Local().of() + more;
+    }(given)) {}
+  };
+  Around around(1000);
+  return around.second - around.first;
+}
+template<typename T> i32 enumeration()
+{
+  class Around
+  {
+  public:
+    i32 n;
+    Around() : n([]() -> i32
+    {
+      enum class Kind : u8 { First = 7, Second = u8(sizeof(T)) };
+      class Local
+      {
+      public:
+        i32 of() const { return i32(Kind::First) + i32(Kind::Second); }
+      };
+      return Local().of();
+    }()) {}
+  };
+  return Around().n;
+}
+i32 main()
+{
+  std::println(constant<i32>(), " ", constant<i8>(), " ", alias<i16>(), " ", alias<f64>(), " ", another<i32>(), " ", another<i8>());
+  std::println(enumeration<i32>(), " ", enumeration<i16>(), " ", count, " ", sizeof(Unit), " ", sizeof(Part));
+}
