@@ -1,0 +1,90 @@
+// spec: docs/design.md 3: a template template parameter of more parameters than the class template bound to it makes that template's class of the arguments it takes: `S<V, A>` with S a Store<T> is Store<V>, one class with it for its private members, its conversions and std::isSame
+// factorio: none; until 2026-12-24 it was a class of its own (`Store<int32, Alloc<int32>>`), which no Store<i32> converted to and std::isSame told apart (OpenTTD's saving code names std::Vector and std::List so)
+template<typename T>
+class Shelf
+{
+protected:
+  void take(i32 by) { this.taken = this.taken + by; }
+
+  i32 taken = 0;
+};
+
+template<typename T>
+class Store : public Shelf<T>
+{
+public:
+  void add(const T& value)
+  {
+    this.last = value;
+    this.take(1);
+    this.grow();
+    ++This::added;
+  }
+
+  i32 size() const { return this.taken; }
+  bool sameAs(const Store& other) const { return this.last == other.last && this.lines == other.lines; }
+  i32 through() const { return Cursor().at(this) + Cursor().step + Store::made(); }
+
+  static i32 added = 0;
+
+private:
+  class Cursor
+  {
+  public:
+    i32 at(const Store& store) const { return store.lines + this.step; }
+
+  private:
+    friend class Store;
+    i32 step = 100;
+  };
+
+  friend i32 linesOf(const Store& store) { return store.lines; }
+  void grow() { this.lines = this.lines + 2; }
+  static i32 made() { return 40; }
+
+  T last = T();
+  i32 lines = 0;
+};
+
+template<typename T>
+class Alloc {};
+
+template<template<typename, typename> typename S, typename V, typename A = Alloc<V>>
+class Helper
+{
+public:
+  using Storage = S<V, A>;
+
+  static void put(void* storage, V value) { static_cast<Storage*>(storage)->add(value); }
+  static i32 lines(const Storage& storage) { return linesOf(storage); }
+
+  static i32 own(V value)
+  {
+    Storage made;
+    made.add(value);
+    made.add(value);
+    const Storage copy = made;
+    return copy.size() * 1000 + copy.through() + (copy.sameAs(made) ? 5 : 0);
+  }
+};
+
+template<template<typename, typename, typename> typename S, typename V>
+i32 sizeOf(const S<V, Alloc<V>, V>& storage) { return storage.size(); }
+
+template<template<typename, typename...> typename S, typename V, typename... Rest>
+class Packed
+{
+public:
+  using Storage = S<V, Rest...>;
+};
+
+i32 main()
+{
+  Store<i32> store;
+  Helper<Store, i32>::put(&store, 5);
+  Helper<Store, i32>::put(&store, 6);
+  Helper<Store, i32>::Storage* pointer = &store;
+  std::println(pointer->size(), " ", Helper<Store, i32>::lines(store), " ", pointer->through(), " ", Store<i32>::added);
+  std::println(Helper<Store, i32>::own(7), " ", Store<i32>::added, " ", sizeOf<Store, i32>(store));
+  std::println(std::isSame<Helper<Store, i32>::Storage, Store<i32>>, " ", std::isSame<Packed<Store, i32, f64, u8>::Storage, Store<i32>>);
+}

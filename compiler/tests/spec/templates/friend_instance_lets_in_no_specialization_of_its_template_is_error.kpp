@@ -1,0 +1,146 @@
+// spec: docs/design.md "struct and class": a friend declaration that names an instance of a class template, or a member function of one, lets in that one alone ([class.friend], [temp.friend]): not an explicit or a partial specialization of the template, nor the template's other instances where it names a specialization
+// factorio: none; until 2026-12-24 every instance and specialization of the template was let in, silently: found comparing generated friend declarations with clang
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:28: error: Whole::a is private, named in Box::whole, which is not the Box that the friend declaration
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:29: error: Pointers::a is private, named in Box::pointers, which is not the Box that the friend declaration
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:33: error: WholeFunction::a is private, named in Box::reads, which is not the reads that the friend declaration
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:34: error: PointersFunction::a is private, named in Box::reads, which is not the reads that the friend declaration
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:40: error: Whole::a is private, named in Box::In::whole, which is not the Box that the friend declaration
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:41: error: Pointers::a is private, named in Box::In::pointers, which is not the Box that the friend declaration
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:49: error: Instance::a is private, named in Box::instance, which is not the Box that the friend declaration
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:51: error: Pointers::a is private, named in Box::pointers, which is not the Box that the friend declaration
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:53: error: Owner::a is private, named in Box::owned, which is not the Box that the friend declaration
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:54: error: OneFunction::a is private, named in Box::reads, which is not the reads that the friend declaration
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:56: error: PointersFunction::a is private, named in Box::reads, which is not the reads that the friend declaration
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:61: error: Instance::a is private, named in Box::In::instance, which is not the Box that the friend declaration
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:63: error: Pointers::a is private, named in Box::In::pointers, which is not the Box that the friend declaration
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:71: error: Instance::a is private, named in Box::instance, which is not the Box that the friend declaration
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:72: error: Whole::a is private, named in Box::whole, which is not the Box that the friend declaration
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:75: error: Owner::a is private, named in Box::owned, which is not the Box that the friend declaration
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:76: error: OneFunction::a is private, named in Box::reads, which is not the reads that the friend declaration
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:77: error: WholeFunction::a is private, named in Box::reads, which is not the reads that the friend declaration
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:83: error: Instance::a is private, named in Box::In::instance, which is not the Box that the friend declaration
+// error: friend_instance_lets_in_no_specialization_of_its_template_is_error.kpp:84: error: Whole::a is private, named in Box::In::whole, which is not the Box that the friend declaration
+template<typename T>
+class Box
+{
+public:
+  static i32 instance(const Instance& s) { return s.a; }
+  static i32 whole(const Whole& s) { return s.a; }
+  static i32 pointers(const Pointers& s) { return s.a; }
+  static i32 every(const Every& s) { return s.a; }
+  static i32 owned(const Owner<i32>& s) { return s.a; }
+  static i32 reads(const OneFunction& s) { return s.a; }
+  static i32 reads(const WholeFunction& s) { return s.a; }
+  static i32 reads(const PointersFunction& s) { return s.a; }
+
+  class In
+  {
+  public:
+    static i32 instance(const Instance& s) { return s.a; }
+    static i32 whole(const Whole& s) { return s.a; }
+    static i32 pointers(const Pointers& s) { return s.a; }
+  };
+};
+
+template<>
+class Box<f64>
+{
+public:
+  static i32 instance(const Instance& s) { return s.a; }
+  static i32 whole(const Whole& s) { return s.a; }
+  static i32 pointers(const Pointers& s) { return s.a; }
+  static i32 every(const Every& s) { return s.a; }
+  static i32 owned(const Owner<i32>& s) { return s.a; }
+  static i32 reads(const OneFunction& s) { return s.a; }
+  static i32 reads(const WholeFunction& s) { return s.a; }
+  static i32 reads(const PointersFunction& s) { return s.a; }
+
+  class In
+  {
+  public:
+    static i32 instance(const Instance& s) { return s.a; }
+    static i32 whole(const Whole& s) { return s.a; }
+    static i32 pointers(const Pointers& s) { return s.a; }
+  };
+};
+
+template<typename T>
+class Box<T*>
+{
+public:
+  static i32 instance(const Instance& s) { return s.a; }
+  static i32 whole(const Whole& s) { return s.a; }
+  static i32 pointers(const Pointers& s) { return s.a; }
+  static i32 every(const Every& s) { return s.a; }
+  static i32 owned(const Owner<i32>& s) { return s.a; }
+  static i32 reads(const OneFunction& s) { return s.a; }
+  static i32 reads(const WholeFunction& s) { return s.a; }
+  static i32 reads(const PointersFunction& s) { return s.a; }
+
+  class In
+  {
+  public:
+    static i32 instance(const Instance& s) { return s.a; }
+    static i32 whole(const Whole& s) { return s.a; }
+    static i32 pointers(const Pointers& s) { return s.a; }
+  };
+};
+
+class Instance
+{
+  i32 a = 1;
+  friend class Box<i32>;
+};
+
+class Whole
+{
+  i32 a = 2;
+  friend class Box<f64>;
+};
+
+class Pointers
+{
+  i32 a = 3;
+  friend class Box<i32*>;
+};
+
+class Every
+{
+  i32 a = 4;
+  template<typename U> friend class Box;
+};
+
+template<typename T>
+class Owner
+{
+  i32 a = 5;
+  friend class Box<T>;
+};
+
+class OneFunction
+{
+  i32 a = 6;
+  friend i32 Box<i32>::reads(const OneFunction& s);
+};
+
+class WholeFunction
+{
+  i32 a = 7;
+  friend i32 Box<f64>::reads(const WholeFunction& s);
+};
+
+class PointersFunction
+{
+  i32 a = 8;
+  friend i32 Box<i32*>::reads(const PointersFunction& s);
+};
+
+template<typename B>
+i32 read()
+{
+  i32 sum = B::instance(Instance()) + B::whole(Whole()) + B::pointers(Pointers()) + B::every(Every()) + B::owned(Owner<i32>());
+  sum += B::reads(OneFunction()) + B::reads(WholeFunction()) + B::reads(PointersFunction());
+  return sum + B::In::instance(Instance()) + B::In::whole(Whole()) + B::In::pointers(Pointers());
+}
+
+i32 main() { return read<Box<i32>>() + read<Box<f64>>() + read<Box<i32*>>(); }

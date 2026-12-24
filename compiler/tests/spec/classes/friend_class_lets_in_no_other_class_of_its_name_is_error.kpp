@@ -1,0 +1,93 @@
+// spec: a friend class is the one that its name finds from the class with the declaration, as in C++ ([class.friend], [namespace.memdef] 3), with the classes in it: `friend class one::Helper;` lets in no Helper of another namespace, of none or of a class; `friend class Helper;` names the one of the innermost namespace, not one further out, which `friend Helper;` does; `friend class Box<i32>;` lets in no other instance of the template. The error says where the friend declaration of that name is
+// factorio: none; until 2026-12-24 every class of the friend's last name was let in, silently: found comparing generated friend declarations with clang
+// error: friend_class_lets_in_no_other_class_of_its_name_is_error.kpp:40: error: Shut::a is private, named in Helper::read, which is not the Helper that the friend declaration
+// error: friend_class_lets_in_no_other_class_of_its_name_is_error.kpp:47: error: Shut::a is private, named in Helper::read, which is not the Helper that the friend declaration
+// error: friend_class_lets_in_no_other_class_of_its_name_is_error.kpp:56: error: Shut::a is private, named in Outer::Helper::read, which is not the Helper that the friend declaration
+// error: friend_class_lets_in_no_other_class_of_its_name_is_error.kpp:63: error: Closed::a is private, named in Reader::closed, which is not the Reader that the friend declaration
+// error: friend_class_lets_in_no_other_class_of_its_name_is_error.kpp:71: error: Boxed::a is private, named in Box::read, which is not the Box that the friend declaration
+namespace one
+{
+  class Helper
+  {
+  public:
+    static i32 read(const Shut& s) { return s.a; }
+
+    class In
+    {
+    public:
+      static i32 read(const Shut& s) { return s.a; }
+    };
+  };
+
+  class Closed
+  {
+    i32 a = 2;
+    friend class Reader; // (the Reader of this namespace, which has none)
+  };
+
+  class Open
+  {
+    i32 a = 3;
+    friend Reader; // (the one that the name finds)
+  };
+}
+
+namespace two
+{
+  class Helper
+  {
+  public:
+    static i32 read(const Shut& s) { return s.a; }
+  };
+}
+
+class Helper
+{
+public:
+  static i32 read(const Shut& s) { return s.a; }
+};
+
+class Outer
+{
+public:
+  class Helper
+  {
+  public:
+    static i32 read(const Shut& s) { return s.a; }
+  };
+};
+
+class Reader
+{
+public:
+  static i32 closed(const one::Closed& s) { return s.a; }
+  static i32 open(const one::Open& s) { return s.a; }
+};
+
+template<typename T>
+class Box
+{
+public:
+  static i32 read(const Boxed& s) { return s.a; }
+};
+
+class Shut
+{
+  i32 a = 1;
+  friend class one::Helper;
+};
+
+class Boxed
+{
+  i32 a = 4;
+  friend class Box<i32>;
+};
+
+i32 main()
+{
+  const Shut s;
+  const Boxed b;
+  i32 sum = one::Helper::read(s) + one::Helper::In::read(s) + two::Helper::read(s) + Helper::read(s) + Outer::Helper::read(s);
+  sum += Reader::closed(one::Closed()) + Reader::open(one::Open());
+  return sum + Box<i32>::read(b) + Box<f64>::read(b);
+}

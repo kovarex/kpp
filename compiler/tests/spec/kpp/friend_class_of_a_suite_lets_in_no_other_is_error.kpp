@@ -1,0 +1,38 @@
+// spec: `friend class SuitePump::PumpAccessor;` lets in the helper class of suite Pump (design.md 8.7), no class of that name in another suite or outside the suites
+// factorio: none; until 2026-12-24 every class of that name was let in, silently
+// kpp: --tests
+// error: friend_class_of_a_suite_lets_in_no_other_is_error.kpp:15: error: Pump::level is private, named in PumpAccessor::level, which is not the PumpAccessor that the friend declaration
+// error: friend_class_of_a_suite_lets_in_no_other_is_error.kpp:34: error: Pump::level is private, named in PumpAccessor::level, which is not the PumpAccessor that the friend declaration
+class Pump
+{
+  i32 level = 3;
+  friend class SuitePump::PumpAccessor;
+};
+
+class PumpAccessor
+{
+public:
+  static i32 level(const Pump& pump) { return pump.level; }
+};
+
+suite Pump
+{
+  class PumpAccessor
+  {
+  public:
+    static i32 level(const Pump& pump) { return pump.level; }
+  };
+
+  test Level { require(PumpAccessor::level(Pump()) == 3); }
+}
+
+suite Tank
+{
+  class PumpAccessor
+  {
+  public:
+    static i32 level(const Pump& pump) { return pump.level; }
+  };
+
+  test Level { require(PumpAccessor::level(Pump()) == 3); }
+}

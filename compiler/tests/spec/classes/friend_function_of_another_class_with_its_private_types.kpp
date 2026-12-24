@@ -1,0 +1,47 @@
+// spec: a friend declaration of another class's function declares that function, whose code may name its own class's private types: `friend i32 Holder::read(const Holder::Inner& i);` is no error in a class that may not name Inner itself, as in C++ ([class.access.general] 7). A name in its parameters is looked up in that function's class first, then in the class with the declaration ([basic.lookup.unqual] 10), and the function so declared may read the class's private members
+// factorio: none; until 2026-12-24 an error, "Holder::Inner is private, named in Shut::read"
+class Holder
+{
+  class Inner
+  {
+  public:
+    i32 n = 1;
+  };
+  using Name = i64;
+
+public:
+  static i32 run();
+
+  i32 read(const Inner& i) { return Shut().a + i.n; }
+  i32 read(Name n) { return Shut().b + i32(n); }
+  static i32 make(Inner* i) { return Shut().c + i->n; }
+  Holder(const Inner& i) : n(Shut().d + i.n) {}
+
+  i32 n = 0;
+};
+
+class Shut
+{
+  using Size = i64;
+  i32 a = 10;
+  i32 b = 20;
+  i32 c = 30;
+  i32 d = 40;
+  friend i32 Holder::read(const Holder::Inner& i);
+  friend i32 Holder::read(Size n);
+  friend i32 Holder::make(Inner* i);
+  friend Holder::Holder(const Inner& i);
+};
+
+i32 Holder::run()
+{
+  Inner i;
+  Holder h(i);
+  return h.n * 1000000 + h.read(i) * 10000 + h.read(i64(2)) * 100 + This::make(&i);
+}
+
+i32 main()
+{
+  std::println(Holder::run());
+  return 0;
+}

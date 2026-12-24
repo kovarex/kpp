@@ -89,6 +89,7 @@ template<typename Rep, typename Period = Ratio<1>>
 class Duration
 {
   Rep ticks;
+  template<typename Rep2, typename Period2> friend class Duration;
 
 public:
   using rep = Rep;
@@ -345,6 +346,7 @@ template<typename Clock, typename Dur = typename Clock::duration>
 class TimePoint
 {
   Dur sinceEpoch;
+  template<typename Clock2, typename Dur2> friend class TimePoint;
 
 public:
   using clock = Clock;

@@ -3992,6 +3992,7 @@ namespace
         ClassDecl* c = decl<ClassDecl>(pos);
         c->keyword = Kw::class_;
         c->flags |= flags;
+        c->friendByName = true;
         if (parseQualifiedName(c->name, true, false) && at(P::Semi))
         {
           advance();

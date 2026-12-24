@@ -1528,6 +1528,13 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
 {
   const bool chainAsked = computingChain; // (keptChain computing the scope chain's answer: not looked up in it again)
   computingChain = false;
+  if (locals && locals->befriending)
+  {
+    LocalStack ofFunction = *locals;
+    ofFunction.befriending = nullptr;
+    const Lookup own = lookupUnqualified(symbol, context, &ofFunction, depth, qualifierOnly, namespaceOnly);
+    return own.found != Found::No ? own : lookupUnqualified(symbol, locals->befriending, &ofFunction, depth, qualifierOnly, namespaceOnly);
+  }
   Lookup out;
   // The file the name is looked up for (design.md 15), whose private names the search sees: privateFileFor, once.
   const ParsedFile* fileOfName = nullptr;

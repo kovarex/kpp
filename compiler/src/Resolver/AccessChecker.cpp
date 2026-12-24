@@ -20,7 +20,13 @@ auto GlobalScope::Impl::accessContext(Decl* d, std::vector<Scope*>& out) -> void
       out.push_back(d->ownScope);
     Decl* owner = nullptr;
     if (d->kind == NodeKind::FunctionDecl)
+    {
+      // (`friend i32 Shut::open(const Shut::Hidden& h);` declares a function of the other class, whose names it may use)
+      if (Scope* other = (d->flags & DF_Friend) ? classAroundCode(static_cast<FunctionDecl*>(d)) : nullptr)
+        for (Scope* s = other; s && s->kind == ScopeKind::Class; s = s->parent)
+          out.push_back(s);
       owner = owningClassOf(d);
+    }
     else if (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::ClassDecl)
     {
       owner = d->kind == NodeKind::VariableDecl ? owningClassOf(d) : nullptr;
@@ -60,90 +66,497 @@ auto GlobalScope::Impl::sameNamePart(const NamePart& a, const NamePart& b) -> bo
 auto GlobalScope::Impl::grantingFriend(Decl* owner, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* ownerType,
                                        const Ty* self) -> Decl*
 {
+  const Decl* code = innermostCode(fn, context);
+  if (!code)
+    return nullptr;
+  std::optional<CodePlace> place;
   for (Decl* m : membersRead(static_cast<ClassDecl*>(owner)))
   {
     if (!m || !(m->flags & DF_Friend))
       continue;
-    if (m->kind == NodeKind::ClassDecl)
-    {
-      const QualifiedName& n = static_cast<ClassDecl*>(m)->name;
-      if (!n.empty())
-      {
-        // `friend BasicJsonType;` naming a parameter of the class template (nlohmann json's iter_impl, whose private members
-        // basic_json, its argument, reads): the class the instance's argument is, its cv-qualifiers ignored, and none where
-        // the argument is no class ([class.friend] 3); of a class template's instances, only the one the code is in (self).
-        // Not known in a template's own code, where the argument is a parameter: its instances are checked as their own. No
-        // instance (ownerType) known: none. Until 2026-12-08 a class named BasicJsonType, which no class is ("iter_impl::m_it
-        // is private, named in basic_json::find").
-        TemplateParamDecl* param = nullptr;
-        if (n.parts.size() == 1)
-          for (Decl* p : effectiveParams(owner))
-            if (p && p->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(p)->isType &&
-                static_cast<TemplateParamDecl*>(p)->name == n.last().symbol)
-              param = static_cast<TemplateParamDecl*>(p);
-        if (param)
-        {
-          const Ty* bound = ownerType && ownerType->kind == TyKind::Class && ownerType->decl == owner ? substFor(ownerType).find(param) : nullptr;
-          bound = bound ? types.unqualified(bound) : nullptr;
-          if (bound && bound->kind != TyKind::Class && types.isDependent(bound))
-            return m;
-          Decl* befriended = bound && (bound->kind == TyKind::Class || bound->kind == TyKind::Enum) ? bound->decl : nullptr;
-          Scope* scope = !befriended ? nullptr : befriended->ownScope ? befriended->ownScope : classScopeOf(bound);
-          const Ty* instance = self ? types.unqualified(types.stripRef(self)) : nullptr;
-          if (scope)
-            for (Scope* s : context)
-              if (s == scope && (!instance || instance->decl != befriended || types.isDependent(instance) || types.isDependent(bound) || instance == bound))
-                return m;
-          continue;
-        }
-        uint32_t named = n.last().symbol;
-        // `friend Super;` with `using Super = TNotNullBase<T>;` (Unreal's TNotNull): the class the alias names, until
-        // 2026-11-22 a class named Super, which no class is ("TNotNull::Val is private, named in TNotNullBase").
-        const LocalStack ofFriend(m);
-        Lookup l = lookupQualified(n, owner->ownScope ? owner->ownScope : lexicalScopeOf(owner), &ofFriend, 0);
-        Decl* alias = nullptr; // (the friend declaration itself is an entry of the name too)
-        auto isAlias = [&](Decl* d)
-        {
-          return d && d != m && (d->kind == NodeKind::UsingAliasDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)));
-        };
-        if (isAlias(l.decl))
-          alias = l.decl;
-        if (!alias && l.overloads)
-          for (const Entry& e : *l.overloads)
-            if (isAlias(e.decl))
-              alias = e.decl;
-        if (alias)
-          if (const Ty* aliased = declaredTypeOf(alias, nullptr, 0); aliased && types.unqualified(aliased)->kind == TyKind::Class &&
-                                                                     types.unqualified(aliased)->decl &&
-                                                                     types.unqualified(aliased)->decl->kind == NodeKind::ClassDecl &&
-                                                                     !static_cast<ClassDecl*>(types.unqualified(aliased)->decl)->name.empty())
-            named = static_cast<ClassDecl*>(types.unqualified(aliased)->decl)->name.last().symbol;
-        // (`friend RobotChargeState;` naming a kpp enum: its methods are the friend's, as a class's are; until 2026-11-23
-        // only a class was matched, "LogisticCellCharger::... is private, named in ...")
-        for (Scope* s : context)
-          if (s->owner && s->owner->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(s->owner)->name.empty() &&
-              static_cast<ClassDecl*>(s->owner)->name.last().symbol == named)
-            return m;
-          else if (s->owner && s->owner->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(s->owner)->name.empty() &&
-                   static_cast<EnumDecl*>(s->owner)->name.last().symbol == named)
-            return m;
-      }
-    }
-    else if (const QualifiedName* n = m->kind == NodeKind::FunctionDecl ? &static_cast<FunctionDecl*>(m)->name : nullptr; n && !n->empty())
-      for (FunctionDecl* f = fn; f; f = functionAround(f))
-      {
-        if (f->name.empty() || !sameNamePart(n->last(), f->name.last()))
-          continue;
-        // (`friend Data LightningUtil::getData(...)`: a qualifier that is no class names a namespace.)
-        Decl* cls = owningClassOf(f);
-        if (n->parts.size() < 2 || !cls
-              ? !cls
-              : cls->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(cls)->name.empty() &&
-                  static_cast<ClassDecl*>(cls)->name.last().symbol == n->parts[n->parts.size() - 2].symbol)
-          return m;
-      }
+    if (!place)
+      place = codePlaceOf(code);
+    if (m->kind == NodeKind::ClassDecl ? friendClassHolds(static_cast<ClassDecl*>(m), owner, ownerType, code, *place, self)
+                                       : m->kind == NodeKind::FunctionDecl && friendFunctionHolds(static_cast<FunctionDecl*>(m), owner, ownerType, code, self))
+      return m;
   }
   return nullptr;
+}
+
+auto GlobalScope::Impl::innermostCode(FunctionDecl* fn, const std::vector<Scope*>& context) -> Decl*
+{
+  Decl* const cls = context.empty() ? nullptr : context.front()->owner;
+  for (Decl* d = fn ? cls : nullptr; d; d = d->parent)
+    if (d == fn)
+      return cls;
+  return fn ? fn : cls;
+}
+
+auto GlobalScope::Impl::friendOfName(Decl* owner, FunctionDecl* fn, const std::vector<Scope*>& context) -> Decl*
+{
+  if (!owner || owner->kind != NodeKind::ClassDecl)
+    return nullptr;
+  for (Decl* m : membersRead(static_cast<ClassDecl*>(owner)))
+  {
+    const QualifiedName* named = m && (m->flags & DF_Friend) ? qualifiedNameOf(m) : nullptr;
+    if (!named || named->empty())
+      continue;
+    for (Decl* d = innermostCode(fn, context); d; d = d->kind == NodeKind::FunctionDecl && owningClassOf(d) ? owningClassOf(d) : d->parent)
+    {
+      const bool alike = m->kind == NodeKind::FunctionDecl ? d->kind == NodeKind::FunctionDecl : d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl;
+      if (const QualifiedName* its = alike ? qualifiedNameOf(d) : nullptr; its && !its->empty() && sameNamePart(its->last(), named->last()))
+        return m;
+    }
+  }
+  return nullptr;
+}
+
+auto GlobalScope::Impl::friendSubst(Decl* owner, const Ty* ownerType) -> Subst
+{
+  return ownerType && ownerType->kind == TyKind::Class && classDefinition(ownerType) == owner ? substFor(ownerType) : Subst{};
+}
+
+auto GlobalScope::Impl::friendName(const Decl* m, const QualifiedName& name, Decl* owner, std::vector<NamePart>& parts) -> QualifiedName
+{
+  static const std::string_view written = "Suite", space = "__kpp_suite_";
+  QualifiedName out = name;
+  const std::string first = name.parts.size() > 1 && !name.typeQualifier && name.parts[0].symbol != UINT32_MAX ? std::string(symbols.name(name.parts[0].symbol)) : std::string();
+  if (!first.starts_with(written))
+    return out;
+  const LocalStack ofFriend(m);
+  if (lookupQualified(name, owner->ownScope ? owner->ownScope : lexicalScopeOf(owner), &ofFriend, 0).found != Found::No)
+    return out;
+  parts.assign(name.parts.begin(), name.parts.end());
+  parts[0].symbol = symbols.intern(std::string(space) + first.substr(written.size()));
+  out.parts = Span<NamePart>{parts.data(), uint32_t(parts.size())};
+  return out;
+}
+
+auto GlobalScope::Impl::friendContext(Decl* m, Decl* owner, const Subst& s, LocalStack& params) -> TypeContext
+{
+  for (Decl* p : effectiveParams(owner))
+    params.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  for (Decl* p : m->templateParams)
+    params.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  const ParsedFile* file = m->file;
+  return TypeContext{owner->ownScope ? owner->ownScope : lexicalScopeOf(owner), &params, s.pairs.empty() ? nullptr : &s, file ? file->tokens : nullptr,
+                     file ? file->text : std::string_view()};
+}
+
+auto GlobalScope::Impl::friendConverted(Decl* m, Node* written, Decl* param, Decl* owner, const Subst& s, Scope* in) -> const Ty*
+{
+  LocalStack params(m);
+  TypeContext ctx = friendContext(m, owner, s, params);
+  if (in)
+  {
+    params.befriending = ctx.scope;
+    ctx.scope = in;
+  }
+  return param ? templateArgument(written, param, ctx, 0) : convertType(static_cast<Type*>(written), ctx, 0);
+}
+
+auto GlobalScope::Impl::friendType(Decl* m, Type* written, Decl* owner, const Subst& s) -> const Ty*
+{
+  const Ty* t = friendConverted(m, written, nullptr, owner, s);
+  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  return t && t->isKnown() && (t->kind == TyKind::Class || t->kind == TyKind::Enum) && t->decl ? t : nullptr;
+}
+
+auto GlobalScope::Impl::innermostNamespace(Decl* d) -> Scope*
+{
+  Scope* s = d->ownScope ? d->ownScope : lexicalScopeOf(d);
+  while (s && s->kind != ScopeKind::Namespace)
+    s = s->parent;
+  return ordinaryScope(s);
+}
+
+auto GlobalScope::Impl::friendClassHolds(ClassDecl* m, Decl* owner, const Ty* ownerType, const Decl* code, const CodePlace& place, const Ty* self) -> bool
+{
+  if (m->name.empty())
+    return false;
+  std::vector<NamePart> parts;
+  const QualifiedName n = friendName(m, m->name, owner, parts);
+  const Subst s = friendSubst(owner, ownerType);
+  const bool alone = n.parts.size() == 1 && !n.global && !n.typeQualifier;
+  Decl* named = nullptr;
+  const Ty* instance = nullptr; // (the one of a class template's that m names)
+  auto parameter = [&](uint32_t symbol)
+  {
+    TemplateParamDecl* found = nullptr;
+    for (Decl* p : effectiveParams(owner))
+      if (p && p->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(p)->isType && static_cast<TemplateParamDecl*>(p)->name == symbol)
+        found = static_cast<TemplateParamDecl*>(p);
+    return found;
+  };
+  TemplateParamDecl* first = n.global || n.typeQualifier ? nullptr : parameter(n.parts[0].symbol);
+  if (first && alone)
+  {
+    // `friend BasicJsonType;` naming a parameter of the class template (nlohmann json's iter_impl, whose private members
+    // basic_json, its argument, reads): the class the instance's argument is, its cv-qualifiers ignored, and none where
+    // the argument is no class ([class.friend] 3). Not known in a template's own code, where the argument is a parameter: its
+    // instances are checked as their own. No instance (ownerType) known: none.
+    const Ty* bound = s.find(first);
+    bound = bound ? types.unqualified(bound) : nullptr;
+    if (bound && bound->kind != TyKind::Class && types.isDependent(bound))
+      return true;
+    if (!bound || (bound->kind != TyKind::Class && bound->kind != TyKind::Enum))
+      return false;
+    instance = bound;
+  }
+  else if (first || n.typeQualifier || std::any_of(n.parts.begin(), n.parts.end(), [](const NamePart& p) { return p.hasTemplateArgs; }))
+  {
+    NamedType written{};
+    written.kind = NodeKind::NamedType;
+    written.token = m->token;
+    written.name = n;
+    instance = friendType(m, &written, owner, s);
+    if (!instance && first)
+      return std::any_of(place.places.begin(), place.places.end(), [&](const Audience::Place& p)
+                         { return std::any_of(p.path.begin(), p.path.end(), [&](const NamePart& at) { return sameNamePart(at, n.last()); }); });
+  }
+  if (instance)
+    named = instance->decl;
+  else
+  {
+    // A class of a function befriends one that the function declares, which no scope holds ([class.friend] 11).
+    FunctionDecl* around = alone ? functionAround(owner) : nullptr;
+    for (const Decl* d = around ? code : nullptr; d; d = d->parent)
+      if (d->kind == NodeKind::ClassDecl && !static_cast<const ClassDecl*>(d)->name.empty() &&
+          sameNamePart(static_cast<const ClassDecl*>(d)->name.last(), n.last()) && functionAround(d) && sameDeclaration(functionAround(d), around))
+        return true;
+    const LocalStack ofFriend(m);
+    const Lookup found = lookupQualified(n, owner->ownScope ? owner->ownScope : lexicalScopeOf(owner), &ofFriend, 0);
+    const Lookup l = throughNamespaceUsing(found, 0);
+    // (a function or a variable beside the class of its name)
+    auto isClass = [](const Decl* d)
+    {
+      return d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
+                   (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)));
+    };
+    named = isClass(l.decl) ? l.decl : nullptr;
+    if (!named && l.overloads)
+      for (const Entry& e : *l.overloads)
+        named = named || !isClass(e.decl) ? named : e.decl;
+    // `friend class Helper;` names the Helper of a class around it or of the innermost namespace, and where these have none, one
+    // that the namespace has not ([namespace.memdef] 3): not one of a namespace further out, as `friend Helper;` does. (One that
+    // the namespace has by a using-declaration is its.)
+    if (named && alone && !m->friendByName && found.foundIn && found.foundIn->kind == ScopeKind::Namespace)
+    {
+      Scope* const inner = innermostNamespace(owner);
+      Scope* in = ordinaryScope(found.foundIn);
+      while (in != inner && in->parent && std::find(in->parent->inlineScopes.begin(), in->parent->inlineScopes.end(), in) != in->parent->inlineScopes.end())
+        in = in->parent;
+      if (around || in != inner)
+        return false;
+    }
+    if (named && named->kind != NodeKind::ClassDecl && named->kind != NodeKind::EnumDecl)
+    {
+      // `friend Super;` with `using Super = TNotNullBase<T>;` (Unreal's TNotNull): the class that the alias names.
+      const Ty* aliased = declaredTypeOf(named, owningClassOf(named) == owner && !s.pairs.empty() ? &s : nullptr, 0);
+      aliased = aliased ? types.unqualified(aliased) : nullptr;
+      instance = aliased && (aliased->kind == TyKind::Class || aliased->kind == TyKind::Enum) ? aliased : nullptr;
+      named = instance ? instance->decl : nullptr;
+    }
+    // (a class of owner's own template, one around it among them, is that of owner's instance: `friend class Outer;` in Outer<T>)
+    if (named && !instance && m->templateParams.empty() && !effectiveParams(named).empty())
+      instance = substitute(selfType(named), s);
+  }
+  if (!named)
+    return false; // (the program has no class of that name)
+  const CodePlace its = codePlaceOf(named);
+  if (its.places.empty() || !placeHolds(its.places.front(), place))
+    return false;
+  // Of a class template's instances and specializations the one it names alone (`template<typename U> friend class Box;` names them
+  // all). The class around the code that is of its place:
+  std::vector<Scope*> around;
+  accessContext(const_cast<Decl*>(code), around);
+  const FunctionDecl* const fn = code->kind == NodeKind::FunctionDecl ? static_cast<const FunctionDecl*>(code) : functionAround(code);
+  for (Scope* s : around)
+    if (const CodePlace at = codePlaceOf(s->owner); !at.places.empty() && samePlace(at.places.front(), its.places.front()))
+      return !m->templateParams.empty() || !(anotherClass(named, instance, s->owner) || anotherInstance(instance, self, fn));
+  return true;
+}
+
+auto GlobalScope::Impl::anotherClass(Decl* named, const Ty* type, const Decl* cls) -> bool
+{
+  if (named == cls || (type && types.isDependent(type)))
+    return false;
+  if (!named->ownScope)
+    if (Scope* const s = scopeOfEntry(Entry{named, nullptr}, 0)) // (declared there, defined elsewhere)
+      named = s->owner;
+  return named != cls;
+}
+
+auto GlobalScope::Impl::instanceAround(const Decl* cls, const Ty* self, const FunctionDecl* fn) -> const Ty*
+{
+  self = self ? types.unqualified(types.stripRef(self)) : nullptr;
+  if (self && self->decl && (self->kind == TyKind::Class || self->kind == TyKind::Enum))
+  {
+    if (self->decl == cls)
+      return self;
+    const Decl* around = self->decl->parent;
+    while (around && around != cls)
+      around = around->parent;
+    if (const Subst own = around ? substFor(self) : Subst{}; !own.empty())
+      return substitute(selfType(const_cast<Decl*>(cls)), own);
+  }
+  for (; fn; fn = functionAround(fn))
+  {
+    const Subst* const arguments = argumentsOfCopy(fn);
+    const Ty* own = arguments ? substitute(selfType(const_cast<Decl*>(cls)), *arguments) : nullptr;
+    if (!own && fn == specializedMemberAround(fn)) // (`template<> i32 Box<i32>::get() { ... }`)
+      own = specializedClassOf(const_cast<FunctionDecl*>(fn));
+    if (own && own->decl == cls && !types.isDependent(own))
+      return own;
+  }
+  return nullptr;
+}
+
+auto GlobalScope::Impl::anotherInstance(const Ty* named, const Ty* self, const FunctionDecl* fn) -> bool
+{
+  named = named ? types.unqualified(types.stripRef(named)) : nullptr;
+  if (!named || !named->decl || types.isDependent(named) || effectiveParams(named->decl).empty())
+    return false;
+  const Ty* own = instanceAround(named->decl, self, fn);
+  return own && own != named && !types.isDependent(own);
+}
+
+auto GlobalScope::Impl::argumentsOfCopy(const FunctionDecl* f) -> const Subst*
+{
+  if (!(f->attributes & ATTR_InstanceCopy))
+    return nullptr;
+  InstanceSubstShard& shard = instanceSubstShard(f);
+  std::lock_guard lock(shard.mutex);
+  auto it = shard.substs.find(f);
+  return it == shard.substs.end() ? nullptr : &it->second; // (kept once recorded)
+}
+
+auto GlobalScope::Impl::friendFunctionHolds(FunctionDecl* m, Decl* owner, const Ty* ownerType, const Decl* code, const Ty* self) -> bool
+{
+  if (m->name.empty())
+    return false;
+  std::optional<FriendFunction> named; // (found for the first function of m's name)
+  const auto* f = code->kind == NodeKind::FunctionDecl ? static_cast<const FunctionDecl*>(code) : functionAround(code);
+  for (; f; f = functionAround(f))
+  {
+    if (sameDeclaration(f, m)) // (defined there: the friend of the instance that it is made with)
+    {
+      if (anotherInstance(ownerType, nullptr, f))
+        continue;
+      return true;
+    }
+    if (f->name.empty() || !sameNamePart(m->name.last(), f->name.last()))
+      continue;
+    const Subst s = friendSubst(owner, ownerType);
+    if (!named)
+      named = friendFunction(m, owner, s);
+    // (of a class template's member the one of the instance or the specialization that m names)
+    if (Decl* const cls = named->of ? owningClassOf(const_cast<FunctionDecl*>(f)) : nullptr;
+        cls && (anotherClass(named->of->decl, named->of, cls) || anotherInstance(named->of, argumentsOfCopy(f) ? nullptr : self, f)))
+      continue;
+    const CodePlace its = codePlaceOf(f);
+    if (std::any_of(its.places.begin(), its.places.end(), [&](const Audience::Place& p)
+                    { return std::any_of(named->places.begin(), named->places.end(), [&](const Audience::Place& q) { return samePlace(p, q); }); }) &&
+        friendTakesAs(m, const_cast<FunctionDecl*>(f), named->of, owner, s))
+      return true;
+  }
+  return false;
+}
+
+auto GlobalScope::Impl::friendFunction(FunctionDecl* m, Decl* owner, const Subst& s) -> FriendFunction
+{
+  FriendFunction named;
+  std::vector<Audience::Place>& out = named.places;
+  std::vector<NamePart> parts;
+  const QualifiedName n = friendName(m, m->name, owner, parts);
+  Scope* const from = owner->ownScope ? owner->ownScope : lexicalScopeOf(owner);
+  Scope* in = n.global ? &root : innermostNamespace(owner);
+  if (n.parts.size() > 1 || n.typeQualifier)
+  {
+    // (a member of a class, by an alias of the class or a parameter of owner's too, or a function of a namespace)
+    NamedType written{};
+    const LocalStack ofFriend(m);
+    QualifiedName qualifier = n;
+    qualifier.parts.count -= 1;
+    Lookup l = n.typeQualifier ? Lookup{} : throughNamespaceUsing(lookupQualified(qualifier, from, &ofFriend, 0), 0);
+    in = l.scope;
+    if (!in || in->kind != ScopeKind::Namespace)
+      if ((named.of = friendType(m, writtenQualifier(n, m->token, written), owner, s)))
+        in = named.of->kind == TyKind::Class ? classScopeOf(named.of) : named.of->decl->ownScope;
+  }
+  if (!in)
+    return named;
+  if (in->kind != ScopeKind::Namespace)
+  {
+    if (in->owner)
+      for (Audience::Place& p : codePlaceOf(in->owner).places)
+      {
+        p.path.push_back(n.last());
+        out.push_back(std::move(p));
+      }
+    return named;
+  }
+  const LocalStack ofFriend(m);
+  const uint32_t symbol = functionSymbol(n);
+  Lookup l;
+  auto finds = [&](Scope* at) { return symbol != UINT32_MAX && lookupInScopeOrPrivate(at, from, symbol, l, 0, &ofFriend); };
+  // `friend i32 read(const Shut&);` declares a function of the namespace itself, not one of an inline namespace in it or of a
+  // namespace further out; a name with template arguments, `friend i32 made<>(const Shut&);`, is looked up ([namespace.memdef] 3).
+  const bool alone = n.parts.size() == 1 && !n.global;
+  const bool declares = alone && !n.last().hasTemplateArgs;
+  bool found = finds(in);
+  for (Scope* at = alone && !declares ? in->parent : nullptr; at && !found; at = at->parent)
+    if ((found = finds(at)))
+      in = at;
+  out.push_back({in, {n.last()}});
+  if (!found)
+    return named;
+  // (and those that the class sees there of narrower audiences, its file's private ones among them)
+  auto add = [&](Decl* d)
+  {
+    if (d && d->kind == NodeKind::FunctionDecl)
+      for (Audience::Place& p : codePlaceOf(d).places)
+        if ((!declares || ordinaryScope(p.home) == in) && std::none_of(out.begin(), out.end(), [&](const Audience::Place& q) { return samePlace(p, q); }))
+          out.push_back(std::move(p));
+  };
+  add(l.decl);
+  if (l.overloads)
+    for (const Entry& e : *l.overloads)
+      add(e.decl);
+  return named;
+}
+
+auto GlobalScope::Impl::friendTakesAs(FunctionDecl* m, FunctionDecl* f, const Ty* of, Decl* owner, const Subst& s) -> bool
+{
+  const uint32_t compared = DF_Const | DF_Volatile | DF_RefQual;
+  if (m->params.size() != f->params.size() || (m->flags & compared) != (f->flags & compared) || m->refQualifier != f->refQualifier)
+    return false;
+  // A name with template arguments is a template's specialization, a qualified one of no template may be; an unqualified one of no
+  // template is none ([temp.friend] 1). (A class template's member defined out of it has the class's header as its own.)
+  const NamePart& last = m->name.last();
+  Decl* const cls = owningClassOf(f);
+  const bool ofClassTemplate = cls && !effectiveParams(cls).empty();
+  const bool ofTemplate = !f->templateParams.empty() || (f->flags & DF_Specialization);
+  const bool everyInstance = !m->templateParams.empty() && !ofClassTemplate; // (`template<typename T> friend i32 made(const T&);`)
+  if (!ofClassTemplate && (everyInstance || last.hasTemplateArgs ? !ofTemplate : ofTemplate && m->name.parts.size() < 2))
+    return false;
+  const Subst* const its = argumentsOfCopy(f);
+  const Ty* a = nullptr;
+  const Ty* b = nullptr;
+  if (everyInstance)
+  {
+    if (f->flags & DF_Specialization)
+      return true;
+    if (m->templateParams.size() != f->templateParams.size())
+      return false;
+    if (s.pairs.empty() && !effectiveParams(owner).empty())
+      return true; // (owner's arguments are not known)
+    Subst parameters; // (f's own by m's)
+    for (size_t i = 0; i < f->templateParams.size(); ++i)
+      parameters.pairs.push_back({f->templateParams[i], types.param(m->templateParams[i])});
+    a = settledType(declaredTypeOf(m, s.pairs.empty() ? nullptr : &s, 0));
+    b = settledType(substitute(declaredTypeOf(f, nullptr, 0), parameters));
+  }
+  else
+  {
+    const Subst ofClass = its || !of || of->kind != TyKind::Class || types.isDependent(of) ? Subst{} : substFor(of);
+    a = declaredTypeOf(m, s.pairs.empty() ? nullptr : &s, 0);
+    b = declaredTypeOf(f, its ? its : ofClass.pairs.empty() ? nullptr : &ofClass, 0);
+  }
+  if (!a || !b || a->kind != TyKind::Function || b->kind != TyKind::Function)
+    return true;
+  if (a->args.size() != b->args.size() || a->variadic != b->variadic)
+    return false;
+  // (what is not known here differs in no way: in a template's own code its arguments are parameters)
+  auto same = [&](const Ty* x, const Ty* y)
+  {
+    return !x || !y || x == y || mentionsUnknown(x) || mentionsUnknown(y) || (!everyInstance && (types.isDependent(x) || types.isDependent(y)));
+  };
+  for (size_t i = 0; i < a->args.size(); ++i)
+    if (!same(types.unqualified(a->args[i]), types.unqualified(b->args[i])))
+      return false;
+  if (last.hasTemplateArgs && its && !ofClassTemplate)
+    for (size_t i = 0; i < last.templateArgs.size() && i < f->templateParams.size(); ++i)
+    {
+      auto* p = static_cast<TemplateParamDecl*>(f->templateParams[i]);
+      if (p->isPack)
+        break;
+      if (!same(friendConverted(m, last.templateArgs[i], p, owner, s), its->find(p)))
+        return false;
+    }
+  // (a conversion function is named by its type)
+  return last.special != 3 || !last.convType ||
+         same(friendConverted(m, last.convType, nullptr, owner, s, of && of->kind == TyKind::Class ? classScopeOf(of) : nullptr), b->inner);
+}
+
+auto GlobalScope::Impl::friendMember(FunctionDecl* m, const Ty* of, Decl* owner, const Subst& s) -> FunctionDecl*
+{
+  ClassDecl* const cls = of && of->kind == TyKind::Class ? classDefinition(of) : nullptr;
+  for (Decl* d : cls ? membersRead(cls) : Span<Decl*>{})
+    if (auto* f = d && d->kind == NodeKind::FunctionDecl && !(d->flags & DF_Friend) ? static_cast<FunctionDecl*>(d) : nullptr;
+        f && !f->name.empty() && sameNamePart(f->name.last(), m->name.last()) && friendTakesAs(m, f, of, owner, s))
+      return f;
+  return nullptr;
+}
+
+auto GlobalScope::Impl::friendNameDepends(Decl* m, Decl* owner) -> bool
+{
+  const QualifiedName* name = qualifiedNameOf(m);
+  if (!name || (name->parts.size() < 2 && !name->typeQualifier))
+    return false;
+  NamedType written{};
+  const Ty* q = friendConverted(m, writtenQualifier(*name, m->token, written), nullptr, owner, Subst{});
+  return q && types.isDependent(q);
+}
+
+auto GlobalScope::Impl::checkFriendName(Decl* m, ClassDecl* c, const Ty* instance, const AccessReport& report) -> void
+{
+  const QualifiedName* const name = m && (m->flags & DF_Friend) ? qualifiedNameOf(m) : nullptr;
+  auto* const f = m && m->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(m) : nullptr;
+  if (!name || name->empty() || (f && name->parts.size() < 2 && !name->typeQualifier))
+    return; // (`friend i32 read(const Shut&);`: a function of the namespace)
+  const Subst none{};
+  const Subst s = friendSubst(c, instance);
+  LocalStack params(m), own(m);
+  const TypeContext ctx = friendContext(m, c, s, params), written = friendContext(m, c, none, own);
+  std::vector<Scope*> context;
+  accessContext(c, context);
+  for (size_t p = 0; p < name->parts.size(); ++p)
+  {
+    const Ty* through = nullptr; // (the class that the member is named in)
+    Decl* member = nullptr;
+    if (f && p + 1 == name->parts.size())
+    {
+      const Ty* const before = instance ? friendFunction(f, c, none).of : nullptr;
+      if (before && !types.isDependent(before))
+        return; // (what the template's own walk said)
+      through = friendFunction(f, c, s).of;
+      member = through && !types.isDependent(through) ? friendMember(f, through, c, s) : nullptr; // (`template<typename T> friend i32 Of<T>::f();`)
+    }
+    else if (p > 0 || name->typeQualifier)
+    {
+      if (instance && memberNamedAt(*name, m->token, p, written, 0, through))
+        continue;
+      member = memberNamedAt(*name, m->token, p, ctx, 0, through);
+    }
+    else if (Lookup l = instance || name->global ? Lookup{} : lookupUnqualified(name->parts[0].symbol, ctx.scope, &params, 0, true);
+             l.found == Found::Member && l.foundIn)
+    {
+      member = l.decl;
+      for (Scope* at = ctx.scope; at && at != l.foundIn && !through; at = at->parent)
+        if (at->kind == ScopeKind::Class && at->owner && isBaseScope(l.foundIn, at))
+          through = selfType(at->owner);
+    }
+    if (!member)
+      continue;
+    if (const std::string denied = checkAccessUse(member, m, c, nullptr, context, through ? classScopeOf(through) : nullptr, instance, through,
+                                                  isInstanceMember(member) ? through : nullptr);
+        !denied.empty())
+    {
+      report(m->token, denied);
+      return;
+    }
+  }
 }
 
 auto GlobalScope::Impl::namePartText(const NamePart& p) const -> std::string
@@ -264,13 +677,15 @@ auto GlobalScope::Impl::ownNameIn(const Decl* used, Scope* naming) -> bool
   return used->kind == NodeKind::ClassDecl && naming && used->ownScope && (naming == used->ownScope || isBaseScope(used->ownScope, naming));
 }
 
-auto GlobalScope::Impl::openToOwnCode(Access access, Decl* owner, const Ty* of, const std::vector<Scope*>& context, const Ty* self, const Ty* object) -> bool
+auto GlobalScope::Impl::openToOwnCode(Access access, Decl* owner, const Ty* of, const std::vector<Scope*>& context, const Ty* self, const FunctionDecl* fn,
+                                      const Ty* object) -> bool
 {
   for (Scope* s : context)
-    if (s == owner->ownScope)
+    if (s == owner->ownScope && !anotherInstance(of, self, fn)) // (two instances of a class template are two classes)
       return true;
   if (access != Access::Protected)
     return false;
+  const bool instance = of && !types.isDependent(of);
   of = of && !types.isDependent(of) ? of : types.classType(owner, {});
   Scope* objectScope = object && !types.isDependent(object) ? classScopeOf(object) : nullptr;
   for (Scope* s : context)
@@ -280,6 +695,12 @@ auto GlobalScope::Impl::openToOwnCode(Access access, Decl* owner, const Ty* of, 
     // template too (any instance of it), as one a template's parameter names: `class CYapfT : public Ttypes::PfBase`,
     // PfBase CYapfBaseT<...>, whose protected members CYapfShip, derived from CYapfT<...>, names (OpenTTD's yapf_ship;
     // until 2026-12-02 only a class that is no template was looked for so).
+    if (const Ty* own = instance && s->owner && !effectiveParams(s->owner).empty() ? instanceAround(s->owner, self, fn) : nullptr; own && !types.isDependent(own))
+    {
+      if (isBaseClass(of, own) && (!objectScope || object == own || isBaseClass(own, object)))
+        return true;
+      continue;
+    }
     const Ty* cls = s->owner && s->owner->kind == NodeKind::ClassDecl && s->owner->templateParams.empty() ? types.classType(s->owner, {}) : nullptr;
     if (!isBaseScope(owner->ownScope, s) && !(cls && isBaseClass(of, cls)))
       continue;
@@ -332,13 +753,13 @@ auto GlobalScope::Impl::accessOf(Decl* used, FunctionDecl* fn, const std::vector
   // One that is not public closes a member that its class has public in the same way, `private: using Base::count;`: the lookup in
   // the naming class finds the nearest of them, not the member. (Until 2026-12-24 it closed nothing, silently.)
   const Ty* ownerType = namingType && ofClass ? baseOfClass(namingType, owner) : nullptr;
-  if (!isPublic && !closed && ofClass && openToOwnCode(member->access, owner, ownerType, context, self, object))
+  if (!isPublic && !closed && ofClass && openToOwnCode(member->access, owner, ownerType, context, self, fn, object))
     return open;
   std::vector<std::pair<UsingNameDecl*, Scope*>> usings;
   if (const uint32_t symbol = inherited ? usingSymbol(used) : UINT32_MAX; symbol != UINT32_MAX)
     usingsOnPath(start, ofClass ? owner->ownScope : nullptr, symbol, usings, enumerators);
   for (auto [u, in] : usings)
-    if (u->access == Access::Public || openToOwnCode(u->access, in->owner, namingType ? baseOfClass(namingType, in->owner) : nullptr, context, self, object))
+    if (u->access == Access::Public || openToOwnCode(u->access, in->owner, namingType ? baseOfClass(namingType, in->owner) : nullptr, context, self, fn, object))
       return open;
   AccessDecision closest;
   for (auto [u, in] : usings)
@@ -346,7 +767,7 @@ auto GlobalScope::Impl::accessOf(Decl* used, FunctionDecl* fn, const std::vector
       return closest;
   if (!usings.empty())
     return closest;
-  if (isPublic || !ofClass || (closed && openToOwnCode(member->access, owner, ownerType, context, self, object)))
+  if (isPublic || !ofClass || (closed && openToOwnCode(member->access, owner, ownerType, context, self, fn, object)))
     return open;
   return grantedAccess(member, owner, fn, context, naming, self, namingType, from);
 }
@@ -514,7 +935,14 @@ auto GlobalScope::Impl::checkAccessUse(Decl* used, Node* at, Decl* d, FunctionDe
     return {};
   }
   if (accessErrors)
-    return use;
+  {
+    Decl* const near = unreached ? nullptr : friendOfName(a.owner, fn, context);
+    if (!near)
+      return use;
+    const NamePart& named = qualifiedNameOf(near)->last();
+    return use + ", which is not the " + (named.special == 3 ? "conversion operator" : namePartText(named)) + " that the friend declaration at " +
+           locationOf(near->file, near->token) + " names";
+  }
   const char* kind = member->kind == NodeKind::VariableDecl     ? ((member->flags & DF_Static) ? "static data member" : "data member")
                      : member->kind == NodeKind::FunctionDecl   ? "function"
                      : member->kind == NodeKind::EnumDecl && used != member ? "enumerator"
@@ -705,7 +1133,7 @@ auto GlobalScope::Impl::namesOnlyAccessible(Node* n, FunctionDecl* fn, const std
     if (accessible && at.used)
       accessible = mayName(at.used, fn, context, at.naming, self, at.type, from, why, nullptr, at.object);
     if (accessible)
-      accessible = convertsOnlyAccessibly(node, fn, context, probed);
+      accessible = convertsOnlyAccessibly(node, fn, context, self, probed);
   });
   return accessible;
 }
@@ -866,7 +1294,7 @@ auto GlobalScope::Impl::baseAccessibleAt(const Ty* derived, const Ty* base, Func
   auto open = [&](Access access) // (to a base of the last of them)
   {
     const auto& [c, def] = way.back();
-    if (access == Access::Public || openToOwnCode(access, def, c, context, self, instance) || grantingFriend(def, fn, context, c, self))
+    if (access == Access::Public || openToOwnCode(access, def, c, context, self, fn, instance) || grantingFriend(def, fn, context, c, self))
       return true;
     // (a friend of a class deriving from it may name what is protected in it)
     for (size_t i = 0; access == Access::Protected && i + 1 < way.size(); ++i)
@@ -1158,20 +1586,21 @@ auto GlobalScope::Impl::reachesMember(const Ty* object, Decl* member, FunctionDe
   return usings.empty() && (!owner || through(owner));
 }
 
-auto GlobalScope::Impl::closedPartOperator(FunctionDecl* f, const Ty* part, ClassDecl* def) -> std::string
+auto GlobalScope::Impl::closedPartOperator(FunctionDecl* f, const Ty* part, const Ty* cls) -> std::string
 {
-  if (!accessErrors || (f->flags & DF_Friend) || !owningClassOf(f))
+  ClassDecl* const def = classDefinition(cls);
+  if (!accessErrors || !def || (f->flags & DF_Friend) || !owningClassOf(f))
     return {};
   std::vector<Scope*> context;
   accessContext(def, context);
   FunctionDecl* fn = functionAround(def);
-  if (!accessOf(f, fn, context, classScopeOf(part), nullptr, part, def, part).allowed)
+  if (!accessOf(f, fn, context, classScopeOf(part), cls, part, def, part).allowed)
     return f->access == Access::Protected ? "a protected" : "a private";
-  return reachesMember(part, f, fn, context) ? std::string() : "an inaccessible";
+  return reachesMember(part, f, fn, context, cls) ? std::string() : "an inaccessible";
 }
 
-auto GlobalScope::Impl::convertsOnlyAccessibly(Node* node, FunctionDecl* fn, const std::vector<Scope*>& context, const ProbedOperatorCalls* probed)
-  -> bool
+auto GlobalScope::Impl::convertsOnlyAccessibly(Node* node, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self,
+                                              const ProbedOperatorCalls* probed) -> bool
 {
   // The operator function node's walk chose: recorded on it, else kept by a requirement's probe (a rewritten comparison's
   // there alone); whether a member, and whether it takes the operands reversed.
@@ -1206,7 +1635,7 @@ auto GlobalScope::Impl::convertsOnlyAccessibly(Node* node, FunctionDecl* fn, con
     if (a->kind == TyKind::Pointer && p->kind == TyKind::Pointer && a->inner && p->inner)
       a = types.unqualified(a->inner), p = types.unqualified(p->inner);
     if (a->kind == TyKind::Class && p->kind == TyKind::Class && a != p && !types.isDependent(a) && !types.isDependent(p) && isBaseClass(p, a))
-      return baseAccessibleAt(a, p, fn, context);
+      return baseAccessibleAt(a, p, fn, context, self);
     FunctionDecl* f = userConversionFunction(from, to);
     if (!f)
       return true;
@@ -1214,10 +1643,10 @@ auto GlobalScope::Impl::convertsOnlyAccessibly(Node* node, FunctionDecl* fn, con
     const Ty* object = types.unqualified(types.stripRef(constructor ? to : from));
     if (object->kind != TyKind::Class || types.isDependent(object))
       return true;
-    return accessOf(f, fn, context, classScopeOf(object), nullptr, object).allowed && (constructor || reachesMember(object, f, fn, context));
+    return accessOf(f, fn, context, classScopeOf(object), self, object).allowed && (constructor || reachesMember(object, f, fn, context, self));
   };
   // The object a member of a base is used through, as that base's class (reachesMember).
-  auto objectToOwner = [&](const Ty* object, Decl* member) -> bool { return reachesMember(object, member, fn, context); };
+  auto objectToOwner = [&](const Ty* object, Decl* member) -> bool { return reachesMember(object, member, fn, context, self); };
   // The parameters of f as a call of it has them: a member of a class template's instance under the object's arguments,
   // a function template's under the call's deduced ones. Null when not known.
   auto parameters = [&](FunctionDecl* f, const Ty* object, const CallExpr* c) -> const Ty*

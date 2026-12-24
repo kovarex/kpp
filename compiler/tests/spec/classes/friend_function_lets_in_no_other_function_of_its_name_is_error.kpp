@@ -1,0 +1,96 @@
+// spec: a friend function is the one that its name finds, with the parameters it is declared with, as in C++ ([class.friend]): `friend i32 read(const Shut&);` lets in no overload with others, no function read of another namespace, one further out and one of an inline namespace included, and no member read; `friend i32 Holder::read(const Shut&);` neither its const overload nor another class's; `friend Holder::operator i32() const;` no other conversion function; of a function template the one that is declared, and of its instances, and of a class template's, only the one that `made<>(const Other&)` or `Box<i32>::read` names (a name with template arguments is looked up further out too). The error says where the friend declaration of that name is
+// factorio: none; until 2026-12-24 every function of the friend's last name was let in (a member where its class had the last name of the one named), silently: found comparing generated friend declarations with clang
+// error: friend_function_lets_in_no_other_function_of_its_name_is_error.kpp:28: error: Shut::a is private, named in the function read, which is not the read that the friend declaration
+// error: friend_function_lets_in_no_other_function_of_its_name_is_error.kpp:32: error: Shut::a is private, named in the function read, which is not the read that the friend declaration
+// error: friend_function_lets_in_no_other_function_of_its_name_is_error.kpp:45: error: Inside::a is private, named in the function inlined, which is not the inlined that the friend declaration
+// error: friend_function_lets_in_no_other_function_of_its_name_is_error.kpp:50: error: Inside::a is private, named in the function further, which is not the further that the friend declaration
+// error: friend_function_lets_in_no_other_function_of_its_name_is_error.kpp:55: error: Shut::a is private, named in Reader::read, which is not the read that the friend declaration
+// error: friend_function_lets_in_no_other_function_of_its_name_is_error.kpp:62: error: Shut::a is private, named in Holder::read, which is not the read that the friend declaration
+// error: friend_function_lets_in_no_other_function_of_its_name_is_error.kpp:63: error: Shut::a is private, named in Holder::read, which is not the read that the friend declaration
+// error: friend_function_lets_in_no_other_function_of_its_name_is_error.kpp:65: error: Shut::a is private, named in Holder::operator bool, which is not the conversion operator that the friend declaration
+// error: friend_function_lets_in_no_other_function_of_its_name_is_error.kpp:69: error: Shut::a is private, named in the function every, which is not the every that the friend declaration
+// error: friend_function_lets_in_no_other_function_of_its_name_is_error.kpp:76: error: Shut::a is private, named in the function made, which is not the made that the friend declaration
+// error: friend_function_lets_in_no_other_function_of_its_name_is_error.kpp:83: error: Shut::a is private, named in Box::read, which is not the read that the friend declaration
+class Other {};
+
+class Shut
+{
+  i32 a = 1;
+  friend i32 read(const Shut& s);
+  friend i32 Holder::read(const Shut& s);
+  friend Holder::operator i32() const;
+  template<typename T> friend i32 every(const T& t);
+  friend i32 made<>(const Other& t);
+  friend i32 Box<i32>::read(const Other& t);
+};
+
+i32 read(const Shut& s) { return s.a; }
+i32 read(const Shut& s, i32 n) { return s.a + n; }
+
+namespace one
+{
+  i32 read(const Shut& s) { return s.a; }
+
+  class Inside
+  {
+    i32 a = 2;
+    friend i32 further(const Inside& s); // (a function of this namespace, which has none)
+    friend i32 inlined(const Inside& s); // (likewise)
+    friend i32 v1::named(const Inside& s);
+    friend i32 made<>(const Inside& s); // (the one that the name finds)
+  };
+
+  inline namespace v1
+  {
+    i32 inlined(const Inside& s) { return s.a; }
+    i32 named(const Inside& s) { return s.a; }
+  }
+}
+
+i32 further(const one::Inside& s) { return s.a; }
+
+class Reader
+{
+public:
+  i32 read(const Shut& s) { return s.a; }
+};
+
+class Holder
+{
+public:
+  i32 read(const Shut& s) { return s.a; }
+  i32 read(const Shut& s) const { return s.a; }
+  i32 read(const Shut& s, i32 n) { return s.a + n; }
+  operator i32() const { return Shut().a; }
+  operator bool() const { return Shut().a > 0; }
+};
+
+template<typename T> i32 every(const T&) { return Shut().a; }
+template<typename T> i32 every(const T&, i32 n) { return Shut().a + n; }
+
+template<typename T>
+i32 made(const T& t)
+{
+  if constexpr (std::isSame<T, one::Inside>)
+    return t.a;
+  return Shut().a;
+}
+
+template<typename T>
+class Box
+{
+public:
+  i32 read(const Other&) { return Shut().a; }
+};
+
+i32 main()
+{
+  const Shut s;
+  Holder h;
+  const Holder& c = h;
+  i32 sum = read(s) + read(s, 1) + one::read(s) + Reader().read(s) + h.read(s) + c.read(s) + h.read(s, 1) + i32(h) + i32(bool(h));
+  sum += every(1) + every(1, 1) + made(Other()) + made(1);
+  const one::Inside inside;
+  sum += further(inside) + one::inlined(inside) + one::named(inside) + made(inside);
+  return sum + Box<i32>().read(Other()) + Box<f64>().read(Other());
+}

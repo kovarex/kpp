@@ -30,15 +30,75 @@
 
   static bool sameNamePart(const NamePart& a, const NamePart& b);
 
-  // The friend declaration of class owner that lets the code of fn, or of the classes whose scopes
-  // context holds, name owner's private members: a friend class one of them is, by name, or a
-  // friend function that fn or a function around it is, by name (one qualified by a class, `friend void A::f();`, names a member
-  // of a class named A, or a function outside classes; an unqualified one no member). Null if none
-  // does. A friend that a parameter of owner's template names (`friend Owner;`) is the class the argument of ownerType, the
-  // instance of owner whose member is named, is, where it is known; one of the context classes, and the instance self
-  // when that class is a template's.
+  // The friend declaration of class owner that lets the code of fn, or of the classes whose scopes context holds, name owner's
+  // private members ([class.friend]): one that names the function or the class that this code is of, or one around it. Null if none
+  // does. ownerType is the instance of owner whose member is named, and self the one that the code is of, where they are known.
   Decl* grantingFriend(Decl* owner, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* ownerType = nullptr,
                        const Ty* self = nullptr);
+  // The innermost of the function and the classes that code is of: a class may be one of the function's.
+  static Decl* innermostCode(FunctionDecl* fn, const std::vector<Scope*>& context);
+  // A friend declaration of class owner that has the name of such a function or class and names another: an error tells of it.
+  Decl* friendOfName(Decl* owner, FunctionDecl* fn, const std::vector<Scope*>& context);
+  // Whether m, a friend declaration of class owner, names a class or an enumeration that code, whose place is place, is of:
+  // the one that its name finds from owner, not another of that name. One that a parameter of owner's template names (`friend
+  // Owner;`) or whose name such a parameter decides is what ownerType's arguments make it; of a class template's instances one
+  // that names an instance (`friend class List<Belt>;`) lets in that one alone.
+  bool friendClassHolds(ClassDecl* m, Decl* owner, const Ty* ownerType, const Decl* code, const CodePlace& place, const Ty* self);
+  // Whether m, a friend declaration of class owner, declares a function that code is of: the function of that name in the namespace
+  // around owner, or the member or the namespace's function that a qualified name finds, with m's parameters (friendTakesAs).
+  bool friendFunctionHolds(FunctionDecl* m, Decl* owner, const Ty* ownerType, const Decl* code, const Ty* self);
+  // The function that m names: its class, where it is a member of one, and the places that it may have (codePlaceOf), in that class
+  // or in its namespace and the narrower audiences there.
+  struct FriendFunction
+  {
+    std::vector<Audience::Place> places;
+    const Ty* of = nullptr;
+  };
+  FriendFunction friendFunction(FunctionDecl* m, Decl* owner, const Subst& s);
+  // Whether m declares f, a function of its name in its place, a member of class of where that is not null: by its parameters, its
+  // template arguments and the type that a conversion function gives. Of an instance (f its copy) whether m declares that one.
+  bool friendTakesAs(FunctionDecl* m, FunctionDecl* f, const Ty* of, Decl* owner, const Subst& s);
+  // The function of class of that m declares; null where the class has none.
+  FunctionDecl* friendMember(FunctionDecl* m, const Ty* of, Decl* owner, const Subst& s);
+  // Whether the arguments of owner's template decide what friend declaration m of owner names, `friend class T::Inner;`.
+  bool friendNameDepends(Decl* m, Decl* owner);
+  // What friend declaration m of class c names, against its access: c's code names it ([class.friend] 9), so it is no private class
+  // of another, nor its private function. instance: the instance of c's template of which this asks what its arguments decide.
+  // report: says what is refused, at a token of the file.
+  using AccessReport = std::function<void(uint32_t token, const std::string& message)>;
+  void checkFriendName(Decl* m, ClassDecl* c, const Ty* instance, const AccessReport& report);
+  // The instance of class template cls whose code the code of function fn in class self is: self itself or one around it, or that
+  // of a function around the code (a friend function that the class defines, an instance's local class). Null where not known.
+  const Ty* instanceAround(const Decl* cls, const Ty* self, const FunctionDecl* fn);
+  // Whether cls, a class of the place of named (codePlaceOf), is another than it: another specialization of its template, or one of
+  // such a specialization (`template<> class Box<f64>` and the instances of Box). type: named's instance, where one is named.
+  bool anotherClass(Decl* named, const Ty* type, const Decl* cls);
+  // Whether that code is of another instance of the class template that named is one of: neither is the other's own code.
+  bool anotherInstance(const Ty* named, const Ty* self, const FunctionDecl* fn);
+  // The arguments that f, an instance's copy, was made with: null for any other function.
+  const Subst* argumentsOfCopy(const FunctionDecl* f);
+  // The arguments that ownerType, an instance of class owner, gives its template's parameters: none where it is no instance of it.
+  Subst friendSubst(Decl* owner, const Ty* ownerType);
+  // The name of friend declaration m as its lookup takes it: a suite's helper is named through `Suite` and the suite's name (design.md
+  // 8.7), `friend class SuitePump::PumpAccessor;`, where that finds nothing else. parts keeps the names of one made so.
+  QualifiedName friendName(const Decl* m, const QualifiedName& name, Decl* owner, std::vector<NamePart>& parts);
+  // What the names of friend declaration m of class owner are looked up with under s; params takes the template parameters.
+  TypeContext friendContext(Decl* m, Decl* owner, const Subst& s, LocalStack& params);
+  // The type that written, in friend declaration m of class owner, names under s, looked up from in, then from owner (from owner
+  // alone where in is null), or the argument that it gives template parameter param.
+  const Ty* friendConverted(Decl* m, Node* written, Decl* param, Decl* owner, const Subst& s, Scope* in = nullptr);
+  // The class or the enumeration that written names so: null where it is not known.
+  const Ty* friendType(Decl* m, Type* written, Decl* owner, const Subst& s);
+  // The namespace that d is in, the global scope for none.
+  Scope* innermostNamespace(Decl* d);
+  // s, or the scope that it is a part of where it keeps the names of a narrower audience, a file's private ones.
+  template<class S>
+  static S* ordinaryScope(S* s) { return s && (s->privateTo || s->audience) && s->parent ? s->parent : s; }
+  // Whether a and b are one declaration: an instance's copy of it is, and a compile server's of a file parsed again.
+  static bool sameDeclaration(const Decl* a, const Decl* b)
+  {
+    return a == b || (a && b && a->token == b->token && a->file && b->file && (a->file == b->file || a->file->path == b->file->path));
+  }
 
   std::string namePartText(const NamePart& p) const;
 
@@ -74,8 +134,10 @@
   AccessDecision accessOf(Decl* used, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self,
                           const Ty* namingType = nullptr, const Decl* from = nullptr, const Ty* object = nullptr);
   // Whether what has access `access` in class owner (of: its instance, where known) is open to the code itself, no friend's:
-  // the code of owner, and for what is protected there of a class deriving from it (object: accessOf's).
-  bool openToOwnCode(Access access, Decl* owner, const Ty* of, const std::vector<Scope*>& context, const Ty* self, const Ty* object = nullptr);
+  // the code of owner, of that instance where the code's (self, fn) is known, and for what is protected there of a class
+  // deriving from it (object: accessOf's).
+  bool openToOwnCode(Access access, Decl* owner, const Ty* of, const std::vector<Scope*>& context, const Ty* self, const FunctionDecl* fn,
+                     const Ty* object = nullptr);
   // accessOf's decision by the audience of a label and by friend declarations, for declared, a member of class owner or a
   // using-declaration of it.
   AccessDecision grantedAccess(Decl* declared, Decl* owner, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self,
@@ -276,9 +338,9 @@
   // instance: accessOf's object.
   bool reachesMember(const Ty* object, Decl* member, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self = nullptr,
                      const Ty* instance = nullptr);
-  // How f, an operator or a conversion function of an object of class part, is closed to the code of class def, whose defaulted
+  // How f, an operator or a conversion function of an object of class part, is closed to the code of class cls, whose defaulted
   // comparison calls it on a base or a member of that class: "a private", "a protected", "an inaccessible"; empty where it is open.
-  std::string closedPartOperator(FunctionDecl* f, const Ty* part, ClassDecl* def);
+  std::string closedPartOperator(FunctionDecl* f, const Ty* part, const Ty* cls);
   // How an access error names the code that d is, with the class around it: `Belt::update`, `the function main`, `a static_assert`.
   std::string codeName(Decl* d);
   // Whether base, a base class of derived, is accessible from the code of fn in the classes of context ([class.access.base]
@@ -298,7 +360,7 @@
   // operator's, the right side of an assignment, the object an operator or member of a base is called on or named through.
   // An operator's function a requirement's probe chose under an instance's arguments, and a rewritten comparison's, is in
   // probed (usedAt).
-  bool convertsOnlyAccessibly(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const ProbedOperatorCalls* probed = nullptr);
+  bool convertsOnlyAccessibly(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self, const ProbedOperatorCalls* probed = nullptr);
 
   // After the walk of d, a function or a variable: every name, member and type name in it (in a
   // function also its signature, member initializers and the lambdas and local classes of its
@@ -306,7 +368,6 @@
   // part of d to check in its place, as d's code (a class template instance's copy of a static member's initializer,
   // GlobalScope::instanceInitializer; a generic lambda's for a call). apart: the parts of it left out. report: says what is
   // refused where that is an instance's (Walker::checkInstanceAccess), none: the walk's unit's.
-  using AccessReport = std::function<void(uint32_t token, const std::string& message)>;
   void checkAccessIn(Decl* d, const NamingClasses& through, const Ty* self = nullptr, Node* root = nullptr,
                      const std::vector<const Node*>& apart = {}, const AccessReport& report = {});
 
@@ -316,7 +377,7 @@
   struct WrittenPart
   {
     Decl* code;   // the declaration it is in, whose access it is named with
-    Node* node;
+    Node* node;   // null: code is a friend declaration, whose name they decide (checkFriendName)
     Scope* scope; // where its names are looked up from
     bool names;   // may name another class's member
     bool held;    // a data member's type

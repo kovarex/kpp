@@ -1275,6 +1275,15 @@ static_assert(twice(4) == 8);
 - **See:** specs `templates/class_template_name_alone_before_colons_in_its_own_code`,
   `templates/class_template_named_without_arguments_before_colons_is_error`.
 
+### A template template parameter takes a class template of fewer parameters (built)
+
+- **C++:** `template<template<typename, typename> typename S, typename V, typename A> class Helper { S<V, A> storage; };`
+  takes no class template of one parameter ([temp.arg.template] 3).
+- **kpp:** it does, and `S<V, A>` with S a `Store<T>` is `Store<V>`, the class of the arguments that the template
+  takes.
+- **Why:** code converted from C++ names the standard containers with their allocator, which the library's have not.
+- **See:** spec `templates/template_template_parameter_of_more_parameters_than_its_template`.
+
 ### `std::isInstanceOf<T, Template>` asks whether T is an instance of a class template (built)
 
 - **C++:** no trait (std::is_specialization_of is a proposal); code asks by overloads or partial
@@ -1566,10 +1575,12 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
 - **C++:** a framework and its macros.
 - **kpp:** `test name { ... }`, `suite`, fixtures and `generate` are declarations, compiled only in a
   test build. `check` goes on after a failure, `require` ends the test, and both print the operands.
-  `check` and `require` stay ordinary names outside test code.
+  `check` and `require` stay ordinary names outside test code. A class lets in a suite's helper by the suite's name,
+  `friend class SuitePump::PumpAccessor;`. A friend whose name the program does not have, as that one in a build
+  without tests, is nobody, where C++ refuses a qualified name of nothing.
 - **Why:** a C++ test suite's macros become declarations the compiler knows, and a build without tests compiles none
   of them.
-- **See:** [design 8.6 and 8.7][d8]; specs `kpp/tests_in_compiler`, `kpp/test_fixture`.
+- **See:** [design 8.6 and 8.7][d8]; specs `kpp/tests_in_compiler`, `kpp/test_fixture`, `kpp/friend_class_of_a_suite`.
 
 ```cpp
 test square

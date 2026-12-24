@@ -1,0 +1,83 @@
+// spec: what a friend declaration names is accessible to the class that it is in, as in C++ ([class.friend] 9): `friend class Shut::Hidden;`, `friend Shut::Hidden;` and `friend i32 Shut::hidden();` are errors in a class that may not name them, also for a protected one (a function that is not static by the class deriving from Shut too: [class.protected]), for one among the template arguments of the name, for one of a class template's instance and, under an instance's arguments, for `friend class T::Hidden;`; a public overload of the function is no error, nor any of them in a friend of Shut
+// factorio: none; until 2026-12-24 the names of friend declarations were checked by nobody, silently: found comparing them with clang
+// error: friend_declaration_names_a_private_class_or_function_is_error.kpp:40: error: Shut::Hidden is private, named in A
+// error: friend_declaration_names_a_private_class_or_function_is_error.kpp:43: error: Shut::Hidden is private, named in B
+// error: friend_declaration_names_a_private_class_or_function_is_error.kpp:46: error: Shut::hidden is private, named in C
+// error: friend_declaration_names_a_private_class_or_function_is_error.kpp:49: error: Shut::Kept is protected, named in D
+// error: friend_declaration_names_a_private_class_or_function_is_error.kpp:50: error: Shut::kept is protected, named in E
+// error: friend_declaration_names_a_private_class_or_function_is_error.kpp:53: error: Of::Hidden is private, named in F
+// error: friend_declaration_names_a_private_class_or_function_is_error.kpp:59: error: Shut::Hidden is private, named in Heir
+// error: friend_declaration_names_a_private_class_or_function_is_error.kpp:61: error: Shut::kept is protected, named in Son
+// error: friend_declaration_names_a_private_class_or_function_is_error.kpp:62: error: Shut::Hidden is private, named in G
+// error: friend_declaration_names_a_private_class_or_function_is_error.kpp:70: error: Of::Hidden is private, named in Names (in Names<Of<int32>>)
+// error: friend_declaration_names_a_private_class_or_function_is_error.kpp:71: error: Shut::hidden is private, named in Calls (in Calls<Shut>)
+class Shut
+{
+  class Hidden {};
+  i32 hidden() { return 1; }
+  friend class Trusted;
+
+protected:
+  class Kept {};
+  i32 kept() { return 2; }
+
+public:
+  class Shown {};
+  i32 hidden(i32 n) { return n; }
+};
+
+template<typename T>
+class Of
+{
+  class Hidden {};
+
+public:
+  class Shown {};
+};
+
+class A
+{
+  friend class Shut::Hidden;
+  friend class Shut::Shown;
+};
+class B { friend Shut::Hidden; };
+class C
+{
+  friend i32 Shut::hidden();
+  friend i32 Shut::hidden(i32 n);
+};
+class D { friend class Shut::Kept; };
+class E { friend i32 Shut::kept(); };
+class F
+{
+  friend class Of<i32>::Hidden;
+  friend class Of<i32>::Shown;
+};
+class Heir : public Shut
+{
+  friend class Heir::Kept;
+  friend Hidden;
+};
+class Son : public Shut { friend i32 Shut::kept(); };
+class G { friend class Of<Shut::Hidden>; };
+class Trusted
+{
+  friend class Shut::Hidden;
+  friend class Of<Shut::Hidden>;
+  friend i32 Shut::hidden();
+};
+
+template<typename T> class Names { friend class T::Hidden; };
+template<typename T> class Calls { friend i32 T::hidden(); };
+template<typename T> class Shows { friend class T::Shown; };
+
+i32 main()
+{
+  Names<Of<i32>> a;
+  Calls<Shut> b;
+  Shows<Shut> c;
+  (void)a;
+  (void)b;
+  (void)c;
+  return 0;
+}

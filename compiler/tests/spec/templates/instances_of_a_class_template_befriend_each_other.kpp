@@ -1,0 +1,78 @@
+// spec: docs/design.md "struct and class": an instance of a class template names the private members of another one as its friend: by `template<typename U> friend class Box;` of the template all of them, by `friend class Box<f64>;` that one, and a friend function of both instances reads both
+// factorio: none; a guard: until 2026-12-24 every instance read every other's
+
+template<typename T>
+class Box
+{
+  T value{};
+  i32 changes = 0;
+  template<typename U> friend class Box;
+
+public:
+  Box(T value) : value(value) {}
+  // From another instance's value and count.
+  template<typename U> Box(const Box<U>& other) : value(T(other.value)), changes(other.changes + 1) {}
+
+  template<typename U> Box& operator=(const Box<U>& other)
+  {
+    this.value = T(other.value);
+    this.changes = other.changes + 1;
+    return this;
+  }
+  template<typename U> bool operator==(const Box<U>& other) const { return this.value == T(other.value); }
+
+  template<typename U> static i32 read(const Box<U>& other)
+  {
+    class Local
+    {
+    public:
+      static i32 changesOf(const Box<U>& other) { return other.changes; }
+    };
+    auto value = [&] { return i32(other.value); };
+    return value() * 100 + Local::changesOf(other);
+  }
+
+  void appendTo(std::String& out) const { out << this.value << "/" << this.changes; }
+};
+
+// One instance alone.
+template<typename T>
+class Meter
+{
+  T count{};
+  friend class Meter<f64>;
+
+public:
+  Meter(T count) : count(count) {}
+
+  template<typename U> f64 plus(const Meter<U>& other) const { return f64(this.count) + f64(other.count); }
+};
+
+// A friend function that takes any two instances.
+template<typename T>
+class Cell
+{
+  T held{};
+  template<typename A, typename B> friend i32 sumOf(const Cell<A>& a, const Cell<B>& b);
+
+public:
+  Cell(T held) : held(held) {}
+};
+
+template<typename A, typename B> i32 sumOf(const Cell<A>& a, const Cell<B>& b) { return i32(a.held) + i32(b.held); }
+
+i32 main()
+{
+  Box<f64> large(2.5);
+  Box<i32> small(large);
+  Box<i64> wide(7);
+  wide = small;
+  std::println(large, " ", small, " ", wide);
+  std::println(i32(small == wide), i32(large == small), " ", Box<i8>::read(wide));
+
+  Meter<f64> metres(1.5);
+  Meter<i32> steps(4);
+  std::println(metres.plus(steps));
+
+  std::println(sumOf(Cell<i32>(3), Cell<f64>(4.0)));
+}

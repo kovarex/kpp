@@ -2765,6 +2765,16 @@ auto GlobalScope::Impl::outsideTemplates(const Decl* d) -> bool
   return true;
 }
 
+auto GlobalScope::Impl::appliedTemplate(Decl* cls, std::vector<const Ty*> args, int depth) -> const Ty*
+{
+  const Span<Decl*> params = !cls->templateParams.empty() ? cls->templateParams : effectiveParams(cls);
+  if (args.size() > params.size() && !params.empty() && !static_cast<TemplateParamDecl*>(params[params.size() - 1])->isPack)
+    args.resize(params.size());
+  if (!types.isDependent(types.classType(cls, Span<const Ty*>{args.data(), uint32_t(args.size())})))
+    appendDefaultPatterns(cls, args, depth + 1);
+  return resolveSpecialization(types.classType(cls, Span<const Ty*>{args.data(), uint32_t(args.size())}), depth + 1, true);
+}
+
 auto GlobalScope::Impl::appliedParameter(Decl* param, const NamePart& part, const TypeContext& ctx, int depth) -> const Ty*
 {
   std::vector<const Ty*> args;
@@ -2784,9 +2794,7 @@ auto GlobalScope::Impl::appliedParameter(Decl* param, const NamePart& part, cons
   for (const Ty* a : args)
     if (!spliceIfPack(a, spliced))
       spliced.push_back(a);
-  if (!types.isDependent(types.classType(sub->decl, Span<const Ty*>{spliced.data(), uint32_t(spliced.size())})))
-    appendDefaultPatterns(sub->decl, spliced, depth + 1); // (its defaults for the parameters left: as substitute's)
-  return resolveSpecialization(types.classType(sub->decl, Span<const Ty*>{spliced.data(), uint32_t(spliced.size())}), depth + 1, true);
+  return appliedTemplate(sub->decl, std::move(spliced), depth);
 }
 
 auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart& lastPart, const TypeContext& ctx, int depth,
@@ -4110,7 +4118,11 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
       // `int Box::f(const Terminal t) const` outside its class: the class scope, as C++ has it,
       // for the function and everything declared inside it.
       if (Scope* cls = classAroundCode(static_cast<FunctionDecl*>(p)))
+      {
+        if (p->flags & DF_Friend)
+          out.params.befriending = out.scope;
         out.scope = cls;
+      }
       break;
     }
   std::vector<Decl*> chain;
@@ -5832,7 +5844,7 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
           return;
         }
         if (i < a->args.size())
-          deduce(p, a->args[i], out, depth + 1);
+          deduceArgument(p, a->args[i], out, depth + 1);
       }
       return;
     }
@@ -5851,28 +5863,24 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
           if (std::optional<std::vector<const Ty*>> args = primaryArgumentsOf(a, primary, depth + 1))
             a = types.classType(primary, Span<const Ty*>{args->data(), uint32_t(args->size())});
     }
-    if (!out.find(pattern->decl))
-      out.pairs.push_back({pattern->decl, types.classType(a->decl, {})});
     std::vector<const Ty*> given; // the instance's arguments, a pack among them by its elements
     for (const Ty* e : a->args)
       if (!spliceIfPack(e, given))
         given.push_back(e);
-    for (size_t i = 0; i < pattern->args.size(); ++i)
+    // A pattern of more arguments than the instance has, but for a pack at its end, matches none and deduces nothing
+    // ([temp.deduct.type] 9): `read(const TT<T, T>&)` takes no Box<i32>, though `TT<i32, i32>` is one where TT is Box
+    // (appliedTemplate).
+    const Ty* last = pattern->args[pattern->args.size() - 1];
+    if (pattern->args.size() > given.size() + (isPackParam(last) || packUnderReferenceOrPointer(last) ? 1 : 0))
     {
-      const Ty* p = pattern->args[i];
-      if (i + 1 == pattern->args.size() && isPackParam(p))
-      {
-        // `Spec<Args...>`: the pack takes the rest of the arguments.
-        if (!out.find(p->decl))
-        {
-          std::vector<const Ty*> rest(given.begin() + std::min(i, given.size()), given.end());
-          out.pairs.push_back({p->decl, types.pack(Span<const Ty*>{rest.data(), uint32_t(rest.size())})});
-        }
-        break;
-      }
-      if (i < given.size())
-        deduce(p, given[i], out, depth + 1);
+      out.failed = true;
+      return;
     }
+    if (!out.find(pattern->decl))
+      out.pairs.push_back({pattern->decl, types.classType(a->decl, {})});
+    // (as a class's own arguments: until 2026-12-24 the T of `TT<T>` was i32 for a Box<i32&>, and `TT<Ts*...>` took one element
+    // alone, so an overload that takes anything was called instead, silently)
+    deduceClassArgs(pattern->args, Span<const Ty*>{given.data(), uint32_t(given.size())}, out, depth);
     return;
   }
   if (pattern->kind == TyKind::Param)
@@ -7111,12 +7119,7 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
           for (const Ty* a : t->args)
             if (const Ty* sub = substitute(a, s, depth); !spliceIfPack(sub, args))
               args.push_back(sub);
-          // (the template's defaults for the parameters the written arguments leave: `TT<int>` with TT = Two of `template<class T,
-          // class U = char>` is Two<int, char> (C++17's [temp.arg.template] 3); until 2026-11-10 Two<int>, which nothing matched)
-          if (!types.isDependent(types.classType(r->decl, Span<const Ty*>{args.data(), uint32_t(args.size())})))
-            appendDefaultPatterns(r->decl, args, depth + 1);
-          const Ty* applied = resolveSpecialization(types.classType(r->decl, Span<const Ty*>{args.data(), uint32_t(args.size())}), depth + 1, true);
-          return types.qualified(applied, t->isConst, t->isVolatile);
+          return types.qualified(appliedTemplate(r->decl, std::move(args), depth), t->isConst, t->isVolatile);
         }
         if (!t->args.empty() && r->kind == TyKind::Param && r->decl && r->args.empty())
         {
