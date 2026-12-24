@@ -5802,9 +5802,11 @@ C++'s `explicit` one is.
 1. Braced lists. A function argument's outermost braces name their type, whatever they reach: a constructor, an
    aggregate, a class through an InitializerList constructor without `implicit`, or `{}`: `move(Point{1, 2})`,
    `reset(Color())`, not `draw({1, 0, 0})`, which is an error naming the fix ("write `Point{1, 2}`, not `{1, 2}`").
-   Two exceptions:
+   Three exceptions:
    - A parameter that is an InitializerList itself, `max({a, b, c})`, or a reference to an array, `clear({v, v, v, v})`
      of a `const u32 (&)[4]`: the braces are the list or the array's elements.
+   - A class that has no name, `struct { void* instance; } data;`, or a member class of one: no code can write its type,
+     so a constructor's `data({nullptr})` stays as in C++.
    - A list given where a list is wanted: braces that build the parameter's class through its InitializerList
      constructor marked `implicit`, as every container of the standard library marks its own (Vector, the maps and
      sets, Deque, List, ForwardList, a Span of const elements), name none: `fill({1, 2, 3})`, `fill({})`,
