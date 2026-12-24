@@ -3758,8 +3758,11 @@ auto GlobalScope::Impl::Walker::runFunctionInstance(Impl::InstanceRecord* inst, 
   // The instantiation's own copy of f's nodes (its definition's), typed here and kept as its body.
   // One with no arguments at all is a function that is no template, typed before the walk of
   // its file reached it (for its `auto` return): its lambdas are the types that walk gives
-  // them, which the code generator emits (`chunkLineByLineScan(...)`'s TransformView).
-  FunctionDecl* copy = impl.copyInstance(t.def, t.bodyScope, t.full, t.full.pairs.empty());
+  // them, which the code generator emits (`chunkLineByLineScan(...)`'s TransformView), and the classes its body declares are
+  // that walk's in what its returns deduce.
+  const bool plain = t.full.pairs.empty();
+  std::unordered_map<const Decl*, Decl*> declared;
+  FunctionDecl* copy = impl.copyInstance(t.def, t.bodyScope, t.full, plain, plain ? &declared : nullptr);
   inst->body = copy;
   inst->rootFile = t.rootFile;
   inst->rootToken = t.rootToken;
@@ -3783,7 +3786,9 @@ auto GlobalScope::Impl::Walker::runFunctionInstance(Impl::InstanceRecord* inst, 
     ++impl.instBodies;
     inst->counted |= 1;
   }, inst);
-  inst->deducedReturn = deduced ? impl.deducedShape(pattern, deduced) : nullptr;
+  // (Until 2026-12-24 the copy's: `auto& orders() { struct ByName {...}; static Set<Order*, ByName> all; return all; }` gave a
+  // reference to a Set of another ByName, which the code generator could not convert.)
+  inst->deducedReturn = deduced ? types.withDeclarations(impl.deducedShape(pattern, deduced), declared) : nullptr;
   impl.instNanos += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
   markBuilt(inst->state);
   return inst->deducedReturn;

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 // A debugger's spelling of types, for the names of debug information's types and functions (Codegen/DebugInfo.cpp), in force on
@@ -164,6 +165,8 @@ public:
   // Same type with qualifiers added (references and functions ignore them).
   const Ty* qualified(const Ty* t, bool isConst, bool isVolatile);
   const Ty* unqualified(const Ty* t);
+  // t with the declarations it names, in its arguments too, replaced by those that `by` gives for them.
+  const Ty* withDeclarations(const Ty* t, const std::unordered_map<const Decl*, Decl*>& by);
   // Whether pointer from converts to pointer to by a qualification conversion ([conv.qual]), from != to:
   // the two similar (the same pointer and array levels down to one type), each level of to as cv as
   // from's at least, and every level above one that differs const in to. An array's cv is its

@@ -1,0 +1,111 @@
+// spec: [dcl.spec.auto] 3, [class.local]: a function's `auto` result whose type names a class or an enumeration that the function's body declares
+// found by Blender's WM_menutypes_registered_get, whose set compares by a class of the function that holds it: "codegen does not support a conversion operator of the base Set<...>, which the layout of Set<...> does not have"
+template<typename T>
+struct View
+{
+  const T* first = nullptr;
+  i32 count = 0;
+};
+
+template<typename T, typename Key>
+class Ordered
+{
+  T items[4] = {};
+  i32 count = 0;
+
+public:
+  void add(T item)
+  {
+    i32 at = this.count++;
+    for (; at > 0 && Key()(item) < Key()(this.items[at - 1]); --at)
+      this.items[at] = this.items[at - 1];
+    this.items[at] = item;
+  }
+
+  implicit operator View<T>() const { return View<T>(this.items, this.count); }
+};
+
+// called above its definition and below it
+i32 firstOfAll();
+
+auto& byLastDigit()
+{
+  struct LastDigit
+  {
+    i32 operator()(i32 value) const { return value % 10; }
+  };
+  static Ordered<i32, LastDigit> all;
+  return all;
+}
+
+auto& fromALambda()
+{
+  struct Negated
+  {
+    i32 operator()(i32 value) const { return -value; }
+  };
+  static auto all = []
+  {
+    Ordered<i32, Negated> made;
+    made.add(3);
+    made.add(8);
+    return made;
+  }();
+  return all;
+}
+
+View<i32> view() { return byLastDigit(); }
+
+View<i32> viewOfALocal()
+{
+  auto& all = fromALambda();
+  return all;
+}
+
+auto counter()
+{
+  struct Counter
+  {
+    i32 step = 2;
+
+    i32 next()
+    {
+      static i32 count = 0;
+      return count += this.step;
+    }
+  };
+  Counter own;
+  own.next();
+  return own;
+}
+
+auto kind(bool second)
+{
+  enum class Kind
+  {
+    one = 4,
+    two = 7
+  };
+  return second ? Kind::two : Kind::one;
+}
+
+i32 firstOfAll() { return View<i32>(byLastDigit()).first[0]; }
+
+i32 main()
+{
+  byLastDigit().add(17);
+  byLastDigit().add(21);
+  byLastDigit().add(5);
+  const View<i32> digits = view();
+  std::println(digits.count, " ", digits.first[0], " ", digits.first[1], " ", digits.first[2], " ", firstOfAll());
+  const View<i32> negated = viewOfALocal();
+  std::println(negated.count, " ", negated.first[0], " ", negated.first[1]);
+
+  auto a = counter();
+  std::println(a.next());
+  decltype(counter()) b = counter();
+  std::println(b.next());
+  a = b;
+  std::println(i32(kind(true)), " ", kind(false) == decltype(kind(true))::one, " ", kind(true) == kind(false));
+  return 0;
+}

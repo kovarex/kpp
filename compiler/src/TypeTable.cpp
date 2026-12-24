@@ -449,6 +449,27 @@ const Ty* TypeTable::withMemberQualifiers(const Ty* t, uint8_t memberQualifiers)
   return function(t->inner, t->args, t->variadic, t->isCConvention(), t->isNoexcept(), t->decl, memberQualifiers);
 }
 
+const Ty* TypeTable::withDeclarations(const Ty* t, const std::unordered_map<const Decl*, Decl*>& by)
+{
+  if (!t || by.empty())
+    return t;
+  Ty made = *t;
+  if (auto it = by.find(t->decl); it != by.end())
+    made.decl = it->second;
+  made.inner = withDeclarations(t->inner, by);
+  bool changed = made.decl != t->decl || made.inner != t->inner;
+  std::vector<const Ty*> args;
+  for (const Ty* a : t->args)
+  {
+    args.push_back(withDeclarations(a, by));
+    changed = changed || args.back() != a;
+  }
+  if (!changed)
+    return t;
+  made.args = Span<const Ty*>{args.data(), uint32_t(args.size())};
+  return intern(made);
+}
+
 const Ty* TypeTable::classType(Decl* decl, Span<const Ty*> args)
 {
   Ty t{TyKind::Class};

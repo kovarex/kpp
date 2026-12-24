@@ -65,6 +65,16 @@ public:
     return it == decls.end() ? d : it->second;
   }
 
+  // The classes and enumerations that the copied part declares: each copy's original.
+  std::unordered_map<const Decl*, Decl*> originalTypes() const
+  {
+    std::unordered_map<const Decl*, Decl*> originals;
+    for (const auto& [original, copy] : decls)
+      if (original->kind == NodeKind::ClassDecl || original->kind == NodeKind::EnumDecl)
+        originals.emplace(copy, original);
+    return originals;
+  }
+
   size_t nodesCopied() const { return nodes; }
 private:
   template<typename T>
