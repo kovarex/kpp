@@ -1,0 +1,25 @@
+// spec: a generic lambda called where it is written is a constant's value, with and without captures, in a function, a template, at file scope, in a static assertion and in a constructor run at compile time
+// found by a test of lambdas run at compile time: "the constexpr variable more is no constant" of `[](auto x) { return x + 1; }(5)`
+template<i32 N, typename T> i32 inTemplate()
+{
+  constexpr i32 more = [](auto x) { return x + N; }(T(5));
+  constexpr auto kept = [](auto x, auto y) { return x * 10 + i32(y) + i32(sizeof(T)); }(T(3), 2.5);
+  return more * 1000 + i32(kept);
+}
+constexpr i32 atFile = [](auto x) { return x + 1; }(5);
+constexpr i32 withArguments = []<typename T>(T x, T y) { return i32(sizeof(T)) * 100 + i32(x) + i32(y); }(i64(5), i64(6));
+template<typename... Ts> constexpr i32 sized(Ts... ts) { return [](auto... each) { return i32((0 + ... + sizeof(each))) * 100 + i32(sizeof...(each)); }(ts...); }
+struct Table { i32 rows[4] = {}; constexpr Table() { [&](auto from) { for (i32 i = 0; i < 4; ++i) this.rows[i] = from + i; }(i32(7)); } };
+constexpr Table table;
+i32 main()
+{
+  constexpr i32 more = [](auto x) { return x + 1; }(5);
+  constexpr i32 captured = [more](auto x) { return x + more; }(5);
+  constexpr f64 real = [](auto x) { return x / 2; }(5.0);
+  constexpr i32 whole = [](auto x) { return x / 2; }(5);
+  static_assert([](auto x) { return x == 3; }(3) && ![](const auto &x) { return x.empty(); }(std::StringView("a")));
+  std::println(more, " ", captured, " ", real, " ", whole, " ", atFile, " ", withArguments);
+  std::println(inTemplate<3, i32>(), " ", inTemplate<4, i64>(), " ", sized(1, 2.5, 'c'), " ", table.rows[3]);
+  constexpr i32 packed = sized(1, 2.5, 'c');
+  std::println(packed);
+}

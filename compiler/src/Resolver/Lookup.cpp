@@ -1162,7 +1162,7 @@ auto GlobalScope::Impl::ensureUsingEnums(Scope* cls, int depth) -> void
     std::vector<Scope*> scopes;
     for (UsingNameDecl* u : cls->usingEnums)
     {
-      const LocalStack ofDeclaration(u);
+      const LocalStack ofDeclaration = namesAround(u);
       Lookup l = lookupQualified(u->name, lexicalScopeOf(u), &ofDeclaration, depth + 1);
       if (l.scope)
         scopes.push_back(l.scope);
@@ -2068,7 +2068,7 @@ auto GlobalScope::Impl::usingTarget(const UsingNameDecl* u, int depth) -> Lookup
   if (std::find(underWay.begin(), underWay.end(), u) != underWay.end())
     return ++lookupCuts, Lookup{};
   underWay.push_back(u);
-  const LocalStack ofDeclaration(u);
+  const LocalStack ofDeclaration = namesAround(const_cast<UsingNameDecl*>(u));
   Lookup target = lookupQualified(u->name, lexicalScopeOf(const_cast<UsingNameDecl*>(u)), &ofDeclaration, depth);
   if (target.found == Found::Global)
     target = withNamespaceUsings(target, depth + 1);

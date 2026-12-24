@@ -617,7 +617,7 @@ auto GlobalScope::Impl::usingEnumerator(Decl* d, int depth) -> Decl*
   if (std::find(targetsLookedUp.begin(), targetsLookedUp.end(), u) != targetsLookedUp.end())
     return ++lookupCuts, nullptr;
   targetsLookedUp.push_back(u);
-  const LocalStack ofDeclaration(u);
+  const LocalStack ofDeclaration = namesAround(u);
   Lookup l = lookupQualified(u->name, lexicalScopeOf(u), &ofDeclaration, depth + 1);
   targetsLookedUp.pop_back();
   return l.decl && l.decl->kind == NodeKind::EnumeratorDecl ? l.decl : nullptr;

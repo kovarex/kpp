@@ -6106,7 +6106,7 @@ auto GlobalScope::Impl::Walker::noteImplicitMember(const Node* n, const Qualifie
   Decl* d = l.decl;
   if (d && d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum) // (`using Base::f;`, then `f()`)
   {
-    const LocalStack ofDeclaration(d);
+    const LocalStack ofDeclaration = impl.namesAround(d);
     d = impl.lookupQualified(static_cast<UsingNameDecl*>(d)->name, impl.lexicalScopeOf(d), &ofDeclaration, 0).decl;
   }
   if (!d || (d->kind != NodeKind::VariableDecl && d->kind != NodeKind::FunctionDecl) || (d->flags & (DF_Typedef | DF_Constructor | DF_Destructor)))
@@ -7246,7 +7246,7 @@ auto GlobalScope::Impl::Walker::usingQualifierIn(const UsingNameDecl* u, const T
   Scope* scope = impl.lexicalScopeOf(const_cast<UsingNameDecl*>(u));
   const std::vector<Token>* toks = u->file ? u->file->tokens : nullptr;
   std::string_view text = u->file ? u->file->text : std::string_view();
-  const LocalStack ofDeclaration(u);
+  const LocalStack ofDeclaration = impl.namesAround(const_cast<UsingNameDecl*>(u));
   const Ty* generic = impl.convertType(&written, TypeContext{scope, &ofDeclaration, nullptr, toks, text}, 0);
   if (!generic || !generic->isKnown() || !types.isDependent(generic))
     return nullptr; // (the class a lookup without the arguments finds)
@@ -7276,7 +7276,7 @@ auto GlobalScope::Impl::Walker::usingPackQualifiersIn(const UsingNameDecl* u, co
   Scope* scope = impl.lexicalScopeOf(const_cast<UsingNameDecl*>(u));
   const std::vector<Token>* toks = u->file ? u->file->tokens : nullptr;
   std::string_view text = u->file ? u->file->text : std::string_view();
-  const LocalStack ofDeclaration(u);
+  const LocalStack ofDeclaration = impl.namesAround(const_cast<UsingNameDecl*>(u));
   const Ty* pack = impl.convertType(&expansion, TypeContext{scope, &ofDeclaration, &args, toks, text}, 0);
   if (!pack || pack->kind != TyKind::Pack)
     return false;
@@ -7304,7 +7304,7 @@ auto GlobalScope::Impl::Walker::instanceQualifierOf(const UsingNameDecl* u) -> c
   Scope* scope = impl.lexicalScopeOf(const_cast<UsingNameDecl*>(u));
   const std::vector<Token>* toks = u->file ? u->file->tokens : nullptr;
   std::string_view text = u->file ? u->file->text : std::string_view();
-  const LocalStack ofDeclaration(u);
+  const LocalStack ofDeclaration = impl.namesAround(const_cast<UsingNameDecl*>(u));
   const Ty* q = impl.convertType(&written, TypeContext{scope, &ofDeclaration, nullptr, toks, text}, 0);
   q = q ? types.unqualified(types.stripRef(q)) : nullptr;
   if (!q || !q->isKnown() || types.isDependent(q) || q->kind != TyKind::Class || q->args.empty())
