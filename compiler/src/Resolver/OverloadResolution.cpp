@@ -1076,6 +1076,13 @@ auto GlobalScope::Impl::castFaultText(GlobalScope::BindingFault fault, const Exp
     return "a cast to " + types.toString(reference, &symbols) + " of an object of type " + types.toString(object, &symbols) + " names its bytes ([expr.cast] 4)" + why +
            ": a cast to " + to + " makes one of its value, a reinterpret_cast names the bytes";
   }
+  if (!style && named == Kw::static_cast_ && fault == Fault::OtherType && bindsTemporary(reference) && object->kind == TyKind::Class &&
+      bound->kind != TyKind::Array)
+    return "static_cast<" + types.toString(reference, &symbols) + "> does not convert " + types.toString(types.unqualified(object), &symbols) + ": " +
+           (types.unqualified(bound)->kind == TyKind::Class
+              ? "neither class derives from the other, and no constructor or conversion function makes the one of the other"
+              : "no conversion function of the class makes one") +
+           " ([expr.static.cast] 2-4)";
   if (named == Kw::static_cast_)
     return bindingFaultText(fault, style ? "a cast" : "a static_cast", reference, given);
   const bool ofConst = named == Kw::const_cast_;
@@ -1783,7 +1790,7 @@ auto GlobalScope::Impl::inheritedConstructorBase(ClassDecl* def, const Ty* p, Us
   written.token = u->token;
   written.name = u->name;
   written.name.parts.count -= 1;
-  LocalStack params(u);
+  LocalStack params = namesAround(u);
   for (Decl* tp : def->templateParams)
     params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
   ParsedFile* file = def->file;

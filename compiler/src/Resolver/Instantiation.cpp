@@ -944,7 +944,7 @@ auto GlobalScope::Impl::usingQualifierOf(UsingNameDecl* u, const Ty* self, Scope
   written.name = u->name;
   written.name.parts.count -= 1;
   Subst args = substFor(self);
-  LocalStack params(u);
+  LocalStack params = namesAround(u); // (`using Base = Mine; using typename Base::Part;` of a class in a function with `using Mine = Shape<T>;`)
   for (Decl* p : cls->templateParams)
     params.push(static_cast<TemplateParamDecl*>(p)->name, p);
   pushEnclosingTemplateParams(cls->owner->parent, params);
@@ -3261,7 +3261,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       if (inner.decl && inner.decl != d)
       {
         auto* u = static_cast<UsingNameDecl*>(d);
-        const LocalStack ofDeclaration(d);
+        const LocalStack ofDeclaration = namesAround(d);
         // `using typename Base<T>::Box;` in a class template, then `Box<i8>`: the member template of the class the qualifier
         // names under the arguments of the instance it is named in, of the specialization they pick, with that class's
         // arguments for its enclosing parameters and the written ones typed where it is named. Until 2026-12-14 the static

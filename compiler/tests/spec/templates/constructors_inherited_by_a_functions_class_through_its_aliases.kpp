@@ -1,0 +1,24 @@
+// spec: a class that a function's body declares inherits the constructors of a base named by the function's alias, by its own alias and over several classes, of a partial specialization too, and isConstructible knows them
+// found by a test of the names of a function's classes for the conversion of Eigen ("no constructor of One takes (int32, int32)")
+struct Plain { i32 a = 1; Plain() {} Plain(i32 a, i32 b) : a(a * 10 + b) {} Plain(f64 x) : a(i32(x) + 5) {} };
+template<typename T> struct Kept { T kept; using Item = T; enum class Kind { one = 1, two = 2 }; Kept(T given, i32 times) : kept(given) { (void)times; } Kept() : kept(T(9)) {} };
+template<typename T> struct Kept<T *> { T *kept; Kept(T *given) : kept(given) {} };
+template<typename Dest> i32 usings()
+{
+  using Mine = Dest;
+  using Held = Kept<Dest>;
+  struct One : Mine { using Mine::Mine; i32 more = 3; };
+  struct Two : Held { using Held::Held; using Base = Held; using typename Base::Item; Item twice() const { return Item(this.kept); } };
+  struct Three : Two { using Two::Two; };
+  struct Four : Kept<Dest *> { using Base = Kept<Dest *>; using Base::Base; };
+  struct Five : Held { using Base = Held; using typename Base::Kind; i32 kinds() const { return i32(Kind::two) * 10 + i32(Kind::one); } };
+  One one(3, 4);
+  One other(2.5);
+  Two two(Dest(5, 6), 7);
+  Three three(Dest(7, 8), 7);
+  Four four(&other);
+  static_assert(std::isConstructible<One, i32, i32> && std::isConstructible<Two, Dest, i32> && std::isConstructible<Three, Dest, i32> && std::isConstructible<Four, Dest *> && std::isConstructible<Three>);
+  static_assert(!std::isConstructible<Four, Dest, i32> && !std::isConstructible<Two, i32 *, i32> && !std::isConstructible<Three, i32> && !std::isConstructible<Four>);
+  return one.a + other.a * 100 + two.twice().a * 1000 + three.twice().a * 100000 + (four.kept == &other ? 0 : 1) + Five().kinds() * 10000000;
+}
+i32 main() { std::println(usings<Plain>()); }
