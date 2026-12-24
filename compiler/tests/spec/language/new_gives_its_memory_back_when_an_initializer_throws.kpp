@@ -1,0 +1,71 @@
+// spec: a new-expression whose initializer throws gives its memory back whatever it makes: a number, a pointer, an enumeration's value, an array's elements, as an object whose constructor throws does ([expr.new] 26)
+// factorio: none; until 2026-12-24 only a class's object and an array did: the memory of `new i32(fails())` stayed behind, silently; clang's output
+i32 blocks = 0; // (given and not taken back)
+
+void* operator new(usize n)
+{
+  blocks += 1;
+  return std::malloc(n);
+}
+
+void operator delete(void* p) noexcept
+{
+  blocks -= p ? 1 : 0;
+  std::free(p);
+}
+
+void operator delete(void* p, usize) noexcept
+{
+  blocks -= p ? 1 : 0;
+  std::free(p);
+}
+
+enum class Direction : u8 { North, East };
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+i32 fails(i32 value)
+{
+  if (value != 0)
+    throw value;
+  return value;
+}
+
+i32* failsToPoint() { throw 9; }
+Direction failsToTurn() { throw 10; }
+
+template<typename Function> void caught(Function function)
+{
+  const i32 before = blocks;
+  try
+  {
+    function();
+    std::println("nothing thrown, blocks ", blocks - before);
+  }
+  catch (i32 thrown)
+  {
+    std::println("caught ", thrown, ", blocks ", blocks - before);
+  }
+}
+
+template<typename T, typename... Values> T* make(Values... values) { return new T(fails(values)...); }
+
+i32 main()
+{
+  caught([] { new i32(fails(1)); });
+  caught([] { new i32{fails(2)}; });
+  caught([] { new i64(fails(3) + 1); });
+  caught([] { new i32*(failsToPoint()); });
+  caught([] { new Direction(failsToTurn()); });
+  caught([] { new Point{1, fails(4)}; });
+  caught([] { new Point(fails(5), 2); });
+  caught([] { new i32[2]{1, fails(6)}; });
+  caught([] { make<i32>(7); });
+  caught([] { delete make<i32>(0); });
+  caught([] { delete new i32(fails(0)); });
+  return 0;
+}

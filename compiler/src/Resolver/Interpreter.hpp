@@ -1112,6 +1112,9 @@
   // (`int a[] = {0, v..., 100}`) is an element for each of the pack's elements under subst (its
   // values' braces elided around none of them); unknown without one (0).
   size_t elementsFromValues(const Ty* et, Span<Expr*> values, const std::function<const Ty*(Expr*)>& typeOf, const Subst* subst = nullptr);
+  // The type of array, of unknown bound, with the bound that values give it, each value's type as the walk gave it (a local's,
+  // walked before its type is asked for), else as a signature's expression has it (a global's).
+  const Ty* arrayOfValues(const Ty* array, Span<Expr*> values, const TypeContext& ctx);
 
   // `T{...}` and `T x = {...}` for a class: an aggregate's members in order (designators
   // naming them), or the arguments of the constructor they choose.

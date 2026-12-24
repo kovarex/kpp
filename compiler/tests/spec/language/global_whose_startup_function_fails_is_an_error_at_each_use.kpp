@@ -1,12 +1,12 @@
-// spec: a global whose startup function cannot be built (here a new-expression that takes its length from its list, which the code generator does not make yet) is an error at its definition and at each use, the same lines in every build: its uses on the threads that emit the functions (64 and more take several) wait for the one definition, a global whose initializer names it too, and none takes its name as defined before it fails
-// error: global_whose_startup_function_fails_is_an_error_at_each_use.kpp:9: error: a use of the global member, whose definition failed (new of a scalar given 2 values in braces (it takes one at most)) (in the initializer of member)
-// error: global_whose_startup_function_fails_is_an_error_at_each_use.kpp:10: error: a use of the global twice, whose definition failed (a use of the global member, whose definition failed (new of a scalar given 2 values in braces (it takes one at most))) (in the initializer of twice)
-// error: global_whose_startup_function_fails_is_an_error_at_each_use.kpp:11: error: a use of the global member, whose definition failed (new of a scalar given 2 values in braces (it takes one at most)) (in use0())
-// error: global_whose_startup_function_fails_is_an_error_at_each_use.kpp:26: error: a use of the global member, whose definition failed (new of a scalar given 2 values in braces (it takes one at most)) (in use63())
-// error: global_whose_startup_function_fails_is_an_error_at_each_use.kpp:29: error: a use of the global twice, whose definition failed (a use of the global member, whose definition failed (new of a scalar given 2 values in braces (it takes one at most))) (in main())
+// spec: a global whose startup function cannot be built (here a new array of characters given a string literal, which the code generator does not make yet) is an error at its definition and at each use, the same lines in every build: its uses on the threads that emit the functions (64 and more take several) wait for the one definition, a global whose initializer names it too, and none takes its name as defined before it fails
+// error: global_whose_startup_function_fails_is_an_error_at_each_use.kpp:9: error: a use of the global member, whose definition failed (codegen does not support a conversion from const char* to char yet) (in the initializer of member)
+// error: global_whose_startup_function_fails_is_an_error_at_each_use.kpp:10: error: a use of the global twice, whose definition failed (a use of the global member, whose definition failed (codegen does not support a conversion from const char* to char yet)) (in the initializer of twice)
+// error: global_whose_startup_function_fails_is_an_error_at_each_use.kpp:11: error: a use of the global member, whose definition failed (codegen does not support a conversion from const char* to char yet) (in use0())
+// error: global_whose_startup_function_fails_is_an_error_at_each_use.kpp:26: error: a use of the global member, whose definition failed (codegen does not support a conversion from const char* to char yet) (in use63())
+// error: global_whose_startup_function_fails_is_an_error_at_each_use.kpp:29: error: a use of the global twice, whose definition failed (a use of the global member, whose definition failed (codegen does not support a conversion from const char* to char yet)) (in main())
 struct T { i32 id; };
 T make(i32 i) { return T{i}; }
-const i32* member = new i32[]{make(5).id, 2};
+const char* member = new char[make(5).id + 1]{"Hello"};
 i32 twice = member[0] * 2;
 i32 use0() { return member[0] + 0; } i32 use1() { return member[0] + 1; } i32 use2() { return member[0] + 2; } i32 use3() { return member[0] + 3; }
 i32 use4() { return member[0] + 4; } i32 use5() { return member[0] + 5; } i32 use6() { return member[0] + 6; } i32 use7() { return member[0] + 7; }

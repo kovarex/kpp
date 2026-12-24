@@ -4607,23 +4607,8 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       {
         // `double a[] = {1, 2}`: an element for each value, or for each run of values an element
         // takes with its braces elided (`In a[] = {1, 2, 3, 4}`: two, D, 2026-11-06: it was four).
-        // The values as the walk typed them (a local's, walked before its type is asked for), else
-        // typed as a signature's (a global's); the walk checks the bound again (checkElidedBound).
-        Span<Expr*> values = static_cast<BraceInitExpr*>(v->init)->args;
-        auto typeOf = [&](Expr* x) -> const Ty*
-        {
-          if (x->ty && x->ty->isKnown() && !types.isDependent(x->ty))
-            return x->ty;
-          return typeOfSignatureExpression(x, ctx);
-        };
-        size_t count = elementsFromValues(t->inner, values, typeOf, ctx.subst);
-        // (none known: every value an expansion of an empty pack, `T[0]`, as clang has it, whose size is 0)
-        bool none = count == 0 && !values.empty() && std::all_of(values.begin(), values.end(), [&](Expr* x) {
-          Decl* pack = constIsExpansion(x) && ctx.subst ? packNamedIn(static_cast<UnaryExpr*>(x)->operand, *ctx.subst) : nullptr;
-          const Ty* bound = pack ? ctx.subst->find(pack) : nullptr;
-          return bound && bound->kind == TyKind::Pack && bound->args.empty();
-        });
-        t = types.array(t->inner, uint32_t(count), none);
+        // The walk checks the bound again (checkElidedBound).
+        t = arrayOfValues(t, static_cast<BraceInitExpr*>(v->init)->args, ctx);
       }
       else if (t && t->kind == TyKind::Array && t->count == 0 && !t->isZeroBound() && v->init && v->init->kind == NodeKind::FunctionalCastExpr &&
                !static_cast<FunctionalCastExpr*>(v->init)->braced && !static_cast<FunctionalCastExpr*>(v->init)->args.empty())

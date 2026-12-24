@@ -1,0 +1,29 @@
+// spec: a new-expression of an array whose type has no length and that gives no values is an error, by another name of the type too, also in a template's instance ([expr.new] 17)
+// factorio: none; until 2026-12-24 taken silently: one element was made
+// error: new_of_an_array_without_a_length_is_error.kpp:12: error: new of int32[], an array without a length
+// error: new_of_an_array_without_a_length_is_error.kpp:18: error: new of int32[], an array without a length: write the length, or its values ([expr.new] 17)
+// error: new_of_an_array_without_a_length_is_error.kpp:19: error: new of int32[], an array without a length
+// error: new_of_an_array_without_a_length_is_error.kpp:20: error: new of int32[], an array without a length
+// error: new_of_an_array_without_a_length_is_error.kpp:21: error: new of int32[], an array without a length
+using Open = i32[];
+
+template<typename T> void made()
+{
+  delete[] new T;
+}
+
+i32 main()
+{
+  // (one element of each was made)
+  i32* a = new i32[];
+  i32* b = new i32[]();
+  i32* c = new Open;
+  i32* d = new Open();
+  made<Open>();
+  made<i32[2]>();
+  delete[] a;
+  delete[] b;
+  delete[] c;
+  delete[] d;
+  return 0;
+}
