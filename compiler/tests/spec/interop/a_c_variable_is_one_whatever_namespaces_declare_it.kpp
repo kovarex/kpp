@@ -1,0 +1,39 @@
+// spec: a variable of C linkage is one variable whatever namespaces declare it ([dcl.link] 6), its definition in one of them everyone's
+// found by Blender's release build (2026-12-23): bpy.cc declares space_sequencer.cc's `sequencer_context_dir` in another namespace, and LLVM refused
+// the module that had both: "redefinition of global '@sequencer_context_dir'"
+// kpp: --modules 1
+namespace one
+{
+  extern "C" const char* contextNames[];
+  i32 count()
+  {
+    i32 n = 0;
+    while (contextNames[n])
+      ++n;
+    return n;
+  }
+}
+
+namespace two
+{
+  extern "C" const char* contextNames[];
+  const char* contextNames[] = {"one", "two", nullptr};
+  extern "C" i32 total = 5;
+}
+
+namespace three
+{
+  extern "C" const char* contextNames[];
+  extern "C" i32 total;
+  i32 more() { return total + i32(contextNames[0][0] - 'a'); }
+}
+
+extern "C" i32 total;
+
+i32 main()
+{
+  std::println(one::count(), " ", two::contextNames[1], " ", three::more(), " ", total);
+  total += 2;
+  std::println(three::total, " ", two::total);
+  return 0;
+}

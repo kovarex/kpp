@@ -608,6 +608,7 @@ void GlobalScope::finishIndex()
     impl->sortEntries(own, seen);
   for (auto& [audience, own] : impl->audienceScopes)
     impl->sortEntries(own, seen);
+  impl->linkCVariables();
   impl->collectTemplateParamNames();
   // An out-of-line static data member of a class template (`template <typename E, E First> i32 Range<E, First>::count =
   // ...;`), which no scope's entry is: its constant parameters of a named type, as a member function's (outOfLineMembers);
@@ -6188,6 +6189,7 @@ bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
   }
   impl->sortAdded(names, attached); // in declaration order, as finishIndex leaves them
   impl->cFunctions.clear();
+  impl->cVariables.clear();
   impl->forgetMergedOverloads();
   return whole;
 }

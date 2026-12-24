@@ -100,12 +100,53 @@ auto GlobalScope::Impl::sortName(Scope* scope, uint32_t symbol, std::vector<Entr
     for (const Entry& e : entries)
       if (e.decl && e.decl->kind == NodeKind::FunctionDecl && e.decl->templateParams.empty() && isCFunction(static_cast<FunctionDecl*>(e.decl)))
         cFunctions[symbol].push_back(static_cast<FunctionDecl*>(e.decl));
+  if (scope->kind == ScopeKind::Namespace && std::any_of(entries.begin(), entries.end(), [](const Entry& e)
+      { return e.decl && e.decl->kind == NodeKind::VariableDecl && (e.decl->flags & DF_ExternC) && !(e.decl->flags & DF_Typedef); }))
+    for (const Entry& e : entries)
+      if (e.decl && e.decl->kind == NodeKind::VariableDecl)
+        cVariables[symbol].push_back(static_cast<VariableDecl*>(e.decl));
   // A class template's specialisations among them: its instances may be one (resolveSpecialization).
   if (std::any_of(entries.begin(), entries.end(), [](const Entry& e)
                   { return e.decl && e.decl->kind == NodeKind::ClassDecl && (e.decl->flags & DF_Specialization); }))
     for (const Entry& e : entries)
       if (e.decl && e.decl->kind == NodeKind::ClassDecl && !(e.decl->flags & DF_Specialization))
         e.decl->attributes |= ATTR_Specialized;
+}
+
+auto GlobalScope::Impl::linkCVariables() -> void
+{
+  std::vector<std::pair<VariableDecl*, VariableDecl*>> twice; // a second definition and the first one
+  for (auto& [symbol, declarations] : cVariables)
+  {
+    if (declarations.size() < 2)
+      continue;
+    std::sort(declarations.begin(), declarations.end(), declaredBefore);
+    auto declares = [](const VariableDecl* v) { return (v->flags & DF_Extern) && !v->init; };
+    VariableDecl* definition = nullptr;
+    for (VariableDecl* v : declarations)
+    {
+      // (a C header's constant, a macro's or a `static const int limit = 8;`, is each C file's own and no symbol)
+      if (declares(v) || (v->flags & (DF_Static | DF_Typedef)) || (v->file && v->file->isImported))
+        continue;
+      if (!definition)
+        definition = v;
+      else if (lexicalScopeOf(v) == lexicalScopeOf(definition))
+        ; // (topLevelClashes')
+      else if (std::vector<std::string> written = constantSpelling(v); !written.empty() && written == constantSpelling(definition))
+        variableDefinitions[v] = definition; // one constant written alike in two places (as sortName links)
+      else if (!v->when && !definition->when)
+        twice.push_back({v, definition});
+    }
+    if (definition)
+      for (VariableDecl* v : declarations)
+        if (declares(v) && !(v->flags & DF_Typedef))
+          variableDefinitions.emplace(v, definition);
+  }
+  cVariables.clear();
+  std::sort(twice.begin(), twice.end(), [](const auto& a, const auto& b) { return declaredBefore(a.first, b.first); });
+  for (auto& [v, first] : twice)
+    reportCheckerError(v->file, v->token, "the C variable " + std::string(symbols.name(v->name.last().symbol)) + " is defined twice (first at " +
+                                              placeFrom(v->file, first->file, first->token) + ")");
 }
 
 auto GlobalScope::Impl::sortRelations(Scope* scope) -> void

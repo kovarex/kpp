@@ -19,6 +19,12 @@
   // One name's part of it, but for the scopes the name's entries own, and one scope's, but for its names.
   void sortName(Scope* scope, uint32_t symbol, std::vector<Entry>& entries, bool orderOnly);
   void sortRelations(Scope* scope);
+  // A variable of C linkage is one variable whatever namespaces declare it (C++ [dcl.link] 6), as a C function is one function:
+  // each declaration of the name is linked to the definition that another namespace has (definitionOf), as sortName links those
+  // of one namespace. Until 2026-12-23 a declaration without one in its own namespace was taken for a C library's variable, and
+  // clang refused a module that had both: a release build, whose modules define what they read (Blender's bpy.cc and
+  // space_sequencer.cc). A second definition is an error.
+  void linkCVariables();
   // The same for what an edit's indexing added alone: the names it noted (NotedEntries), and the definitions outside their
   // classes that it attached. Every other name is as the last sort left it (an entry taken out leaves the others in order).
   void sortAdded(const std::vector<std::pair<Scope*, uint32_t>>& added, const std::vector<FunctionDecl*>& attached);

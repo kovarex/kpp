@@ -55,6 +55,7 @@
   std::unordered_set<uint32_t> importedTags; // the names the imported C headers write `struct NAME` (ParsedFile::tagNames)
   std::vector<std::pair<FunctionDecl*, FunctionDecl*>> externCRedeclarations; // (extern "C" declaration, a later one): sortEntries, decided by finishIndex
   std::unordered_map<uint32_t, std::vector<FunctionDecl*>> cFunctions; // C functions by name, in every namespace: sortEntries, compared by finishIndex
+  std::unordered_map<uint32_t, std::vector<VariableDecl*>> cVariables; // C variables likewise, each declaration: linkCVariables
 
   // `(HANDLE) -1` (also `(T) +x`, `(T) *p`, `(T) &x`), which the parser read as `(HANDLE) - 1`:
   // when the name is a type where it is written, the cast of the unary expression it reads as in
