@@ -1,0 +1,9 @@
+namespace app
+{
+i32 widthOf(struct ::Handle *handle) { return handle->number; }
+i32 second()
+{
+  ::Handle handle;
+  return limitOf(AxisY) * 100 + Limits().most * 10 + widthOf(&handle);
+}
+}

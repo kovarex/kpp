@@ -1,0 +1,4 @@
+namespace app
+{
+i32 third() { return numberOf(handle()); }
+}

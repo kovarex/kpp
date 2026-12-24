@@ -1,0 +1,15 @@
+namespace geo::shapes
+{
+struct Style
+{
+  static const i32 count = 19;
+  i32 width = 15;
+};
+const i32 limit = 20;
+}
+
+namespace geo::shapes
+{
+i32 scaled(i32 value) { return value * 7; }
+i32 drawn() { return Style().width * 10000 + limit * 100 + scaled(1) + Style::count; }
+}

@@ -2193,7 +2193,9 @@
           counts.add("bare std names a using-directive or a header's using-declaration finds qualified in a macro's text");
         }
         else if (auto used = stdUsingNames.find(name); used != stdUsingNames.end() && used->second.begin <= offset &&
-                                                         (used->second.end >= toks.size() || offset < toks[used->second.end].offset) &&
+                                                         (used->second.end >= toks.size() || offset < toks[used->second.end].offset ||
+                                                          used->second.holdsAt(offset)) &&
+                                                         !scopeBeforeStdUsing(name, used->second, offset) &&
                                                          !memberBeforeStdUsing(name, used->second, offset) && !localBeforeStdUsing(name, used->second, offset))
         {
           out.append(s, written, start - written);
@@ -6347,6 +6349,8 @@
             used.last = t.offset;
             used.lastEnd = end < toks.size() ? toks[end].offset : UINT32_MAX;
             used.end = std::max(used.end, end);
+            if (auto place = usingDeclarationPlaces.find(t.offset); place != usingDeclarationPlaces.end())
+              used.places.push_back(&place->second);
             // (Kept in a function's block where a call below it may find a function of the program by an argument, as C++
             // looks for one: leftToArguments.)
             bool kept = false;
@@ -6382,6 +6386,8 @@
           used.last = t.offset;
           used.lastEnd = end < toks.size() ? toks[end].offset : UINT32_MAX;
           used.end = std::max(used.end, end);
+          if (auto place = usingDeclarationPlaces.find(t.offset); place != usingDeclarationPlaces.end())
+            used.places.push_back(&place->second);
           removeWholeLine(t.offset, endOffset(stdName + 1));
           counts.add("using-declarations of std names with no kpp name removed");
           i = stdName + 1;
@@ -6410,8 +6416,9 @@
             !foundInWrittenScope(i) &&
             !(i > 1 && toks[i - 1].is(P::Tilde) && (toks[i - 2].is(P::Dot) || toks[i - 2].is(P::Arrow)))) // (`s->~string()`: below)
           if (auto used = stdUsingNames.find(std::string(spelling(i)));
-              used != stdUsingNames.end() && i < used->second.end && !declaredNameAt(i) &&
+              used != stdUsingNames.end() && (i < used->second.end || used->second.holdsAt(t.offset)) && !declaredNameAt(i) &&
               !memberBeforeStdUsing(std::string(spelling(i)), used->second, t.offset) &&
+              !scopeBeforeStdUsing(std::string(spelling(i)), used->second, t.offset) &&
               !localBeforeStdUsing(std::string(spelling(i)), used->second, t.offset))
           {
             // (A declaration of the name is its own, as atomic_queue's `friend void swap(AtomicQueueB& a, AtomicQueueB& b)`
@@ -6494,7 +6501,8 @@
             continue;
           }
         }
-        if (t.getKind() == TokenKind::Identifier && (!readRanges.empty() || laterNames().count(std::string(spelling(i)))) &&
+        if (t.getKind() == TokenKind::Identifier &&
+            (!readRanges.empty() || laterNames().count(std::string(spelling(i))) || (namesDeclaredAround && namesDeclaredAround->count(std::string(spelling(i))))) &&
             !foundInWrittenScope(i) &&
             !memberAccessAt(i) && !offsetofMemberAt(i) && (!declaredNameAt(i) || elaboratedTypeUseAt(i)) && !declarationTypeQualifiers.count(i) &&
             !enumeratorTokens.count(i) &&
@@ -6519,18 +6527,20 @@
               continue;
             }
           }
-          // Or that a namespace around it declares only further down in the file, where C++ finds an outer one: qualified by
-          // that one's. (A friend class that is not declared yet is the namespace's own, [namespace.memdef] 3.)
-          else if (!bareCallAt.count(i) && !(i > 1 && toks[i - 2].is(Kw::friend_)))
-            if (to = scopeBeforeLaterName(i); !to.empty())
+          // Or that a namespace around it declares only further down in the file, or only another file does there, where C++ finds
+          // an outer one: qualified by that one's. (A friend class that is not declared yet is the namespace's own,
+          // [namespace.memdef] 3.)
+          else if (bool later = false; !bareCallAt.count(i) && !(i > 1 && toks[i - 2].is(Kw::friend_)))
+            if (to = scopeBeforeHiddenName(i, later); !to.empty())
             {
+              const std::string which = later ? "names that a namespace around them declares only further down in the file, "
+                                              : "names hidden by a declaration that only another file has in a namespace around them, ";
               if (to == "?" || stdFoundBare(i))
-                counts.add("names that a namespace around them declares only further down in the file, left as written: what C++ finds there the "
-                           "conversion does not know");
+                counts.add(which + "left as written: what C++ finds there the conversion does not know");
               else
               {
                 insert(t.offset, writtenAt(to, t.offset));
-                counts.add("names that a namespace around them declares only further down in the file, qualified by the namespace C++ finds them in");
+                counts.add(which + "qualified by the namespace C++ finds them in");
                 continue;
               }
             }

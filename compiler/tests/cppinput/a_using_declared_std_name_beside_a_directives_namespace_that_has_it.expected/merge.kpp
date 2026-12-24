@@ -1,0 +1,21 @@
+// cppinput: a name that a using-declaration makes the library's, `using std::HashMap;`, is the library's where a
+// using-directive finds another namespace's using-declaration of it too, in a program that opens namespace std for a
+// specialization. (Blender's cycles/session/merge.cpp, whose namespace ccl has `using std::HashMap;` as
+// OpenImageIO's has: every use was written `OIIO::unordered_map`, "codegen does not support the type ?::unordered_map".)
+namespace app
+{
+i32 count(const std::HashMap<std::String, i32>& m) { return i32(m.size()); }
+i32 all()
+{
+  std::HashMap<std::String, i32> m;
+  m["a"] = 1;
+  std::HashMap<Key, i32> keys;
+  keys[Key{4}] = 2;
+  return count(m) * 100 + lib::Spec().width * 10 + i32(keys.size());
+}
+}
+i32 main()
+{
+  std::print(app::all(), "\n");
+  return 0;
+}

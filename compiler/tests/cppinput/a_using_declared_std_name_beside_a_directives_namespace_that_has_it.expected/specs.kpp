@@ -1,0 +1,7 @@
+namespace lib
+{
+inline namespace v3
+{
+struct Spec { i32 width = 3; };
+}
+}

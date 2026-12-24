@@ -1,0 +1,6 @@
+i32 main()
+{
+  i32 length = geo::shapes::counted();
+  std::print(length, " ", geo::shapes::drawn(), " ", geo::shapes::found(geo::shapes::Search()), "\n");
+  return 0;
+}

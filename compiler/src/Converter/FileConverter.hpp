@@ -733,6 +733,7 @@
               covered = sr.end;
             }
         }
+        usingDeclarationPlaces[toks[i].offset] = {ranges, directiveNamespaceAround(toks[i].offset), !ofNamespace};
         for (uint32_t k = i + 1; k < semi; ++k)
           if (toks[k].getKind() == TokenKind::Identifier && k > i + 1 && toks[k - 1].is(P::ColonColon) &&
               (toks[k + 1].is(P::Semi) || toks[k + 1].is(P::Comma) || toks[k + 1].is(P::Ellipsis)))
@@ -965,7 +966,7 @@
         const UsingDeclarationTarget& target = at->second;
         if (unit ? !unitReads(target.file) : target.file != inputIndex && !(usingDeclarationNames && usingDeclarationNames->count(scope) && usingDeclarationNames->at(scope).count(name)))
           continue;
-        const std::string space = usingDeclarationSpace(target, *scopeNames);
+        const std::string space = usingDeclarationSpace(target, name, *scopeNames);
         if (!space.empty() && (!beforeColons || typeNamedIn(space, name) || scopeNames->count((space == "(global)" ? std::string() : space) + name + "::")))
           out.insert(space);
       }
@@ -4923,6 +4924,17 @@
     // std::ostream;`), by their kpp names, where the first is written (an offset) and the `}` that ends the block it is in
     // (the file's end at file scope; the farthest, when there are several): the name's unqualified uses between are the
     // library's, but a declaration of it.
+    struct UsingDeclarationPlace
+    {
+      std::vector<std::pair<uint32_t, uint32_t>> ranges; // where it holds, by offsets (collectUsingDeclarations)
+      std::string space;                                 // the ScopeNames key of the namespace it is written in, "" for none
+      bool inFunction = false;
+      bool holdsAt(uint32_t offset) const
+      {
+        return std::any_of(ranges.begin(), ranges.end(), [&](const auto& r) { return r.first <= offset && offset < r.second; });
+      }
+    };
+    std::map<uint32_t, UsingDeclarationPlace> usingDeclarationPlaces; // this file's using-declarations, by where each is written
     struct StdUsingName
     {
       std::string kppName;
@@ -4931,8 +4943,34 @@
       uint32_t end = 0;
       uint32_t last = 0; // where the last one read is written
       uint32_t lastEnd = UINT32_MAX; // the offset of the `}` that ends the last one's block
+      std::vector<const UsingDeclarationPlace*> places;
+      // Whether one holds at offset: in its block, and in the file's later blocks of its namespace, which C++ finds it in too.
+      // Until 2026-12-23 a use in such a block stayed bare, "not declared".
+      bool holdsAt(uint32_t offset) const
+      {
+        return std::any_of(places.begin(), places.end(), [&](const UsingDeclarationPlace* p) { return p->holdsAt(offset); });
+      }
     };
     std::map<std::string, StdUsingName> stdUsingNames;
+    // Whether a class or a namespace around a use of such a name at offset, inside the namespace whose using-declaration holds
+    // there, declares the name, which C++ finds first ([basic.lookup.unqual]): `struct string {...}; string text;` in a namespace
+    // inside one that has `using std::string;`. Until 2026-12-23 its uses were the library's, silently where the code fits both.
+    bool scopeBeforeStdUsing(const std::string& name, const StdUsingName& used, uint32_t offset) const
+    {
+      const UsingDeclarationPlace* innermost = nullptr;
+      for (const UsingDeclarationPlace* p : used.places)
+        if (p->holdsAt(offset))
+        {
+          if (p->inFunction)
+            return false;
+          if (!innermost || p->space.size() > innermost->space.size())
+            innermost = p;
+        }
+      return innermost && scopeNames && std::any_of(scopeRanges.begin(), scopeRanges.end(), [&](const ScopeRange& r)
+                                                    { return r.begin <= offset && offset < r.end && r.key.size() > innermost->space.size() &&
+                                                             r.key.compare(0, innermost->space.size(), innermost->space) == 0 && scopeNamed(r.key, name) &&
+                                                             unitDeclares(r.key, name) && !declaredLaterHere(r.key, name, offset); });
+    }
     // Whether a use of such a name at offset is a local, a parameter or a function's own type, which C++ finds before a
     // using-declaration written before its declaration, or in a block that ended ([basic.lookup.unqual]): abseil's
     // variant.h says `using std::variant;`, and its ConvertVariantTo returns `std::visit(..., std::forward<Variant>(variant))`
@@ -5769,14 +5807,25 @@
         unitFiles = unitFilesOf(inputIndex, *includedInputs, readBeforeInEveryUnit);
       auto seenFromOutside = [&](const std::string& scope)
       {
+        // (one that its file writes private, kpp finds in that file: this one's, where the two are one output file)
         auto functions = namespaceFunctionDecls->find(scope + name);
-        return functions == namespaceFunctionDecls->end() || // (a type or a variable)
-               std::any_of(functions->second.begin(), functions->second.end(), [&](const FunctionDecl* f) { return seenFromOtherFiles(f); });
+        if (functions != namespaceFunctionDecls->end())
+          return std::any_of(functions->second.begin(), functions->second.end(),
+                             [&](const FunctionDecl* f) { return seenFromOtherFiles(f) || (f->file != in.parsed && sameOutputFile(f->file, in.parsed)); });
+        auto owners = privateNames ? privateNames->end() : PrivateNames::const_iterator();
+        if (!privateNames || (owners = privateNames->find(scope + name)) == privateNames->end())
+          return true; // (a type or a variable)
+        auto files = namespaceNameFiles->find(scope + name);
+        return files == namespaceNameFiles->end() || std::any_of(files->second.begin(), files->second.end(), [&](uint32_t file)
+        {
+          auto own = owners->second.find(file);
+          return own == owners->second.end() || sameOutputFile(own->second, in.parsed);
+        });
       };
       // (a using-declaration's namespace as written before the name, empty where it names the library's)
       auto namedBy = [&](const UsingDeclarationTarget& target)
       {
-        std::string space = usingDeclarationSpace(target, *scopeNames);
+        std::string space = usingDeclarationSpace(target, name, *scopeNames);
         return space == "(global)" ? std::string("::") : space;
       };
       auto usingDeclarationsIn = [&](const std::string& scope, auto&& each)
@@ -5888,6 +5937,11 @@
       // (a member of a class around it, and in a class's body outside its functions a friend's name too)
       if (classMemberNamedAt(name, offset))
         return std::nullopt;
+      // (a member of a class around that one, or of the class whose member's definition holds it outside its body, `Shape::Shape() : kind(0) {}`)
+      for (const ScopeRange& r : scopeRanges)
+        if (!r.namespaceBlock && (r.classBody ? r.body : r.begin) <= offset && offset < r.end && !(namespaceFiles && namespaceFiles->count(r.key)) &&
+            scopeNamed(r.key, name))
+          return std::nullopt;
       bool inBody = std::any_of(memberBodies.begin(), memberBodies.end(), [&](const MemberBody& b) { return b.begin <= offset && offset < b.end; });
       if (!inBody)
         for (const ScopeRange& r : scopeRanges)
@@ -5911,22 +5965,41 @@
         found.insert("::");
       return out;
     }
-    // The namespace to write before the bare name at token i, no call's, that a namespace around it declares only further
-    // down in the file (declaredLaterHere): the one that C++ finds the name in. "" where there is none, "?" where the
-    // conversion does not know it. A class that its class-key names there, and that C++ finds nowhere, is the namespace's
-    // ([basic.lookup.elab] 3): `typedef union Stream StreamT;` before that union (the LZ4 which Unreal's trace library holds in
-    // a namespace, beside LZ4's own global one in another file). (Until 2026-12-22 the global one, silently where it fits.)
-    std::string scopeBeforeLaterName(uint32_t i)
+    // The namespace to write before the bare name at token i, no call's, that a namespace around it declares where C++ does not
+    // see it (hiddenNameFinding), only further down in the file (declaredLaterHere: later) or only in a file that its translation
+    // unit does not read: the one that C++ finds the name in. "" where there is none, "?" where the conversion does not know it.
+    // A class that its class-key names there, and that C++ finds nowhere, is the namespace's ([basic.lookup.elab] 3): `typedef
+    // union Stream StreamT;` before that union (the LZ4 which Unreal's trace library holds in a namespace, beside LZ4's own
+    // global one in another file). (Until 2026-12-22 the global one, silently where it fits; and until 2026-12-23 a type, a
+    // variable or an enumerator of another file stayed what kpp found: `LineSearchDirectionType type{LBFGS};` in a header of
+    // ceres::internal is ceres' enumerator, the header's own source file has a class of that name.)
+    std::string scopeBeforeHiddenName(uint32_t i, bool& later)
     {
       const std::string name(spelling(i));
       const uint32_t offset = toks[i].offset;
-      const auto later = laterNames().find(name);
-      if (later == laterNames().end() || std::none_of(later->second.begin(), later->second.end(), [&](const LaterName& l) { return offset < l.from; }))
+      const auto own = laterNames().find(name);
+      later = own != laterNames().end() && std::any_of(own->second.begin(), own->second.end(), [&](const LaterName& l) { return offset < l.from; });
+      if (!later && !(namesDeclaredAround && namesDeclaredAround->count(name)))
         return std::string();
       const std::optional<HiddenName> hidden = hiddenNameFinding(name, offset);
-      if (!hidden || std::none_of(hidden->hiding.begin(), hidden->hiding.end(),
-                                  [&](const std::string& space) { return declaredLaterHere(space, name, offset); }))
+      later = later && hidden && std::any_of(hidden->hiding.begin(), hidden->hiding.end(),
+                                             [&](const std::string& space) { return declaredLaterHere(space, name, offset); });
+      if (!hidden || (!later && hidden->library))
         return std::string();
+      if (!later)
+      {
+        // (before `::` and after a class-key C++ looks for types and namespaces alone, and a namespace's name is
+        // namespaceAsTranslationUnitFinds')
+        const bool typeAlone = elaboratedTypeUseAt(i) || (i + 1 < toks.size() && toks[i + 1].is(P::ColonColon));
+        for (const auto* spaces : {&hidden->hiding, &hidden->found})
+          for (const std::string& space : *spaces)
+          {
+            const bool atGlobalScope = space == "::";
+            if ((namespaceFiles && namespaceFiles->count((atGlobalScope ? std::string() : space) + name + "::")) ||
+                (typeAlone && !typeNamedIn(atGlobalScope ? std::string("(global)") : space, name)))
+              return std::string();
+          }
+      }
       if (hidden->found.empty() && !hidden->library && elaboratedTypeUseAt(i))
         return std::string();
       return hidden->found.size() == 1 && !hidden->library ? *hidden->found.begin() : std::string("?");
@@ -6417,6 +6490,10 @@
     // The functions a source file defines at a namespace's scope that no other file declares, whose name one spells all the
     // same (convertToKpp's, collectOwnFunctions): private.
     const std::set<const Decl*>* ownFunctions = nullptr;
+    // The names that a namespace declares and one around it does too (convertToKpp's, collectNamesDeclaredAround), and which of the
+    // files that declare one in a namespace write it private (collectPrivateNames).
+    const std::unordered_set<std::string>* namesDeclaredAround = nullptr;
+    const PrivateNames* privateNames = nullptr;
     // This source file's own names (its statics at the global namespace's scope, its anonymous namespaces' names) that a
     // header only it includes names and no other file spells (convertToKpp's headerSharedNames): global, not private,
     // so that the header, a file of its own in kpp, sees them as C++ compiles its text in this file.

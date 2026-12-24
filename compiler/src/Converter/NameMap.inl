@@ -622,6 +622,19 @@
   // The program's, by the ScopeNames key of the namespace each declares its name in, as collectUsingDeclarationNames
   // has them, and the name.
   using UsingDeclarationTargets = std::map<std::string, std::multimap<std::string, UsingDeclarationTarget>>;
+  // Whether the conversion writes the two into one file: a header and the source file of its name beside it.
+  inline bool sameOutputFile(const ParsedFile* a, const ParsedFile* b)
+  {
+    if (a == b)
+      return true;
+    if (!a || !b)
+      return false;
+    std::filesystem::path pa(a->path), pb(b->path);
+    return pa.parent_path() == pb.parent_path() && pa.stem() == pb.stem();
+  }
+  // The names that source files declare in a namespace and the conversion writes private (collectPrivateNames), by the namespace's
+  // ScopeNames key and the name: the files, by their index among the inputs.
+  using PrivateNames = std::unordered_map<std::string, std::map<uint32_t, const ParsedFile*>>;
   // The using-declarations of another namespace's name that is std's there, by a header's `using std::NAME;` (found: every
   // header's) or by such a declaration in turn, by the ScopeNames key of the namespace each is written in: C++'s name is the
   // library's through them ([namespace.udecl] 1). acl's bit_cast.impl.h has `using rtm::rtm_impl::bit_cast;` in
@@ -718,8 +731,10 @@
   // The ScopeNames key of the namespace a using-declaration's qualifier names (UsingDeclarationTarget): its first name
   // looked up from the namespace the declaration is written in outwards, or the global namespace's ("(global)") after a
   // leading `::`, and each next name in the one before. "" where the program declares no such namespace (`std`, a
-  // library's that is not converted).
-  std::string usingDeclarationSpace(const UsingDeclarationTarget& target, const ScopeNames& scopeNames)
+  // library's that is not converted), and where the namespace is std, which a program opens for its specializations, and the
+  // name the library's. Until 2026-12-23 it was the program's then: `unordered_map` in Blender's namespace ccl, which has `using
+  // std::unordered_map;`, was written `OIIO::unordered_map` after a `using namespace OIIO;`, whose namespace has the same.
+  std::string usingDeclarationSpace(const UsingDeclarationTarget& target, const std::string& name, const ScopeNames& scopeNames)
   {
     std::string space;
     size_t next = 1;
@@ -742,6 +757,8 @@
       if (!scopeNames.count(space))
         return std::string();
     }
+    if (space.compare(0, 5, "std::") == 0 && (stdNames.count(name) || cStandardLibraryName(name) || !scopeNames.at(space).count(name)))
+      return std::string();
     return space.empty() ? std::string("(global)") : space;
   }
 
