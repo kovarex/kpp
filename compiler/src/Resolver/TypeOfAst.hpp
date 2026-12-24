@@ -51,7 +51,8 @@
     // of its name the scope declares.
     Decl* decl = nullptr;
     // The type that the run gives that declaration where its own does not tell it: a range-for's `auto` variable, a lambda's
-    // parameter. What names it is typed by it (constNames).
+    // parameter, a variable declared with an `auto`; of the names of a structured binding the object's. What names it is typed by
+    // it (constNames).
     const Ty* deduced = nullptr;
   };
   // A class, alias or variable template where a written name names it with arguments: its parameters bound to what the name gives them
