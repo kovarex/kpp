@@ -1,0 +1,8 @@
+file 5 500 501 506 10
+others 7 8 9 10 12
+members 5 7 52
+named 4 5
+namespace 9 10 5
+parameter 4 5 6 7
+local 5 7 constant 554
+own 2 3 5 2 b true

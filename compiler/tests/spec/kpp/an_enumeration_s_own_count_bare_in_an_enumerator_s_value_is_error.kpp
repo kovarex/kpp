@@ -1,0 +1,12 @@
+// spec: a name that kpp gives every enumeration, bare in an enumerator's value where nothing of the program has it, is not declared, as in C++; the error names the enumeration's own
+// error: an_enumeration_s_own_count_bare_in_an_enumerator_s_value_is_error.kpp:6: error: 'count' is not declared in the value of an enumerator, which has none of the names that kpp gives Own: write `Own::count`, not `count`
+// error: an_enumeration_s_own_count_bare_in_an_enumerator_s_value_is_error.kpp:10: error: 'str' is not declared in the value of an enumerator, which has none of the names that kpp gives Mine: write `Mine::str`, not `str`
+// design.md 8.4
+enum class Late : i32 { a = 1, b = Late::count };
+enum class Own : i32 { a = 1, b = count };
+
+i32 main()
+{
+  enum class Mine : i32 { x = str, y = 1 };
+  return i32(Late::b) + i32(Own::b) + i32(Mine::y);
+}
