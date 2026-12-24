@@ -884,9 +884,13 @@ int compile(int argc, char** argv)
     options.configValues["coverage"] = parseConfigValue(options.coverage ? "true" : "false");
     if (options.sanitizeThread && options.target.windows())
     {
-      // clang's driver refuses -fsanitize=thread for Windows, its compiler proper does not. The pass cannot give functions
-      // of Windows' exception handling an exit on an exception's way out ("Scoped EH not supported").
-      options.clangFlags += std::string(options.clangFlags.empty() ? "" : " ") + "-Xclang -fsanitize=thread -mllvm -tsan-handle-cxx-exceptions=0";
+      if (options.viaCpp)
+      {
+        // (instrumentFunclets works on the IR, which clang makes of the C++ itself then)
+        fprintf(stderr, "--sanitize thread for Windows and --via-cpp do not go together: the code of an exception's handlers would be wrong\n");
+        return 2;
+      }
+      options.clangFlags += (options.clangFlags.empty() ? "" : " ") + std::string(windowsThreadFlags);
       if (threadRuntime != "none")
         options.libs.push_back(threadRuntime);
       options.incrementalLink = false;

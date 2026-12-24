@@ -252,9 +252,13 @@ not by an LLVM pass), so kpp has its own.
   program's end says how many there were. Shadow memory is committed as it is touched, by a vectored exception handler: a
   debugger that stops at access violations stops there too. So kpp refuses `--sanitize thread` unless the environment
   variable `KPP_TSAN_WINDOWS` names a runtime library, which the link takes by its path, or is `none` (the program brings one). clang's driver refuses the sanitizer for Windows, so the modules'
-  compile gets it as `-Xclang -fsanitize=thread`, with `-mllvm -tsan-handle-cxx-exceptions=0`: a function an exception
-  leaves does not call `__tsan_func_exit`, and the code of a handler or a cleanup is wrong once an exception runs it
-  (the pass's calls there lack the "funclet" operand bundle LLVM needs). A C function the runtime wraps
+  compile gets it as `-Xclang -fsanitize=thread`, with `-mllvm -tsan-handle-cxx-exceptions=0`. The calls the pass adds in a handler or a cleanup lack the "funclet" operand
+  bundle, without which LLVM cuts the code there, so a module that has any is compiled in two steps: clang instruments
+  it into IR, kpp adds the bundles (`instrumentFunclets`), and clang compiles that without the pass. A function an
+  exception leaves does not call `__tsan_func_exit`, so a `try` notes the depth of the runtime's call stack and its
+  handler goes back to it (`__kpp_tsan_depth`, `__kpp_tsan_unwind_to`), and so does a call of a C function, which may
+  catch the exception or `longjmp` over kpp's functions. A destructor an exception runs is before that: a report's stack
+  of an access in it has the functions already left between it and its caller. `--via-cpp` is refused beside it. A C function the runtime wraps
   (Driver/ThreadSanitizer.cpp's table) is named `kpp_tsan_NAME` in the modules, called or its address taken, since
   nothing intercepts it in the running program.
 - macOS arm64: ASan is a dylib only, LLVM 19.1.7's `libclang_rt.asan_osx_dynamic.dylib`, which no clang kpp builds

@@ -426,6 +426,7 @@ auto codegen::Emitter::tryStatement(TryStmt* t) -> void
     return;
   }
   markEH();
+  std::string depth = threadStackDepth();
   std::string endL = newLabel("try.end"), dispatchL = newLabel("catch.dispatch"), handlerL = newLabel("catch.pad");
   ehFrames.push_back({false, dispatchL, currentFunclet(), "", "", scopes.size()});
   tryBody(t);
@@ -475,6 +476,7 @@ auto codegen::Emitter::tryStatement(TryStmt* t) -> void
   std::string slot = "%v" + std::to_string(temp++);
   append(allocas, "  ", slot, " = alloca [6 x i64]\n"); // object, typeinfo, destructor, handler, adjusted object, the handler around this one (kpp.eh.current)
   ehFrames.push_back({true, outer, frame.parentFunclet, pad, slot, scopes.size()});
+  unwindThreadStack(depth);
   fn += "  call void @kpp_eh_begin(ptr " + slot + ")" + bundle() + "\n";
   std::vector<std::string> handlerLabels;
   for (size_t i = 0; i < t->handlers.size(); ++i)

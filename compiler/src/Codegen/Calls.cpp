@@ -1539,6 +1539,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   // (whether the function called has AVX, which avxCall compares with the caller's: a virtual call's override may differ)
   int avx = indirect.empty() ? int(x86Level(f->target) >= 7) : -1;
   std::string sig = (s.variadic || !indirect.empty()) ? signatureText(s) + " " : s.returnType + " ";
+  const std::string depth = cFunction && (!indirect.empty() || !definedInKpp(f, args)) ? threadStackDepth() : std::string();
   if (cFunction)
   {
     auto [returnType, params] = cDeclaration(f, s);
@@ -1549,6 +1550,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
       std::string r = newTemp();
       calleeAvx = avx;
       emitCall(r + " = ", sig + name + "(" + argText + ")", false);
+      unwindThreadStack(depth);
       for (size_t i = 0; i < cResult.parts.size(); ++i)
       {
         std::string part = r;
@@ -1577,6 +1579,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   if (s.returnType == "void")
   {
     emitCall("", sig + name + "(" + argText + ")", mayThrow);
+    unwindThreadStack(depth);
     if (resultTemp)
       statementTemps.push_back({resultAddr, ret}); // not before: a call that throws built no result to destroy
     if (s.hasSret)
@@ -1585,6 +1588,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   }
   std::string r = newTemp();
   emitCall(r + " = ", sig + name + "(" + argText + ")" + (cFunction && cReturnsTwice(f) ? " returns_twice" : ""), mayThrow);
+  unwindThreadStack(depth);
   return {r, ret, false};
 }
 

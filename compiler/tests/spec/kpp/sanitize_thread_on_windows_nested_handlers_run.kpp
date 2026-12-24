@@ -1,0 +1,102 @@
+// spec: under `--sanitize thread` for Windows handlers and cleanups inside one another run whole, each call there of ThreadSanitizer's runtime (the C file beside it stands in for it) being the innermost one's: a handler in a handler, one in a destructor that an exception runs, an exception out of a handler, a loop left and gone on from a handler, atomic operations and copies of memory there
+// target: windows (Windows' exception handling alone has funclets)
+// kpp: --sanitize thread
+// env: KPP_TSAN_WINDOWS=none
+i32 counter = 0;
+std::Atomic<i32> hits;
+
+struct Block
+{
+  i64 values[16];
+};
+
+Block source;
+Block copy;
+
+[[noinline]] void fail(i32 value)
+{
+  ++counter;
+  throw value;
+}
+
+class Guard
+{
+public:
+  i32 weight = 0;
+
+  Guard(i32 weight) : weight(weight) {}
+  ~Guard()
+  {
+    try
+    {
+      fail(this.weight);
+    }
+    catch (i32 value)
+    {
+      hits.fetchAdd(value);
+      copy = source;
+      ++copy.values[value];
+    }
+    ++counter;
+  }
+};
+
+[[noinline]] void nested()
+{
+  Guard outer(1);
+  try
+  {
+    Guard inner(2);
+    fail(10);
+  }
+  catch (i32 value)
+  {
+    ++counter;
+    try
+    {
+      Guard third(3);
+      fail(value + 1);
+    }
+    catch (i32 second)
+    {
+      counter += second;
+      throw second + value;
+    }
+  }
+}
+
+[[noinline]] i32 loop()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 10; ++i)
+    try
+    {
+      Guard guard(4);
+      fail(i);
+    }
+    catch (i32 value)
+    {
+      sum += value;
+      if (value < 5)
+        continue;
+      ++counter;
+      break;
+    }
+  return sum;
+}
+
+int main()
+{
+  source.values[1] = 7;
+  try
+  {
+    nested();
+  }
+  catch (i32 value)
+  {
+    std::println("nested ", value, " ", counter, " ", hits.load(), " ", copy.values[1]);
+  }
+  i32 sum = loop();
+  std::println("loop ", sum, " ", counter, " ", hits.load(), " ", copy.values[1], " ", copy.values[4]);
+  return 0;
+}

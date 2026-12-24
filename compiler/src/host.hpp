@@ -81,7 +81,8 @@ namespace host
   // its place counted from first (1).
   bool argumentsAsUtf8(int argc, char** argv, int first, std::vector<std::string>& out, std::string& why);
 
-  // fopen of a path of any characters (Windows: its UTF-16 form; POSIX: its bytes).
+  // fopen of a path of any characters (Windows: its UTF-16 form; POSIX: its bytes). On Windows no process started meanwhile
+  // inherits the file, which could not be removed until that one ends.
   FILE* openFile(const std::filesystem::path& path, const char* mode);
   // A command line run by the shell (cmd.exe, /bin/sh), read or written through a pipe: popen and
   // pclose (pclose's result is the command's exit code, as Windows' _pclose gives it). On Windows

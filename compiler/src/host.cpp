@@ -317,7 +317,7 @@ namespace host
   }
   int runOnCompilerStack(int (*fn)(int, char**), int argc, char** argv) { return fn(argc, argv); }
 
-  FILE* openFile(const fs::path& path, const char* mode) { return _wfopen(path.c_str(), wide(mode).c_str()); }
+  FILE* openFile(const fs::path& path, const char* mode) { return _wfopen(path.c_str(), wide(std::string(mode) + "N").c_str()); }
   // (cmd /c takes the first and the last quote off a command line that starts with one: the whole is
   // quoted, so that one starting with a quoted program path keeps its quotes)
   FILE* openPipe(const std::string& command, const char* mode) { return _popen(("\"" + command + "\"").c_str(), mode); }

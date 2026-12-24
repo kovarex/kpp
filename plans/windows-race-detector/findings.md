@@ -18,9 +18,8 @@ compiler-rt sources and Go's master branch.
   will add 16-bit and 16-byte ones and `vptr_read`/`vptr_update`.
 - **The pass breaks code inside Windows handlers and cleanups, silently.** Its `__tsan_*` calls get no `"funclet"` operand
   bundle there, and LLVM's back end takes such a call as unreachable, so a catch's body stops at its first instrumented
-  access (in an optimized build the program crashes). With the bundles added to the instrumented IR by hand, the same
-  program is right (tried once: a debug build, msvc, clang 22.1.3). Broken with clang 19.1.7 for windows-gnu and 22.1.3
-  for msvc; pending spec `kpp/sanitize_thread_on_windows_handler_runs`.
+  access (in an optimized build the program crashes). kpp adds them ("Exceptions" below). Broken with clang
+  19.1.7 for windows-gnu and 22.1.3 for msvc.
 - An optimized (ThinLTO) build links only when the runtime has every function the pass declares, called or not:
   `volatile_`, `unaligned_volatile_` and `read_write` forms, 128-bit atomics, `ignore_thread_begin`/`end`. The spec
   `kpp/sanitize_thread_on_windows_calls_the_runtime.c` is a stand-in runtime with all of them.
@@ -150,6 +149,22 @@ Direct3D 11 device, 100 of each other kind. Smallest and largest address seen (t
   `getaddrinfo`) should do the same (not tried).
   An idea, not tried: hold freed blocks back for a while, and clear their shadow just before the system gets them.
   Wrapping `malloc` for the program's C files (`-Wl,--wrap`, or compiling them with the renaming) covers those alone.
+
+## Exceptions (step 6)
+
+- **The bundles**: `instrumentFunclets` (`compiler/src/Driver/ThreadSanitizer.cpp`). A module with a handler or cleanup takes
+  two clang runs, the second with the optimizer's whole pipeline again; `-disable-llvm-passes` there would write a ThinLTO
+  module without its summary (from LLVM's source, not tried). LLVM adds the bundles itself where it inlines into a funclet later.
+- A block with instrumented accesses that a handler shares with other code cannot have one bundle: that is an error of
+  the build. No program tried has one.
+- **The depth is read where a `try` begins, not at the function's entry**: it stays right when the function is inlined, before
+  the pass or after it. No other place needed code: the test runner's guards are kpp's own `catch`.
+- **A call of a C function puts the depth back too**: `longjmp` (Lua's errors), a `setjmp` of kpp's own, a catch in C++ code.
+  It costs 1 to 2 ns a call. A pair of `Mutex` operations takes 110 ns with the detector, 10 without.
+- Checked with the runtime: the 161 plain spec snippets that name `catch`, debug and release, give what they give without it.
+- With the unwinding switched off, the snippet of a million exceptions did not end within a minute.
+- Compiling the modules of a small program (32 threads): 0.05 s plain and 1.1 s with the detector in debug (the plain ones
+  do not start clang), 0.29 and 0.52 s in release.
 
 ## kpp makes it easier than C++
 

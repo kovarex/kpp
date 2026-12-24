@@ -30,6 +30,8 @@ void __tsan_ignore_thread_begin(void) {}
 void __tsan_ignore_thread_end(void) {}
 void __tsan_func_entry(void* p) { (void)p; ++entries; }
 void __tsan_func_exit(void) {}
+u64 __kpp_tsan_depth(void) { return 0; }
+void __kpp_tsan_unwind_to(u64 depth) { (void)depth; }
 void __tsan_vptr_read(void** p) { (void)p; ++vptrReads; }
 void __tsan_vptr_update(void** p, void* value) { (void)p; (void)value; ++vptrUpdates; }
 

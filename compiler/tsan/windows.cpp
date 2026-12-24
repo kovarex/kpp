@@ -81,6 +81,22 @@ static bool isRecorded(ThreadState* thr, uptr size) { return size && thr->is_ini
 
 extern "C"
 {
+// kpp's own, called by the code it generates: nothing takes the functions an exception or a longjmp leaves off the call
+// stack, so a handler asks for the depth its `try` had. Each is left by an event of its own, since a report rebuilds an
+// earlier access' stack from the events.
+SANITIZER_INTERFACE_ATTRIBUTE uptr __kpp_tsan_depth()
+{
+  ThreadState* thr = currentThread();
+  return thr->shadow_stack_pos - thr->shadow_stack;
+}
+
+SANITIZER_INTERFACE_ATTRIBUTE void __kpp_tsan_unwind_to(uptr depth)
+{
+  ThreadState* thr = currentThread();
+  while (static_cast<uptr>(thr->shadow_stack_pos - thr->shadow_stack) > depth)
+    FuncExit(thr);
+}
+
 SANITIZER_INTERFACE_ATTRIBUTE void* __tsan_memcpy(void* to, const void* from, uptr size)
 {
   ThreadState* thr = currentThread();

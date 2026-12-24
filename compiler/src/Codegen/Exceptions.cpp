@@ -29,6 +29,23 @@ auto codegen::Emitter::markEH() -> void
     append(decls, "declare i32 ", personality(), "(...)\n");
 }
 
+auto codegen::Emitter::threadStackDepth() -> std::string
+{
+  if (!sh.sanitizeThread || !sh.target.windows())
+    return "";
+  if (declaredNames.claim("@__kpp_tsan_depth"))
+    decls += "declare i64 @__kpp_tsan_depth()\ndeclare void @__kpp_tsan_unwind_to(i64)\n";
+  std::string depth = newTemp();
+  append(fn, "  ", depth, " = call i64 @__kpp_tsan_depth()", bundle(), "\n");
+  return depth;
+}
+
+auto codegen::Emitter::unwindThreadStack(const std::string& depth) -> void
+{
+  if (!depth.empty())
+    append(fn, "  call void @__kpp_tsan_unwind_to(i64 ", depth, ")", bundle(), "\n");
+}
+
 auto codegen::Emitter::emitCall(const std::string& prefix, const std::string& callee, bool mayThrow) -> void
 {
   // (a 256-bit vector passed to a function whose AVX is not the caller's: avxCall's error, at the statement)

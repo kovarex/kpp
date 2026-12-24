@@ -1,0 +1,66 @@
+// spec: under `--sanitize thread` the functions an exception leaves are off the call stack ThreadSanitizer keeps: after a million exceptions thrown and caught, which would overflow it, a race is still reported, by the stacks of the two accesses alone (Windows, where its pass gives a function no exit on an exception's way out: kpp's own calls take them off where a handler begins)
+// target: linux (ThreadSanitizer's runtime is Linux's; Windows' own is not in kpp yet, compiler/tsan/test.py runs this with it)
+// kpp: --sanitize thread
+// exit: 66
+i32 counter = 0;
+i32 destroyed = 0;
+std::Atomic<bool> done;
+
+class Guard
+{
+public:
+  ~Guard() { ++destroyed; }
+};
+
+[[noinline]] void fail(i32 depth)
+{
+  Guard guard;
+  if (depth == 0)
+    throw 1;
+  fail(depth - 1);
+}
+
+[[noinline]] i32 failures(i32 count)
+{
+  i32 caught = 0;
+  for (i32 i = 0; i < count; ++i)
+    try
+    {
+      fail(1);
+    }
+    catch (i32 value)
+    {
+      caught += value;
+    }
+  return caught;
+}
+
+[[noinline]] void write()
+{
+  counter = counter + 1;
+}
+
+void work()
+{
+  write();
+  done.store(true, std::MemoryOrder::relaxed);
+}
+
+int main()
+{
+  i32 caught = failures(1000000);
+  std::println(caught, " ", destroyed);
+  std::Thread thread(work);
+  while (!done.load(std::MemoryOrder::relaxed))
+    std::thisThread::yield();
+  try
+  {
+    fail(3);
+  }
+  catch (i32)
+  {
+    write();
+  }
+  thread.join();
+  return 0;
+}

@@ -78,4 +78,218 @@ void nameSanitizerWrappers(std::string& text)
   out.append(text, from, std::string::npos);
   text = std::move(out);
 }
+
+// The name at `at` (after its `%`, or a block's label): `"..."` with its quotes, or a plain one.
+static std::string_view localName(std::string_view text, size_t at)
+{
+  if (at < text.size() && text[at] == '"')
+    return text.substr(at, text.find('"', at + 1) + 1 - at);
+  return text.substr(at, symbolEnd(text, at) - at);
+}
+
+static std::string_view nameAfter(std::string_view line, std::string_view word)
+{
+  size_t at = line.find(word);
+  return at == std::string_view::npos ? std::string_view() : localName(line, at + word.size());
+}
+
+static bool hasFunclets(std::string_view text)
+{
+  return text.find(" = cleanuppad within ") != std::string_view::npos || text.find(" = catchpad within ") != std::string_view::npos;
+}
+
+struct FunctionBlock
+{
+  std::string_view label;
+  std::vector<std::string_view> successors;
+  std::string_view token;       // a cleanuppad's or catchpad's own
+  bool isPad = false;           // (a catchswitch too)
+  std::string_view leavesCatch; // a catchret's catchpad
+  std::vector<size_t> calls;    // where the bundles of its bare calls go
+  std::vector<size_t> funclets; // the blocks of the pads it runs in, 0 (the entry) for the function's own code
+};
+
+// Where a line's bundle goes when it is a call of ThreadSanitizer's runtime without one: after the arguments and the
+// attributes, before the metadata.
+static size_t bareSanitizerCall(std::string_view line)
+{
+  bool quoted = false;
+  for (size_t i = 0; i < line.size(); ++i)
+  {
+    if (line[i] == '"')
+      quoted = !quoted;
+    if (quoted || line.compare(i, 8, "@__tsan_") != 0)
+      continue;
+    size_t at = symbolEnd(line, i + 1);
+    if (at >= line.size() || line[at] != '(')
+      continue;
+    for (size_t depth = 0; at < line.size(); ++at)
+    {
+      if (line[at] == '"')
+        quoted = !quoted;
+      else if (!quoted && line[at] == '(')
+        ++depth;
+      else if (!quoted && line[at] == ')' && --depth == 0)
+        break;
+    }
+    ++at;
+    while (at + 1 < line.size() && line[at] == ' ' && line[at + 1] == '#')
+      at = symbolEnd(line, at + 2);
+    return line.substr(std::min(at, line.size())).starts_with(" [") ? std::string_view::npos : at;
+  }
+  return std::string_view::npos;
+}
+
+// The bundles of one function's calls, written into out with the function's text.
+static bool addFuncletBundles(std::string_view function, std::string& out, std::string& error)
+{
+  std::vector<FunctionBlock> blocks(1);
+  std::unordered_map<std::string_view, std::string_view> parents; // a catchswitch's token to the pad it is in, a catchpad's to its catchswitch
+  bool labelled = false; // the entry has its label, or none and its first instruction
+  for (size_t begin = function.find('\n') + 1, end; begin < function.size(); begin = end + 1)
+  {
+    end = std::min(function.find('\n', begin), function.size());
+    std::string_view line = function.substr(begin, end - begin);
+    if (line.empty() || line[0] == '}' || line[0] == ';' || line[0] == '\r')
+      continue;
+    if (line[0] != ' ' && line[0] != '\t')
+    {
+      if (labelled)
+        blocks.emplace_back();
+      labelled = true;
+      blocks.back().label = localName(line, 0);
+      continue;
+    }
+    labelled = true;
+    FunctionBlock& block = blocks.back();
+    bool quoted = false;
+    for (size_t i = 0; i < line.size(); ++i)
+      if (!quoted && line.compare(i, 7, "label %") == 0)
+      {
+        std::string_view name = localName(line, i + 7);
+        block.successors.push_back(name);
+        i += 6 + name.size();
+      }
+      else if (line[i] == '"')
+        quoted = !quoted;
+    size_t name = line.find('%');
+    for (std::string_view pad : {" = cleanuppad within ", " = catchpad within ", " = catchswitch within "})
+      if (name != std::string_view::npos)
+        if (std::string_view token = localName(line, name + 1); line.compare(name + 1 + token.size(), pad.size(), pad) == 0)
+        {
+          block.isPad = true;
+          if (pad != " = catchswitch within ")
+            block.token = token;
+          if (line.compare(name + 1 + token.size() + pad.size(), 1, "%") == 0)
+            parents[token] = localName(line, name + 1 + token.size() + pad.size() + 1);
+        }
+    if (line.starts_with("  catchret from %"))
+      block.leavesCatch = nameAfter(line, "catchret from %");
+    if (size_t at = bareSanitizerCall(line); at != std::string_view::npos)
+      block.calls.push_back(begin + at);
+  }
+
+  std::unordered_map<std::string_view, size_t> byLabel, byToken;
+  for (size_t i = 0; i < blocks.size(); ++i)
+  {
+    byLabel[blocks[i].label] = i;
+    if (!blocks[i].token.empty())
+      byToken[blocks[i].token] = i;
+  }
+  // As LLVM colours them (colorEHFunclets): a pad begins its own funclet, any other block is in its predecessors', and a
+  // catchret goes back to the one its catchswitch is in.
+  std::vector<std::pair<size_t, size_t>> reached{{0, 0}};
+  while (!reached.empty())
+  {
+    auto [index, funclet] = reached.back();
+    reached.pop_back();
+    FunctionBlock& block = blocks[index];
+    if (block.isPad)
+      funclet = index;
+    if (std::find(block.funclets.begin(), block.funclets.end(), funclet) != block.funclets.end())
+      continue;
+    block.funclets.push_back(funclet);
+    if (!block.leavesCatch.empty())
+    {
+      auto outer = parents.find(parents[block.leavesCatch]);
+      funclet = outer == parents.end() ? 0 : byToken[outer->second];
+    }
+    for (std::string_view successor : block.successors)
+    {
+      auto target = byLabel.find(successor);
+      if (target == byLabel.end())
+      {
+        error = "ThreadSanitizer: no block " + std::string(successor) + " in the instrumented " + std::string(function.substr(0, function.find(char(10))));
+        return false;
+      }
+      reached.push_back({target->second, funclet});
+    }
+  }
+
+  size_t from = 0;
+  for (const FunctionBlock& block : blocks)
+  {
+    if (block.calls.empty() || block.funclets.empty() || (block.funclets.size() == 1 && block.funclets[0] == 0))
+      continue;
+    if (block.funclets.size() > 1)
+    {
+      // (LLVM would copy the block for each, which one bundle cannot say)
+      error = "ThreadSanitizer: a block with memory accesses is shared by a handler or cleanup and other code: " + std::string(function.substr(0, function.find('\n')));
+      return false;
+    }
+    for (size_t at : block.calls)
+    {
+      out.append(function, from, at - from);
+      out.append(" [ \"funclet\"(token %").append(blocks[block.funclets[0]].token).append(") ]");
+      from = at;
+    }
+  }
+  out.append(function, from, std::string_view::npos);
+  return true;
+}
+
+bool instrumentFunclets(const std::string& compile, const std::string& text, std::string& source, std::string& clangFlags, std::string& error)
+{
+  const size_t flags = clangFlags.find(windowsThreadFlags);
+  if (flags == std::string::npos || !hasFunclets(text))
+    return true;
+  const std::string path = source + ".tsan.ll", messages = source + ".tsan.txt";
+  const int exitCode = host::shell(compile + " " + clangFlags + " -S -emit-llvm \"" + source + "\" -o \"" + path + "\" 2> \"" + messages + "\"");
+  const std::string said = readWholeFile(messages);
+  std::error_code removed;
+  std::filesystem::remove(messages, removed);
+  if (exitCode != 0)
+  {
+    error = said.empty() ? "clang did not instrument the module" : said;
+    return false;
+  }
+  const std::string instrumented = readWholeFile(path);
+  std::string out;
+  out.reserve(instrumented.size() + instrumented.size() / 16);
+  size_t from = 0;
+  for (size_t at = instrumented.find("\ndefine "); at != std::string::npos; at = instrumented.find("\ndefine ", from))
+  {
+    size_t end = instrumented.find("\n}", at + 1);
+    if (end == std::string::npos)
+      break;
+    const std::string_view function = std::string_view(instrumented).substr(at + 1, end + 1 - at - 1);
+    out.append(instrumented, from, at + 1 - from);
+    if (!hasFunclets(function))
+      out += function;
+    else if (!addFuncletBundles(function, out, error))
+      return false;
+    from = end + 1;
+  }
+  out.append(instrumented, from, std::string::npos);
+  FILE* file = host::openFile(path, "wb");
+  const bool written = file && fwrite(out.data(), 1, out.size(), file) == out.size();
+  if (!file || fclose(file) != 0 || !written)
+  {
+    error = "cannot write " + path;
+    return false;
+  }
+  source = path;
+  clangFlags.erase(flags, windowsThreadFlags.size());
+  return true;
+}
 }

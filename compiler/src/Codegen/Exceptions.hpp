@@ -16,6 +16,12 @@
     bool handlerDeclared = false; // this emitter saw the personality declared
     void markEH();
 
+    // --sanitize thread on Windows, where ThreadSanitizer's pass gives a function no exit on an exception's way out: the
+    // depth of the runtime's call stack now ("" in any other build), and that depth again where the functions above this
+    // one were left without returning: in a handler, and after a call of C code, which may catch or longjmp over kpp's.
+    std::string threadStackDepth();
+    void unwindThreadStack(const std::string& depth);
+
     // Emits `call` or, when an exception leaving the call has to run destructors or reach a handler
     // of this function, `invoke`. prefix is "" or "%r = "; callee is the text after `call`.
     void emitCall(const std::string& prefix, const std::string& callee, bool mayThrow = true);

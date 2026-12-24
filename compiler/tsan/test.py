@@ -22,7 +22,8 @@ LIBRARIES = ['-lpsapi', '-ldbghelp']
 SPEC = build.HERE.parent / 'tests' / 'spec' / 'kpp'
 SNIPPETS = '''atomic_wait_is_clean blocks_between_threads_are_clean condition_timeout_is_clean
 condition_timeout_orders_nothing data_race_is_reported detached_is_clean detached_race_is_reported
-lock_order_of_ended_locks_is_clean race_in_a_heap_block_is_reported shared_mutex_is_clean
+lock_order_of_ended_locks_is_clean race_after_exceptions_is_reported race_after_longjmps_is_reported
+race_in_a_heap_block_is_reported shared_mutex_is_clean
 shared_mutex_writes_of_readers_are_reported synchronized_is_clean thread_locals_are_clean use_of_a_freed_block_is_reported
 windows_pool_thread_is_clean windows_pool_thread_race_is_reported write_after_atomic_notify_is_reported'''
 # What a report says beside its being one.
@@ -30,6 +31,8 @@ MESSAGES = {'race_in_a_heap_block_is_reported': 'Location is heap block of size 
             'use_of_a_freed_block_is_reported': 'WARNING: ThreadSanitizer: heap-use-after-free'}
 # Where the address of its race is in the heap block the report names.
 OFFSETS = {'race_in_a_heap_block_is_reported': 3600000}
+# The most functions the stacks of the main thread's and the other thread's access have (a release build inlines some).
+STACKS = {'race_after_exceptions_is_reported': (4, 6), 'race_after_longjmps_is_reported': (4, 6)}
 
 failures = 0
 
@@ -41,13 +44,21 @@ def offset_in_block(errors):
     return int(address[1], 16) - int(block[1], 16) if address and block else None
 
 
-def run(name, command, code, expected, environment=None, offset=None):
+def stacks_are_right(errors, most):
+    """Whether the first report's two accesses are in the same function, and their stacks hold nothing that has ended."""
+    stacks = [re.findall(r'^    #\d+ .*\((.*)\)$', part, re.MULTILINE) for part in errors.split('\n\n')[:2]]
+    return len(stacks) == 2 and all(0 < len(s) <= m for s, m in zip(stacks, most)) and stacks[0][0] == stacks[1][0]
+
+
+def run(name, command, code, expected, environment=None, offset=None, stacks=None):
     """expected: the whole of the standard output; each text of a list has to be somewhere in the error output."""
     global failures
     output, messages = expected if isinstance(expected, tuple) else (expected, [])
     done = subprocess.run(command, capture_output=True, text=True, timeout=300, env={**os.environ, **(environment or {})})
     right = done.returncode == code and done.stdout == output and all(text in done.stderr for text in messages)
     if not messages and done.stderr or offset is not None and offset_in_block(done.stderr) != offset:
+        right = False
+    if stacks and not stacks_are_right(done.stderr, stacks):
         right = False
     if not right:
         failures += 1
@@ -112,13 +123,19 @@ def main():
             name = f'{source.stem} {mode[0] if mode else "--debug"}'
             program = programs / (source.stem + '.exe')
             program.unlink(missing_ok=True)
-            subprocess.run([arguments.kpp, '--target', 'windows-gnu', '--sanitize', 'thread', *mode, '--exe', program, source],
+            c_library = []
+            if source.with_suffix('.c').exists():
+                c_library = ['--lib', programs / (source.stem + '.o')]
+                subprocess.run([arguments.clang, '--target=x86_64-w64-windows-gnu', '-O1', '-c', source.with_suffix('.c'), '-o', c_library[1]],
+                               check=True)
+            subprocess.run([arguments.kpp, '--target', 'windows-gnu', '--sanitize', 'thread', *mode, *c_library, '--exe', program, source],
                            check=True, stdout=subprocess.DEVNULL,
                            env={**os.environ, 'KPP_TSAN_WINDOWS': library.as_posix(), 'KPP_CLANG': arguments.clang.as_posix()})
             # (a program whose threads still run waits a second for their races at its end: not a hundred times)
             with concurrent.futures.ThreadPoolExecutor(8) as pool:
                 passed = sum(pool.map(lambda _: run(name, [program], code, expected, {'TSAN_OPTIONS': 'atexit_sleep_ms=0'},
-                                                    OFFSETS.get(source.stem.removeprefix('sanitize_thread_'))),
+                                                    OFFSETS.get(source.stem.removeprefix('sanitize_thread_')),
+                                                    STACKS.get(source.stem.removeprefix('sanitize_thread_'))),
                                       range(arguments.starts)))
             print(f'{name}: {passed} of {arguments.starts} starts are right', flush=True)
     print(f'{failures} FAILED' if failures else 'ALL PASSED')
