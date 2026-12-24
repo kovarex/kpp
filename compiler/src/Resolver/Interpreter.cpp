@@ -1341,14 +1341,10 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       Scope* foundIn = d && d->parent ? d->parent->ownScope : nullptr;
       const Ty* object = m->base && (!d || d->kind == NodeKind::VariableDecl || d->kind == NodeKind::EnumeratorDecl) ? constObjectType(m->base, ctx, m->op == P::Arrow) : nullptr;
       if (!d && object)
-        if (Scope* s = classScopeOf(object))
+        if (Lookup l = constMemberNamed(object, m->member.parts[0].symbol, depth); l.found != Found::No) // (`object.N`: a member, never the template's N)
         {
-          Lookup l;
-          if (lookupMember(s, m->member.parts[0].symbol, l, depth + 1)) // (`object.N`: a member, never the template's N)
-          {
-            d = l.decl;
-            foundIn = l.foundIn;
-          }
+          d = l.decl;
+          foundIn = l.foundIn;
         }
       if (!isConstant(d))
         return std::nullopt;
@@ -4139,7 +4135,9 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
   Scope* s = object ? classScopeOf(object) : nullptr;
   Lookup l;
   // (`a.operator<(b)`: an operator by its symbol, functionSymbol's; until 2026-12-01 by the part's, none, "cannot evaluate yet")
-  if (!s || (!qualified && !lookupMember(s, functionSymbol(m->member), l, depth + 1)))
+  if (!s)
+    return std::nullopt;
+  if (!qualified && (l = constMemberNamed(object, functionSymbol(m->member), depth)).found == Found::No)
     return std::nullopt;
   if (!qualified && l.decl && l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & (DF_Static | DF_Typedef)))
     return through ? std::nullopt : constCallObject(m, c, ctx, depth, returnPlace); // `this->hasher(key)`: a member object's operator()
@@ -6928,18 +6926,25 @@ auto GlobalScope::Impl::constRunInherited(FunctionDecl* ctor, const Ty* in, cons
                                           int depth, const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories, const ConstPlace* target)
   -> std::optional<ConstValue>
 {
+  return constInherited(t, in, depth, target, [&](const ConstClassLayout& layout, const ConstPlace* at)
+                        { return constRunChosen(ctor, in, layout, args, argTypes, false, depth, places, at, categories); });
+}
+
+auto GlobalScope::Impl::constInherited(const Ty* t, const Ty* in, int depth, const ConstPlace* target,
+                                       const std::function<std::optional<ConstValue>(const ConstClassLayout&, const ConstPlace*)>& make) -> std::optional<ConstValue>
+{
   const ConstClassLayout* layout = depth <= maxNestedLevels ? constLayoutOf(t, depth) : nullptr;
   if (!layout || !constMayMake(layout->bases.size() + layout->fields.size()))
     return std::nullopt;
   if (t == in)
-    return constRunChosen(ctor, t, *layout, args, argTypes, false, depth, places, target, categories);
-  for (size_t b = 0; b < layout->bases.size(); ++b)
-    if (const Ty* base = layout->bases[b] ? types.unqualified(layout->bases[b]) : nullptr; base && (base == in || constBasePath(base, in, depth + 1)))
+    return make(*layout, target);
+  UsingNameDecl* inheriting = inheritingDeclaration(t, in);
+  const Ty* named = inheriting ? inheritedConstructorBase(layout->decl, t, inheriting, depth) : nullptr;
+  for (size_t b = 0; named && b < layout->bases.size(); ++b)
+    if (const Ty* base = layout->bases[b] ? types.unqualified(layout->bases[b]) : nullptr; base == named)
     {
-      const std::function<std::optional<ConstValue>(const ConstPlace&)> make = [&](const ConstPlace& at) {
-        return constRunInherited(ctor, in, base, args, argTypes, depth + 1, places, categories, &at);
-      };
-      return constEmptyInPlace(t, *layout, false, depth, target, b, &make);
+      const std::function<std::optional<ConstValue>(const ConstPlace&)> part = [&](const ConstPlace& at) { return constInherited(base, in, depth + 1, &at, make); };
+      return constEmptyInPlace(t, *layout, false, depth, target, b, &part);
     }
   return std::nullopt;
 }
@@ -8841,6 +8846,17 @@ auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue
   return constRunInherited(ctor, inheritedFrom, t, args, chosenTypes, depth, places, categories, target);
 }
 
+auto GlobalScope::Impl::constMemberNamed(const Ty* object, uint32_t symbol, int depth) -> Lookup
+{
+  Lookup l;
+  if (Scope* s = classScopeOf(object))
+  {
+    lookupMember(s, symbol, l, depth + 1);
+    lookupThroughBaseInstances(object, symbol, l, depth + 1);
+  }
+  return l;
+}
+
 auto GlobalScope::Impl::constBraceList(BraceInitExpr* b, const TypeContext& ctx, int depth, std::vector<std::optional<ConstPlace>>* places,
                                        std::vector<uint8_t>* categories, const ConstParameters* parameters) -> std::optional<ConstValue>
 {
@@ -9306,34 +9322,9 @@ auto GlobalScope::Impl::constByInitializerList(const Ty* u, const std::vector<Co
     return std::nullopt;
   if (inheritedFrom)
   {
-    // `using Base::Base;`: that base's part from the list, as its own list-initialization chooses the same constructor, the
-    // class's own members from their defaults (an inherited constructor, as constConstruct makes one).
-    for (size_t b = 0; b < layout->bases.size(); ++b)
-    {
-      if (!layout->bases[b] || types.unqualified(layout->bases[b]) != inheritedFrom)
-        continue;
-      std::optional<std::optional<ConstValue>> part = constByInitializerList(layout->bases[b], elements, depth + 1, nullptr, written);
-      if (!part || !*part || !constMayMake(layout->bases.size() + layout->fields.size()))
-        return std::optional<ConstValue>{};
-      std::vector<ConstValue> parts;
-      for (size_t k = 0; k < layout->bases.size(); ++k)
-      {
-        std::optional<ConstValue> p = k == b ? **part : constEmpty(layout->bases[k], false, depth + 1);
-        if (!p)
-          return std::optional<ConstValue>{};
-        parts.push_back(*p);
-      }
-      for (size_t i = 0; i < layout->fields.size(); ++i)
-      {
-        std::optional<ConstValue> p = constFieldDefault(*layout, i, false, depth);
-        if (!p)
-          return std::optional<ConstValue>{};
-        parts.push_back(*p);
-      }
-      constFitBitFields(*layout, parts);
-      return ConstValue::object(u, std::move(parts));
-    }
-    return std::optional<ConstValue>{}; // (inherited from an indirect base: not evaluated)
+    // `using Base::Base;`: that base's part from the list, as its own list-initialization chooses the same constructor.
+    return constInherited(u, inheritedFrom, depth, target, [&](const ConstClassLayout&, const ConstPlace* at)
+                          { return constByInitializerList(inheritedFrom, elements, depth + 1, at, written).value_or(std::nullopt); });
   }
   // A template's parameters as the elements deduce them (`template<class O> Pair(InitializerList<O>)`), with the class's.
   Subst own = layout->subst;
