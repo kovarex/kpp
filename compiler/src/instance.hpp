@@ -30,6 +30,7 @@ public:
   // references inside it to its own declarations (a lambda's parameters) pointed at the copies.
   Expr* expression(const Expr* e)
   {
+    copyingAlone();
     Expr* copy = expr(e);
     fixReferences(copy);
     return copy;
@@ -47,6 +48,7 @@ public:
   // One type on its own (a requires-expression's type requirement, probed on its copy).
   Type* typeAlone(const Type* t)
   {
+    copyingAlone();
     Type* copy = type(t);
     fixReferences(copy);
     return copy;
@@ -94,7 +96,20 @@ private:
   void fixReferences(Node* n);
   void rehomeKeptClosure(Decl* closure);
   void copyBodyFunction(LambdaExpr* c);
-  Decl* instanceBody = nullptr; // The function of the body of the generic lambda's instance copied (lambdaInstance), where it has one.
+  void makeBodyFunction(const LambdaExpr* l, LambdaExpr* c);
+  static bool declaredIn(const Decl* d, const Decl* body);
+  Decl* bodyAround(const Decl* d) const;
+  // The functions of the bodies copied (LambdaExpr::bodyFunction) that every declaration in them gets as its parent: a generic
+  // lambda's instance's (lambdaInstance), those of the lambdas in an expression copied on its own (makeBodyFunction).
+  std::vector<Decl*> bodies;
+  bool alone = false;      // copying an expression or a type on its own
+  int lambdaBodies = 0;    // the bodies of lambdas around what is copied
+  size_t typesCopied = 0;  // classes (closures too) and enumerations
+  void copyingAlone()
+  {
+    alone = true;
+    bodies.clear();
+  }
 public:
   // The copy's lambdas keep the closures (and generic lambdas their template parameters) of the
   // nodes copied: a private copy of an instantiation made for re-typing it in place, or the copy

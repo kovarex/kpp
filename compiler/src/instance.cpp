@@ -229,6 +229,7 @@ Decl* InstanceCopier::decl(const Decl* d)
       decls[const_cast<Decl*>(d)] = c;
       c->ownScope = nullptr;
       ownTypesMade = true;
+      ++typesCopied;
       c->templateParams = declList(c->templateParams);
       c->name = name(c->name);
       c->bases = span(c->bases, [&](ClassDecl::Base& b) { b.type = type(b.type); });
@@ -244,6 +245,7 @@ Decl* InstanceCopier::decl(const Decl* d)
       decls[const_cast<Decl*>(d)] = c;
       c->ownScope = nullptr;
       ownTypesMade = true;
+      ++typesCopied;
       c->name = name(c->name);
       c->underlying = type(c->underlying);
       c->enumerators = declList(c->enumerators);
@@ -707,7 +709,11 @@ Expr* InstanceCopier::expr(const Expr* e)
         else
           cap.init = expr(init);
       });
+      const size_t typesBefore = typesCopied;
+      ++lambdaBodies;
       c->body = stmt(c->body);
+      --lambdaBodies;
+      const bool declaresTypes = typesCopied != typesBefore;
       if (!keepClosures)
       {
         c->closure = decl(c->closure);
@@ -726,6 +732,8 @@ Expr* InstanceCopier::expr(const Expr* e)
         }
       }
       copyBodyFunction(c);
+      if (declaresTypes)
+        makeBodyFunction(static_cast<const LambdaExpr*>(e), c);
       out = c;
       break;
     }
@@ -855,6 +863,53 @@ void InstanceCopier::copyBodyFunction(LambdaExpr* c)
   c->bodyFunction = own;
 }
 
+// A lambda in an expression copied on its own (a requirement, an operand typed apart), not with the function it is written in,
+// whose body c declares a class, an enumeration or another lambda: what the body declares belongs to a function of the copy's
+// (LambdaExpr::bodyFunction), as what a generic lambda's instance declares does. The types that such a declaration names are
+// looked up in the body of what it belongs to, and that of the function around holds the lambda copied, whose class of the name
+// is another: `Own k = Own();` after `struct Own {};` in a requirement's lambda would convert the one to the other, which is no
+// valid expression, and the requirement would not be met.
+void InstanceCopier::makeBodyFunction(const LambdaExpr* l, LambdaExpr* c)
+{
+  Decl* const around = l->closure ? l->closure->parent : nullptr;
+  if (!alone || lambdaBodies || keepClosures || forConstants || c->ownFunction || c->bodyFunction || !c->templateParams.empty() ||
+      c->body->kind != NodeKind::BlockStmt || !around || around->kind != NodeKind::FunctionDecl || decls.count(around))
+    return;
+  auto* own = arena.make<FunctionDecl>();
+  ++nodes;
+  own->kind = NodeKind::FunctionDecl;
+  own->token = c->body->token;
+  own->endToken = static_cast<BlockStmt*>(c->body)->endToken;
+  // (in the body of a generic lambda its declarations belong to that body's function: the innermost one)
+  own->parent = around;
+  for (const auto& [d, copy] : decls)
+    if (declaredIn(d, own) && d->parent->token > own->parent->token)
+      own->parent = d->parent;
+  own->file = c->closure->file;
+  own->name = static_cast<ClassDecl*>(c->closure)->name;
+  own->params = c->params;
+  own->body = c->body;
+  c->bodyFunction = own;
+  bodies.push_back(own);
+}
+
+// Whether d is declared in body, the function of a lambda's body, and belongs to a function around it in the nodes copied. (Not a
+// closure, which stays that function's: LambdaExpr::bodyFunction.)
+bool InstanceCopier::declaredIn(const Decl* d, const Decl* body)
+{
+  return d->token > body->token && d->token < body->endToken && d->parent && d->parent->kind == NodeKind::FunctionDecl &&
+         d->parent->token < body->token && !(d->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(d)->isClosure);
+}
+
+// The function of a body copied that d belongs to in the copy, or null.
+Decl* InstanceCopier::bodyAround(const Decl* d) const
+{
+  for (Decl* body : bodies)
+    if (declaredIn(d, body))
+      return body;
+  return nullptr;
+}
+
 LambdaExpr* InstanceCopier::lambdaInstance(const LambdaExpr* l)
 {
   for (const LambdaCapture& cap : l->captures)
@@ -872,7 +927,7 @@ LambdaExpr* InstanceCopier::lambdaInstance(const LambdaExpr* l)
   if (c->bodyFunction)
   {
     c->bodyFunction->attributes |= ATTR_InstanceCopy;
-    instanceBody = c->bodyFunction;
+    bodies.push_back(c->bodyFunction);
   }
   fixReferences(c);
   return c;
@@ -944,10 +999,9 @@ void InstanceCopier::fixReferences(Node* root)
         auto* d = static_cast<Decl*>(n);
         // What the body of a generic lambda's instance declares is declared in that instance's function, where it has one, as
         // the body's classes are: what a variable's type names is looked up in this copy of the body, not in the lambda as
-        // written, whose class of the name is another. (Not a closure, which stays the function's around: lambdaInstance.)
-        if (instanceBody && d->parent == instanceBody->parent && d->token > instanceBody->token &&
-            !(d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isClosure))
-          d->parent = instanceBody;
+        // written, whose class of the name is another.
+        if (Decl* body = bodyAround(d))
+          d->parent = body;
         else
           fix(d->parent);
         for (Decl* tp : d->templateParams)
@@ -1133,8 +1187,13 @@ void InstanceCopier::fixReferences(Node* root)
         push(l->closure);
         if (l->ownFunction)
           fix(l->ownFunction->parent); // (its parameters and body are the lambda's, pushed above)
-        if (l->bodyFunction)
-          fix(l->bodyFunction->parent); // (as its)
+        if (l->bodyFunction) // (as its)
+        {
+          if (Decl* body = bodyAround(l->bodyFunction))
+            l->bodyFunction->parent = body;
+          else
+            fix(l->bodyFunction->parent);
+        }
         break;
       }
       case NodeKind::BraceInitExpr:

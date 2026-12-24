@@ -25887,6 +25887,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       for (Type* t : r->typeRequirements)
       {
         Type* copy = copier.typeAlone(t);
+        impl.indexLambdaBodies(copy, scope, activeSubst);
         uint32_t errorsBefore = probe.probeErrors;
         probe.walkType(copy); // (its names resolved, for their access)
         // (`typename W<int>::Short` with W<int> no such member: a dependent member of a class that is not, namesMissingMember)
@@ -25899,6 +25900,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       for (size_t i = 0; i < r->requirements.size(); ++i)
       {
         Expr* copy = copier.expression(r->requirements[i]);
+        impl.indexLambdaBodies(copy, scope, activeSubst);
         uint32_t errorsBefore = probe.probeErrors;
         const Ty* ty = probe.walkExpr(copy);
         if (!ty || !ty->isKnown() || probe.probeErrors != errorsBefore || probe.namesFunctionsWithoutTarget(copy) ||
@@ -25925,6 +25927,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           if (t && t->kind == NodeKind::NamedType)
           {
             auto* copy = static_cast<NamedType*>(copier.typeAlone(t));
+            impl.indexLambdaBodies(copy, scope, activeSubst);
             probe.walkType(copy);
             reportConstraintNotConcept(file ? file : probedFile, copy, false);
           }
@@ -25940,7 +25943,11 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       // A nested requirement (`requires flag<T>;`), which requirementsExtraHold evaluates: its names, for the same errors.
       if (probe.undeclaredSink)
         for (Expr* n : r->nested)
-          probe.walkExpr(copier.expression(n));
+        {
+          Expr* copy = copier.expression(n);
+          impl.indexLambdaBodies(copy, scope, activeSubst);
+          probe.walkExpr(copy);
+        }
       replayingRequirements = true;
       for (const UndeclaredSeen& u : undeclared)
         reportUndeclared(u.name, u.token, nullptr, u.dependentCall);
