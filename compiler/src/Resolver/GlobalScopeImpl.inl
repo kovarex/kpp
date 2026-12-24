@@ -1779,7 +1779,7 @@
   std::mutex enumerationReadsMutex;
   std::unordered_map<const EnumDecl*, std::set<CollectedUse>> enumerationReads; // (under enumerationReadsMutex)
   // Whether a type or an expression of a declaration holds what its walk types or resolves (a decltype, a value's name, a call): whoever
-  // asks for its value takes the walk's answer. And whether a class's bases or its alignment do.
+  // asks for its value takes the walk's answer. And whether a class's bases, its alignment or a specialization's arguments do.
   static bool typedByAWalk(Node* n);
   static bool headerFromWalk(const ClassDecl* c);
   // What codegen's layouts read, by their classes (GlobalScope::LayoutRecord), in a compile server.

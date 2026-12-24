@@ -496,6 +496,9 @@ public:
   // Whether a checker error at a place in the file at path was reported outside any unit (the
   // index's): walking the file again would not take it back.
   bool unitlessErrorIn(const std::string& path);
+  // An error that no unit reported (the index's, or one the code generator's evaluation of a constant met first): nothing says what it
+  // read, so that no edit takes it back. Empty when there is none.
+  std::string errorOfNoUnit();
   // Whether the checker reported an error in f's text (its signature or body), or in f, an instance's
   // copy: a value of unknown type the code generator meets in f follows from it.
   bool checkerErrorIn(const FunctionDecl* f);

@@ -5341,9 +5341,13 @@ auto GlobalScope::Impl::reportCheckerError(const CheckerError& error) -> void
     instanceInitializerErrors[initializer].push_back(error);
     return;
   }
+  // (one that a unit has reported needs no reporter without a unit, the code generator's evaluation of a constant whose kept answer has
+  // it: an edit that corrects it takes it back with its units, and nothing ever took back what no unit reported. Until 2026-12-23 such
+  // an error stayed until the next build from scratch; the same spec)
   if (checkedInstance && !reportingUnit)
     classInstanceErrors[checkedInstance].push_back(error);
-  else if (std::vector<const void*>& units = checkerErrorSet[error]; std::find(units.begin(), units.end(), reportingUnit) == units.end())
+  else if (std::vector<const void*>& units = checkerErrorSet[error];
+           std::find(units.begin(), units.end(), reportingUnit) == units.end() && (reportingUnit || units.empty()))
     units.push_back(reportingUnit);
   if (usesCollector) // (a cached answer's computation: its later askers report it too, replayUses)
     collect({USE_ReportedError, &*reportedErrors.insert(error).first});

@@ -3598,6 +3598,11 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       alone.insert(alone.end(), functions.begin(), functions.end());
     }
   std::vector<size_t> walked(rewalk.begin(), rewalk.end());
+  if (const std::string error = global.errorOfNoUnit(); !error.empty())
+  {
+    logBuildNote("not incremental: the last build had an error that no walk reported: " + error);
+    return false;
+  }
   // A walk takes back the errors its units reported (forgetWalks) and reports what it finds; one
   // reported outside any unit (the index's) it cannot, and a file with one is not walked again here.
   for (size_t index : walked)

@@ -1730,6 +1730,15 @@ void GlobalScope::setLP64(bool lp64, bool wcharUnsigned)
       t = impl->types.wcharType();
 }
 
+std::string GlobalScope::errorOfNoUnit()
+{
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  for (const auto& [e, units] : impl->checkerErrorSet)
+    if (units.size() == 1 && !units.front())
+      return e.text();
+  return {};
+}
+
 bool GlobalScope::unitlessErrorIn(const std::string& path)
 {
   std::lock_guard lock(impl->checkerErrorsMutex);
@@ -5566,6 +5575,10 @@ bool GlobalScope::Impl::typedByAWalk(Node* n)
 
 bool GlobalScope::Impl::headerFromWalk(const ClassDecl* c)
 {
+  if ((c->flags & DF_Specialization) && !c->name.empty())
+    for (Node* a : c->name.last().templateArgs)
+      if (typedByAWalk(a))
+        return true;
   return typedByAWalk(c->alignment) || std::any_of(c->bases.begin(), c->bases.end(), [](const ClassDecl::Base& b) { return typedByAWalk(b.type); });
 }
 

@@ -21872,6 +21872,10 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         checkNotThis(n.last().symbol, d->token);
         if (n.parts.size() == 1)
           checkNotNumberName(n.last().symbol, d->token, (d->flags & DF_Typedef) ? nullptr : d);
+        // (in the variable's walk, whose unit starts below, as a class specialization's arguments are in its class's: the same spec)
+        std::optional<RecordInto> pattern;
+        if (n.last().hasTemplateArgs && !recordingInto && !activeSubst)
+          pattern.emplace(recordingDependencies ? impl.dependenciesOf(d, Impl::UNIT_Walk) : nullptr);
         checkSpecializationNames(d, n);
         checkSpecializationConstants(d, n);
         checkVariableSpecializationDeducible(static_cast<VariableDecl*>(d));
@@ -22007,8 +22011,15 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       checkAlignment(c->alignment);
       // A specialization's arguments (`template<typename T> struct Describe<Vector<T>>`), named from where its bases are: a
       // name in them that nothing declares is an error, as anywhere (it was a specialization no instance matched, silently).
+      // Outside the relations' record they are read in the class's own walk, the unit of its checks below: an edit that takes out what
+      // they name walks the class's file again. (Until 2026-12-23 they were read in no unit: a type taken out that only
+      // `template<> struct Size<Item>` still named, a compile server built the program, which a build from scratch refuses; spec
+      // kpp/server_what_a_specialization_is_for_taken_out_is_an_error.)
       if ((c->flags & DF_Specialization) && !c->name.empty() && c->name.last().hasTemplateArgs)
       {
+        std::optional<RecordInto> pattern;
+        if (!recordingInto && !activeSubst)
+          pattern.emplace(recordingDependencies ? impl.dependenciesOf(c, Impl::UNIT_Walk) : nullptr);
         bool savedPattern = inSpecializationPattern;
         inSpecializationPattern = true;
         for (Node* a : c->name.last().templateArgs)
@@ -22026,9 +22037,10 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
             walkTemplateArgument(a);
             checkDeclaredAccess(c->parent, a);
           }
-      // What this walk types or resolves in the bases and the alignment (`: public Held<decltype(make())>`) is what whoever asks for
-      // them takes, reading nothing itself: the scope's relations read it too, whose change is built from scratch. (Until 2026-12-23
-      // nothing recorded it, and the class kept its old base after an edit of make's result, silently.)
+      // What this walk types or resolves in the bases, the alignment and a specialization's arguments (`: public Held<decltype(make())>`,
+      // `struct Size<decltype(make())>`) is what whoever asks for them takes, reading nothing itself: the scope's relations read it too,
+      // whose change is built from scratch. (Until 2026-12-23 nothing recorded it, and the class kept its old base after an edit of
+      // make's result, silently, and stayed the specialization for the old type.)
       if (clauses && recordingDependencies && !probing && c->ownScope && Impl::headerFromWalk(c))
       {
         impl.noteRelations(c->ownScope);

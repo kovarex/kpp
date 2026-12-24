@@ -1,0 +1,296 @@
+// spec: [temp.expl.spec] 1, [temp.spec.partial] a class and an alias that only the heads of specializations name (of a class template,
+// spec: of a variable template, in a partial one's arguments and in its requires clause) are taken out by an edit and put back, the
+// spec: alias of another type too: the errors and the values that a build from scratch gives. Until 2026-12-23 there was no error: the
+// spec: build went through, the specializations as they were, and only the next full build said that the names are not declared.
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println("", Size<i32>::VALUE, " ", SIZE<i32>, " ", Size<std::Pair<i32, u8>>::VALUE, " ", kind(), " ", beside());
+  return 0;
+}
+// expect: 1 4 3 76 1
+//--- file: names.kpp
+struct Item { i32 x = 1; };
+using Whole = i32;
+i32 beside() { return 1; }
+//--- file: special.kpp
+template<typename T>
+struct Size { static constexpr i32 VALUE = 1; };
+template<>
+struct Size<Item> { static constexpr i32 VALUE = 2; };
+template<typename T>
+struct Size<std::Pair<Whole, T>> { static constexpr i32 VALUE = 3; };
+template<typename T>
+constexpr i32 SIZE = 4;
+template<>
+constexpr i32 SIZE<Item> = 5;
+template<typename T>
+struct Kind { i32 value = 6; };
+template<typename T>
+  requires (sizeof(T) == sizeof(Whole))
+struct Kind<T> { i32 value = 7; };
+//--- file: kind.kpp
+i32 kind() { return Kind<i32>().value * 10 + Kind<i64>().value; }
+//--- step: the class gone
+i32 main()
+{
+  std::println("", Size<i32>::VALUE, " ", SIZE<i32>, " ", Size<std::Pair<i32, u8>>::VALUE, " ", kind(), " ", beside());
+  return 0;
+}
+// error: special.kpp:4: error: 'Item' is not declared
+// error: special.kpp:10: error: 'Item' is not declared
+//--- file: names.kpp
+using Whole = i32;
+i32 beside() { return 1; }
+//--- file: special.kpp
+template<typename T>
+struct Size { static constexpr i32 VALUE = 1; };
+template<>
+struct Size<Item> { static constexpr i32 VALUE = 2; };
+template<typename T>
+struct Size<std::Pair<Whole, T>> { static constexpr i32 VALUE = 3; };
+template<typename T>
+constexpr i32 SIZE = 4;
+template<>
+constexpr i32 SIZE<Item> = 5;
+template<typename T>
+struct Kind { i32 value = 6; };
+template<typename T>
+  requires (sizeof(T) == sizeof(Whole))
+struct Kind<T> { i32 value = 7; };
+//--- file: kind.kpp
+i32 kind() { return Kind<i32>().value * 10 + Kind<i64>().value; }
+//--- step: back
+i32 main()
+{
+  std::println("", Size<i32>::VALUE, " ", SIZE<i32>, " ", Size<std::Pair<i32, u8>>::VALUE, " ", kind(), " ", beside());
+  return 0;
+}
+// expect: 1 4 3 76 1
+//--- file: names.kpp
+struct Item { i32 x = 1; };
+using Whole = i32;
+i32 beside() { return 1; }
+//--- file: special.kpp
+template<typename T>
+struct Size { static constexpr i32 VALUE = 1; };
+template<>
+struct Size<Item> { static constexpr i32 VALUE = 2; };
+template<typename T>
+struct Size<std::Pair<Whole, T>> { static constexpr i32 VALUE = 3; };
+template<typename T>
+constexpr i32 SIZE = 4;
+template<>
+constexpr i32 SIZE<Item> = 5;
+template<typename T>
+struct Kind { i32 value = 6; };
+template<typename T>
+  requires (sizeof(T) == sizeof(Whole))
+struct Kind<T> { i32 value = 7; };
+//--- file: kind.kpp
+i32 kind() { return Kind<i32>().value * 10 + Kind<i64>().value; }
+//--- step: the alias gone
+i32 main()
+{
+  std::println("", Size<i32>::VALUE, " ", SIZE<i32>, " ", Size<std::Pair<i32, u8>>::VALUE, " ", kind(), " ", beside());
+  return 0;
+}
+// error: special.kpp:6: error: 'Whole' is not declared
+// error: special.kpp:14: error: the requires clause of a partial specialization of Kind cannot be evaluated for its arguments
+//--- file: names.kpp
+struct Item { i32 x = 1; };
+i32 beside() { return 1; }
+//--- file: special.kpp
+template<typename T>
+struct Size { static constexpr i32 VALUE = 1; };
+template<>
+struct Size<Item> { static constexpr i32 VALUE = 2; };
+template<typename T>
+struct Size<std::Pair<Whole, T>> { static constexpr i32 VALUE = 3; };
+template<typename T>
+constexpr i32 SIZE = 4;
+template<>
+constexpr i32 SIZE<Item> = 5;
+template<typename T>
+struct Kind { i32 value = 6; };
+template<typename T>
+  requires (sizeof(T) == sizeof(Whole))
+struct Kind<T> { i32 value = 7; };
+//--- file: kind.kpp
+i32 kind() { return Kind<i32>().value * 10 + Kind<i64>().value; }
+//--- step: back, of another type
+i32 main()
+{
+  std::println("", Size<i32>::VALUE, " ", SIZE<i32>, " ", Size<std::Pair<i32, u8>>::VALUE, " ", kind(), " ", beside());
+  return 0;
+}
+// expect: 1 4 1 67 1
+//--- file: names.kpp
+struct Item { i32 x = 1; };
+using Whole = i64;
+i32 beside() { return 1; }
+//--- file: special.kpp
+template<typename T>
+struct Size { static constexpr i32 VALUE = 1; };
+template<>
+struct Size<Item> { static constexpr i32 VALUE = 2; };
+template<typename T>
+struct Size<std::Pair<Whole, T>> { static constexpr i32 VALUE = 3; };
+template<typename T>
+constexpr i32 SIZE = 4;
+template<>
+constexpr i32 SIZE<Item> = 5;
+template<typename T>
+struct Kind { i32 value = 6; };
+template<typename T>
+  requires (sizeof(T) == sizeof(Whole))
+struct Kind<T> { i32 value = 7; };
+//--- file: kind.kpp
+i32 kind() { return Kind<i32>().value * 10 + Kind<i64>().value; }
+//--- step: as it was
+i32 main()
+{
+  std::println("", Size<i32>::VALUE, " ", SIZE<i32>, " ", Size<std::Pair<i32, u8>>::VALUE, " ", kind(), " ", beside());
+  return 0;
+}
+// expect: 1 4 3 76 1
+//--- file: names.kpp
+struct Item { i32 x = 1; };
+using Whole = i32;
+i32 beside() { return 1; }
+//--- file: special.kpp
+template<typename T>
+struct Size { static constexpr i32 VALUE = 1; };
+template<>
+struct Size<Item> { static constexpr i32 VALUE = 2; };
+template<typename T>
+struct Size<std::Pair<Whole, T>> { static constexpr i32 VALUE = 3; };
+template<typename T>
+constexpr i32 SIZE = 4;
+template<>
+constexpr i32 SIZE<Item> = 5;
+template<typename T>
+struct Kind { i32 value = 6; };
+template<typename T>
+  requires (sizeof(T) == sizeof(Whole))
+struct Kind<T> { i32 value = 7; };
+//--- file: kind.kpp
+i32 kind() { return Kind<i32>().value * 10 + Kind<i64>().value; }
+//--- step: both gone
+i32 main()
+{
+  std::println("", Size<i32>::VALUE, " ", SIZE<i32>, " ", Size<std::Pair<i32, u8>>::VALUE, " ", kind(), " ", beside());
+  return 0;
+}
+// error: special.kpp:4: error: 'Item' is not declared
+// error: special.kpp:6: error: 'Whole' is not declared
+// error: special.kpp:10: error: 'Item' is not declared
+// error: special.kpp:14: error: the requires clause of a partial specialization of Kind cannot be evaluated for its arguments
+//--- file: names.kpp
+i32 beside() { return 2; }
+//--- file: special.kpp
+template<typename T>
+struct Size { static constexpr i32 VALUE = 1; };
+template<>
+struct Size<Item> { static constexpr i32 VALUE = 2; };
+template<typename T>
+struct Size<std::Pair<Whole, T>> { static constexpr i32 VALUE = 3; };
+template<typename T>
+constexpr i32 SIZE = 4;
+template<>
+constexpr i32 SIZE<Item> = 5;
+template<typename T>
+struct Kind { i32 value = 6; };
+template<typename T>
+  requires (sizeof(T) == sizeof(Whole))
+struct Kind<T> { i32 value = 7; };
+//--- file: kind.kpp
+i32 kind() { return Kind<i32>().value * 10 + Kind<i64>().value; }
+//--- step: both back, another class
+i32 main()
+{
+  std::println("", Size<i32>::VALUE, " ", SIZE<i32>, " ", Size<std::Pair<i32, u8>>::VALUE, " ", kind(), " ", beside());
+  return 0;
+}
+// expect: 1 4 3 76 2
+//--- file: names.kpp
+struct Item { i64 x = 1; };
+using Whole = i32;
+i32 beside() { return 2; }
+//--- file: special.kpp
+template<typename T>
+struct Size { static constexpr i32 VALUE = 1; };
+template<>
+struct Size<Item> { static constexpr i32 VALUE = 2; };
+template<typename T>
+struct Size<std::Pair<Whole, T>> { static constexpr i32 VALUE = 3; };
+template<typename T>
+constexpr i32 SIZE = 4;
+template<>
+constexpr i32 SIZE<Item> = 5;
+template<typename T>
+struct Kind { i32 value = 6; };
+template<typename T>
+  requires (sizeof(T) == sizeof(Whole))
+struct Kind<T> { i32 value = 7; };
+//--- file: kind.kpp
+i32 kind() { return Kind<i32>().value * 10 + Kind<i64>().value; }
+//--- step: the class gone again
+i32 main()
+{
+  std::println("", Size<i32>::VALUE, " ", SIZE<i32>, " ", Size<std::Pair<i32, u8>>::VALUE, " ", kind(), " ", beside());
+  return 0;
+}
+// error: special.kpp:4: error: 'Item' is not declared
+// error: special.kpp:10: error: 'Item' is not declared
+//--- file: names.kpp
+using Whole = i32;
+i32 beside() { return 2; }
+//--- file: special.kpp
+template<typename T>
+struct Size { static constexpr i32 VALUE = 1; };
+template<>
+struct Size<Item> { static constexpr i32 VALUE = 2; };
+template<typename T>
+struct Size<std::Pair<Whole, T>> { static constexpr i32 VALUE = 3; };
+template<typename T>
+constexpr i32 SIZE = 4;
+template<>
+constexpr i32 SIZE<Item> = 5;
+template<typename T>
+struct Kind { i32 value = 6; };
+template<typename T>
+  requires (sizeof(T) == sizeof(Whole))
+struct Kind<T> { i32 value = 7; };
+//--- file: kind.kpp
+i32 kind() { return Kind<i32>().value * 10 + Kind<i64>().value; }
+//--- step: as it was
+i32 main()
+{
+  std::println("", Size<i32>::VALUE, " ", SIZE<i32>, " ", Size<std::Pair<i32, u8>>::VALUE, " ", kind(), " ", beside());
+  return 0;
+}
+// expect: 1 4 3 76 1
+//--- file: names.kpp
+struct Item { i32 x = 1; };
+using Whole = i32;
+i32 beside() { return 1; }
+//--- file: special.kpp
+template<typename T>
+struct Size { static constexpr i32 VALUE = 1; };
+template<>
+struct Size<Item> { static constexpr i32 VALUE = 2; };
+template<typename T>
+struct Size<std::Pair<Whole, T>> { static constexpr i32 VALUE = 3; };
+template<typename T>
+constexpr i32 SIZE = 4;
+template<>
+constexpr i32 SIZE<Item> = 5;
+template<typename T>
+struct Kind { i32 value = 6; };
+template<typename T>
+  requires (sizeof(T) == sizeof(Whole))
+struct Kind<T> { i32 value = 7; };
+//--- file: kind.kpp
+i32 kind() { return Kind<i32>().value * 10 + Kind<i64>().value; }

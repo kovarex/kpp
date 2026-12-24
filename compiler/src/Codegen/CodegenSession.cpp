@@ -5726,17 +5726,21 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // (noteLost), another such constant, a string (one is among the shared declarations while a text of theirs names it).
   NameKeySet globalsForgotten;          // (out of the emitters' answers all at once: forgetGlobals)
   std::vector<std::string> literalsForgotten;
-  auto dropGlobal = [&](const std::string& name)
+  auto namedNoMore = [&](std::string_view definition, const std::string& name)
   {
-    const KeptGlobal kept = keptGlobal(sh, name);
-    irNamesIn(kept.definition, [&](size_t at, size_t length)
+    irNamesIn(definition, [&](size_t at, size_t length)
     {
-      const std::string_view named = kept.definition.substr(at, length);
+      const std::string_view named = definition.substr(at, length);
       if (named != name && named.starts_with("@."))
         sh.globalsUnchecked.insert(std::string(named));
       else
         noteLost(named, name);
     });
+  };
+  auto dropGlobal = [&](const std::string& name)
+  {
+    const KeptGlobal kept = keptGlobal(sh, name);
+    namedNoMore(kept.definition, name);
     if (name.starts_with("@."))
     {
       Shared::LiteralShard& shard = sh.literalShard(name);
@@ -6975,6 +6979,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (list.empty())
         break;
       const std::vector<std::vector<char>> namedBy = textsNaming(list);
+      std::set<std::string> unnamedNow;
       for (size_t i = 0; i < list.size(); ++i)
       {
         char by = 0;
@@ -6991,6 +6996,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         }
         dropGlobal(name);
         globalsUnnamed.insert(name);
+        unnamedNow.insert(name);
         if (!literal)
           droppedBeyond = true; // (the functions it named are asked about, below)
         else if (by)
@@ -7001,6 +7007,19 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
               sh.moduleDecls[k] += Emitter::literalDefinition(name, shard.contents.find(name)->second);
         }
       }
+      // (one that this build made anew, a static member of an instance that read a change (membersAnew), goes from what the build
+      // adds. Until 2026-12-23 it stayed: `Size<Pair<i32, u8>>::VALUE` once an edit of an alias that the head of a partial
+      // specialization names gave the program the specialization's: spec
+      // kpp/server_what_a_specialization_is_for_taken_out_is_an_error)
+      if (!unnamedNow.empty())
+        std::erase_if(sh.decls.entries, [&](const std::string& entry)
+        {
+          const std::string made = globalOfEntry(entry);
+          if (made.empty() || !unnamedNow.count(made))
+            return false;
+          namedNoMore(entry, made);
+          return true;
+        });
       sh.globalsUnchecked.insert(lostGlobals.begin(), lostGlobals.end());
     }
     forgetGlobals();
