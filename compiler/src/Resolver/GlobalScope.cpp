@@ -4395,6 +4395,25 @@ namespace
       for (Stmt* copy : static_cast<ForConstexprStmt*>(n)->elementBodies)
         forEachNode(copy, forgetConstexprDecision);
   }
+
+  // The types a walk cached on the locals of a function's body. Those of the hidden variables of a tuple-like structured binding
+  // too, which its names hold and the tree does not (Walker::tupleBindings). Until 2026-12-24 these stayed: after `make` was
+  // edited to return a Pair<i8, f64>, `auto [a, b] = make();` had the i32& that b was before, an error that a build from scratch
+  // does not give, and `const auto [a, b]` the f64 converted to an i32, silently.
+  void forgetLocalTypes(Node* body)
+  {
+    forEachNode(body, [](Node* n)
+    {
+      if (n->kind != NodeKind::VariableDecl)
+        return;
+      auto* v = static_cast<VariableDecl*>(n);
+      v->cachedType.store(nullptr, std::memory_order_release);
+      for (Expr* b : v->structuredBindings)
+        if (Decl* own = b->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(b)->resolved : nullptr;
+            own && own->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(own)->tupleBinding)
+          own->cachedType.store(nullptr, std::memory_order_release);
+    });
+  }
 }
 
 void GlobalScope::forgetWalks(const ParsedFile& file)
@@ -4440,11 +4459,7 @@ void GlobalScope::forgetWalks(const ParsedFile& file)
   {
     forgetConstexprDecision(n);
     if (n->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(n)->body)
-      forEachNode(static_cast<FunctionDecl*>(n)->body, [](Node* m)
-      {
-        if (m->kind == NodeKind::VariableDecl)
-          static_cast<VariableDecl*>(m)->cachedType.store(nullptr, std::memory_order_release);
-      });
+      forgetLocalTypes(static_cast<FunctionDecl*>(n)->body);
   });
 }
 
@@ -4483,11 +4498,7 @@ void GlobalScope::forgetWalk(const FunctionDecl* f)
   {
     forgetConstexprDecision(n);
     if (n->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(n)->body)
-      forEachNode(static_cast<FunctionDecl*>(n)->body, [](Node* m)
-      {
-        if (m->kind == NodeKind::VariableDecl)
-          static_cast<VariableDecl*>(m)->cachedType.store(nullptr, std::memory_order_release);
-      });
+      forgetLocalTypes(static_cast<FunctionDecl*>(n)->body);
   });
 }
 
