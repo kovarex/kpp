@@ -548,6 +548,9 @@ namespace codegen
       bool onDemand = false;      // the program's, which a build from scratch defines only where code names it (considerStartupGlobal)
     };
     NameKeyMap<ConstantGlobal> constantGlobals;
+    // The program's globals that functions build and that a build from scratch defines only where code names them (considerStartupGlobal):
+    // `constexpr auto TWICE = [](i32 x) { return x * 2; };`, a thread_local. By their names, as those above.
+    NameKeyMap<VariableDecl*> builtOnDemand;
     // The variable templates' values the code took (ConstHooks::variable: a fold, an object's data), by the definition each
     // was taken from and its arguments (the key: it, then each parameter and its argument), with the value taken. An edit can
     // change one with no walk of the code holding it reading anything it read (code that names `isSmall<Holder>` is walked

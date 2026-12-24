@@ -1055,4 +1055,7 @@
   Scope* scopeToIndexIn(Decl* d);
   // Takes d's entry of that name out of the scope it is in.
   void takeOutEntry(const Decl* d, uint32_t symbol);
+  // Takes a class or an enumeration that an edit takes out whole out of the index: its entry, its scope's entries, what its walks and
+  // its members' read (GlobalScope::unindexClass, unindexEnum).
+  void unindexType(Decl* d, uint32_t symbol, Span<Decl*> members);
 

@@ -1,0 +1,217 @@
+// spec: Data members, static data members, globals and a class template's instances of an enumeration that is given another underlying type have the new one's size and value representation in a compile server's build, and so does a lambda's copy of one. Until 2026-12-30 such a build read the whole program again
+// steps: incremental in debug builds
+//--- step: the program
+i32 main()
+{
+  Lamp lamp;
+  std::println("", i32(lamp.mode), " ", sizeof(Lamp), " ", i32(current), " ", sizeof(current), " ", i32(Lamp::last));
+  std::println("", i32(brighter()), " ", i32(current), " ", remembered(lamp), " ", held(), " ", i32(Rack<Mode>::first), " ", sizeof(Rack<Mode>));
+  return 0;
+}
+// expect: 1 4 0 1 1
+// expect: 1 1 12 21 2 2
+//--- file: mode.kpp
+enum class Mode : u8 { Off, Dim, Bright };
+//--- file: lamp.kpp
+struct Lamp
+{
+  Mode mode = Mode::Dim;
+  Mode history[3] = {Mode::Off, Mode::Dim, Mode::Bright};
+  static Mode last;
+};
+Mode Lamp::last = Mode::Dim;
+template<typename T>
+struct Rack
+{
+  T lower = T();
+  T upper = T();
+  static inline T first = T(2);
+};
+//--- file: use.kpp
+Mode current = Mode::Off;
+Mode brighter() { current = current == Mode::Off ? Mode::Dim : Mode::Bright; return current; }
+i32 remembered(const Lamp& lamp)
+{
+  i32 n = 0;
+  for (Mode mode : lamp.history)
+    n = n * 10 + i32(mode);
+  return n;
+}
+i32 held()
+{
+  Mode mode = Mode::Bright;
+  auto weigh = [mode](i32 by) { return i32(mode) * by + i32(sizeof(mode)); };
+  return weigh(10);
+}
+//--- step: two bytes
+i32 main()
+{
+  Lamp lamp;
+  std::println("", i32(lamp.mode), " ", sizeof(Lamp), " ", i32(current), " ", sizeof(current), " ", i32(Lamp::last));
+  std::println("", i32(brighter()), " ", i32(current), " ", remembered(lamp), " ", held(), " ", i32(Rack<Mode>::first), " ", sizeof(Rack<Mode>));
+  return 0;
+}
+// expect: 1 8 0 2 1
+// expect: 1 1 12 22 2 4
+//--- file: mode.kpp
+enum class Mode : u16 { Off, Dim, Bright };
+//--- file: lamp.kpp
+struct Lamp
+{
+  Mode mode = Mode::Dim;
+  Mode history[3] = {Mode::Off, Mode::Dim, Mode::Bright};
+  static Mode last;
+};
+Mode Lamp::last = Mode::Dim;
+template<typename T>
+struct Rack
+{
+  T lower = T();
+  T upper = T();
+  static inline T first = T(2);
+};
+//--- file: use.kpp
+Mode current = Mode::Off;
+Mode brighter() { current = current == Mode::Off ? Mode::Dim : Mode::Bright; return current; }
+i32 remembered(const Lamp& lamp)
+{
+  i32 n = 0;
+  for (Mode mode : lamp.history)
+    n = n * 10 + i32(mode);
+  return n;
+}
+i32 held()
+{
+  Mode mode = Mode::Bright;
+  auto weigh = [mode](i32 by) { return i32(mode) * by + i32(sizeof(mode)); };
+  return weigh(10);
+}
+//--- step: four, signed
+i32 main()
+{
+  Lamp lamp;
+  std::println("", i32(lamp.mode), " ", sizeof(Lamp), " ", i32(current), " ", sizeof(current), " ", i32(Lamp::last));
+  std::println("", i32(brighter()), " ", i32(current), " ", remembered(lamp), " ", held(), " ", i32(Rack<Mode>::first), " ", sizeof(Rack<Mode>));
+  return 0;
+}
+// expect: 1 16 0 4 1
+// expect: 1 1 12 24 2 8
+//--- file: mode.kpp
+enum class Mode : i32 { Off, Dim, Bright };
+//--- file: lamp.kpp
+struct Lamp
+{
+  Mode mode = Mode::Dim;
+  Mode history[3] = {Mode::Off, Mode::Dim, Mode::Bright};
+  static Mode last;
+};
+Mode Lamp::last = Mode::Dim;
+template<typename T>
+struct Rack
+{
+  T lower = T();
+  T upper = T();
+  static inline T first = T(2);
+};
+//--- file: use.kpp
+Mode current = Mode::Off;
+Mode brighter() { current = current == Mode::Off ? Mode::Dim : Mode::Bright; return current; }
+i32 remembered(const Lamp& lamp)
+{
+  i32 n = 0;
+  for (Mode mode : lamp.history)
+    n = n * 10 + i32(mode);
+  return n;
+}
+i32 held()
+{
+  Mode mode = Mode::Bright;
+  auto weigh = [mode](i32 by) { return i32(mode) * by + i32(sizeof(mode)); };
+  return weigh(10);
+}
+//--- step: one byte again
+i32 main()
+{
+  Lamp lamp;
+  std::println("", i32(lamp.mode), " ", sizeof(Lamp), " ", i32(current), " ", sizeof(current), " ", i32(Lamp::last));
+  std::println("", i32(brighter()), " ", i32(current), " ", remembered(lamp), " ", held(), " ", i32(Rack<Mode>::first), " ", sizeof(Rack<Mode>));
+  return 0;
+}
+// expect: 1 4 0 1 1
+// expect: 1 1 12 21 2 2
+//--- file: mode.kpp
+enum class Mode : u8 { Off, Dim, Bright };
+//--- file: lamp.kpp
+struct Lamp
+{
+  Mode mode = Mode::Dim;
+  Mode history[3] = {Mode::Off, Mode::Dim, Mode::Bright};
+  static Mode last;
+};
+Mode Lamp::last = Mode::Dim;
+template<typename T>
+struct Rack
+{
+  T lower = T();
+  T upper = T();
+  static inline T first = T(2);
+};
+//--- file: use.kpp
+Mode current = Mode::Off;
+Mode brighter() { current = current == Mode::Off ? Mode::Dim : Mode::Bright; return current; }
+i32 remembered(const Lamp& lamp)
+{
+  i32 n = 0;
+  for (Mode mode : lamp.history)
+    n = n * 10 + i32(mode);
+  return n;
+}
+i32 held()
+{
+  Mode mode = Mode::Bright;
+  auto weigh = [mode](i32 by) { return i32(mode) * by + i32(sizeof(mode)); };
+  return weigh(10);
+}
+//--- step: two bytes again
+i32 main()
+{
+  Lamp lamp;
+  std::println("", i32(lamp.mode), " ", sizeof(Lamp), " ", i32(current), " ", sizeof(current), " ", i32(Lamp::last));
+  std::println("", i32(brighter()), " ", i32(current), " ", remembered(lamp), " ", held(), " ", i32(Rack<Mode>::first), " ", sizeof(Rack<Mode>));
+  return 0;
+}
+// expect: 1 8 0 2 1
+// expect: 1 1 12 22 2 4
+//--- file: mode.kpp
+enum class Mode : u16 { Off, Dim, Bright };
+//--- file: lamp.kpp
+struct Lamp
+{
+  Mode mode = Mode::Dim;
+  Mode history[3] = {Mode::Off, Mode::Dim, Mode::Bright};
+  static Mode last;
+};
+Mode Lamp::last = Mode::Dim;
+template<typename T>
+struct Rack
+{
+  T lower = T();
+  T upper = T();
+  static inline T first = T(2);
+};
+//--- file: use.kpp
+Mode current = Mode::Off;
+Mode brighter() { current = current == Mode::Off ? Mode::Dim : Mode::Bright; return current; }
+i32 remembered(const Lamp& lamp)
+{
+  i32 n = 0;
+  for (Mode mode : lamp.history)
+    n = n * 10 + i32(mode);
+  return n;
+}
+i32 held()
+{
+  Mode mode = Mode::Bright;
+  auto weigh = [mode](i32 by) { return i32(mode) * by + i32(sizeof(mode)); };
+  return weigh(10);
+}

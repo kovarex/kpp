@@ -5610,6 +5610,12 @@ GlobalScope::ChangedName GlobalScope::changedNameOf(const ClassDecl* c)
   return ChangedName{c->name.empty() ? UINT32_MAX : c->name.last().symbol, nullptr};
 }
 
+GlobalScope::ChangedName GlobalScope::changedNameOf(const EnumDecl* e)
+{
+  const uint32_t symbol = e->name.empty() ? UINT32_MAX : e->name.last().symbol;
+  return e->parent && e->parent->kind == NodeKind::ClassDecl ? changedMemberOf(e->parent, symbol) : ChangedName{symbol, nullptr};
+}
+
 GlobalScope::ChangedName GlobalScope::changedNameOf(const FunctionDecl* f)
 {
   ChangedName out{impl->functionSymbol(f->name), nullptr};
@@ -6646,6 +6652,30 @@ namespace
     }
   }
 
+  bool typeFromWalk(const Decl* d);
+
+  // Whether a variable is a data member that its class's objects hold.
+  bool isDataMember(const Decl* v) { return v->parent && v->parent->kind == NodeKind::ClassDecl && !(v->flags & DF_Static); }
+
+  // Whether a declaration is a variable whose declared type, changed, changes what codegen makes anew: its class's layout, a data
+  // member's; its definition, a static data member's or a variable's of a namespace or the top level. Of a class, one that is no
+  // template's, a union's or a lambda's; and a variable whose type is what is written there.
+  bool variableTypeFollowed(GlobalScope& global, const Decl* d)
+  {
+    if (d->kind != NodeKind::VariableDecl || (d->flags & (DF_Typedef | DF_Friend)) || typeFromWalk(d) || global.isTemplateContext(const_cast<Decl*>(d)))
+      return false;
+    if (d->parent && d->parent->kind == NodeKind::ClassDecl)
+      if (auto* c = static_cast<const ClassDecl*>(d->parent);
+          !c->isDefinition || c->keyword == Kw::union_ || c->isTypedUnion || c->lambda || c->isClosure || c->name.empty())
+        return false;
+    if (isDataMember(d))
+      return true;
+    auto* v = static_cast<const VariableDecl*>(d);
+    return (!d->parent || d->parent->kind == NodeKind::NamespaceDecl || d->parent->kind == NodeKind::ClassDecl) &&
+           !(d->flags & (DF_ThreadLocal | DF_Extern | DF_ExternC)) && !v->isTemplate && v->structuredBindings.empty() && !v->when && !v->builtin &&
+           !v->tupleBinding && !v->name.empty() && !(v->file && v->file->isImported);
+  }
+
   // Whether a declaration's declared type is taken from its own walk: a `decltype(expr)` (the type
   // the walk gave expr) or a deduced `auto` in a variable's type or a function's signature. Its
   // declared-type unit records nothing of what the walk read, so a change its walk read cannot be
@@ -7092,6 +7122,12 @@ void GlobalScope::Impl::takeOut(Node* root, const IndexedIn& indexed)
     // scratch, invalidateReaders' "a scope's relations read a changed name", and count in the dependency statistics)
     std::lock_guard lock(relationScopesMutex);
     std::erase_if(relationScopes, [&](const Scope* s) { return indexed.own.count(s) != 0; });
+    // (and the definitions that the edit leaves outside such a class were placed by names of before: none is one of its functions now)
+    for (const Scope* s : indexed.own)
+    {
+      placeReads.erase(s);
+      recentPlaceReads.erase(s);
+    }
   }
   entries -= std::min(entries.load(), indexed.entries);
   scopes -= std::min(scopes.load(), indexed.scopes);
@@ -7229,44 +7265,46 @@ static bool declaresAlias(const ClassDecl* c)
 
 void GlobalScope::unindexClass(ClassDecl* c)
 {
-  ++impl->indexVersion;
   impl->aliasesVersion += declaresAlias(c);
-  impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
-  // (its scope and the entries in it, those of what its members' bodies declare, and its name in its namespace)
-  Impl::IndexedIn indexed;
-  if (c->ownScope)
-    indexed.add(c->ownScope, 0);
-  indexed.addLocalTypes(c);
-  if (c->name.parts.size() == 1)
-  {
-    uint32_t symbol = c->name.parts[0].symbol;
-    impl->noteNameEdited(symbol);
-    Scope* scope = containerScope(c->parent, impl->root);
-    Scope::Shard& shard = scope->shardFor(symbol);
-    std::lock_guard lock(shard.mutex);
-    if (auto it = shard.map.find(symbol); it != shard.map.end())
+  impl->unindexType(c, c->name.parts.size() == 1 ? c->name.parts[0].symbol : UINT32_MAX, c->members);
+}
+
+void GlobalScope::unindexEnum(EnumDecl* e)
+{
+  impl->unindexType(e, e->name.parts.size() == 1 ? e->name.parts[0].symbol : UINT32_MAX, e->members);
+  for (const Decl* en : e->enumerators)
+    if (en)
     {
-      size_t before = it->second.size();
-      it->second.erase(std::remove_if(it->second.begin(), it->second.end(), [&](const Entry& e) { return e.decl == c; }), it->second.end());
-      indexed.entries += before - it->second.size();
-      if (it->second.empty())
-        shard.map.erase(it);
+      impl->forgetUnitsOf(en);
+      impl->forgetTyping(en);
     }
-  }
-  impl->takeOut(c, indexed);
+}
+
+void GlobalScope::Impl::unindexType(Decl* d, uint32_t symbol, Span<Decl*> members)
+{
+  ++indexVersion;
+  forgetKeptAnswers(); // (an answer may hold an entry this changes)
+  // (its scope and the entries in it, those of what its members' bodies declare, and its name in its namespace)
+  IndexedIn indexed;
+  if (d->ownScope)
+    indexed.add(d->ownScope, 0);
+  indexed.addLocalTypes(d);
+  if (symbol != UINT32_MAX)
+    takeOutEntry(d, symbol);
+  takeOut(d, indexed);
   // (the walks of the class and of its members, with what they reported and read; and what typing them read: a removed member's
   // declared type is no one's now, and one that read a name changed with it, its own class's in a pointer to it, would make the
   // edit a build from scratch, invalidateReaders' "the declared type of a data member ... read a changed function". What they
   // asked for was taken first: GlobalScope::instancesUsedBy.)
-  impl->forgetUnitsOf(c);
-  impl->forgetTyping(c);
-  for (Decl* m : c->members)
+  forgetUnitsOf(d);
+  forgetTyping(d);
+  for (Decl* m : members)
     if (m)
     {
-      impl->forgetUnitsOf(m);
-      impl->forgetTyping(m);
+      forgetUnitsOf(m);
+      forgetTyping(m);
     }
-  impl->forgetMergedOverloads();
+  forgetMergedOverloads();
 }
 
 bool GlobalScope::declaredOnlyBy(const Decl* container, uint32_t symbol, const std::unordered_set<const Decl*>& decls)
@@ -7406,6 +7444,36 @@ GlobalScope::Overrides GlobalScope::overridesInInstances(FunctionDecl* f, const 
   if (!named || overriding == asked.size())
     introducedBy.clear();
   return !overriding ? Overrides::No : overriding == asked.size() ? Overrides::Yes : Overrides::Some;
+}
+
+bool GlobalScope::indexEnums(const std::vector<EnumDecl*>& added)
+{
+  ++impl->indexVersion;
+  impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
+  std::vector<std::pair<Scope*, uint32_t>> names;
+  NotedEntries noting(&names);
+  for (EnumDecl* e : added)
+    impl->indexDecl(e, containerScope(e->parent, impl->root));
+  // (its functions' and their lambdas' template parameters, as finishIndex tells a parsed file's: checkValid()'s, which the parser
+  // declares in every one of kpp's)
+  for (EnumDecl* e : added)
+  {
+    for (Decl* m : e->members)
+      for (Decl* p : m->templateParams)
+      {
+        impl->templateParamNames.insert(static_cast<TemplateParamDecl*>(p)->name);
+        impl->classifyTemplateParam(static_cast<TemplateParamDecl*>(p), impl->lexicalScopeOf(m), m->templateParams);
+      }
+    impl->indexLambdasIn(e);
+  }
+  std::vector<FunctionDecl*> attached;
+  std::vector<std::pair<FunctionDecl*, Scope*>> ownerless;
+  impl->attachOutOfLine(attached, ownerless);
+  bool whole = attached.empty() && ownerless.empty() && impl->objectCandidates.empty() && impl->deferredQualified.empty() && impl->deferredVariables.empty();
+  impl->objectCandidates.clear();
+  impl->sortAdded(names, attached); // in declaration order, as finishIndex leaves them
+  impl->forgetMergedOverloads();
+  return whole;
 }
 
 bool GlobalScope::overriddenFunctions(FunctionDecl* f, ClassDecl*& owner, std::vector<FunctionDecl*>& out, std::string& why)
@@ -7590,7 +7658,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
                                     std::vector<const Decl*>* walks, const std::vector<const Decl*>& bodies, std::string* why,
                                     std::vector<const void*>* instances, std::vector<const Decl*>* typedByWalk,
                                     const std::vector<const Decl*>& classes, std::vector<std::pair<const Decl*, const Ty*>>* retyped,
-                                    std::vector<const Ty*>* layouts)
+                                    std::vector<const Ty*>* layouts, std::vector<const Decl*>* variables)
 {
   std::unordered_set<const void*> lists(classes.begin(), classes.end()); // classes whose member lists changed
   std::vector<const Scope*> relations;
@@ -7659,9 +7727,19 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
     if (membersReadOutsideUnits(c))
       return fail(c->kind == NodeKind::EnumDecl ? "a changed enumeration's enumerators were read outside any recorded unit"
                                                 : "a changed class's member list was read outside any recorded unit");
+  // Whether a declared type that read a change is followed: typeChangeFollowed, or a variable's of which codegen makes anew what it
+  // made. (Until 2026-12-30 a variable's was a build from scratch, 3.3 s on the game: of an enumeration given another underlying type,
+  // `Mode mode;`, of an alias, of a constant that its array's bound named; spec
+  // kpp/server_data_member_of_an_enumeration_given_another_underlying_type_is_incremental.)
+  auto followed = [&](const Decl* d) { return typeChangeFollowed(d) || (variables && variableTypeFollowed(*this, d)); };
   // The declared types that read them, and what read those: one pass for the direct readers, then
-  // (only when there are some to follow) one for who reads what, followed from them.
+  // (only when there are some to follow) one for who reads what, followed from them. A variable among them is as if the edit had
+  // written it anew, its name, its value and a data member's class's member list what readers read too: again with those, until no
+  // other is found.
+  std::vector<const Decl*> variablesFollowed;
+  for (size_t followedBefore = SIZE_MAX; followedBefore != variablesFollowed.size();)
   {
+    followedBefore = variablesFollowed.size();
     std::lock_guard lock(impl->typeDependenciesMutex);
     std::unordered_map<const void*, std::vector<std::pair<const Decl*, Dependencies*>>> readersOf; // declaration -> declared types that read its type
     std::vector<std::pair<const Decl*, Dependencies*>> pending;
@@ -7689,7 +7767,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
               // declared type, a local's: `u8 bytes[size()]`), as its readers may not have named it (`*pointer` of a pointer to
               // it). (A body until 2026-12-22 was a build from scratch: spec
               // kpp/server_constants_follow_a_constructor_put_in_or_taken_out.)
-              if (typeChangeFollowed(owner))
+              if (followed(owner))
                 reads = true;
               else
                 failed[c] = "a declared type ran a changed body or read a changed constant (an array bound, a constant template argument)";
@@ -7699,7 +7777,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
               // A changed class's member list read (the constructor that a constant's evaluation ran), or an edited
               // enumeration's enumerators (its count: `std::Array<i32, Color::count>`): followed where a changed name's would be
               // (a function's declared type), as a changed constant's value is.
-              if (typeChangeFollowed(owner))
+              if (followed(owner))
                 reads = true;
               else
                 failed[c] = static_cast<const Decl*>(what)->kind == NodeKind::EnumDecl
@@ -7731,8 +7809,10 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
       pending.pop_back();
       if (!types.insert(owner).second)
         continue;
-      if (!typeChangeFollowed(owner))
+      if (!followed(owner))
         return fail("the declared type of a data member, a global or a class read a changed function or constant (a layout may change)");
+      if (!typeChangeFollowed(owner))
+        variablesFollowed.push_back(owner);
       if (retyped && owner->kind == NodeKind::FunctionDecl)
         retyped->push_back({owner, owner->cachedType.load(std::memory_order_acquire)});
       if (owner->kind == NodeKind::UsingAliasDecl)
@@ -7746,6 +7826,20 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
       impl->forgetErrorsOf({deps});
       if (auto it = readersOf.find(owner); it != readersOf.end())
         pending.insert(pending.end(), it->second.begin(), it->second.end());
+    }
+    if (variablesFollowed.size() != followedBefore)
+    {
+      std::vector<ChangedName> all = changed;
+      for (const Decl* v : variablesFollowed)
+      {
+        all.push_back(changedNameOf(static_cast<const VariableDecl*>(v)));
+        if (v->flags & DF_Constexpr)
+          ran.insert(v);
+        if (isDataMember(v) && lists.insert(v->parent).second && membersReadOutsideUnits(v->parent))
+          return fail("a changed class's member list was read outside any recorded unit");
+      }
+      names = nameReaders(all, relations, true);
+      wanted = names.bits() | bitsOf(USE_RanBody, ran) | bitsOf(USE_ClassMembers, lists);
     }
     wanted |= bitsOf(USE_DeclaredType, types);
   }
@@ -7767,6 +7861,14 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
               (kind == USE_MeasuredLayout && !lists.empty() && impl->layoutHoldsAny(static_cast<const Ty*>(what), lists, 0)) ||
               (kind == 0 && names.readsName(RecordedName(reinterpret_cast<uintptr_t>(what)))))
             return fail("an enumeration's values read a changed class or declared type (they are kept as they were computed)");
+  }
+  if (!variablesFollowed.empty())
+  {
+    // (the copies of their initializers go, as an edited initializer's do: made anew by whoever asks)
+    std::string unfinished;
+    if (!takeOutInitializerCopies(variablesFollowed, unfinished))
+      return fail("the copy of a variable's initializer, whose type read a change, is unfinished");
+    variables->insert(variables->end(), variablesFollowed.begin(), variablesFollowed.end());
   }
   {
     std::vector<std::vector<const void*>> reading(std::size(impl->instanceShards));
@@ -8328,9 +8430,24 @@ namespace
   }
 } // namespace
 
-GlobalScope::Decisions GlobalScope::decisionsOf(const std::vector<const Decl*>& walks, const std::vector<const void*>& instances)
+GlobalScope::Decisions GlobalScope::decisionsOf(const std::vector<const Decl*>& walks, const std::vector<const void*>& instances,
+                                                const std::vector<const Decl*>& retyped)
 {
   Decisions out;
+  // The classes declared in a body that have a member whose declared type is made anew. There is nothing to compare it with, as it is forgotten
+  // already, and what ran the body names neither the member nor the class: `struct Local { Amount n = 0; }; return i32(sizeof(Local));` in the
+  // function of another file's `u8 bytes[measured()]` (spec kpp/server_class_in_a_function_s_body_with_a_member_of_another_type_now).
+  std::unordered_set<const Node*> ofAnotherType;
+  for (const Decl* v : retyped)
+    if (impl->declaredInFunction(v))
+      ofAnotherType.insert(v->parent);
+  auto holdsOne = [&](Node* root)
+  {
+    bool found = false;
+    if (root && !ofAnotherType.empty())
+      forEachNode(root, [&](Node* n) { found = found || ofAnotherType.count(n); });
+    return found;
+  };
   std::unordered_set<const Decl*> seen;
   for (const Decl* d : walks)
   {
@@ -8341,6 +8458,12 @@ GlobalScope::Decisions GlobalScope::decisionsOf(const std::vector<const Decl*>& 
     walkDecisions(d, u.declared, u.rest);
     if (d->kind == NodeKind::EnumDecl)
       u.values = impl->ownValues(static_cast<const EnumDecl*>(d));
+    if (!ofAnotherType.empty())
+    {
+      std::vector<Node*> roots, rest;
+      walkRoots(d, roots, rest);
+      u.retyped = std::any_of(rest.begin(), rest.end(), holdsOne);
+    }
     // The classes and enumerations it declares, which keep their types as it is done again, and so what is kept of those: their layouts,
     // values and instances. (Until 2026-12-23 `struct Local { u8 bytes[sizeof(level)]; };` kept its size when an edit elsewhere gave
     // `auto level = made();` another type, SILENT, and so did what is made of a local alias, a base, an alignment, an enumerator's
@@ -8355,6 +8478,7 @@ GlobalScope::Decisions GlobalScope::decisionsOf(const std::vector<const Decl*>& 
           method.walk = m;
           method.ran = static_cast<FunctionDecl*>(m)->body ? m : nullptr;
           method.ofLocal = true;
+          method.retyped = holdsOne(static_cast<FunctionDecl*>(m)->body);
           localDecisions(m, method.declared, method.rest);
           if (walkDecided(method.declared) || walkDecided(method.rest))
             out.units.push_back(std::move(method));
@@ -8384,6 +8508,7 @@ GlobalScope::Decisions GlobalScope::decisionsOf(const std::vector<const Decl*>& 
     if (!record->body)
       u.ran = record->lambda;
     u.rest = decisionsUnder({copy});
+    u.retyped = holdsOne(copy);
     out.units.push_back(std::move(u));
   }
   return out;
@@ -8709,7 +8834,7 @@ bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
     if (u.walk && u.walk->kind != NodeKind::EnumDecl && decidedAnew(u.declared, declared, true, replaced) &&
         (!declaredAnew || at(u.walk) < at(declaredAnew)))
       declaredAnew = u.walk;
-    if (u.ran && decidedAnew(u.rest, rest, false, replaced))
+    if (u.ran && (u.retyped || decidedAnew(u.rest, rest, false, replaced)))
       ran.emplace(u.ran, u.walk ? u.walk : static_cast<const Impl::InstanceRecord*>(u.instance)->of);
   }
   impl->addOlderCopies(ran);

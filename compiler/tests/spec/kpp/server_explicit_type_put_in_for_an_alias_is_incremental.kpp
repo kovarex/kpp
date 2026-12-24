@@ -1,0 +1,155 @@
+// spec: An explicit type put in for an alias of the same name, given a method, and taken back is a type that goes and one that comes: the functions that name it in their parameters have another name in the code, and their callers call that one. Until 2026-12-30 a compile server's build read the whole program again for each
+// steps: incremental
+//--- step: an alias
+i32 main()
+{
+  Switch s;
+  std::println("", s.on ? "on" : "off", " ", turned(s), " ", bytes(), " ", all(), " ", std::isSame<Flag, bool> ? "alias" : "type");
+  return 0;
+}
+// expect: on 2 9 2 alias
+//--- file: flag.kpp
+using Flag = bool;
+//--- file: switch.kpp
+struct Switch
+{
+  Flag on = Flag(true);
+  i32 times = 2;
+};
+//--- file: use.kpp
+Flag flipped(Flag flag) { return Flag(!bool(flag)); }
+i32 turned(const Switch& s) { return flipped(s.on) ? 1 : s.times; }
+i32 bytes() { return i32(sizeof(Flag)) + i32(sizeof(Switch)); }
+i32 all()
+{
+  std::Vector<Flag> flags;
+  flags.push_back(Flag(true));
+  flags.push_back(Flag(false));
+  i32 n = 0;
+  for (Flag flag : flags)
+    n = n * 2 + (flag ? 1 : 0);
+  return n;
+}
+//--- step: an explicit type
+i32 main()
+{
+  Switch s;
+  std::println("", s.on ? "on" : "off", " ", turned(s), " ", bytes(), " ", all(), " ", std::isSame<Flag, bool> ? "alias" : "type");
+  return 0;
+}
+// expect: on 2 9 2 type
+//--- file: flag.kpp
+using Flag = explicit bool;
+//--- file: switch.kpp
+struct Switch
+{
+  Flag on = Flag(true);
+  i32 times = 2;
+};
+//--- file: use.kpp
+Flag flipped(Flag flag) { return Flag(!bool(flag)); }
+i32 turned(const Switch& s) { return flipped(s.on) ? 1 : s.times; }
+i32 bytes() { return i32(sizeof(Flag)) + i32(sizeof(Switch)); }
+i32 all()
+{
+  std::Vector<Flag> flags;
+  flags.push_back(Flag(true));
+  flags.push_back(Flag(false));
+  i32 n = 0;
+  for (Flag flag : flags)
+    n = n * 2 + (flag ? 1 : 0);
+  return n;
+}
+//--- step: one with a method
+i32 main()
+{
+  Switch s;
+  std::println("", s.on ? "on" : "off", " ", turned(s), " ", bytes(), " ", all(), " ", std::isSame<Flag, bool> ? "alias" : "type");
+  return 0;
+}
+// expect: on 2 9 2 type
+//--- file: flag.kpp
+class Flag : explicit bool
+{
+  i32 number() const { return bool(this) ? 1 : 0; }
+};
+//--- file: switch.kpp
+struct Switch
+{
+  Flag on = Flag(true);
+  i32 times = 2;
+};
+//--- file: use.kpp
+Flag flipped(Flag flag) { return Flag(!bool(flag)); }
+i32 turned(const Switch& s) { return flipped(s.on) ? 1 : s.times; }
+i32 bytes() { return i32(sizeof(Flag)) + i32(sizeof(Switch)); }
+i32 all()
+{
+  std::Vector<Flag> flags;
+  flags.push_back(Flag(true));
+  flags.push_back(Flag(false));
+  i32 n = 0;
+  for (Flag flag : flags)
+    n = n * 2 + (flag ? 1 : 0);
+  return n;
+}
+//--- step: the alias again
+i32 main()
+{
+  Switch s;
+  std::println("", s.on ? "on" : "off", " ", turned(s), " ", bytes(), " ", all(), " ", std::isSame<Flag, bool> ? "alias" : "type");
+  return 0;
+}
+// expect: on 2 9 2 alias
+//--- file: flag.kpp
+using Flag = bool;
+//--- file: switch.kpp
+struct Switch
+{
+  Flag on = Flag(true);
+  i32 times = 2;
+};
+//--- file: use.kpp
+Flag flipped(Flag flag) { return Flag(!bool(flag)); }
+i32 turned(const Switch& s) { return flipped(s.on) ? 1 : s.times; }
+i32 bytes() { return i32(sizeof(Flag)) + i32(sizeof(Switch)); }
+i32 all()
+{
+  std::Vector<Flag> flags;
+  flags.push_back(Flag(true));
+  flags.push_back(Flag(false));
+  i32 n = 0;
+  for (Flag flag : flags)
+    n = n * 2 + (flag ? 1 : 0);
+  return n;
+}
+//--- step: the explicit type again
+i32 main()
+{
+  Switch s;
+  std::println("", s.on ? "on" : "off", " ", turned(s), " ", bytes(), " ", all(), " ", std::isSame<Flag, bool> ? "alias" : "type");
+  return 0;
+}
+// expect: on 2 9 2 type
+//--- file: flag.kpp
+using Flag = explicit bool;
+//--- file: switch.kpp
+struct Switch
+{
+  Flag on = Flag(true);
+  i32 times = 2;
+};
+//--- file: use.kpp
+Flag flipped(Flag flag) { return Flag(!bool(flag)); }
+i32 turned(const Switch& s) { return flipped(s.on) ? 1 : s.times; }
+i32 bytes() { return i32(sizeof(Flag)) + i32(sizeof(Switch)); }
+i32 all()
+{
+  std::Vector<Flag> flags;
+  flags.push_back(Flag(true));
+  flags.push_back(Flag(false));
+  i32 n = 0;
+  for (Flag flag : flags)
+    n = n * 2 + (flag ? 1 : 0);
+  return n;
+}

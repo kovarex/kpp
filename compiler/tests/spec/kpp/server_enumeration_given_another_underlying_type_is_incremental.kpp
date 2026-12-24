@@ -1,0 +1,213 @@
+// spec: An enumeration given another underlying type, methods or enumerators in one edit is taken out and put in whole by a compile server's build: what names it is walked again, what holds one laid out and emitted again. Until 2026-12-30 such a build read the whole program again
+// steps: incremental in debug builds
+//--- step: the program
+i32 main()
+{
+  Lamp lamp;
+  lamp.mode = Mode::Bright;
+  Lamp other = lamp;
+  std::println("", watts(lamp), " ", describe(Mode::Dim), " ", heldBytes(), " ", other == lamp, " ", count());
+  return 0;
+}
+// expect: 43 Dim 6 true 63
+//--- file: mode.kpp
+enum class Mode : u8
+{
+  { Off, Dim, Bright }
+  i32 watts() const { return i32(this) * 20; }
+};
+//--- file: lamp.kpp
+struct Lamp
+{
+  Mode mode = Mode::Dim;
+  Mode before = Mode::Off;
+  i16 lit = 3;
+  bool operator==(const Lamp&) const = default;
+};
+//--- file: use.kpp
+template<typename T>
+struct Held
+{
+  T first = T();
+  T second = T();
+  i32 bytes() const { return i32(sizeof(This)); }
+};
+i32 watts(const Lamp& lamp) { return lamp.mode.watts() + lamp.lit; }
+std::String describe(Mode mode) { return mode.str(); }
+i32 heldBytes() { return Held<Mode>().bytes() + i32(sizeof(Lamp)); }
+i32 count()
+{
+  i32 n = 0;
+  for (Mode m : Mode::values)
+    n += m.watts() + i32(sizeof(m));
+  return n;
+}
+//--- step: an underlying type of two bytes
+i32 main()
+{
+  Lamp lamp;
+  lamp.mode = Mode::Bright;
+  Lamp other = lamp;
+  std::println("", watts(lamp), " ", describe(Mode::Dim), " ", heldBytes(), " ", other == lamp, " ", count());
+  return 0;
+}
+// expect: 43 Dim 10 true 66
+//--- file: mode.kpp
+enum class Mode : u16
+{
+  { Off, Dim, Bright }
+  i32 watts() const { return i32(this) * 20; }
+};
+//--- file: lamp.kpp
+struct Lamp
+{
+  Mode mode = Mode::Dim;
+  Mode before = Mode::Off;
+  i16 lit = 3;
+  bool operator==(const Lamp&) const = default;
+};
+//--- file: use.kpp
+template<typename T>
+struct Held
+{
+  T first = T();
+  T second = T();
+  i32 bytes() const { return i32(sizeof(This)); }
+};
+i32 watts(const Lamp& lamp) { return lamp.mode.watts() + lamp.lit; }
+std::String describe(Mode mode) { return mode.str(); }
+i32 heldBytes() { return Held<Mode>().bytes() + i32(sizeof(Lamp)); }
+i32 count()
+{
+  i32 n = 0;
+  for (Mode m : Mode::values)
+    n += m.watts() + i32(sizeof(m));
+  return n;
+}
+//--- step: of eight, and a method more
+i32 main()
+{
+  Lamp lamp;
+  lamp.mode = Mode::Bright;
+  Lamp other = lamp;
+  std::println("", watts(lamp), " ", describe(Mode::Dim), " ", heldBytes(), " ", other == lamp, " ", count());
+  return 0;
+}
+// expect: 43 Dim 40 true 84
+//--- file: mode.kpp
+enum class Mode : i64
+{
+  { Off, Dim, Bright }
+  i32 watts() const { return i32(this) * 20; }
+  bool lit() const { return this != Off; }
+};
+//--- file: lamp.kpp
+struct Lamp
+{
+  Mode mode = Mode::Dim;
+  Mode before = Mode::Off;
+  i16 lit = 3;
+  bool operator==(const Lamp&) const = default;
+};
+//--- file: use.kpp
+template<typename T>
+struct Held
+{
+  T first = T();
+  T second = T();
+  i32 bytes() const { return i32(sizeof(This)); }
+};
+i32 watts(const Lamp& lamp) { return lamp.mode.watts() + lamp.lit; }
+std::String describe(Mode mode) { return mode.str(); }
+i32 heldBytes() { return Held<Mode>().bytes() + i32(sizeof(Lamp)); }
+i32 count()
+{
+  i32 n = 0;
+  for (Mode m : Mode::values)
+    n += m.watts() + i32(sizeof(m));
+  return n;
+}
+//--- step: of two again, and an enumerator more
+i32 main()
+{
+  Lamp lamp;
+  lamp.mode = Mode::Bright;
+  Lamp other = lamp;
+  std::println("", watts(lamp), " ", describe(Mode::Dim), " ", heldBytes(), " ", other == lamp, " ", count());
+  return 0;
+}
+// expect: 43 Dim 10 true 128
+//--- file: mode.kpp
+enum class Mode : u16
+{
+  { Off, Dim, Bright, Blinding }
+  i32 watts() const { return i32(this) * 20; }
+};
+//--- file: lamp.kpp
+struct Lamp
+{
+  Mode mode = Mode::Dim;
+  Mode before = Mode::Off;
+  i16 lit = 3;
+  bool operator==(const Lamp&) const = default;
+};
+//--- file: use.kpp
+template<typename T>
+struct Held
+{
+  T first = T();
+  T second = T();
+  i32 bytes() const { return i32(sizeof(This)); }
+};
+i32 watts(const Lamp& lamp) { return lamp.mode.watts() + lamp.lit; }
+std::String describe(Mode mode) { return mode.str(); }
+i32 heldBytes() { return Held<Mode>().bytes() + i32(sizeof(Lamp)); }
+i32 count()
+{
+  i32 n = 0;
+  for (Mode m : Mode::values)
+    n += m.watts() + i32(sizeof(m));
+  return n;
+}
+//--- step: as it was
+i32 main()
+{
+  Lamp lamp;
+  lamp.mode = Mode::Bright;
+  Lamp other = lamp;
+  std::println("", watts(lamp), " ", describe(Mode::Dim), " ", heldBytes(), " ", other == lamp, " ", count());
+  return 0;
+}
+// expect: 43 Dim 6 true 63
+//--- file: mode.kpp
+enum class Mode : u8
+{
+  { Off, Dim, Bright }
+  i32 watts() const { return i32(this) * 20; }
+};
+//--- file: lamp.kpp
+struct Lamp
+{
+  Mode mode = Mode::Dim;
+  Mode before = Mode::Off;
+  i16 lit = 3;
+  bool operator==(const Lamp&) const = default;
+};
+//--- file: use.kpp
+template<typename T>
+struct Held
+{
+  T first = T();
+  T second = T();
+  i32 bytes() const { return i32(sizeof(This)); }
+};
+i32 watts(const Lamp& lamp) { return lamp.mode.watts() + lamp.lit; }
+std::String describe(Mode mode) { return mode.str(); }
+i32 heldBytes() { return Held<Mode>().bytes() + i32(sizeof(Lamp)); }
+i32 count()
+{
+  i32 n = 0;
+  for (Mode m : Mode::values)
+    n += m.watts() + i32(sizeof(m));
+  return n;
+}

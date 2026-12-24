@@ -1109,6 +1109,7 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
   PreEvaluated pre;
   std::optional<GlobalClaim> claim; // (until it is defined, or failed)
   size_t inlinedBefore = inlinedNow.size();
+  const size_t layoutsBefore = layoutsNow.size();
   bool outermost = sharedDepth == 0 && globalsDefining == 0;
   // The evaluations of what its value names (preEvaluateNamed), for the definitions inside its own; those none took go.
   struct NamedScope
@@ -1242,6 +1243,16 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
     sh.finalGlobals.publish(key, answer);
   }
   claim.reset(); // defined (or failed): another emitter waiting for it goes on
+  // The layouts that the evaluation of constant data measured are in its own record. They are no uses by the function that happened to name it
+  // first, which the threads' timing says: `i32 first() { P p = ONE; ... }` with a `thread_local P ONE = &OBJECT;` kept Poly<u8>, OBJECT's class
+  // before an edit elsewhere made it Poly<u16>, and with it Poly<u8>'s functions, that nothing names any more (--verify-incremental: "what it
+  // wrote differs"; found 2026-12-23 by the generated programs polymorphic-threadlocal-*).
+  if (layoutsNow.size() > layoutsBefore)
+  {
+    auto lock = sharedLock();
+    if (sh.constantGlobals.count(name))
+      layoutsNow.resize(layoutsBefore);
+  }
   if (!pre.used && !pre.captured && inlinedNow.size() > inlinedBefore && (pre.value || pre.evaluated))
     inlinedNow.resize(inlinedBefore); // (another emitter defined it meanwhile: nothing of it is this function's)
   globalCache.emplace(std::pair<Decl*, const Ty*>{v, classTy}, name);
@@ -1634,6 +1645,16 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
            (init == "zeroinitializer" ? zeroImage(st, at) : init) + ", comdat" + aligned + debugGlobal(name, def, t) + "\n";
   if (constructed)
   {
+    if (!classTy && !isStaticLocal(v))
+    {
+      std::vector<VariableDecl*> built;
+      considerStartupGlobal(v, built);
+      if (built.empty())
+      {
+        auto lock = sharedLock();
+        sh.builtOnDemand[name] = v;
+      }
+    }
     Restore<std::optional<Shared::Startup>> startupRestore(startupAt);
     bool first = builtFirst && !threadLocal && !startupAt;
     if (first)

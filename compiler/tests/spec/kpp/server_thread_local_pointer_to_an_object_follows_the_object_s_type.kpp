@@ -1,0 +1,170 @@
+// spec: A thread-local pointer to an object of a class template's instance follows the alias that gives the instance its argument: the object, its class's virtual functions and the pointer's value are the new instance's, and the old one's go. Until 2026-12-30 such an edit was a build from scratch
+// steps: incremental
+//--- step: u8
+i32 main()
+{
+  std::println("", first(), " ", second(), " ", i32(sizeof(X)));
+  return 0;
+}
+// expect: 2 4 1
+//--- file: types.kpp
+using X = u8;
+//--- file: base.kpp
+class Base
+{
+public:
+  virtual i32 ask() const { return 1; }
+  virtual ~Base() {}
+};
+template<typename T>
+class Poly : public Base
+{
+public:
+  i32 ask() const override { return i32(sizeof(T)) * 2; }
+};
+Poly<X> OBJECT;
+//--- file: data.kpp
+thread_local const Base* ONE = &OBJECT;
+//--- file: first.kpp
+i32 first()
+{
+  const Base* p = ONE;
+  return p->ask();
+}
+//--- file: second.kpp
+i32 second()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+  {
+    const Base* p = ONE;
+    sum += p->ask();
+  }
+  return sum;
+}
+//--- step: u16
+i32 main()
+{
+  std::println("", first(), " ", second(), " ", i32(sizeof(X)));
+  return 0;
+}
+// expect: 4 8 2
+//--- file: types.kpp
+using X = u16;
+//--- file: base.kpp
+class Base
+{
+public:
+  virtual i32 ask() const { return 1; }
+  virtual ~Base() {}
+};
+template<typename T>
+class Poly : public Base
+{
+public:
+  i32 ask() const override { return i32(sizeof(T)) * 2; }
+};
+Poly<X> OBJECT;
+//--- file: data.kpp
+thread_local const Base* ONE = &OBJECT;
+//--- file: first.kpp
+i32 first()
+{
+  const Base* p = ONE;
+  return p->ask();
+}
+//--- file: second.kpp
+i32 second()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+  {
+    const Base* p = ONE;
+    sum += p->ask();
+  }
+  return sum;
+}
+//--- step: i64
+i32 main()
+{
+  std::println("", first(), " ", second(), " ", i32(sizeof(X)));
+  return 0;
+}
+// expect: 16 32 8
+//--- file: types.kpp
+using X = i64;
+//--- file: base.kpp
+class Base
+{
+public:
+  virtual i32 ask() const { return 1; }
+  virtual ~Base() {}
+};
+template<typename T>
+class Poly : public Base
+{
+public:
+  i32 ask() const override { return i32(sizeof(T)) * 2; }
+};
+Poly<X> OBJECT;
+//--- file: data.kpp
+thread_local const Base* ONE = &OBJECT;
+//--- file: first.kpp
+i32 first()
+{
+  const Base* p = ONE;
+  return p->ask();
+}
+//--- file: second.kpp
+i32 second()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+  {
+    const Base* p = ONE;
+    sum += p->ask();
+  }
+  return sum;
+}
+//--- step: u8 again
+i32 main()
+{
+  std::println("", first(), " ", second(), " ", i32(sizeof(X)));
+  return 0;
+}
+// expect: 2 4 1
+//--- file: types.kpp
+using X = u8;
+//--- file: base.kpp
+class Base
+{
+public:
+  virtual i32 ask() const { return 1; }
+  virtual ~Base() {}
+};
+template<typename T>
+class Poly : public Base
+{
+public:
+  i32 ask() const override { return i32(sizeof(T)) * 2; }
+};
+Poly<X> OBJECT;
+//--- file: data.kpp
+thread_local const Base* ONE = &OBJECT;
+//--- file: first.kpp
+i32 first()
+{
+  const Base* p = ONE;
+  return p->ask();
+}
+//--- file: second.kpp
+i32 second()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+  {
+    const Base* p = ONE;
+    sum += p->ask();
+  }
+  return sum;
+}

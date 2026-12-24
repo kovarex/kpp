@@ -1,0 +1,432 @@
+// spec: A function whose parameter's type another file changes (an alias's, or an explicit type put in for it) has another name in the code: a compile server's build emits it again under that name, with what calls it and the constant data that holds its address. Until 2026-12-30 such a build generated all of the program's code again
+// steps: incremental
+//--- step: the type of two bytes
+i32 main()
+{
+  std::println("", worked(), " ", counts(), " ", asked(), " ", i32(sizeof(Level)));
+  return 0;
+}
+// expect: 14 7041 3 2
+//--- file: held.kpp
+using Handler = i32 (*)(Level);
+Handler handler = &counted;
+template<auto F>
+i32 through(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += F(Level(n));
+  return sum;
+}
+class Asked
+{
+public:
+  virtual i32 ask(i32 n) const { return i32(sizeof(Level)) + n; }
+  virtual ~Asked() {}
+};
+//--- file: level.kpp
+using Level = i16;
+//--- file: used.kpp
+i32 worked()
+{
+  Worker worker = Worker(Level(3));
+  return worker.work(Level(4));
+}
+i32 counts()
+{
+  i32 first = handler(Level(1));
+  i32 second = through<&counted>(2);
+  return first * 1000 + second;
+}
+i32 asked()
+{
+  Asked one;
+  const Asked& any = one;
+  return any.ask(1);
+}
+//--- file: worker.kpp
+struct Worker
+{
+  i32 done = 0;
+  Worker(Level level)
+  {
+    for (i32 i = 0; i < 2; ++i)
+      this.done += i32(level);
+  }
+  i32 work(Level level);
+};
+i32 Worker::work(Level level)
+{
+  i32 sum = this.done;
+  for (i32 i = 0; i < 2; ++i)
+    sum += i32(level);
+  return sum;
+}
+i32 counted(Level level)
+{
+  static i32 calls = 0;
+  struct Step
+  {
+    i32 by = 1;
+    i32 over(i32 n) const
+    {
+      i32 sum = this.by;
+      for (i32 i = 0; i < n; ++i)
+        sum += n;
+      return sum;
+    }
+  };
+  auto twice = [](i32 n)
+  {
+    i32 sum = 0;
+    for (i32 i = 0; i < 2; ++i)
+      sum += n;
+    return sum;
+  };
+  calls += twice(i32(level)) + Step().over(2);
+  return calls;
+}
+//--- step: eight bytes
+i32 main()
+{
+  std::println("", worked(), " ", counts(), " ", asked(), " ", i32(sizeof(Level)));
+  return 0;
+}
+// expect: 14 7041 9 8
+//--- file: held.kpp
+using Handler = i32 (*)(Level);
+Handler handler = &counted;
+template<auto F>
+i32 through(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += F(Level(n));
+  return sum;
+}
+class Asked
+{
+public:
+  virtual i32 ask(i32 n) const { return i32(sizeof(Level)) + n; }
+  virtual ~Asked() {}
+};
+//--- file: level.kpp
+using Level = i64;
+//--- file: used.kpp
+i32 worked()
+{
+  Worker worker = Worker(Level(3));
+  return worker.work(Level(4));
+}
+i32 counts()
+{
+  i32 first = handler(Level(1));
+  i32 second = through<&counted>(2);
+  return first * 1000 + second;
+}
+i32 asked()
+{
+  Asked one;
+  const Asked& any = one;
+  return any.ask(1);
+}
+//--- file: worker.kpp
+struct Worker
+{
+  i32 done = 0;
+  Worker(Level level)
+  {
+    for (i32 i = 0; i < 2; ++i)
+      this.done += i32(level);
+  }
+  i32 work(Level level);
+};
+i32 Worker::work(Level level)
+{
+  i32 sum = this.done;
+  for (i32 i = 0; i < 2; ++i)
+    sum += i32(level);
+  return sum;
+}
+i32 counted(Level level)
+{
+  static i32 calls = 0;
+  struct Step
+  {
+    i32 by = 1;
+    i32 over(i32 n) const
+    {
+      i32 sum = this.by;
+      for (i32 i = 0; i < n; ++i)
+        sum += n;
+      return sum;
+    }
+  };
+  auto twice = [](i32 n)
+  {
+    i32 sum = 0;
+    for (i32 i = 0; i < 2; ++i)
+      sum += n;
+    return sum;
+  };
+  calls += twice(i32(level)) + Step().over(2);
+  return calls;
+}
+//--- step: an explicit type
+i32 main()
+{
+  std::println("", worked(), " ", counts(), " ", asked(), " ", i32(sizeof(Level)));
+  return 0;
+}
+// expect: 14 7041 2 1
+//--- file: held.kpp
+using Handler = i32 (*)(Level);
+Handler handler = &counted;
+template<auto F>
+i32 through(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += F(Level(n));
+  return sum;
+}
+class Asked
+{
+public:
+  virtual i32 ask(i32 n) const { return i32(sizeof(Level)) + n; }
+  virtual ~Asked() {}
+};
+//--- file: level.kpp
+using Level = explicit u8;
+//--- file: used.kpp
+i32 worked()
+{
+  Worker worker = Worker(Level(3));
+  return worker.work(Level(4));
+}
+i32 counts()
+{
+  i32 first = handler(Level(1));
+  i32 second = through<&counted>(2);
+  return first * 1000 + second;
+}
+i32 asked()
+{
+  Asked one;
+  const Asked& any = one;
+  return any.ask(1);
+}
+//--- file: worker.kpp
+struct Worker
+{
+  i32 done = 0;
+  Worker(Level level)
+  {
+    for (i32 i = 0; i < 2; ++i)
+      this.done += i32(level);
+  }
+  i32 work(Level level);
+};
+i32 Worker::work(Level level)
+{
+  i32 sum = this.done;
+  for (i32 i = 0; i < 2; ++i)
+    sum += i32(level);
+  return sum;
+}
+i32 counted(Level level)
+{
+  static i32 calls = 0;
+  struct Step
+  {
+    i32 by = 1;
+    i32 over(i32 n) const
+    {
+      i32 sum = this.by;
+      for (i32 i = 0; i < n; ++i)
+        sum += n;
+      return sum;
+    }
+  };
+  auto twice = [](i32 n)
+  {
+    i32 sum = 0;
+    for (i32 i = 0; i < 2; ++i)
+      sum += n;
+    return sum;
+  };
+  calls += twice(i32(level)) + Step().over(2);
+  return calls;
+}
+//--- step: eight bytes again, and a body edited with it
+i32 main()
+{
+  std::println("", worked(), " ", counts(), " ", asked(), " ", i32(sizeof(Level)));
+  return 0;
+}
+// expect: 18 7041 9 8
+//--- file: held.kpp
+using Handler = i32 (*)(Level);
+Handler handler = &counted;
+template<auto F>
+i32 through(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += F(Level(n));
+  return sum;
+}
+class Asked
+{
+public:
+  virtual i32 ask(i32 n) const { return i32(sizeof(Level)) + n; }
+  virtual ~Asked() {}
+};
+//--- file: level.kpp
+using Level = i64;
+//--- file: used.kpp
+i32 worked()
+{
+  Worker worker = Worker(Level(3));
+  return worker.work(Level(4));
+}
+i32 counts()
+{
+  i32 first = handler(Level(1));
+  i32 second = through<&counted>(2);
+  return first * 1000 + second;
+}
+i32 asked()
+{
+  Asked one;
+  const Asked& any = one;
+  return any.ask(1);
+}
+//--- file: worker.kpp
+struct Worker
+{
+  i32 done = 0;
+  Worker(Level level)
+  {
+    for (i32 i = 0; i < 2; ++i)
+      this.done += i32(level);
+  }
+  i32 work(Level level);
+};
+i32 Worker::work(Level level)
+{
+  i32 sum = this.done;
+  for (i32 i = 0; i < 3; ++i)
+    sum += i32(level);
+  return sum;
+}
+i32 counted(Level level)
+{
+  static i32 calls = 0;
+  struct Step
+  {
+    i32 by = 1;
+    i32 over(i32 n) const
+    {
+      i32 sum = this.by;
+      for (i32 i = 0; i < n; ++i)
+        sum += n;
+      return sum;
+    }
+  };
+  auto twice = [](i32 n)
+  {
+    i32 sum = 0;
+    for (i32 i = 0; i < 2; ++i)
+      sum += n;
+    return sum;
+  };
+  calls += twice(i32(level)) + Step().over(2);
+  return calls;
+}
+//--- step: two bytes again
+i32 main()
+{
+  std::println("", worked(), " ", counts(), " ", asked(), " ", i32(sizeof(Level)));
+  return 0;
+}
+// expect: 18 7041 3 2
+//--- file: held.kpp
+using Handler = i32 (*)(Level);
+Handler handler = &counted;
+template<auto F>
+i32 through(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += F(Level(n));
+  return sum;
+}
+class Asked
+{
+public:
+  virtual i32 ask(i32 n) const { return i32(sizeof(Level)) + n; }
+  virtual ~Asked() {}
+};
+//--- file: level.kpp
+using Level = i16;
+//--- file: used.kpp
+i32 worked()
+{
+  Worker worker = Worker(Level(3));
+  return worker.work(Level(4));
+}
+i32 counts()
+{
+  i32 first = handler(Level(1));
+  i32 second = through<&counted>(2);
+  return first * 1000 + second;
+}
+i32 asked()
+{
+  Asked one;
+  const Asked& any = one;
+  return any.ask(1);
+}
+//--- file: worker.kpp
+struct Worker
+{
+  i32 done = 0;
+  Worker(Level level)
+  {
+    for (i32 i = 0; i < 2; ++i)
+      this.done += i32(level);
+  }
+  i32 work(Level level);
+};
+i32 Worker::work(Level level)
+{
+  i32 sum = this.done;
+  for (i32 i = 0; i < 3; ++i)
+    sum += i32(level);
+  return sum;
+}
+i32 counted(Level level)
+{
+  static i32 calls = 0;
+  struct Step
+  {
+    i32 by = 1;
+    i32 over(i32 n) const
+    {
+      i32 sum = this.by;
+      for (i32 i = 0; i < n; ++i)
+        sum += n;
+      return sum;
+    }
+  };
+  auto twice = [](i32 n)
+  {
+    i32 sum = 0;
+    for (i32 i = 0; i < 2; ++i)
+      sum += n;
+    return sum;
+  };
+  calls += twice(i32(level)) + Step().over(2);
+  return calls;
+}

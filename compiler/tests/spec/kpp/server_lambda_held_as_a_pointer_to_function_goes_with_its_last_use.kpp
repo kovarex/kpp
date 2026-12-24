@@ -1,0 +1,207 @@
+// spec: The pointer to function of a captureless lambda that a static member of a class template or a variable template holds goes with the last code that names the member, and the lambda's own code with it. Until 2026-12-30 the member went and both functions stayed in the program, which nothing called (--verify-incremental: "what it wrote differs").
+// steps: incremental
+//--- step: all are used
+i32 main()
+{
+  std::println("", first(), " ", second(), " ", third());
+  return 0;
+}
+// expect: 3 13 108
+//--- file: held.kpp
+using P = i32 (*)(i32);
+template<typename T>
+struct Kept
+{
+  static inline P CALL = +[](i32 x) { return x + i32(sizeof(T)); };
+  static inline P TABLE[2] = {+[](i32 x) { return x * i32(sizeof(T)); }, +[](i32 x) { return x - i32(sizeof(T)); }};
+};
+template<typename T>
+constexpr P CHOSEN = +[](i32 x) { return x * 100 + i32(sizeof(T)); };
+//--- file: first.kpp
+i32 first()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += Kept<u8>::CALL(i);
+  return sum;
+}
+//--- file: second.kpp
+i32 second()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += Kept<u16>::TABLE[i](5);
+  return sum;
+}
+//--- file: third.kpp
+i32 third()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += (CHOSEN<u32>)(i);
+  return sum;
+}
+//--- step: the first no more
+i32 main()
+{
+  std::println("", first(), " ", second(), " ", third());
+  return 0;
+}
+// expect: 1 13 108
+//--- file: held.kpp
+using P = i32 (*)(i32);
+template<typename T>
+struct Kept
+{
+  static inline P CALL = +[](i32 x) { return x + i32(sizeof(T)); };
+  static inline P TABLE[2] = {+[](i32 x) { return x * i32(sizeof(T)); }, +[](i32 x) { return x - i32(sizeof(T)); }};
+};
+template<typename T>
+constexpr P CHOSEN = +[](i32 x) { return x * 100 + i32(sizeof(T)); };
+//--- file: first.kpp
+i32 first()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: second.kpp
+i32 second()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += Kept<u16>::TABLE[i](5);
+  return sum;
+}
+//--- file: third.kpp
+i32 third()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += (CHOSEN<u32>)(i);
+  return sum;
+}
+//--- step: nor the others
+i32 main()
+{
+  std::println("", first(), " ", second(), " ", third());
+  return 0;
+}
+// expect: 1 2 3
+//--- file: held.kpp
+using P = i32 (*)(i32);
+template<typename T>
+struct Kept
+{
+  static inline P CALL = +[](i32 x) { return x + i32(sizeof(T)); };
+  static inline P TABLE[2] = {+[](i32 x) { return x * i32(sizeof(T)); }, +[](i32 x) { return x - i32(sizeof(T)); }};
+};
+template<typename T>
+constexpr P CHOSEN = +[](i32 x) { return x * 100 + i32(sizeof(T)); };
+//--- file: first.kpp
+i32 first()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += i;
+  return sum;
+}
+//--- file: second.kpp
+i32 second()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += i * 2;
+  return sum;
+}
+//--- file: third.kpp
+i32 third()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += i * 3;
+  return sum;
+}
+//--- step: all again, for other types
+i32 main()
+{
+  std::println("", first(), " ", second(), " ", third());
+  return 0;
+}
+// expect: 9 9 104
+//--- file: held.kpp
+using P = i32 (*)(i32);
+template<typename T>
+struct Kept
+{
+  static inline P CALL = +[](i32 x) { return x + i32(sizeof(T)); };
+  static inline P TABLE[2] = {+[](i32 x) { return x * i32(sizeof(T)); }, +[](i32 x) { return x - i32(sizeof(T)); }};
+};
+template<typename T>
+constexpr P CHOSEN = +[](i32 x) { return x * 100 + i32(sizeof(T)); };
+//--- file: first.kpp
+i32 first()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += Kept<u32>::CALL(i);
+  return sum;
+}
+//--- file: second.kpp
+i32 second()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += Kept<u8>::TABLE[i](5);
+  return sum;
+}
+//--- file: third.kpp
+i32 third()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += (CHOSEN<u16>)(i);
+  return sum;
+}
+//--- step: as it was
+i32 main()
+{
+  std::println("", first(), " ", second(), " ", third());
+  return 0;
+}
+// expect: 3 13 108
+//--- file: held.kpp
+using P = i32 (*)(i32);
+template<typename T>
+struct Kept
+{
+  static inline P CALL = +[](i32 x) { return x + i32(sizeof(T)); };
+  static inline P TABLE[2] = {+[](i32 x) { return x * i32(sizeof(T)); }, +[](i32 x) { return x - i32(sizeof(T)); }};
+};
+template<typename T>
+constexpr P CHOSEN = +[](i32 x) { return x * 100 + i32(sizeof(T)); };
+//--- file: first.kpp
+i32 first()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += Kept<u8>::CALL(i);
+  return sum;
+}
+//--- file: second.kpp
+i32 second()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += Kept<u16>::TABLE[i](5);
+  return sum;
+}
+//--- file: third.kpp
+i32 third()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += (CHOSEN<u32>)(i);
+  return sum;
+}

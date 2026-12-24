@@ -1,0 +1,267 @@
+// spec: A data member whose declared type reads a changed constant or alias, `i32 places[PLACES]` or `Weight weight`, is typed again, and the classes that hold it, or derive from its class, are laid out again. Until 2026-12-30 a compile server's build read the whole program again
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  Shelf shelf;
+  shelf.last = 7;
+  std::println("", filled(shelf), " ", lastOf(shelf), " ", i32(sizeof(Shelf)), " ", inside(), " ", Crate().weight());
+  return 0;
+}
+// expect: 5 7 12 19 9
+//--- file: what.kpp
+constexpr i32 PLACES = 2;
+using Weight = i16;
+//--- file: shelf.kpp
+struct Shelf
+{
+  i32 places[PLACES] = {};
+  Weight weight = 3;
+  i8 last = 1;
+};
+struct Room
+{
+  Shelf shelf;
+  i32 doors = 2;
+};
+class Box
+{
+public:
+  virtual i32 weight() const { return i32(this.own) + i32(sizeof(this.own)); }
+  virtual ~Box() {}
+  Weight own = 4;
+};
+class Crate : public Box
+{
+public:
+  i32 nails = 5;
+  i32 weight() const override { return this.nails + i32(this.own); }
+};
+//--- file: use.kpp
+i32 filled(const Shelf& shelf)
+{
+  i32 n = 0;
+  for (i32 place : shelf.places)
+    n += place + 1;
+  return n + i32(shelf.weight);
+}
+i32 lastOf(const Shelf& shelf) { return shelf.last; }
+i32 inside()
+{
+  Room room;
+  std::Vector<Room> rooms;
+  rooms.push_back(room);
+  return rooms[0].doors + rooms[0].shelf.last + i32(sizeof(Room));
+}
+//--- step: more places
+i32 main()
+{
+  Shelf shelf;
+  shelf.last = 7;
+  std::println("", filled(shelf), " ", lastOf(shelf), " ", i32(sizeof(Shelf)), " ", inside(), " ", Crate().weight());
+  return 0;
+}
+// expect: 8 7 24 31 9
+//--- file: what.kpp
+constexpr i32 PLACES = 5;
+using Weight = i16;
+//--- file: shelf.kpp
+struct Shelf
+{
+  i32 places[PLACES] = {};
+  Weight weight = 3;
+  i8 last = 1;
+};
+struct Room
+{
+  Shelf shelf;
+  i32 doors = 2;
+};
+class Box
+{
+public:
+  virtual i32 weight() const { return i32(this.own) + i32(sizeof(this.own)); }
+  virtual ~Box() {}
+  Weight own = 4;
+};
+class Crate : public Box
+{
+public:
+  i32 nails = 5;
+  i32 weight() const override { return this.nails + i32(this.own); }
+};
+//--- file: use.kpp
+i32 filled(const Shelf& shelf)
+{
+  i32 n = 0;
+  for (i32 place : shelf.places)
+    n += place + 1;
+  return n + i32(shelf.weight);
+}
+i32 lastOf(const Shelf& shelf) { return shelf.last; }
+i32 inside()
+{
+  Room room;
+  std::Vector<Room> rooms;
+  rooms.push_back(room);
+  return rooms[0].doors + rooms[0].shelf.last + i32(sizeof(Room));
+}
+//--- step: another type
+i32 main()
+{
+  Shelf shelf;
+  shelf.last = 7;
+  std::println("", filled(shelf), " ", lastOf(shelf), " ", i32(sizeof(Shelf)), " ", inside(), " ", Crate().weight());
+  return 0;
+}
+// expect: 8 7 40 51 9
+//--- file: what.kpp
+constexpr i32 PLACES = 5;
+using Weight = i64;
+//--- file: shelf.kpp
+struct Shelf
+{
+  i32 places[PLACES] = {};
+  Weight weight = 3;
+  i8 last = 1;
+};
+struct Room
+{
+  Shelf shelf;
+  i32 doors = 2;
+};
+class Box
+{
+public:
+  virtual i32 weight() const { return i32(this.own) + i32(sizeof(this.own)); }
+  virtual ~Box() {}
+  Weight own = 4;
+};
+class Crate : public Box
+{
+public:
+  i32 nails = 5;
+  i32 weight() const override { return this.nails + i32(this.own); }
+};
+//--- file: use.kpp
+i32 filled(const Shelf& shelf)
+{
+  i32 n = 0;
+  for (i32 place : shelf.places)
+    n += place + 1;
+  return n + i32(shelf.weight);
+}
+i32 lastOf(const Shelf& shelf) { return shelf.last; }
+i32 inside()
+{
+  Room room;
+  std::Vector<Room> rooms;
+  rooms.push_back(room);
+  return rooms[0].doors + rooms[0].shelf.last + i32(sizeof(Room));
+}
+//--- step: fewer places
+i32 main()
+{
+  Shelf shelf;
+  shelf.last = 7;
+  std::println("", filled(shelf), " ", lastOf(shelf), " ", i32(sizeof(Shelf)), " ", inside(), " ", Crate().weight());
+  return 0;
+}
+// expect: 6 7 32 43 9
+//--- file: what.kpp
+constexpr i32 PLACES = 3;
+using Weight = i64;
+//--- file: shelf.kpp
+struct Shelf
+{
+  i32 places[PLACES] = {};
+  Weight weight = 3;
+  i8 last = 1;
+};
+struct Room
+{
+  Shelf shelf;
+  i32 doors = 2;
+};
+class Box
+{
+public:
+  virtual i32 weight() const { return i32(this.own) + i32(sizeof(this.own)); }
+  virtual ~Box() {}
+  Weight own = 4;
+};
+class Crate : public Box
+{
+public:
+  i32 nails = 5;
+  i32 weight() const override { return this.nails + i32(this.own); }
+};
+//--- file: use.kpp
+i32 filled(const Shelf& shelf)
+{
+  i32 n = 0;
+  for (i32 place : shelf.places)
+    n += place + 1;
+  return n + i32(shelf.weight);
+}
+i32 lastOf(const Shelf& shelf) { return shelf.last; }
+i32 inside()
+{
+  Room room;
+  std::Vector<Room> rooms;
+  rooms.push_back(room);
+  return rooms[0].doors + rooms[0].shelf.last + i32(sizeof(Room));
+}
+//--- step: as it was
+i32 main()
+{
+  Shelf shelf;
+  shelf.last = 7;
+  std::println("", filled(shelf), " ", lastOf(shelf), " ", i32(sizeof(Shelf)), " ", inside(), " ", Crate().weight());
+  return 0;
+}
+// expect: 5 7 12 19 9
+//--- file: what.kpp
+constexpr i32 PLACES = 2;
+using Weight = i16;
+//--- file: shelf.kpp
+struct Shelf
+{
+  i32 places[PLACES] = {};
+  Weight weight = 3;
+  i8 last = 1;
+};
+struct Room
+{
+  Shelf shelf;
+  i32 doors = 2;
+};
+class Box
+{
+public:
+  virtual i32 weight() const { return i32(this.own) + i32(sizeof(this.own)); }
+  virtual ~Box() {}
+  Weight own = 4;
+};
+class Crate : public Box
+{
+public:
+  i32 nails = 5;
+  i32 weight() const override { return this.nails + i32(this.own); }
+};
+//--- file: use.kpp
+i32 filled(const Shelf& shelf)
+{
+  i32 n = 0;
+  for (i32 place : shelf.places)
+    n += place + 1;
+  return n + i32(shelf.weight);
+}
+i32 lastOf(const Shelf& shelf) { return shelf.last; }
+i32 inside()
+{
+  Room room;
+  std::Vector<Room> rooms;
+  rooms.push_back(room);
+  return rooms[0].doors + rooms[0].shelf.last + i32(sizeof(Room));
+}

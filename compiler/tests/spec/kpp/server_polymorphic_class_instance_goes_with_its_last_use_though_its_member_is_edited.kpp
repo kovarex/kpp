@@ -1,0 +1,288 @@
+// spec: An instance of a class template with virtual functions goes with its last use also where the same edit changes one of its member functions. Its tables name the function, which was emitted again for them alone, and the function's new code uses the class: until 2026-12-30 that kept both, with the destructor and what the function calls, in the program (--verify-incremental: "what it wrote differs").
+// steps: incremental
+//--- step: three instances
+i32 main()
+{
+  std::println("", local(), " ", kept(), " ", held());
+  return 0;
+}
+// expect: 4 6 18
+//--- file: poly.kpp
+class Base
+{
+public:
+  virtual i32 ask() const { return 1; }
+  virtual ~Base() {}
+};
+template<typename T>
+class Poly : public Base
+{
+public:
+  T value = T(1);
+  i32 size() const { return i32(sizeof(T)) + i32(this.value); }
+  i32 ask() const override
+  {
+    std::UniquePtr<Poly<T>> copy = std::makeUnique<Poly<T>>();
+    return copy->size() * 2;
+  }
+};
+//--- file: held.kpp
+struct Holder
+{
+  Poly<i64> item;
+};
+i32 held()
+{
+  Holder holder;
+  const Base& base = holder.item;
+  return base.ask();
+}
+//--- file: kept.kpp
+i32 kept()
+{
+  static Poly<u16> item;
+  const Base& base = item;
+  return base.ask();
+}
+//--- file: local.kpp
+i32 local()
+{
+  Poly<u8> item;
+  const Base& base = item;
+  return base.ask();
+}
+//--- step: the first is another, and their function is edited
+i32 main()
+{
+  std::println("", local(), " ", kept(), " ", held());
+  return 0;
+}
+// expect: 6 9 27
+//--- file: poly.kpp
+class Base
+{
+public:
+  virtual i32 ask() const { return 1; }
+  virtual ~Base() {}
+};
+template<typename T>
+class Poly : public Base
+{
+public:
+  T value = T(1);
+  i32 size() const { return i32(sizeof(T)) + i32(this.value); }
+  i32 ask() const override
+  {
+    std::UniquePtr<Poly<T>> copy = std::makeUnique<Poly<T>>();
+    return copy->size() * 3;
+  }
+};
+//--- file: held.kpp
+struct Holder
+{
+  Poly<i64> item;
+};
+i32 held()
+{
+  Holder holder;
+  const Base& base = holder.item;
+  return base.ask();
+}
+//--- file: kept.kpp
+i32 kept()
+{
+  static Poly<u16> item;
+  const Base& base = item;
+  return base.ask();
+}
+//--- file: local.kpp
+i32 local()
+{
+  Poly<i8> item;
+  const Base& base = item;
+  return base.ask();
+}
+//--- step: the function alone
+i32 main()
+{
+  std::println("", local(), " ", kept(), " ", held());
+  return 0;
+}
+// expect: 8 12 36
+//--- file: poly.kpp
+class Base
+{
+public:
+  virtual i32 ask() const { return 1; }
+  virtual ~Base() {}
+};
+template<typename T>
+class Poly : public Base
+{
+public:
+  T value = T(1);
+  i32 size() const { return i32(sizeof(T)) + i32(this.value); }
+  i32 ask() const override
+  {
+    std::UniquePtr<Poly<T>> copy = std::makeUnique<Poly<T>>();
+    return copy->size() * 4;
+  }
+};
+//--- file: held.kpp
+struct Holder
+{
+  Poly<i64> item;
+};
+i32 held()
+{
+  Holder holder;
+  const Base& base = holder.item;
+  return base.ask();
+}
+//--- file: kept.kpp
+i32 kept()
+{
+  static Poly<u16> item;
+  const Base& base = item;
+  return base.ask();
+}
+//--- file: local.kpp
+i32 local()
+{
+  Poly<i8> item;
+  const Base& base = item;
+  return base.ask();
+}
+//--- step: the first two are not used, and the function
+i32 main()
+{
+  std::println("", local(), " ", kept(), " ", held());
+  return 0;
+}
+// expect: 7 8 45
+//--- file: poly.kpp
+class Base
+{
+public:
+  virtual i32 ask() const { return 1; }
+  virtual ~Base() {}
+};
+template<typename T>
+class Poly : public Base
+{
+public:
+  T value = T(1);
+  i32 size() const { return i32(sizeof(T)) + i32(this.value); }
+  i32 ask() const override
+  {
+    std::UniquePtr<Poly<T>> copy = std::makeUnique<Poly<T>>();
+    return copy->size() * 5;
+  }
+};
+//--- file: held.kpp
+struct Holder
+{
+  Poly<i64> item;
+};
+i32 held()
+{
+  Holder holder;
+  const Base& base = holder.item;
+  return base.ask();
+}
+//--- file: kept.kpp
+i32 kept() { return 8; }
+//--- file: local.kpp
+i32 local() { return 7; }
+//--- step: a member of another, and the function
+i32 main()
+{
+  std::println("", local(), " ", kept(), " ", held());
+  return 0;
+}
+// expect: 7 8 18
+//--- file: poly.kpp
+class Base
+{
+public:
+  virtual i32 ask() const { return 1; }
+  virtual ~Base() {}
+};
+template<typename T>
+class Poly : public Base
+{
+public:
+  T value = T(1);
+  i32 size() const { return i32(sizeof(T)) + i32(this.value); }
+  i32 ask() const override
+  {
+    std::UniquePtr<Poly<T>> copy = std::makeUnique<Poly<T>>();
+    return copy->size() * 6;
+  }
+};
+//--- file: held.kpp
+struct Holder
+{
+  Poly<u16> item;
+};
+i32 held()
+{
+  Holder holder;
+  const Base& base = holder.item;
+  return base.ask();
+}
+//--- file: kept.kpp
+i32 kept() { return 8; }
+//--- file: local.kpp
+i32 local() { return 7; }
+//--- step: as it was
+i32 main()
+{
+  std::println("", local(), " ", kept(), " ", held());
+  return 0;
+}
+// expect: 4 6 18
+//--- file: poly.kpp
+class Base
+{
+public:
+  virtual i32 ask() const { return 1; }
+  virtual ~Base() {}
+};
+template<typename T>
+class Poly : public Base
+{
+public:
+  T value = T(1);
+  i32 size() const { return i32(sizeof(T)) + i32(this.value); }
+  i32 ask() const override
+  {
+    std::UniquePtr<Poly<T>> copy = std::makeUnique<Poly<T>>();
+    return copy->size() * 2;
+  }
+};
+//--- file: held.kpp
+struct Holder
+{
+  Poly<i64> item;
+};
+i32 held()
+{
+  Holder holder;
+  const Base& base = holder.item;
+  return base.ask();
+}
+//--- file: kept.kpp
+i32 kept()
+{
+  static Poly<u16> item;
+  const Base& base = item;
+  return base.ask();
+}
+//--- file: local.kpp
+i32 local()
+{
+  Poly<u8> item;
+  const Base& base = item;
+  return base.ask();
+}

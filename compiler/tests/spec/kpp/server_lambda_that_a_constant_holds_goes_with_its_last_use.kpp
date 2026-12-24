@@ -1,0 +1,199 @@
+// spec: A lambda that a constant holds, `static constexpr auto SCALE = [](i32 x) { ... };`, goes with the last use of the constant, the constant with it, and comes back with the next: in a class template, a class and at the top level. So does a thread's variable. Until 2026-12-30 a compile server's build kept them (--verify-incremental: "what it wrote differs")
+// steps: incremental
+//--- step: all are used
+i32 main()
+{
+  std::println("", used(4));
+  return 0;
+}
+// expect: 40
+//--- file: held.kpp
+template<typename T>
+struct Table
+{
+  static constexpr auto SCALE = [](i32 x) { return x * 3 + i32(sizeof(T)); };
+};
+struct Plain
+{
+  static constexpr auto HALF = [](i32 x) { return x / 2; };
+};
+constexpr auto TWICE = [](i32 x) { return x * 2; };
+i32 start() { return 5; }
+thread_local i32 counter = start();
+//--- file: used.kpp
+i32 used(i32 x)
+{
+  i32 sum = x;
+  sum += Table<i64>::SCALE(x);
+  sum += Plain::HALF(x);
+  sum += TWICE(x);
+  sum += ++counter;
+  return sum;
+}
+//--- step: none is
+i32 main()
+{
+  std::println("", used(4));
+  return 0;
+}
+// expect: 4
+//--- file: held.kpp
+template<typename T>
+struct Table
+{
+  static constexpr auto SCALE = [](i32 x) { return x * 3 + i32(sizeof(T)); };
+};
+struct Plain
+{
+  static constexpr auto HALF = [](i32 x) { return x / 2; };
+};
+constexpr auto TWICE = [](i32 x) { return x * 2; };
+i32 start() { return 5; }
+thread_local i32 counter = start();
+//--- file: used.kpp
+i32 used(i32 x)
+{
+  i32 sum = x;
+  return sum;
+}
+//--- step: all are again
+i32 main()
+{
+  std::println("", used(4));
+  return 0;
+}
+// expect: 40
+//--- file: held.kpp
+template<typename T>
+struct Table
+{
+  static constexpr auto SCALE = [](i32 x) { return x * 3 + i32(sizeof(T)); };
+};
+struct Plain
+{
+  static constexpr auto HALF = [](i32 x) { return x / 2; };
+};
+constexpr auto TWICE = [](i32 x) { return x * 2; };
+i32 start() { return 5; }
+thread_local i32 counter = start();
+//--- file: used.kpp
+i32 used(i32 x)
+{
+  i32 sum = x;
+  sum += Table<i64>::SCALE(x);
+  sum += Plain::HALF(x);
+  sum += TWICE(x);
+  sum += ++counter;
+  return sum;
+}
+//--- step: the class template's is not
+i32 main()
+{
+  std::println("", used(4));
+  return 0;
+}
+// expect: 20
+//--- file: held.kpp
+template<typename T>
+struct Table
+{
+  static constexpr auto SCALE = [](i32 x) { return x * 3 + i32(sizeof(T)); };
+};
+struct Plain
+{
+  static constexpr auto HALF = [](i32 x) { return x / 2; };
+};
+constexpr auto TWICE = [](i32 x) { return x * 2; };
+i32 start() { return 5; }
+thread_local i32 counter = start();
+//--- file: used.kpp
+i32 used(i32 x)
+{
+  i32 sum = x;
+  sum += Plain::HALF(x);
+  sum += TWICE(x);
+  sum += ++counter;
+  return sum;
+}
+//--- step: it alone is
+i32 main()
+{
+  std::println("", used(4));
+  return 0;
+}
+// expect: 24
+//--- file: held.kpp
+template<typename T>
+struct Table
+{
+  static constexpr auto SCALE = [](i32 x) { return x * 3 + i32(sizeof(T)); };
+};
+struct Plain
+{
+  static constexpr auto HALF = [](i32 x) { return x / 2; };
+};
+constexpr auto TWICE = [](i32 x) { return x * 2; };
+i32 start() { return 5; }
+thread_local i32 counter = start();
+//--- file: used.kpp
+i32 used(i32 x)
+{
+  i32 sum = x;
+  sum += Table<i64>::SCALE(x);
+  return sum;
+}
+//--- step: the class's and the program's are
+i32 main()
+{
+  std::println("", used(4));
+  return 0;
+}
+// expect: 14
+//--- file: held.kpp
+template<typename T>
+struct Table
+{
+  static constexpr auto SCALE = [](i32 x) { return x * 3 + i32(sizeof(T)); };
+};
+struct Plain
+{
+  static constexpr auto HALF = [](i32 x) { return x / 2; };
+};
+constexpr auto TWICE = [](i32 x) { return x * 2; };
+i32 start() { return 5; }
+thread_local i32 counter = start();
+//--- file: used.kpp
+i32 used(i32 x)
+{
+  i32 sum = x;
+  sum += Plain::HALF(x);
+  sum += TWICE(x);
+  return sum;
+}
+//--- step: the thread's counter is
+i32 main()
+{
+  std::println("", used(4));
+  return 0;
+}
+// expect: 10
+//--- file: held.kpp
+template<typename T>
+struct Table
+{
+  static constexpr auto SCALE = [](i32 x) { return x * 3 + i32(sizeof(T)); };
+};
+struct Plain
+{
+  static constexpr auto HALF = [](i32 x) { return x / 2; };
+};
+constexpr auto TWICE = [](i32 x) { return x * 2; };
+i32 start() { return 5; }
+thread_local i32 counter = start();
+//--- file: used.kpp
+i32 used(i32 x)
+{
+  i32 sum = x;
+  sum += ++counter;
+  return sum;
+}

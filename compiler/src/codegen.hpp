@@ -239,10 +239,11 @@ void addEditPieces(CodegenSession& session, const std::vector<std::string>& path
 // fixed static_assert linked the object from before the edit, silently; thread K, 2026-11-07).
 void unassembledAgain(CodegenSession& session, const std::vector<bool>& changedModules);
 
-// Whether each name the kept session's emitters gave one of the functions (an instance's too) is the name its declared type
-// gives it now: a compile server's build whose edit changed what a function's declared type names (BodyGraft's retyped), the
-// name its callers' calls and its definition have. False sets changed to the first that is not.
-bool namesStand(CodegenSession& session, const std::vector<const Decl*>& functions, std::string& changed);
+// Those of the functions to which the kept session's emitters gave a name (or to an instance) that their declared type does not give them
+// now: a compile server's build whose edit changed what a function's declared type names (BodyGraft's retyped), `void set(Level level)`
+// where Level names another type, the name its callers' calls and its definition have. The session keeps the names they had: the next
+// rebuildLLVM takes the code of those names out and emits the functions under the new ones.
+std::vector<FunctionDecl*> renamedFunctions(CodegenSession& session, const std::vector<const Decl*>& functions);
 
 // Whether spec, a class template's specialization, is for the arguments that it was for when the kept session named its functions and
 // its static members, whose names have them (`template<> struct Row<Given>` of a `using Given = i32;`: `Row<int32>::size`).

@@ -75,6 +75,7 @@
     // Declared last: destroyed first, before the program it points into.
     std::vector<size_t> moduleBytes;
     std::vector<FunctionDecl*> changedBodies, addedFunctions, removedFunctions;
+    std::vector<FunctionDecl*> renamedFunctions; // (the kept ones that codegen names otherwise now, by their declared types)
     // The classes whose data members an incremental build changed (step 4's layout edits): codegen
     // lays them out again (rebuildLLVM).
     std::vector<const Decl*> changedLayouts;

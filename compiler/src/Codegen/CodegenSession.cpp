@@ -61,6 +61,10 @@ struct CodegenSession
   std::vector<std::string> helpersOfFailed; // the helpers of changed layouts that a build with errors did not make again
   // The functions that the next round makes in place of kept ones of the same names (Emitter::askedTaken), and all of a build's.
   std::map<std::string, Instantiation> takenOver, takenOverAll;
+  // The functions that have another name now (renamedFunctions), each with the one it had (empty: its instances alone had one), and the
+  // names that went for them, which no text may have once the build is done.
+  std::vector<std::pair<FunctionDecl*, std::string>> renamed;
+  std::vector<std::string> oldNames;
 };
 
 void CodegenSessionDeleter::operator()(CodegenSession* session) const
@@ -3733,8 +3737,11 @@ static bool sameConstValue(const ConstValue& a, const ConstValue& b)
 // destroyed at the program's end has a function for that (`kpp.atexit.X`): one that it needs and has not, its class given a
 // destructor, or that it has and needs no more, goes to exits, by its name (with none: it goes). Until 2026-12-22 the function
 // it has was emitted a second time where only the value changed (kpp/server_constant_data_destroyed_at_exit_gets_another_value).
+// One whose value cannot take the kept one's place but that has one (it names another function, constant or type now, or wants a constructor)
+// is told of (goes), for the caller to make it anew: what its evaluation defined beside it (a string, another constant) stays then.
 using ExitFunctions = std::map<std::string, std::optional<Shared::GlobalInit>>;
-static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<std::string, std::string>& madeAgain, ExitFunctions& exits)
+static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<std::string, std::string>& madeAgain, ExitFunctions& exits,
+                               bool* goes = nullptr)
 {
   if (g->kind != NodeKind::VariableDecl)
     return false;
@@ -3774,6 +3781,7 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<s
   e.constructorsWanted = &wanted;
   bool same = false;
   std::string another; // (its definition now, where its value alone changed)
+  std::vector<std::string> beside;
   sh.globals.erase(named);
   // What the new evaluation runs and reads, and the layouts it measures: its record anew (Shared::constantGlobals).
   std::vector<const void*> ran;
@@ -3816,11 +3824,21 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<s
           another = now;
       }
     }
+    if (goes && !same && another.empty() && again == name && e.errors.size() == before.errors && e.hiddenErrors == before.hidden &&
+        std::all_of(wanted.begin(), wanted.end(), [&](const Shared::GlobalInit& init) { return init.v == v; }))
+    {
+      *goes = true;
+      for (size_t i = entriesBefore; i < sh.decls.entries.size(); ++i)
+        if (globalOfEntry(sh.decls.entries[i]) != name)
+          beside.push_back(std::move(sh.decls.entries[i]));
+    }
   }
   catch (Emitter::Unsupported&)
   {
   }
   sh.decls.entries.resize(std::min(sh.decls.entries.size(), entriesBefore));
+  for (std::string& entry : beside)
+    sh.decls.entries.push_back(std::move(entry));
   e.takeErrorsBack(before);
   if (e.inlinedNow.size() > inlinedBefore)
     e.inlinedNow.resize(inlinedBefore);
@@ -3982,6 +4000,7 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
   session.takenOverAll.clear();
   if (!session.emitters.empty())
     session.emitters[0]->global.countSetAside();
+  session.oldNames.clear();
   std::vector<std::string> unreached;
   std::vector<const Ty*> unused;
   CodegenResult out = rebuildModules(session, changedBodies, movedLines, movedPositions, replaced, replacedLambdas, added, removed, changedLayouts, readingLayouts,
@@ -4051,32 +4070,60 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
   return out;
 }
 
-bool namesStand(CodegenSession& session, const std::vector<const Decl*>& functions, std::string& changed)
+std::vector<FunctionDecl*> renamedFunctions(CodegenSession& session, const std::vector<const Decl*>& functions)
 {
-  std::unordered_set<const Decl*> asked(functions.begin(), functions.end());
+  const std::unordered_set<const Decl*> asked(functions.begin(), functions.end());
   for (Shared::SignatureMarkShard& shard : session.shared->signatureMarkShards)
     shard.marks.clear(); // (an edit may have added a template beside one of them, GlobalScope::signatureMark, or taken it out)
-  for (auto& em : session.emitters)
+  std::vector<std::vector<std::pair<FunctionDecl*, std::string>>> found(session.emitters.size()); // (by emitter)
+  auto namesOf = [&](size_t i)
   {
+    auto& em = session.emitters[i];
     // A conversion operator's own name holds the type it converts to (`operator Held<Bytes<4>>`), and each emitter keeps the names it
     // worked out (Emitter::qualifiedNames). Until 2026-12-23 the kept one was compared, so a constant in that type edited left every name
     // as it was: an emitter that had named the operator before wrote it, and called it, by the old name, one that had not by the new
     // one, and its old code stayed (spec kpp/server_conversion_operator_is_named_by_the_type_an_edit_gave_it).
     for (const Decl* f : functions)
       em->qualifiedNames.erase(const_cast<Decl*>(f));
-    for (auto& [key, name] : em->functionNames)
+    std::vector<const Emitter::NameKey*> known; // (computeFunctionName asks for other names)
+    for (const auto& [key, name] : em->functionNames)
       if (asked.count(key.f))
-      {
-        TemplateArgs args;
-        args.pairs = key.args;
-        if (em->computeFunctionName(key.f, args, key.classTy) != name.name)
-        {
-          changed = name.name;
-          return false;
-        }
-      }
-  }
-  return true;
+        known.push_back(&key);
+    for (const Emitter::NameKey* key : known)
+    {
+      TemplateArgs args;
+      args.pairs = key->args;
+      std::string now = em->computeFunctionName(key->f, args, key->classTy);
+      auto it = em->functionNames.find(*key);
+      if (now == it->second.name)
+        continue;
+      const bool plain = key->args.empty() && (!key->classTy || key->classTy->args.empty());
+      found[i].push_back({key->f, plain ? it->second.name : std::string()});
+      em->retiredNames.push_back(em->functionNames.extract(it)); // (kept: the emitter's answers point to the names)
+    }
+  };
+  std::atomic<size_t> next{0};
+  auto work = [&](unsigned)
+  {
+    for (size_t i; (i = next++) < session.emitters.size();)
+      namesOf(i);
+  };
+  onThreads(std::max(1u, std::min(session.threads, unsigned(session.emitters.size()))), work);
+  std::unordered_map<const Decl*, std::string> was;
+  for (const auto& names : found)
+    for (const auto& [f, name] : names)
+      if (auto [it, isNew] = was.try_emplace(f, name); !isNew && it->second.empty())
+        it->second = name;
+  session.renamed.clear();
+  std::vector<FunctionDecl*> out;
+  for (const Decl* f : functions)
+    if (auto it = was.find(f); it != was.end())
+    {
+      out.push_back(static_cast<FunctionDecl*>(const_cast<Decl*>(f)));
+      session.renamed.push_back({out.back(), std::move(it->second)});
+      was.erase(it);
+    }
+  return out;
 }
 
 bool specialisationStands(CodegenSession& session, const ClassDecl* spec)
@@ -4273,6 +4320,48 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (const Ty* t : spellings)
       sh.structsByType.erase(t);
   };
+  // The functions that the edit gave another name (renamedFunctions), each with the one it had. One of the program goes under that name as
+  // one taken out does, with its lambdas' operators and its static locals, and is emitted under its new one: the closures of its lambdas
+  // are the types they were, written now by the function of the new name. The instances of the others go as a removed template's
+  // (removedTemplates, below), and their first use makes them under their new names.
+  const std::vector<std::pair<FunctionDecl*, std::string>> renamed = std::exchange(session.renamed, {});
+  std::vector<std::pair<FunctionDecl*, std::string>> renamedProgram;
+  {
+    NameKeyMap<std::string> newNames; // (by the old ones)
+    for (const auto& [f, was] : renamed)
+      if (!was.empty() && e.isProgramFunction(f))
+      {
+        renamedProgram.push_back({f, was});
+        newNames.emplace(was, e.functionName(f, {}, nullptr));
+        session.oldNames.push_back(was);
+      }
+    for (const auto& [f, was] : renamedProgram)
+      if (const std::string& now = e.functionName(f, {}, nullptr); sh.definedIn.count(now) || newNames.count(now))
+      {
+        out.declined = "the function " + was + " has the name now that another function had, " + now;
+        return out;
+      }
+    if (!newNames.empty())
+    {
+      for (auto* entry : entriesWhere(sh.closureWriters, [&](auto& entry)
+           { return newNames.count(entry.second.writtenIn) != 0 || newNames.count(entry.second.owner) != 0; }))
+        for (std::string* name : {&entry->second.writtenIn, &entry->second.owner})
+          if (auto now = newNames.find(*name); now != newNames.end())
+          {
+            *name = now->second;
+            entry->second.ownerHashed = false;
+          }
+      // (a static local that the function's lambdas or local classes name: the function's name is in its own)
+      std::vector<std::string> statics;
+      for (const auto& [name, text] : sh.sharedStatics)
+        for (const auto& [f, was] : renamedProgram)
+          if (name.size() > was.size() + 1 && name.compare(0, was.size() - 1, was, 0, was.size() - 1) == 0 && name.compare(was.size() - 1, 2, "::") == 0)
+            statics.push_back(name);
+      for (const std::string& name : statics)
+        sh.sharedStatics.erase(name);
+      session.oldNames.insert(session.oldNames.end(), statics.begin(), statics.end());
+    }
+  }
   // What the changed and removed functions' emissions added goes (their definitions, their
   // lambdas' operators, their static locals); the changed and the added ones are emitted again,
   // each in its file's module as a program function is. A template's function (or a local class's)
@@ -4298,18 +4387,28 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   for (FunctionDecl* f : removed)
     if (sh.functionArguments.erase(f))
       goneArguments.push_back(f);
+  for (const auto& [f, was] : renamed)
+    if (sh.functionArguments.erase(f))
+      goneArguments.push_back(f);
+  auto programFunctionGoes = [&](FunctionDecl* f, const std::string& name)
+  {
+    owners.insert(name);
+    sh.programFunctions.erase(name); // (an added one's name comes back with its emission)
+    if (f->runsAtStartup() && sh.startupFunctions.erase(name))
+    {
+      std::erase_if(sh.startups, [&](const Shared::Startup& s) { return s.function == name; });
+      startupsChanged = true;
+    }
+  };
   for (FunctionDecl* f : removed)
     if (e.isProgramFunction(f))
-    {
-      std::string name = e.functionName(f, {}, nullptr);
-      owners.insert(name);
-      sh.programFunctions.erase(name); // (an added one's name comes back with its emission)
-      if (f->runsAtStartup() && sh.startupFunctions.erase(name))
-      {
-        std::erase_if(sh.startups, [&](const Shared::Startup& s) { return s.function == name; });
-        startupsChanged = true;
-      }
-    }
+      programFunctionGoes(f, e.functionName(f, {}, nullptr));
+  for (const auto& [f, was] : renamedProgram)
+  {
+    programFunctionGoes(f, was);
+    if (owners.insert(e.functionName(f, {}, nullptr)).second)
+      level.push_back(programFunction(sh, f));
+  }
   // The functions made on demand that the rebuild before this one left unreached (rebuildLLVM, unreachedOnDemand): each goes as a
   // removed function does, with what its emission added, and none is emitted again (its name is released below).
   for (const std::string& name : unreached)
@@ -4338,6 +4437,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       for (FunctionDecl* f : *list)
         if (!replacedSet.count(f) && e.isProgramFunction(f))
           sameClosures.insert(e.functionName(f, {}, nullptr));
+    for (const auto& [f, was] : renamedProgram)
+      if (!replacedSet.count(f))
+        sameClosures.insert(e.functionName(f, {}, nullptr));
   }
   // An instance whose template was checked again, or taken out to be made anew by its first use here (below): a class template's
   // static member too, whose initializer is copied and typed anew for the instance, its lambdas' closures new types. Until
@@ -4443,17 +4545,21 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // and a fold of `fromList<Holder, i32, i32&>` the one Holder had before a data member was taken out, silently
   // (kpp/server_variable_template_value_follows_an_edit).
   std::map<std::vector<const void*>, Shared::VariableValue> valuesChanged;
-  for (auto it = sh.variableValues.begin(); it != sh.variableValues.end();)
+  auto lookUpValues = [&]
   {
-    std::optional<ConstValue> kept = e.global.keptVariableTemplateValue(it->second.source, it->second.args);
-    if (kept && sameConstValue(*kept, it->second.value))
+    for (auto it = sh.variableValues.begin(); it != sh.variableValues.end();)
     {
-      ++it;
-      continue;
+      std::optional<ConstValue> kept = e.global.keptVariableTemplateValue(it->second.source, it->second.args);
+      if (kept && sameConstValue(*kept, it->second.value))
+      {
+        ++it;
+        continue;
+      }
+      valuesChanged.insert(*it);
+      it = sh.variableValues.erase(it); // (taken again where the code holding it is emitted again)
     }
-    valuesChanged.insert(*it);
-    it = sh.variableValues.erase(it); // (taken again where the code holding it is emitted again)
-  }
+  };
+  lookUpValues();
   // So are the built-in traits' values the code took (Shared::traitValues): one the resolver keeps no more, or keeps another of,
   // is held by code that is emitted again, noted by the classes its arguments name (edited, below). Until 2026-12-13 they kept
   // the value they had: `std::println(std::isNothrowDefaultConstructible<After>)` printed true after an edit made Numbers's
@@ -4548,12 +4654,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       return true;
     }
     const Expr* now = e.variableDefinition(v)->init;
-    bool another = false;
+    // (one that the edit left and whose declared type read a change, which removedGlobals names too: its definition is another. Until
+    // 2026-12-30 a build from scratch; spec kpp/server_data_member_of_an_enumeration_given_another_underlying_type_is_incremental)
+    bool another = globalsGoing.count(named->second) != 0;
     if (const auto constant = sh.constantGlobals.find(named->second); constant != sh.constantGlobals.end())
-      another = constant->second.init != now;
+      another = another || constant->second.init != now;
     else if (const auto built = sh.globalInitsOf.find(v); built != sh.globalInitsOf.end())
-      another = std::any_of(built->second.begin(), built->second.end(), [&](const std::string& f) { return sh.globalInits.at(f).init != now; });
-    if (another && globalsGoing.insert(named->second).second)
+      another = another || std::any_of(built->second.begin(), built->second.end(), [&](const std::string& f) { return sh.globalInits.at(f).init != now; });
+    if (another && (globalsGoing.insert(named->second).second || std::find(globalsAnew.begin(), globalsAnew.end(), v) == globalsAnew.end()))
       globalsAnew.push_back(v);
     return another;
   };
@@ -4596,10 +4704,34 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           sameClosures.insert(fnName); // (its initializer is the one it had)
       }
   }
+  // A constant of the program whose definition cannot take the kept one's place, as its data names another function, constant or type now
+  // (`constexpr Handler HANDLERS[1] = {&counted};`, with a parameter of counted of another type), goes (globalsGoing) and is made anew once
+  // the code is emitted (constantsAnew). Until 2026-12-30 codegen in full: spec
+  // kpp/server_function_whose_parameter_s_type_another_file_changes_is_incremental.
+  std::vector<std::pair<VariableDecl*, std::string>> constantsAnew;
+  auto constantStands = [&](const Decl* g)
+  {
+    bool goes = false;
+    if (keptConstantGlobal(sh, e, g, constantLines, exitsChanged, &goes))
+      return true;
+    auto* v = const_cast<VariableDecl*>(static_cast<const VariableDecl*>(g));
+    if (goes)
+      if (const VariableDecl* member = e.global.memberDefinedBy(v))
+        v = const_cast<VariableDecl*>(member); // (what its uses name)
+    const auto named = goes && !Emitter::isStaticLocal(v) ? sh.globals.find(v) : sh.globals.end();
+    if (named == sh.globals.end())
+      return false;
+    const std::string name = named->second;
+    if (globalsGoing.insert(name).second)
+      constantsAnew.push_back({v, name});
+    std::erase_if(constantLines, [&](const auto& line) { return line.first.starts_with(name + " = "); });
+    exitsChanged.erase("@\"kpp.atexit." + name.substr(2, name.size() - 3) + "\"");
+    return true;
+  };
   auto remakeChangedConstants = [&]
   {
     for (const Decl* g : changedConstants)
-      if (!keptConstantGlobal(sh, e, g, constantLines, exitsChanged))
+      if (!constantStands(g))
       {
         out.declined = "the global " + e.global.writtenName(const_cast<Decl*>(g)) +
                        " read an edited function or has an edited initializer, and it has no constructor to emit again";
@@ -4607,7 +4739,43 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       }
     return true;
   };
-  const bool layoutsChange = !changedLayouts.empty() || !readingLayouts.empty();
+  // The closures that are laid out anew though their lambdas stay: those that hold a changed layout by value (`[place] { ... }`), found with
+  // the layouts below, and first those of a function walked again with the body it had, where a local that one copies or refers to is of
+  // another type now (`auto level = made(); return [level] { ... };`, of an enumeration given another underlying type). What holds such a
+  // closure is laid out again too, as with a class's layout, and the code that uses one emitted again. (Until 2026-12-30 codegen in full:
+  // specs kpp/server_class_held_by_a_lambda_given_a_member_is_incremental,
+  // kpp/server_data_member_of_an_enumeration_given_another_underlying_type_is_incremental.) So is one that no function writes, laid out for
+  // its size or its traits alone, as the evaluator ran the initializer or the default argument that its lambda stands in: nothing emitted
+  // again says that what it holds is of another type now, or that it holds something else (`[=] { if constexpr (sizeof(level) > 4) ... }`;
+  // until 2026-12-30 it kept its layout, and a constant made anew the size of the old one, SILENT: spec
+  // kpp/server_template_that_measured_a_lambda_follows_what_it_holds).
+  std::unordered_set<const Ty*> droppedCaptures;
+  std::unordered_set<const Ty*> goneTypes(droppedClasses.begin(), droppedClasses.end());
+  for (auto* closure : entriesWhere(sh.closures, [&](const auto& closure)
+       {
+         if (!closure.second.laidOut)
+           return false;
+         auto writer = sh.closureWriters.find(closure.first);
+         if (writer == sh.closureWriters.end())
+           return !closure.second.fieldTypes.empty() && !goneTypes.count(closure.first);
+         return owners.count(writer->second.ownedBy()) != 0 && sameClosures.count(writer->second.ownedBy()) != 0;
+       }))
+    if (!e.closureFieldsStand(closure->first, closure->second))
+      droppedCaptures.insert(closure->first);
+  // (What the evaluator measured of them for the code generator, `sizeof(F)` in a constant of a template, is measured again; what it
+  // measured of a class whose members changed, it forgot with the walks.)
+  if (!droppedCaptures.empty())
+  {
+    e.global.forgetMeasuredAnswers();
+    lookUpValues();
+  }
+  // The shared definitions' entries that a build keeps, before any of this one's: a dropped helper made again for a class that is
+  // laid out before the functions are emitted, for a constant that measured it, is one of this build's, and so is what the data of a
+  // constant that is made anew names first, the destructor in a class's table. (Those of the shared
+  // declarations are all taken below, also a type line that a step after the last build's check laid out again: homeDebugClasses, for
+  // a class's debug definition.)
+  const size_t sharedEntriesBefore = sh.shared.entries.size();
+  const bool layoutsChange = !changedLayouts.empty() || !readingLayouts.empty() || !droppedCaptures.empty();
   if (!layoutsChange && !remakeChangedConstants())
     return out;
   // The functions whose emission inlined a changed or removed body, or ran it in a constant fold
@@ -4867,9 +5035,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   {
     for (const std::string& name : ranEdited)
     {
-      if (madeAgainAlready.count(name))
+      if (madeAgainAlready.count(name) || globalsGoing.count(name))
         continue;
-      if (!keptConstantGlobal(sh, e, sh.constantGlobals.at(name).v, constantLines, exitsChanged))
+      if (!constantStands(sh.constantGlobals.at(name).v))
       {
         out.declined = "the constant global " + name + " ran an edited function or read an edited constant, and its value is not the one kept";
         return false;
@@ -4888,10 +5056,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // full): one that another text names (a C function's declaration, a variable template's object).
   std::unordered_set<const StructInfo*> droppedLayouts;
   std::vector<const Ty*> droppedKeys;
-  // And the closures that hold one by value (`[place] { ... }`), as a class's layout does: a class that holds such a closure is dropped too,
-  // and the code that uses one is emitted again and lays it out again. (Until 2026-12-30 codegen in full: a data member added to a class of
-  // which a lambda of the program held a copy; spec kpp/server_class_held_by_a_lambda_given_a_member_is_incremental.)
-  std::unordered_set<const Ty*> droppedCaptures;
   std::map<std::string, std::vector<const Ty*>> globalsNaming; // a global whose definition names dropped layouts -> their keys
   std::vector<std::vector<uint32_t>> ownedNaming; // per module, its functions' own declarations (Shared::ownedEntries) that name one
   // What the dropped layouts held as they were (their fields' types, a union's members'): one that the layouts laid out again
@@ -4917,11 +5081,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     sh.describedDestructors.erase(helper);
     sh.layoutThunks.erase(helper);
   };
-  // The shared definitions' entries that a build keeps, before any of this one's (a dropped helper made again for a class that is
-  // laid out before the functions are emitted, for a constant that measured it, is one of this build's). (Those of the shared
-  // declarations are all taken below, also a type line that a step after the last build's check laid out again: homeDebugClasses, for
-  // a class's debug definition.)
-  const size_t sharedEntriesBefore = sh.shared.entries.size();
   std::unordered_map<const Ty*, const StructInfo*> layoutOf; // a noted type -> its layout (memo)
   auto laidOutType = [&](const Ty* t) // (what a reference is to, what an array has elements of)
   {
@@ -5200,6 +5359,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   {
     return std::any_of(d.layouts.begin(), d.layouts.end(), isDropped);
   };
+  const bool layoutsGo = !droppedLayouts.empty() || !droppedCaptures.empty(); // (else none does)
   // What a replaced or removed body declared (a local class or enumeration, a lambda's closure, and what those declare) no
   // code names now: a new body's are new declarations, whose functions and instances are made by their first use.
   std::unordered_set<const Decl*> goneBodies(replaced.begin(), replaced.end());
@@ -5339,6 +5499,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       sh.declaredNames.release(name);
       releasedNames.insert(std::move(name));
     }
+  for (const auto& [f, was] : renamedProgram)
+  {
+    sh.declaredNames.release(was);
+    releasedNames.insert(was);
+  }
   // An instance of a function template the edit took out (BodyGraft's plainFunctionTemplate; the resolver took its instances out of
   // its table): a build from scratch has none, and what called it is walked again and emitted again, asking for what it finds now.
   // It goes as one made for an old closure does, never emitted again from how it was emitted.
@@ -5346,6 +5511,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   for (FunctionDecl* f : removed)
     if (!f->templateParams.empty())
       removedTemplates.insert(f);
+  // (and those of one that has another name now: `template<typename T> void put(T value, Level level)`)
+  std::unordered_set<const Decl*> renamedTemplates;
+  for (const auto& [f, was] : renamed)
+    if (was.empty() || !e.isProgramFunction(f))
+      renamedTemplates.insert(f);
+  removedTemplates.insert(renamedTemplates.begin(), renamedTemplates.end());
   auto ofRemovedTemplate = [&](const Instantiation& inst) { return !removedTemplates.empty() && removedTemplates.count(inst.f) != 0; };
   auto forOldClosure = [&](const Instantiation& inst)
   {
@@ -5677,7 +5848,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (owners.holdsOwnerOf(d))
         continue;
       const bool local = d.emitted && madeOfLocals(d);
-      const bool laidOut = !droppedLayouts.empty() && std::any_of(d.layouts.begin(), d.layouts.end(), mayBeDropped); // (usesDropped, or perhaps)
+      const bool laidOut = layoutsGo && std::any_of(d.layouts.begin(), d.layouts.end(), mayBeDropped); // (usesDropped, or perhaps)
       if (!d.emitted && laidOut)
         unrecorded[k].push_back(i);
       if (!d.emitted ? ((d.closure || d.owner == d.name) && (laidOut || holdsEdited(d))) || goneLambda(d.closure)
@@ -5735,7 +5906,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         // (when a layout it used changed or a body it inlined was edited; a call operator that a constant made goes with its lambda)
         if (goneLambda(d.closure) && sh.ownCallOperators.count(d.closure))
           owners.insert(d.owner);
-        else if (!owners.holdsOwnerOf(d) && ((!droppedLayouts.empty() && usesDropped(d)) || holdsEdited(d)))
+        else if (!owners.holdsOwnerOf(d) && ((layoutsGo && usesDropped(d)) || holdsEdited(d)))
           alone(d);
         continue;
       }
@@ -5745,7 +5916,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       bool forOld = (local && ((oldWriters && d.asked.hasLambda) || goneIn(d)) && forOldClosure(*d.emitted)) || forGoneClass(*d.emitted) ||
                     ofRemovedTemplate(*d.emitted);
       bool inlinesEdited = holdsEdited(d);
-      bool layoutDropped = !droppedLayouts.empty() && usesDropped(d);
+      bool layoutDropped = layoutsGo && usesDropped(d);
       bool again = forOld || inlinesEdited || instanceOfEdited(d) || layoutDropped || (local && d.asked.hasLambda && forMovedClosure(*d.emitted)) ||
                    positionsMovedIn.holdsOwnerOf(d);
       forOld = forOld || (again && forGoneInstance(*d.emitted)); // (dropped, not emitted again: see forGoneInstance)
@@ -5809,7 +5980,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   };
   ofAgedWriters();
   std::set<std::string> madeForLayouts; // (the constant globals made again with the new layouts)
-  if (!droppedLayouts.empty())
+  if (layoutsGo)
   {
     // A function that used a dropped layout without a record of how it was emitted cannot be emitted
     // again: declined.
@@ -5831,6 +6002,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         for (const Ty* t : c.layouts)
           if (auto it = keyOf.find(layoutFor(t)); it != keyOf.end())
             measuredDropped[name].push_back(it->second);
+          else if (Emitter::isLambda(laidOutType(t)) && isDropped(t))
+            measuredDropped[name].push_back(laidOutType(t));
       for (const auto& [name, keys] : globalsNaming)
         if (sh.constantGlobals.count(name))
           measuredDropped[name].insert(measuredDropped[name].end(), keys.begin(), keys.end());
@@ -5853,7 +6026,23 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (size_t i = helpersBefore; i < droppedHelpers.size(); ++i)
       if (sh.definedIn.count(droppedHelpers[i]))
         forgetHelper(droppedHelpers[i]);
-    onEachEmitter([](Emitter& em) { em.forgetLayoutAnswers(); });
+    // So do those of the closures (droppedCaptures), laid out again by who asks from here on. (Their writers' records stay: the lambdas
+    // are the ones they were. Those of an edited function's lambdas go below, droppedClosures.)
+    onEachEmitter([&](Emitter& em)
+    {
+      em.forgetLayoutAnswers();
+      for (const Ty* t : droppedCaptures)
+        em.forgetClosure(t);
+    });
+    for (const Ty* t : droppedCaptures)
+    {
+      sh.finalClosures.erase(t);
+      if (auto kept = sh.closures.find(t); kept != sh.closures.end())
+      {
+        sh.typeLinesGone.insert(kept->second.structName); // (what it holds may be of another type: its new line takes the old one's place)
+        sh.closures.erase(kept);
+      }
+    }
     sh.finalLayouts.clear();
     sh.finalSizes.clear();
     sh.finalDestruction.clear();
@@ -5869,7 +6058,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (globalsGoing.count(name))
         continue;
       for (const Ty* key : keys)
-        if (!sh.structs.count(key))
+        if (!Emitter::isLambda(key) && !sh.structs.count(key))
           try
           {
             e.structFor(key, key->decl);
@@ -5877,7 +6066,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           catch (Emitter::Unsupported&)
           {
           }
-      if (!keptConstantGlobal(sh, e, sh.constantGlobals.at(name).v, constantLines, exitsChanged))
+      if (!constantStands(sh.constantGlobals.at(name).v))
       {
         out.declined = "the constant global " + name + " measured a changed layout, and its value is not the one kept";
         return out;
@@ -5993,7 +6182,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     oldClosureIn.clear();
     for (auto& [name, inst] : erroredInstances)
     {
-      if (std::find(removed.begin(), removed.end(), inst.f) != removed.end() || goneDecl(inst.f))
+      if (std::find(removed.begin(), removed.end(), inst.f) != removed.end() || renamedTemplates.count(inst.f) || goneDecl(inst.f))
       {
         out.declined = "the instance with an error " + name + " is of a template removed (or declared in a replaced body)";
         return out;
@@ -6109,6 +6298,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   std::vector<Dropped> dropped(sh.moduleCount);
   HashedNames droppedNames;
   std::vector<const Ty*> droppedUses; // the layouts the dropped definitions used (unusedLayouts, below)
+  std::vector<const Ty*> usesLost;    // (those that a definition of none of the class's own member functions used: lostLayouts, below)
   std::vector<uint64_t> droppedDebugTypes; // --debug-info: the debug types they named, by key (debugNamed, below)
   size_t droppedFunctions = 0;
   // The call operators emitted on demand whose writer is emitted again: emitted again on their own
@@ -6116,6 +6306,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   NameKeySet removedNames;
   for (FunctionDecl* f : removed)
     removedNames.insert(e.functionName(f, {}, nullptr));
+  for (const auto& [f, was] : renamedProgram)
+    removedNames.insert(was); // (emitted again under its new name, with them)
   removedNames.insert(unreached.begin(), unreached.end()); // (gone for good too: their lambdas' operators with them)
   struct Operator
   {
@@ -6152,7 +6344,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   auto onDemand = [&](std::string_view name)
   {
     const auto constant = sh.constantGlobals.find(name);
-    return constant != sh.constantGlobals.end() && constant->second.onDemand;
+    return (constant != sh.constantGlobals.end() && constant->second.onDemand) || sh.builtOnDemand.find(name) != sh.builtOnDemand.end();
   };
   auto noteLost = [&](std::string_view name, const std::string& own)
   {
@@ -6176,46 +6368,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     unreachedNames.erase(name); // (its text was reached, and what that named may be named no more)
   bool droppedBeyond = false;
   oldClosureIn.clear(); // (the verdicts with the owners as they are now: the made-trivial callers' above too)
-  // The thunks of old closures (Shared::thunkClosures): each its own owner, made once by the first use that converts its closure
-  // to a pointer to function, goes with the old closure's call operator, which it calls, as the instances made for the closure do;
-  // a new closure's is made by its first such use (the name released with the definition: lambdaInstances). Until 2026-12-14 one
-  // stayed, calling an operator that went with its writer: `i32 local()` made `i64 local()`, whose lambda a pointer held, did not
-  // link ("undefined symbol: local::__lambda_8d40fd33_0::operator()()"; found by the edit fuzzer, seed 127; spec
-  // kpp/server_lambda_as_a_pointer_to_function_goes_with_its_function_made_again).
-  {
-    constexpr size_t together = 512;
-    std::vector<std::vector<std::string>> old((sh.thunkClosures.size() + together - 1) / together);
-    onParts(old.size(), [&](size_t part)
-    {
-      OldClosures known;
-      GoneDecls gone;
-      for (size_t i = part * together; i < std::min(sh.thunkClosures.size(), (part + 1) * together); ++i)
-        if (const auto& thunk = sh.thunkClosures.begin()[i]; oldClosureOf(thunk.second, known, gone))
-          old[part].push_back(thunk.first);
-    });
-    for (const std::vector<std::string>& names : old)
-      for (const std::string& name : names)
-      {
-        owners.insert(name);
-        sh.thunkClosures.erase(name);
-      }
-  }
-  // So does one that no text reaches any more, and the call operator of a lambda written outside any function (the rebuild before
-  // this one, unreachedOnDemand), which a constant that is no more alone held. What an instance's lambda gave a constant is
-  // forgotten with the instance. Until 2026-12-23 they stayed, with the instance that wrote the lambda (--verify-incremental:
-  // "what it wrote differs"; spec kpp/server_constant_with_the_function_of_an_instances_lambda).
-  for (const std::string& name : unreached)
-  {
-    sh.thunkClosures.erase(name);
-    if (const Ty* closure = ownOperatorOf(name))
-    {
-      sh.ownCallOperators.erase(closure);
-      ownOperatorNames.reset();
-    }
-  }
-  if (!unreachedNames.empty())
-    erase_if(sh.constantOperators, [&](const auto& held) { return unreachedNames.count(held.second) != 0; });
-  // So do the functions that build and destroy a static member of a class template's instance made for such a closure, for a
+  // The functions that build and destroy a static member of a class template's instance made for an old closure, for a
   // class an edit took out or for an instance the resolver took out (a build with errors leaves that one to the first without:
   // Shared::globalsUnchecked), and those that alone still named their member (the rebuild before this one: startupsUnnamed):
   // each its own owner, with no record of an emission. The member itself goes below (globalsGone), and a first use of it makes
@@ -6264,8 +6417,47 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       }
     }
     if (!old.empty())
-      oldClosureIn.clear(); // (they are owners now: the lambdas they write are old ones)
+      oldClosureIn.clear(); // (they are owners now: the lambdas they write are old ones, below too)
   }
+  // The thunks of old closures (Shared::thunkClosures): each its own owner, made once by the first use that converts its closure
+  // to a pointer to function, goes with the old closure's call operator, which it calls, as the instances made for the closure do;
+  // a new closure's is made by its first such use (the name released with the definition: lambdaInstances). Until 2026-12-14 one
+  // stayed, calling an operator that went with its writer: `i32 local()` made `i64 local()`, whose lambda a pointer held, did not
+  // link ("undefined symbol: local::__lambda_8d40fd33_0::operator()()"; found by the edit fuzzer, seed 127; spec
+  // kpp/server_lambda_as_a_pointer_to_function_goes_with_its_function_made_again).
+  {
+    constexpr size_t together = 512;
+    std::vector<std::vector<std::string>> old((sh.thunkClosures.size() + together - 1) / together);
+    onParts(old.size(), [&](size_t part)
+    {
+      OldClosures known;
+      GoneDecls gone;
+      for (size_t i = part * together; i < std::min(sh.thunkClosures.size(), (part + 1) * together); ++i)
+        if (const auto& thunk = sh.thunkClosures.begin()[i]; oldClosureOf(thunk.second, known, gone))
+          old[part].push_back(thunk.first);
+    });
+    for (const std::vector<std::string>& names : old)
+      for (const std::string& name : names)
+      {
+        owners.insert(name);
+        sh.thunkClosures.erase(name);
+      }
+  }
+  // So does one that no text reaches any more, and the call operator of a lambda written outside any function (the rebuild before
+  // this one, unreachedOnDemand), which a constant that is no more alone held. What an instance's lambda gave a constant is
+  // forgotten with the instance. Until 2026-12-23 they stayed, with the instance that wrote the lambda (--verify-incremental:
+  // "what it wrote differs"; spec kpp/server_constant_with_the_function_of_an_instances_lambda).
+  for (const std::string& name : unreached)
+  {
+    sh.thunkClosures.erase(name);
+    if (const Ty* closure = ownOperatorOf(name))
+    {
+      sh.ownCallOperators.erase(closure);
+      ownOperatorNames.reset();
+    }
+  }
+  if (!unreachedNames.empty())
+    erase_if(sh.constantOperators, [&](const auto& held) { return unreachedNames.count(held.second) != 0; });
   // The owners' texts, found on the threads, by module.
   const std::vector<std::vector<uint32_t>> goneDefinitions = definitionsWhere([&](const Shared::Definition& d) { return owners.holdsOwnerOf(d); });
   std::vector<std::vector<uint32_t>> goneOwned(sh.moduleCount);
@@ -6303,13 +6495,19 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         if (!unreachedNames.count(d.name))
           sh.lambdaCodeUnchecked.insert(d.name);
       droppedUses.insert(droppedUses.end(), d.layouts.begin(), d.layouts.end());
+      const Ty* memberOf = d.emitted && d.emitted->classTy ? layoutKey(d.emitted->classTy) : nullptr;
+      std::copy_if(d.layouts.begin(), d.layouts.end(), std::back_inserter(usesLost), [&](const Ty* used) { return !memberOf || layoutKey(used) != memberOf; });
       if (sh.fullDebugInfo)
         droppedDebugTypes.insert(droppedDebugTypes.end(), d.text.typeKeys(), d.text.typeKeys() + d.text.typeKeyCount());
       droppedFunctions += d.counted;
       if (goneLambda(d.closure) || (d.emitted && (forOldClosure(*d.emitted) || forGoneClass(*d.emitted) || ofRemovedTemplate(*d.emitted))))
         releaseName(d.name); // (an instance for the old lambda's closure, of a class taken out, or of a template taken out; its call operator)
+      const bool anotherName = d.emitted && !renamedTemplates.empty() && renamedTemplates.count(d.emitted->f);
+      if (anotherName)
+        session.oldNames.push_back(d.name);
       if (d.emitted && !d.emitted->args.empty())
-        session.droppedInstances.push_back({d.name, {d.emitted->f, d.emitted->args, d.emitted->classTy}});
+        session.droppedInstances.push_back({anotherName ? e.functionName(d.emitted->f, d.emitted->args, d.emitted->classTy) : d.name,
+                                            {d.emitted->f, d.emitted->args, d.emitted->classTy}});
       const bool operatorGoes = d.closure && (removedNames.count(d.owner) || goneLambda(d.closure));
       if (operatorGoes && sh.ownCallOperators.erase(d.closure))
         sh.closuresEmitted.erase(d.closure); // (one that no text names now: its next use makes it anew)
@@ -6529,7 +6727,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       {
         if (constant->second.onDemand)
           sh.globals.erase(constant->second.v);
+        // (the layouts that its evaluation measured lose this use)
+        for (std::vector<const Ty*>* uses : {&droppedUses, &usesLost})
+          uses->insert(uses->end(), constant->second.layouts.begin(), constant->second.layouts.end());
         sh.constantGlobals.erase(name);
+      }
+      if (const auto built = sh.builtOnDemand.find(name); built != sh.builtOnDemand.end())
+      {
+        sh.globals.erase(built->second);
+        sh.builtOnDemand.erase(name);
       }
       if (sh.variableObjects.erase(name))
         sh.declaredNames.release(name);
@@ -6672,12 +6878,24 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     // does. Until 2026-12-13 the closure stayed as it was: the call operator emitted again read an i64 from the field of the
     // i32 it had held, silently, and copying a String into the field of the Vector it had held did not build (spec
     // kpp/server_closure_copying_a_member_whose_type_changed_holds_the_new_type).
-    else if (info.laidOut && !e.closureFieldsStand(t, info))
+    else if (info.laidOut && !droppedCaptures.count(t) && !e.closureFieldsStand(t, info))
     {
       out.declined = "the closure of " + e.irString(t) + ", kept as it was laid out, holds another type now";
       return out;
     }
   }
+  // (and those whose layouts went above, which nothing has laid out again yet)
+  for (const Ty* t : droppedCaptures)
+    if (auto writer = sh.closureWriters.find(t);
+        !sh.closures.count(t) && (ownOperatorClosures.count(t) || (writer != sh.closureWriters.end() && owners.count(writer->second.ownedBy()))))
+    {
+      sh.closuresEmitted.erase(t);
+      if (!ownOperatorClosures.count(t) && !sameClosures.count(writer->second.ownedBy()))
+      {
+        droppedTypes.insert(t);
+        droppedClosures.push_back(t);
+      }
+    }
   // (Their records too: a closure's type is one for its lambda, parameters and result, so a function emitted again with the body it had
   // can make a closure of the type it was, now or once a later edit gives it its result back, named and laid out anew.)
   if (!droppedClosures.empty())
@@ -6696,19 +6914,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     droppedTypes.insert(t);
     droppedTypes.insert(e.types.unqualified(t));
   }
-  // A closure that no function writes, laid out for its size or its traits alone, as the evaluator ran the initializer or the default
-  // argument that its lambda stands in: nothing emitted again says that what it holds is of another type now, or that it holds
-  // something else (`[=] { if constexpr (sizeof(level) > 4) ... }`). Until 2026-12-23 it kept its layout, and a constant made anew the size
-  // of the old one, SILENT: spec kpp/server_template_that_measured_a_lambda_follows_what_it_holds.
-  for (auto* closure : entriesWhere(sh.closures, [&](const auto& closure)
-       {
-         return closure.second.laidOut && !closure.second.fieldTypes.empty() && !sh.closureWriters.count(closure.first) && !droppedTypes.count(closure.first);
-       }))
-    if (!e.closureFieldsStand(closure->first, closure->second))
-    {
-      out.declined = "the closure of " + e.irString(closure->first) + ", which no function writes, holds another type now";
-      return out;
-    }
   if (!droppedTypes.empty() || oldCopies)
   {
     // (each type once, to any depth: a type that keeps a name it should give back gets `.2` beside it)
@@ -7019,6 +7224,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   for (const std::string& name : droppedNames.names)
   {
     sh.lambdaInstances.erase(name);
+    sh.thunkClosures.erase(name);
     sh.definedIn.erase(name);
     if (auto it = sh.declareLines.find(name); it != sh.declareLines.end())
       declaredBefore.emplace(name, std::move(it->second));
@@ -7032,21 +7238,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (!sh.definedIn.count(info.functionName))
         sh.closuresEmitted.erase(t);
     erase_if(sh.lambdaInstances, [&](const auto& made) { return !sh.definedIn.count(made.first); });
-  }
-  // The closures that held a changed layout (droppedCaptures) and stay: laid out again by the code emitted again, with their classes. (Their
-  // writers' records stay: the lambdas are the ones they were. Those of an edited function's lambdas went above, droppedClosures.)
-  if (!droppedCaptures.empty())
-  {
-    onEachEmitter([&](Emitter& em)
-    {
-      for (const Ty* t : droppedCaptures)
-        em.forgetClosure(t);
-    });
-    for (const Ty* t : droppedCaptures)
-    {
-      sh.finalClosures.erase(t);
-      sh.closures.erase(t);
-    }
   }
   sh.functions -= std::min<size_t>(sh.functions, droppedFunctions);
   // (the exception runtime is written once, after a build from scratch emitted every function
@@ -7225,7 +7416,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     // (depth 0 runs for the globals' constructors and the closures' operators alone: until 2026-12-12 constructors with no
     // function to emit again went unemitted, their globals undefined at the link)
     if (level.empty() &&
-        (depth > 0 || (operators.empty() && ownOperators.empty() && globalsAgain.empty() && startupGlobals.empty() && membersAnew.empty())))
+        (depth > 0 || (operators.empty() && ownOperators.empty() && globalsAgain.empty() && startupGlobals.empty() && membersAnew.empty() &&
+                       constantsAnew.empty())))
     {
       if (!holding.empty())
       {
@@ -7275,6 +7467,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       {
         emitters[0]->emitStartupGlobal(v, classTy);
         sh.globalsUnchecked.insert("@\"" + e.irString(classTy) + "::" + e.sym(v->name.last().symbol) + "\"");
+      }
+    if (depth == 0)
+      for (const auto& [v, name] : constantsAnew)
+      {
+        emitters[0]->emitStartupGlobal(v);
+        sh.globalsUnchecked.insert(name);
       }
     if (depth == 0)
       for (const Shared::GlobalInit& g : globalsAgain)
@@ -7544,7 +7742,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (auto it = sh.structs.find(t); it != sh.structs.end() && it->second.polymorphic && !it->second.vtableText.empty())
         lostLayouts.insert(t);
   };
-  for (const std::vector<const Ty*>* list : {&std::as_const(droppedUses), &std::as_const(heldBefore), &unusedBefore})
+  // A class's own member functions are no use of it, neither one dropped nor one emitted now, and what an instance made for it uses, a
+  // template given it, is none until the program is found to name that one. Until 2026-12-30 any definition emitted now kept the layout:
+  // `Poly<u8>`, whose last use an edit took out that also changed Poly's `ask`, stayed with its tables, its destructor and `ask`, emitted
+  // again for the tables alone (--verify-incremental: "what it wrote differs"; spec
+  // kpp/server_polymorphic_class_instance_goes_with_its_last_use_though_its_member_is_edited).
+  for (const std::vector<const Ty*>* list : {&std::as_const(usesLost), &std::as_const(heldBefore), &unusedBefore})
     for (const Ty* used : *list)
       layoutLost(used);
   for (const Ty* t : unusedBefore)
@@ -7693,29 +7896,59 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   if (!lost.empty() || sh.onDemandUnchecked || !lostLayouts.empty() || !sh.helpersUnchecked.empty() || !lostGlobals.empty() ||
       !sh.globalsUnchecked.empty() || !erroredInstances.empty())
   {
-    auto named = [&](std::string_view name)
+    // (own: the global whose definition the text is, or whose startup function: its name there is no use of it. Until 2026-12-30 the last use
+    // of an instance's static member taken out in an edit that changed the instance's argument too left the member, made anew for the changed
+    // argument, with its startup function (--verify-incremental: "what it wrote differs"; found by the generated programs *-member-unused))
+    auto named = [&](std::string_view name, std::string_view own)
     {
       if (auto it = lost.find(name); it != lost.end())
         lost.erase(it);
-      if (auto it = lostGlobals.find(name); it != lostGlobals.end())
+      if (auto it = name == own ? lostGlobals.end() : lostGlobals.find(name); it != lostGlobals.end())
         lostGlobals.erase(it);
     };
     // (a global constant's definition made now is a text emitted now too)
     for (const std::string& entry : sh.decls.entries)
-      irNamesIn(entry, [&](size_t at, size_t length) { named(std::string_view(entry).substr(at, length)); });
+    {
+      const std::string own = lostGlobals.empty() ? std::string() : globalOfEntry(entry);
+      irNamesIn(entry, [&](size_t at, size_t length) { named(std::string_view(entry).substr(at, length), own); });
+    }
+    // (the owners of the definitions emitted now that are made for a class instance whose layout may be lost)
+    NameKeySet madeForLost;
+    if (!lostLayouts.empty())
+    {
+      std::unordered_map<const Ty*, bool> known; // (each type's verdict, once taken)
+      std::function<bool(const Ty*)> ofLost = [&](const Ty* t)
+      {
+        if (!t)
+          return false;
+        if (const auto it = known.find(t); it != known.end())
+          return it->second;
+        known[t] = false;
+        const Ty* key = layoutKey(t);
+        const bool found = (key && lostLayouts.count(key)) || ofLost(t->inner) || std::any_of(t->args.begin(), t->args.end(), ofLost);
+        return known[t] = found;
+      };
+      for (unsigned k = 0; k < sh.moduleCount; ++k)
+        for (size_t i = dropped[k].keptDefinitions; i < sh.definitions[k].size(); ++i)
+          if (const Shared::Definition& d = sh.definitions[k][i]; d.emitted && !sh.programOwned(d.owner) &&
+              (ofLost(d.emitted->classTy) || std::any_of(d.emitted->args.pairs.begin(), d.emitted->args.pairs.end(), [&](const auto& arg) { return ofLost(arg.second); })))
+            madeForLost.insert(d.owner);
+    }
     for (unsigned k = 0; k < sh.moduleCount && (!lost.empty() || !lostLayouts.empty() || !lostGlobals.empty()); ++k)
     {
       for (size_t i = dropped[k].keptDefinitions; i < sh.definitions[k].size(); ++i)
         if (const Shared::Definition& d = sh.definitions[k][i]; sh.programOwned(d.owner) || !lost.count(d.owner))
         {
+          const auto init = lostGlobals.empty() ? sh.globalInits.end() : sh.globalInits.find(d.owner);
           for (auto [at, length] : d.names)
-            named(std::string_view(d.text).substr(at, length));
-          for (const Ty* t : d.layouts)
-            lostLayouts.erase(layoutKey(t));
+            named(std::string_view(d.text).substr(at, length), init == sh.globalInits.end() ? std::string_view() : std::string_view(init->second.name));
+          if (!madeForLost.count(d.owner))
+            for (const Ty* t : d.layouts)
+              lostLayouts.erase(layoutKey(t));
         }
       for (size_t i = dropped[k].keptOwned; i < sh.ownedEntries[k].size(); ++i)
         if (const Shared::OwnedEntry& o = sh.ownedEntries[k][i]; sh.programOwned(o.owner) || !lost.count(o.owner))
-          irNamesIn(o.text, [&](size_t at, size_t length) { named(std::string_view(o.text).substr(at, length)); });
+          irNamesIn(o.text, [&](size_t at, size_t length) { named(std::string_view(o.text).substr(at, length), {}); });
     }
     const bool failing = std::any_of(emitters.begin(), emitters.end(), [](const std::unique_ptr<Emitter>& em)
     {
@@ -7730,6 +7963,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     // kpp/server_static_member_of_an_instance_goes_with_its_last_use), and an enumerator renamed whose old name was a string
     // elsewhere too generated the program in full.
     sh.globalsUnchecked.insert(lostGlobals.begin(), lostGlobals.end());
+    std::vector<std::string> askedAgain; // (those whose functions go first)
     while (!failing && assembleModules && !sh.globalsUnchecked.empty())
     {
       std::vector<std::string> list;
@@ -7771,7 +8005,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         if (std::vector<std::string> functions = functionsOf(name); !functions.empty())
         {
           startupsUnnamed.insert(startupsUnnamed.end(), functions.begin(), functions.end());
-          continue; // (asked about again there, as their texts named it)
+          askedAgain.push_back(name);
+          continue; // (asked about again there)
         }
         dropGlobal(name);
         globalsUnnamed.insert(name);
@@ -7801,6 +8036,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         });
       sh.globalsUnchecked.insert(lostGlobals.begin(), lostGlobals.end());
     }
+    // (Asked whatever the texts of those functions name: a lambda's that holds nothing name no global, `static constexpr auto SCALE = [](i32 x) {
+    // return x * 3; };`. One of a class template's instance stayed then, without the lambda's code, which goes with its last call, and the next
+    // use of it was a link error, "undefined symbol"; one of the program stayed with its code until 2026-12-30: spec
+    // kpp/server_lambda_that_a_constant_holds_goes_with_its_last_use)
+    sh.globalsUnchecked.insert(askedAgain.begin(), askedAgain.end());
     forgetGlobals();
     // The candidates: the lost names that are functions made on demand and defined. None in the rebuild that drops what the
     // one before it found unreached, unless it dropped more than that (an instance made for a dropped one's closure): that
@@ -9232,7 +9472,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     std::sort(declarationModules.begin(), declarationModules.end());
     declarationModules.erase(std::unique(declarationModules.begin(), declarationModules.end()), declarationModules.end());
   }
-  if (sharedReplaced && !declarationsAgain) // (an edited enumeration's function in the shared definitions: changedEnums, above)
+  if (sharedReplaced && !declarationsAgain) // (an enumeration's function in the shared definitions, above)
   {
     sh.typeLines.clear();
     sh.typeIndex.clear();
@@ -9586,6 +9826,25 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     session.usable = true;
     rebuilt = true;
     return out;
+  }
+  // A name that a function had before the edit (renamedFunctions) is in no text now, or else in one of code whose walk did not read the
+  // function's declared type, which is not emitted again: codegen in full. (Asked once nothing is left unreached: what the edit leaves
+  // unused may have it, `apply<Level>` that calls `void set(Level level)`.)
+  if (!session.oldNames.empty())
+  {
+    std::vector<std::string> gone;
+    for (const std::string& name : session.oldNames)
+      if (!sh.definedIn.count(name))
+        gone.push_back(name);
+    std::sort(gone.begin(), gone.end());
+    gone.erase(std::unique(gone.begin(), gone.end()), gone.end());
+    const std::vector<std::vector<char>> namedBy = gone.empty() ? std::vector<std::vector<char>>() : textsNaming(gone);
+    for (size_t i = 0; i < gone.size(); ++i)
+      if (std::any_of(namedBy.begin(), namedBy.end(), [&](const std::vector<char>& named) { return named[i] != 0; }))
+      {
+        out.declined = "the function " + gone[i] + ", which has another name now, is named by a text that stays";
+        return out;
+      }
   }
   // (each piece of a module an earlier build left unassembled as it was told, unassembled: a module whose debug definitions
   // changed (Emitter::homeDebugClasses), or whose objects a build did not make)

@@ -1,0 +1,110 @@
+// spec: The static member of a class template's instance that holds a lambda goes with its last use, though the same edit gives the instance's argument a member. Until 2026-12-30 the member stayed in the server's build: its own definition was taken for a use of it (--verify-incremental: what it wrote differs)
+// steps: incremental
+//--- step: a static member used
+i32 main()
+{
+  std::println("", used(), " ", other());
+  return 0;
+}
+// expect: 10 1
+//--- file: held.kpp
+// Its value holds a lambda made for T.
+template<typename T>
+struct Holder
+{
+  static inline std::Function<i32(i32)> KEPT = [](i32 x) { return x + i32(sizeof(T)); };
+};
+//--- file: item.kpp
+struct Item { i32 a = 1; };
+//--- file: other.kpp
+i32 index(i32 i) { return i; }
+i32 other() { return index(1); }
+//--- file: used.kpp
+i32 used()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += Holder<Item>::KEPT(1);
+  return sum;
+}
+//--- step: its last use goes as its type gets a member
+i32 main()
+{
+  std::println("", used(), " ", other());
+  return 0;
+}
+// expect: 14 1
+//--- file: held.kpp
+// Its value holds a lambda made for T.
+template<typename T>
+struct Holder
+{
+  static inline std::Function<i32(i32)> KEPT = [](i32 x) { return x + i32(sizeof(T)); };
+};
+//--- file: item.kpp
+struct Item { i32 a = 1; i32 b = 2; };
+//--- file: other.kpp
+i32 index(i32 i) { return i; }
+i32 other() { return index(1); }
+//--- file: used.kpp
+i32 used()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += 7;
+  return sum;
+}
+//--- step: used again
+i32 main()
+{
+  std::println("", used(), " ", other());
+  return 0;
+}
+// expect: 18 1
+//--- file: held.kpp
+// Its value holds a lambda made for T.
+template<typename T>
+struct Holder
+{
+  static inline std::Function<i32(i32)> KEPT = [](i32 x) { return x + i32(sizeof(T)); };
+};
+//--- file: item.kpp
+struct Item { i32 a = 1; i32 b = 2; };
+//--- file: other.kpp
+i32 index(i32 i) { return i; }
+i32 other() { return index(1); }
+//--- file: used.kpp
+i32 used()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += Holder<Item>::KEPT(1);
+  return sum;
+}
+//--- step: as at first
+i32 main()
+{
+  std::println("", used(), " ", other());
+  return 0;
+}
+// expect: 10 1
+//--- file: held.kpp
+// Its value holds a lambda made for T.
+template<typename T>
+struct Holder
+{
+  static inline std::Function<i32(i32)> KEPT = [](i32 x) { return x + i32(sizeof(T)); };
+};
+//--- file: item.kpp
+struct Item { i32 a = 1; };
+//--- file: other.kpp
+i32 index(i32 i) { return i; }
+i32 other() { return index(1); }
+//--- file: used.kpp
+i32 used()
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += Holder<Item>::KEPT(1);
+  return sum;
+}

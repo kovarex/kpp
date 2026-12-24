@@ -128,6 +128,8 @@
     std::vector<std::pair<VariableDecl*, Decl*>> addedVariables;   // new variables of namespaces, with the kept namespace they go into
     std::vector<std::pair<ClassDecl*, Decl*>> removedClasses; // kept classes taken out whole, with the kept namespace they are in (null: the file's top level)
     std::vector<std::pair<ClassDecl*, Decl*>> addedClasses;   // new classes put in whole, with the kept namespace they go into
+    std::vector<std::pair<EnumDecl*, Decl*>> removedEnums; // kept enumerations and explicit types taken out whole, with their kept namespace or class (null: the top level)
+    std::vector<std::pair<EnumDecl*, Decl*>> addedEnums;   // new ones put in whole, with the kept namespace or class they go into
     // An enumeration whose enumerators changed (plainEnum), kept: its first `kept` enumerators are as they were, the ones after
     // them taken out, and the new parse's after them put in.
     struct EnumEdit
@@ -166,6 +168,26 @@
   // one written with a qualified name, `class First::Resolver { ... };`, another class's nested class: the index makes its
   // name the last part and its parent First (GlobalScope::finishIndex), so a kept one is told by its parent, not its container.
   bool plainClass(const DeclaredClass& d, const std::vector<Token>& tokens);
+
+
+  // An enumeration or an explicit type (`using Checked = explicit bool;`: EnumDecl::isExplicitType) that a file defines in a namespace
+  // or in a class, at any depth, with the declaration it is in (null at the top level) and whether a template holds it.
+  struct DeclaredEnum
+  {
+    EnumDecl* e;
+    Decl* container;
+    bool templated;
+  };
+
+
+  void collectEnums(Span<Decl*> decls, Decl* container, bool inTemplate, std::vector<DeclaredEnum>& out);
+
+
+  // Whether an enumeration or an explicit type can come or go whole, as a class can (plainClass): an enum class of a namespace or of a
+  // class whose members come and go one by one, with a name of its own, no template's, not private to its file or under a `when`, and
+  // each of its functions defined in it, with no deduced type and no friend. The members the parser declares in it (str(), values,
+  // checkValid() ...) come and go with it.
+  bool wholeEnum(const DeclaredEnum& d, const std::vector<Token>& tokens);
 
 
   // The diff's insertions and deletions (tokenMap's) slid along the equal tokens around them to where declarations begin and

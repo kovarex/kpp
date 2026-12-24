@@ -820,6 +820,9 @@ public:
   // only a whole index gives. Both forget the cached overload sets.
   void unindexClass(ClassDecl* c);
   bool indexClasses(const std::vector<ClassDecl*>& added);
+  // The same for an enumeration or an explicit type of a namespace or of a class (BodyGraft's wholeEnum), with its enumerators.
+  void unindexEnum(EnumDecl* e);
+  bool indexEnums(const std::vector<EnumDecl*>& added);
   // An enumeration's enumerators edited (step 4: BodyGraft's plainEnum, kept whole): unindexEnumerator takes one out of its
   // scope (with what its value's walk read), indexEnumerators puts the new ones in it, and forgetEnumerators forgets what was
   // kept of them (their values, the declared type of its values, `E[count]`), as a build from scratch never computed it.
@@ -874,12 +877,16 @@ public:
   // declarations among the reading walks whose type the walk gives (decltype, a deduced auto), to be
   // compared after the walk (typeOfDecl, forgetTypesFromWalks); without it such a declaration makes it false.
   // retyped: the functions whose declared types it forgot, each with the type it had (codegen named the
-  // function, and its callers' calls, by it).
+  // function, and its callers' calls, by it). variables: the data members of classes that are no template's, the
+  // static ones among them, and the variables of namespaces whose declared types read them (`Mode mode;` of an
+  // enumeration given another underlying type, `i32 all[SIZE];`), as if the edit had written them anew: what reads
+  // their names, their types, their values or their classes' member lists read a change too, and codegen lays their
+  // classes out again, or makes their definitions anew; without it such a variable makes it false.
   bool invalidateReaders(const std::vector<ChangedName>& changed, const std::vector<const Decl*>& decls, std::vector<const ParsedFile*>& files,
                          std::vector<const Decl*>* walks = nullptr, const std::vector<const Decl*>& bodies = {}, std::string* why = nullptr,
                          std::vector<const void*>* instances = nullptr, std::vector<const Decl*>* typedByWalk = nullptr,
                          const std::vector<const Decl*>& classes = {}, std::vector<std::pair<const Decl*, const Ty*>>* retyped = nullptr,
-                         std::vector<const Ty*>* layouts = nullptr);
+                         std::vector<const Ty*>* layouts = nullptr, std::vector<const Decl*>* variables = nullptr);
   // Their declared types forgotten (with what computing them read): after their walks, typeOfDecl gives them anew, and a build
   // that changed one is built from scratch.
   void forgetTypesFromWalks(const std::vector<const Decl*>& decls);
@@ -910,10 +917,12 @@ public:
       std::vector<std::pair<const Decl*, std::vector<const void*>>> locals; // the classes and enumerations in them, and what each is made of
       std::vector<std::pair<const Decl*, std::optional<int64_t>>> values;   // an enumeration's: the enumerators it writes, and their values
       bool ofLocal = false; // the member function of such a class: its decisions, and what the locals are that it names
+      bool retyped = false; // such a class in it has a data member or a static one whose declared type the edit changes
     };
     std::vector<Unit> units;
   };
-  Decisions decisionsOf(const std::vector<const Decl*>& walks, const std::vector<const void*>& instances);
+  // retyped: the variables whose declared types are made anew (invalidateReaders' `variables`)
+  Decisions decisionsOf(const std::vector<const Decl*>& walks, const std::vector<const void*>& instances, const std::vector<const Decl*>& retyped);
   bool decisionsStand(const Decisions& before, std::string& why);
   // The decisions a walk made in the nodes under root, as decisionsOf records them (a default argument's).
   std::vector<const void*> decisionsIn(Node* root);
@@ -927,6 +936,7 @@ public:
   ChangedName changedMemberOf(const Decl* c, uint32_t symbol); // (a member of class c: a nested type's, an enumerator's, a using-declaration's name)
   ChangedName changedMethodsOf(const Decl* c); // (a class's list of member functions, methods(T): one added, taken out or made private)
   ChangedName changedNameOf(const ClassDecl* c); // (a namespace's class: its name, read by every lookup of it)
+  ChangedName changedNameOf(const EnumDecl* e); // (a namespace's or a class's)
   // The declarations whose walks read one of the names (nothing forgotten): the callers of an edited
   // function, whose code may hold its body (codegen inlines trivial functions).
   std::vector<const Decl*> walksReading(const std::vector<ChangedName>& changed);
