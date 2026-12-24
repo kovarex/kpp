@@ -3718,8 +3718,11 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
         t = deduced;
     if (!isObjectType(t) || isUndeducedClassTemplate(t))
       return std::nullopt;
-    if (d->kind == NodeKind::ClassDecl && c->args.empty())
-      return constEmpty(t, true, depth + 1); // `Point()`: value-initialized
+    // `Point()`: value-initialized, `T()` and an alias's too (until 2026-12-22 those chose among the constructors the class
+    // declares, and were no constant where it declares others and no default one: spec
+    // kpp/default_construction_of_a_type_parameter_beside_other_constructors_is_a_constant)
+    if (c->args.empty())
+      return constEmpty(t, true, depth + 1);
     return constConstructFrom(t, c->args, ctx, depth);
   }
   if (d->kind != NodeKind::FunctionDecl)

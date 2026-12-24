@@ -1,0 +1,48 @@
+// spec: a compile server's builds after edits that make a class template's member function private and public again, each what a build from scratch gives
+//--- step: the program
+template<typename T>
+class Holder
+{
+public:
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += i32(this.value); return all; }
+  T value = T(9);
+};
+
+i32 main()
+{
+  std::println(Holder<i32>().get());
+  return 0;
+}
+// expect: 9
+//--- step: the class template's function private
+template<typename T>
+class Holder
+{
+public:
+private:
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += i32(this.value); return all; }
+public:
+  T value = T(9);
+};
+
+i32 main()
+{
+  std::println(Holder<i32>().get());
+  return 0;
+}
+// error: is private
+//--- step: public again
+template<typename T>
+class Holder
+{
+public:
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += i32(this.value); return all; }
+  T value = T(9);
+};
+
+i32 main()
+{
+  std::println(Holder<i32>().get());
+  return 0;
+}
+// expect: 9

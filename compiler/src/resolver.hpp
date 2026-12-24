@@ -788,6 +788,7 @@ public:
   ChangedName changedNameOf(const FunctionDecl* f);
   ChangedName changedNameOf(const VariableDecl* v);
   ChangedName changedNameOf(const UsingAliasDecl* a);
+  ChangedName changedMemberOf(const Decl* c, uint32_t symbol); // (a member of class c: a nested type's, an enumerator's, a using-declaration's name)
   ChangedName changedMethodsOf(const Decl* c); // (a class's list of member functions, methods(T): one added, taken out or made private)
   ChangedName changedNameOf(const ClassDecl* c); // (a namespace's class: its name, read by every lookup of it)
   // The declarations whose walks read one of the names (nothing forgotten): the callers of an edited

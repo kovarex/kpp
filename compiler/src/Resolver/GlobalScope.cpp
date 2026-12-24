@@ -4622,10 +4622,12 @@ GlobalScope::ChangedName GlobalScope::changedNameOf(const VariableDecl* v)
   return out;
 }
 
-GlobalScope::ChangedName GlobalScope::changedMethodsOf(const Decl* c)
+GlobalScope::ChangedName GlobalScope::changedMemberOf(const Decl* c, uint32_t symbol)
 {
-  return ChangedName{METHOD_LIST_SYMBOL, c->ownScope ? static_cast<const void*>(c->ownScope) : ChangedName::anyClass, true};
+  return ChangedName{symbol, c->ownScope ? static_cast<const void*>(c->ownScope) : ChangedName::anyClass, true};
 }
+
+GlobalScope::ChangedName GlobalScope::changedMethodsOf(const Decl* c) { return changedMemberOf(c, METHOD_LIST_SYMBOL); }
 
 GlobalScope::ChangedName GlobalScope::changedNameOf(const UsingAliasDecl* a)
 {

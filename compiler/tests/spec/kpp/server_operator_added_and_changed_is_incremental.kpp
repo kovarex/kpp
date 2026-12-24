@@ -1,0 +1,384 @@
+// spec: a compile server's builds after edits that put in, change or take out an operator of a class or a conversion: each expression calls what it calls in a build from scratch, in other files and template instances too, and an assignment of its own makes its class no trivially copyable one (until 2026-12-22 each was a build from scratch: 3 s for the game, not 0.5)
+// steps: incremental
+//--- step: the program
+struct Length
+{
+  i32 value = 0;
+
+  Length operator+(const Length& other) const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value + other.value; return Length{all}; }
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value; return all; }
+};
+
+template<typename T>
+T twice(const T& value) { return value + value; }
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyCopyable<T>;
+
+i32 main()
+{
+  Length a{3};
+  Length b{4};
+  Length c;
+  c = a;
+  std::println((a + b).get(), " ", twice(a).get(), " ", c.get(), " ", PLAIN<Length>, " ", other(b));
+  return 0;
+}
+// expect: 7 6 3 true 8
+//--- file: other.kpp
+i32 other(const Length& length)
+{
+  Length sum = length + length;
+  return sum.get();
+}
+//--- step: the + takes its operand by value and gives another value
+struct Length
+{
+  i32 value = 0;
+
+  Length operator+(Length other) const { i32 all = 200; for (i32 i = 0; i < 1; ++i) all += this.value + other.value; return Length{all}; }
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value; return all; }
+};
+
+template<typename T>
+T twice(const T& value) { return value + value; }
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyCopyable<T>;
+
+i32 main()
+{
+  Length a{3};
+  Length b{4};
+  Length c;
+  c = a;
+  std::println((a + b).get(), " ", twice(a).get(), " ", c.get(), " ", PLAIN<Length>, " ", other(b));
+  return 0;
+}
+// expect: 207 206 3 true 208
+//--- file: other.kpp
+i32 other(const Length& length)
+{
+  Length sum = length + length;
+  return sum.get();
+}
+//--- step: the first one again
+struct Length
+{
+  i32 value = 0;
+
+  Length operator+(const Length& other) const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value + other.value; return Length{all}; }
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value; return all; }
+};
+
+template<typename T>
+T twice(const T& value) { return value + value; }
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyCopyable<T>;
+
+i32 main()
+{
+  Length a{3};
+  Length b{4};
+  Length c;
+  c = a;
+  std::println((a + b).get(), " ", twice(a).get(), " ", c.get(), " ", PLAIN<Length>, " ", other(b));
+  return 0;
+}
+// expect: 7 6 3 true 8
+//--- file: other.kpp
+i32 other(const Length& length)
+{
+  Length sum = length + length;
+  return sum.get();
+}
+//--- step: a comparison put in, and used
+struct Length
+{
+  i32 value = 0;
+
+  Length operator+(const Length& other) const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value + other.value; return Length{all}; }
+  bool operator==(const Length& other) const = default;
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value; return all; }
+};
+
+template<typename T>
+T twice(const T& value) { return value + value; }
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyCopyable<T>;
+
+i32 main()
+{
+  Length a{3};
+  Length b{4};
+  Length c;
+  c = a;
+  std::println((a + b).get(), " ", twice(a).get(), " ", c.get(), " ", PLAIN<Length>, " ", other(b), " ", a == b);
+  return 0;
+}
+// expect: 7 6 3 true 8 false
+//--- file: other.kpp
+i32 other(const Length& length)
+{
+  Length sum = length + length;
+  return sum.get();
+}
+//--- step: its own
+struct Length
+{
+  i32 value = 0;
+
+  Length operator+(const Length& other) const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value + other.value; return Length{all}; }
+  bool operator==(const Length& other) const { i32 apart = this.value - other.value; for (i32 i = 0; i < 1; ++i) apart += 0; return apart <= 1 && apart >= -1; }
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value; return all; }
+};
+
+template<typename T>
+T twice(const T& value) { return value + value; }
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyCopyable<T>;
+
+i32 main()
+{
+  Length a{3};
+  Length b{4};
+  Length c;
+  c = a;
+  std::println((a + b).get(), " ", twice(a).get(), " ", c.get(), " ", PLAIN<Length>, " ", other(b), " ", a == b);
+  return 0;
+}
+// expect: 7 6 3 true 8 true
+//--- file: other.kpp
+i32 other(const Length& length)
+{
+  Length sum = length + length;
+  return sum.get();
+}
+//--- step: an assignment put in
+struct Length
+{
+  i32 value = 0;
+
+  Length operator+(const Length& other) const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value + other.value; return Length{all}; }
+  bool operator==(const Length& other) const { i32 apart = this.value - other.value; for (i32 i = 0; i < 1; ++i) apart += 0; return apart <= 1 && apart >= -1; }
+  Length& operator=(const Length& other) { this.value = other.value + 1000; return this; }
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value; return all; }
+};
+
+template<typename T>
+T twice(const T& value) { return value + value; }
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyCopyable<T>;
+
+i32 main()
+{
+  Length a{3};
+  Length b{4};
+  Length c;
+  c = a;
+  std::println((a + b).get(), " ", twice(a).get(), " ", c.get(), " ", PLAIN<Length>, " ", other(b), " ", a == b);
+  return 0;
+}
+// expect: 7 6 1003 false 8 true
+//--- file: other.kpp
+i32 other(const Length& length)
+{
+  Length sum = length + length;
+  return sum.get();
+}
+//--- step: both taken out
+struct Length
+{
+  i32 value = 0;
+
+  Length operator+(const Length& other) const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value + other.value; return Length{all}; }
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value; return all; }
+};
+
+template<typename T>
+T twice(const T& value) { return value + value; }
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyCopyable<T>;
+
+i32 main()
+{
+  Length a{3};
+  Length b{4};
+  Length c;
+  c = a;
+  std::println((a + b).get(), " ", twice(a).get(), " ", c.get(), " ", PLAIN<Length>, " ", other(b), " ", a == b);
+  return 0;
+}
+// expect: 7 6 3 true 8 false
+//--- file: other.kpp
+i32 other(const Length& length)
+{
+  Length sum = length + length;
+  return sum.get();
+}
+//--- step: a conversion put in, by which the comparison compares numbers
+struct Length
+{
+  i32 value = 0;
+
+  Length operator+(const Length& other) const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value + other.value; return Length{all}; }
+  implicit operator i32() const { i32 all = 20; for (i32 i = 0; i < 1; ++i) all += this.value; return all; }
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value; return all; }
+};
+
+template<typename T>
+T twice(const T& value) { return value + value; }
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyCopyable<T>;
+
+i32 main()
+{
+  Length a{3};
+  Length b{4};
+  Length c;
+  c = a;
+  std::println((a + b).get(), " ", twice(a).get(), " ", c.get(), " ", PLAIN<Length>, " ", other(b), " ", a == b);
+  return 0;
+}
+// expect: 7 6 3 true 8 false
+//--- file: other.kpp
+i32 other(const Length& length)
+{
+  Length sum = length + length;
+  return sum.get();
+}
+//--- step: to another type
+struct Length
+{
+  i32 value = 0;
+
+  Length operator+(const Length& other) const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value + other.value; return Length{all}; }
+  implicit operator i64() const { i32 all = 20; for (i32 i = 0; i < 1; ++i) all += this.value; return all; }
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value; return all; }
+};
+
+template<typename T>
+T twice(const T& value) { return value + value; }
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyCopyable<T>;
+
+i32 main()
+{
+  Length a{3};
+  Length b{4};
+  Length c;
+  c = a;
+  std::println((a + b).get(), " ", twice(a).get(), " ", c.get(), " ", PLAIN<Length>, " ", other(b), " ", a == b, " ", sizeof(a - b));
+  return 0;
+}
+// expect: 7 6 3 true 8 false 8
+//--- file: other.kpp
+i32 other(const Length& length)
+{
+  Length sum = length + length;
+  return sum.get();
+}
+//--- step: to i32 again
+struct Length
+{
+  i32 value = 0;
+
+  Length operator+(const Length& other) const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value + other.value; return Length{all}; }
+  implicit operator i32() const { i32 all = 20; for (i32 i = 0; i < 1; ++i) all += this.value; return all; }
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value; return all; }
+};
+
+template<typename T>
+T twice(const T& value) { return value + value; }
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyCopyable<T>;
+
+i32 main()
+{
+  Length a{3};
+  Length b{4};
+  Length c;
+  c = a;
+  std::println((a + b).get(), " ", twice(a).get(), " ", c.get(), " ", PLAIN<Length>, " ", other(b), " ", a == b, " ", sizeof(a - b));
+  return 0;
+}
+// expect: 7 6 3 true 8 false 4
+//--- file: other.kpp
+i32 other(const Length& length)
+{
+  Length sum = length + length;
+  return sum.get();
+}
+//--- step: taken out with what used it
+struct Length
+{
+  i32 value = 0;
+
+  Length operator+(const Length& other) const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value + other.value; return Length{all}; }
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value; return all; }
+};
+
+template<typename T>
+T twice(const T& value) { return value + value; }
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyCopyable<T>;
+
+i32 main()
+{
+  Length a{3};
+  Length b{4};
+  Length c;
+  c = a;
+  std::println((a + b).get(), " ", twice(a).get(), " ", c.get(), " ", PLAIN<Length>, " ", other(b));
+  return 0;
+}
+// expect: 7 6 3 true 8
+//--- file: other.kpp
+i32 other(const Length& length)
+{
+  Length sum = length + length;
+  return sum.get();
+}
+//--- step: an index, a call and an increment put in
+struct Length
+{
+  i32 value = 0;
+
+  Length operator+(const Length& other) const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value + other.value; return Length{all}; }
+  i32 operator[](i32 index) const { i32 all = 0; for (i32 i = 0; i < index; ++i) all += this.value; return all; }
+  i32 operator()(i32 by) const { i32 all = by; for (i32 i = 0; i < 1; ++i) all += this.value; return all; }
+  Length& operator++() { for (i32 i = 0; i < 1; ++i) this.value += 5; return this; }
+  i32 get() const { i32 all = 0; for (i32 i = 0; i < 1; ++i) all += this.value; return all; }
+};
+
+template<typename T>
+T twice(const T& value) { return value + value; }
+
+template<typename T>
+constexpr bool PLAIN = std::isTriviallyCopyable<T>;
+
+i32 main()
+{
+  Length a{3};
+  Length b{4};
+  Length c;
+  c = a;
+  std::println((a + b).get(), " ", twice(a).get(), " ", c.get(), " ", PLAIN<Length>, " ", other(b), " ", a[2], " ", a(2), " ", (++c).get());
+  return 0;
+}
+// expect: 7 6 3 true 8 6 5 8
+//--- file: other.kpp
+i32 other(const Length& length)
+{
+  Length sum = length + length;
+  return sum.get();
+}

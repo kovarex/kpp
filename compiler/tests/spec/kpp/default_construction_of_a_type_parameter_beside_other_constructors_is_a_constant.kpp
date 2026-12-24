@@ -1,0 +1,49 @@
+// spec: a class keeps its implicit default constructor beside the constructors it declares (design.md 29), in a constant too: `T()` of a type parameter and of an alias, as `Money()` itself (until 2026-12-22 "is no constant: the compiler cannot evaluate `T()`")
+class Money
+{
+public:
+  Money(i32 whole) : whole(whole), cents(0) {}
+
+  i32 whole = 1;
+  i32 cents = 5;
+};
+
+using Price = Money;
+
+class Counted
+{
+public:
+  Counted() { this.count = 3; }
+  Counted(i32 count) : count(count) {}
+
+  i32 count = 0;
+};
+
+template<typename T>
+constexpr T START = T();
+
+template<typename T>
+i32 started()
+{
+  static constexpr T VALUE = T();
+  constexpr i32 SIZE = sizeof(VALUE) + T().count;
+  u8 bytes[SIZE];
+  return VALUE.count + i32(sizeof(bytes));
+}
+
+template<typename T>
+i32 worth()
+{
+  static constexpr T VALUE = T();
+  static_assert(T().cents == 5);
+  return VALUE.whole * 100 + VALUE.cents;
+}
+
+constexpr Price PRICE = Price();
+
+i32 main()
+{
+  std::println(worth<Money>(), " ", worth<Price>(), " ", PRICE.whole, " ", PRICE.cents, " ", START<Money>.cents, " ", START<Counted>.count, " ", started<Counted>(), " ",
+               START<i32>);
+  return 0;
+}
