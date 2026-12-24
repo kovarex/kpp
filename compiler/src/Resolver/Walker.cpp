@@ -7105,7 +7105,7 @@ auto GlobalScope::Impl::Walker::memberOfQualifierInstance(NameExpr* e) -> Lookup
   q = q ? types.unqualified(types.stripRef(q)) : nullptr;
   if (!q || q->kind != TyKind::Class || types.isDependent(q))
     return {};
-  MemberResult r = memberOf(q, e->name.last().symbol, nullptr, e->token, false);
+  MemberResult r = memberOf(q, impl.functionSymbol(e->name), nullptr, e->token, false); // (`&Base::operator*` too)
   if (!r.decl || !r.decl->parent || r.decl->parent->kind != NodeKind::ClassDecl || !r.decl->parent->ownScope)
     return {};
   Lookup l;
@@ -7745,7 +7745,8 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
       bool viaOtherClass = false;
       if (found && l.foundIn && l.foundIn != cls && l.foundIn->kind == ScopeKind::Class)
       {
-        foundInBase = instantiationOfBase(t, cls, l.foundIn, 0);
+        // (through the classes that the lookup went through, no specialization in the place of one: reachedAsFound)
+        foundInBase = impl.reachedAsFound(t, cls, l.foundIn, 0) ? instantiationOfBase(t, cls, l.foundIn, 0) : nullptr;
         viaOtherClass = !foundInBase;
       }
       if ((!found && !l.absent) || viaOtherClass || replaceable) // (a false `when` member's name stops it: design.md 19)
@@ -15437,7 +15438,9 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       q = q && q->isKnown() && !types.isDependent(q) ? types.unqualified(types.stripRef(q)) : nullptr;
       if (q && q->kind == TyKind::Class)
       {
-        viaInstance = memberOf(q, n->name.last().symbol, nullptr, n->token, false);
+        // (an operator's symbol is its token's: until 2026-12-23 none was asked for, so `Base::operator=(other.derived())` with a
+        // Base that a partial specialization is, Eigen's block of another block, called nothing, "assigning X to Y")
+        viaInstance = memberOf(q, impl.functionSymbol(n->name), nullptr, n->token, false);
         if (viaInstance.decl && viaInstance.decl->kind == NodeKind::FunctionDecl && viaInstance.decl->parent &&
             viaInstance.decl->parent->ownScope)
         {

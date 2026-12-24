@@ -1,0 +1,63 @@
+// spec: a member that a partial specialization declares hides that of its own base where a class derives from it as from another instance of the one template, `Traits<const T> : Traits<T>` with T = Turned<N> and `Traits<Turned<N>> : Traits<N>`: a constant, an enumerator, a data member, a member function, a member template, a type, a nested class and an operator, named through the class, an object, a using-declaration and in a class derived from it
+// found by converting Blender: Eigen's blas_traits of a const transposed block took DirectLinearAccessType from the block's own ("a Transpose<const Block<...>> does not convert to const Block<...>&"); the others were silent
+struct Block { static constexpr i32 id = 1; };
+template<typename X> struct Turned { static constexpr i32 id = X::id * 10; };
+
+template<typename X> struct Traits
+{
+  static constexpr i32 number = X::id + 1000;
+  enum { value = X::id + 2000 };
+  static constexpr i32 made() { return X::id + 3000; }
+  i32 field = X::id + 4000;
+  i32 read() const { return this.field + 1; }
+  template<typename U> i32 sized(U) const { return i32(sizeof(U)) + X::id; }
+  using Item = i8;
+  struct Deep { static constexpr i32 at = X::id + 5000; };
+  i32 operator()(i32 v) const { return v + X::id + 6000; }
+  bool operator==(i32 v) const { return v == X::id; }
+};
+template<typename N> struct Traits<Turned<N>> : Traits<N>
+{
+  static constexpr i32 number = N::id + 100000;
+  enum { value = N::id + 200000 };
+  static constexpr i32 made() { return N::id + 300000; }
+  i32 field = N::id + 400000;
+  i32 read() const { return this.field + 2; }
+  template<typename U> i32 sized(U) const { return i32(sizeof(U)) + N::id + 700000; }
+  using Item = i64;
+  struct Deep { static constexpr i32 at = N::id + 500000; };
+  i32 operator()(i32 v) const { return v + N::id + 600000; }
+  bool operator==(i32 v) const { return v == -N::id; }
+};
+template<typename T> struct Traits<const T> : Traits<T>
+{
+  i32 inside() const { return this.field + this.read() + This::number + This::made() + i32(sizeof(typename This::Item)); }
+  i32 qualified() const { return this.Traits<T>::field + Traits<T>::number + Traits<T>::made() + Traits<T>::Deep::at; }
+};
+template<typename T> struct Derived : Traits<const T>
+{
+  using Base = Traits<const T>;
+  using Base::field;
+  using Base::read;
+  using typename Base::Item;
+  i32 inside() const { return this.field + this.read() + Base::number + Base::made() + i32(sizeof(Item)); }
+};
+template<typename T> i32 all()
+{
+  using Of = Traits<const T>;
+  Of o;
+  const Of &c = o;
+  std::print(Of::number, " ", i32(Of::value), " ", Of::made(), " ", o.field, " ", c.read(), " ", o.sized(i16(1)), " ", sizeof(typename Of::Item), " ", Of::Deep::at, " ", o(5), " ", o == 1, " ", o == -1, " | ");
+  Derived<T> d;
+  constexpr Of known{};
+  constexpr i32 constant = known.field + known.number;
+  std::println(o.inside(), " ", o.qualified(), " ", d.field, " ", d.read(), " ", d.inside(), " ", Derived<T>::number, " ", Derived<T>::Deep::at, " ", d(1), " ", d.sized(1), " ", constant);
+  return 0;
+}
+i32 main()
+{
+  all<Block>();
+  all<Turned<Block>>();
+  all<Turned<const Block>>();
+  all<const Turned<Turned<Block>>>();
+}

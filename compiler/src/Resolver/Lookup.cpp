@@ -840,7 +840,7 @@ auto GlobalScope::Impl::scopeOfEntry(const Entry& e, int depth) -> Scope*
   }
   if (alias)
   {
-    LocalStack ofAlias(d); // (`super` of a class defined outside the class around it, in another file: lexicalScopeOf)
+    LocalStack ofAlias = namesAround(d); // (`super` of a class defined outside the class around it, in another file: lexicalScopeOf)
     // (an alias template's own parameters hide the program's names: the `E` of std's `template<typename... E> using TupleCatType`
     // is no `struct E` of the program's)
     for (Decl* p : d->templateParams)
@@ -2190,7 +2190,9 @@ auto GlobalScope::Impl::lookupPastAlias(Decl* alias, const QualifiedName& name, 
     }
     s = ns;
   }
-  const LocalStack ofAlias(alias);
+  LocalStack ofAlias = namesAround(alias);
+  if (!ofAlias.classFrames.empty() && ofAlias.classFrames.back().classScope == s)
+    ofAlias.classFrames.pop_back(); // (the search begins outside the alias's class)
   return lookupUnqualified(symbol, s->parent, &ofAlias, depth + 1);
 }
 
@@ -3879,8 +3881,10 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
   {
     if (!local && outsideTemplates(alias))
       return declaredTypeOf(alias, nullptr, depth + 1);
-    const LocalStack ofAlias(alias);
-    return convertType(plainAliasType(alias), TypeContext{local ? context : lexicalScopeOf(alias), local ? locals : &ofAlias, under}, depth + 1);
+    if (local)
+      return convertType(plainAliasType(alias), TypeContext{context, locals, under}, depth + 1);
+    const LocalStack ofAlias = namesAround(alias);
+    return convertType(plainAliasType(alias), TypeContext{lexicalScopeOf(alias), &ofAlias, under}, depth + 1);
   };
   for (size_t i = 0; i < name.parts.size(); ++i)
   {
@@ -4244,7 +4248,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       }
       // `using Kind = Token::Special;` (a local alias, say), then `Kind::None`: the rest of the
       // name inside the type the alias stands for.
-      const LocalStack ofAlias(alias);
+      const LocalStack ofAlias = namesAround(alias);
       if (Scope* inside = step.found == Found::Local ? scopeOfType(aliased, context, locals, depth + 1)
                                                      : scopeOfType(aliased, lexicalScopeOf(alias), &ofAlias, depth + 1))
       {

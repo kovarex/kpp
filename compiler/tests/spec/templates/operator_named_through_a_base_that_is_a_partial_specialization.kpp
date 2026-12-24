@@ -1,0 +1,91 @@
+// spec: an operator is called and named through a base that a partial specialization is, `Base::operator=(from)`, `Base::operator()(i, 2)`, `&Base::operator*`, as any other member function: the overload that takes the arguments and the object, a member template among them, where the general template declares no member at all
+// found by converting Blender: the assignment to a block of an Eigen matrix, `Base::operator=(other.derived())` ("codegen does not support assigning Block<...> to BlockImpl<...>")
+struct Dense {};
+struct Sparse {};
+template<typename T> struct KindOf { using Kind = Dense; };
+template<> struct KindOf<u8> { using Kind = Sparse; };
+
+// what the arguments pick: a general one without members, two partial specializations with other members
+template<typename T, i32 N, typename Kind> class Storage {};
+template<typename T, i32 N> class Storage<T, N, Dense>
+{
+public:
+  T values[N] = {};
+
+  template<typename U> Storage &operator=(const U &from) { for (i32 i = 0; i < N; ++i) this.values[i] = T(from.at(i)); return this; }
+  Storage &operator=(const Storage &from) { for (i32 i = 0; i < N; ++i) this.values[i] = from.values[i] + T(100); return this; }
+  T operator()(i32 i) const { return this.values[i]; }
+  T operator()(i32 i, i32 k) const { return this.values[i] * T(k); }
+  T &operator[](i32 i) { return this.values[i]; }
+  const T &operator[](i32 i) const { return this.values[i]; }
+  Storage &operator+=(T more) { for (T &v : this.values) v += more; return this; }
+  template<typename U> Storage &operator-=(const U &less) { for (T &v : this.values) v -= T(less.at(0)); return this; }
+  const T *operator->() const { return this.values; }
+  bool operator==(const Storage &other) const { return this.values[0] == other.values[0]; }
+  T operator*() const { return this.values[N - 1]; }
+  T at(i32 i) const { return this.values[i]; }
+  static i32 kind() { return 1; }
+};
+template<typename T, i32 N> class Storage<T, N, Sparse>
+{
+public:
+  T only = 0;
+
+  template<typename U> Storage &operator=(const U &from) { this.only = T(from.at(0)); return this; }
+  T operator()(i32) const { return this.only; }
+  T operator()(i32, i32 k) const { return T(this.only + k); }
+  T &operator[](i32) { return this.only; }
+  const T &operator[](i32) const { return this.only; }
+  Storage &operator+=(T more) { this.only += more; return this; }
+  template<typename U> Storage &operator-=(const U &less) { this.only -= T(less.at(0)); return this; }
+  const T *operator->() const { return &this.only; }
+  bool operator==(const Storage &other) const { return this.only == other.only; }
+  T operator*() const { return this.only; }
+  T at(i32) const { return this.only; }
+  static i32 kind() { return 2; }
+};
+struct Counter
+{
+  i32 first;
+  i32 at(i32 i) const { return this.first + i; }
+};
+
+template<typename T, i32 N> class Vector : public Storage<T, N, typename KindOf<T>::Kind>
+{
+public:
+  typedef Storage<T, N, typename KindOf<T>::Kind> Base;
+
+  template<typename U> Vector &operator=(const U &from) { Base::operator=(from); return this; }
+  Vector &operator=(const Vector &from) { Base::operator=(from); return this; }
+  Vector() {}
+  Vector(const Vector &) = default;
+  T read(i32 i) const { return T(Base::operator()(i) + Base::operator()(i, 2)); }
+  T &write(i32 i) { return Base::operator[](i); }
+  const T &write(i32 i) const { return Base::operator[](i); }
+  Vector &more(T by) { Base::operator+=(by); return this; }
+  Vector &less(Counter by) { Base::operator-=(by); return this; }
+  T first() const { return *Base::operator->(); }
+  bool same(const Vector &other) const { return Base::operator==(other); }
+  T last() const { return Base::operator*(); }
+  i32 kind() const { return Base::kind(); }
+  static T called(const Vector &v) { return (v.*(&Base::operator*))(); }
+};
+
+template<typename T> void show()
+{
+  Vector<T, 3> a, b;
+  a = Counter{5};
+  std::println(i32(a.read(0)), " ", i32(a.read(2)), " ", a.kind());
+  b = a;
+  b.write(1) = T(9);
+  const Vector<T, 3> &c = b;
+  std::println(i32(c.write(0)), " ", i32(b.write(1)), " ", a.same(b), " ", a.same(a));
+  a.more(T(3)).less(Counter{2});
+  std::println(i32(a.first()), " ", i32(a.last()), " ", i32(Vector<T, 3>::called(a)));
+}
+
+i32 main()
+{
+  show<i32>();
+  show<u8>();
+}

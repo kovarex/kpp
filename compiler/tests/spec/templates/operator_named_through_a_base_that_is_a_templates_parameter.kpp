@@ -1,0 +1,44 @@
+// spec: an operator is called and named through a class whose base is its template's parameter, `Up::operator()(x)`, `this.Up::operator[](x)`, `&Up::operator*`, as any other member function, with its type, in a constant too
+// found while looking at what master does of the assignment `Base::operator=(from)` in Eigen: the compiler crashed where it counts the names it did not find, the operator among them, until 2026-12-24
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+struct Base
+{
+  i32 v = 1;
+  constexpr i16 operator()(i32 x) const { return i16(x + 1); }
+  constexpr i16 operator[](i32 x) const { return i16(x + 2); }
+  constexpr i16 operator*(i32 x) const { return i16(x * 3); }
+  implicit constexpr operator i64() const { return 4; }
+  Base &operator=(i32 x) { this.v = x; return this; }
+};
+template<typename W> struct Pane : W {};
+template<typename W, i32 N> struct Deep : Pane<W> { using W::operator=; };
+
+struct Plain : Pane<Base>
+{
+  using Up = Pane<Base>;
+  constexpr i32 call(i32 x) const { auto r = Up::operator()(x); return pick(r) * 100 + Up::operator()(x); }
+  constexpr i32 at(i32 x) const { auto r = this.Up::operator[](x); return pick(r) * 100 + this.Up::operator[](x); }
+  constexpr i32 times(i32 x) const { auto p = &Up::operator*; return pick((this.*p)(x)) * 100 + Up::operator*(x); }
+  i64 number() const { return Up::operator i64(); }
+};
+template<typename B, i32 N> struct Instance : Deep<B, N>
+{
+  using Up = Deep<B, N>;
+  constexpr i32 call(i32 x) const { auto r = Up::operator()(x); return pick(r) * 100 + Up::operator()(x); }
+  constexpr i32 at(i32 x) const { auto r = this.Up::operator[](x); return pick(r) * 100 + this.Up::operator[](x); }
+  constexpr i32 times(i32 x) const { auto p = &Up::operator*; return pick((this.*p)(x)) * 100 + Up::operator*(x); }
+  i64 number() const { return Up::operator i64(); }
+  i32 set(i32 x) { Up::operator=(x); return this.v; }
+  static bool adds() { return requires (const Up &up) { up.Up::operator+(1); }; }
+};
+
+i32 main()
+{
+  Plain plain;
+  Instance<Base, 3> instance;
+  constexpr i32 atCompileTime = Plain().call(4) * 1000 + Instance<Base, 5>().times(5);
+  std::println(plain.call(1), " ", plain.at(1), " ", plain.times(1), " ", plain.number(), " ", atCompileTime);
+  std::println(instance.call(1), " ", instance.at(1), " ", instance.times(1), " ", instance.number(), " ", instance.set(5), " ", Instance<Base, 3>::adds());
+}

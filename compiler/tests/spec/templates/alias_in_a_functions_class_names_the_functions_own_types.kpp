@@ -1,0 +1,103 @@
+// spec: an alias, a typedef and a using-declaration of a class that a function's body declares name the function's own types, its template parameters and its aliases, never the program's of the name, wherever the class names them: in an enumerator, an array's bound, a bit width, a base, a nested class, a signature, a default member initializer and a body, at compile time and at run time
+// found by converting Blender: Eigen's matrix products, `enum { value = Own::stride };` beside `typedef Dest Own;` in a class of a function template ("the argument for N is a constant the compiler could not evaluate")
+// The program's own classes of the names that the functions below give their own types.
+struct Mine { enum { stride = 100 }; using Part = f64; static constexpr i32 size = 200; static i32 made() { return 300; } i64 a[9]; };
+struct Dest { enum { stride = 101 }; using Part = f64; static constexpr i32 size = 201; static i32 made() { return 301; } i64 a[10]; };
+struct Narrow { enum { stride = 3 }; using Part = u8; static constexpr i32 size = 4; static i32 made() { return 5; } u8 a[2]; };
+struct Broad { enum { stride = 6 }; using Part = i16; static constexpr i32 size = 7; static i32 made() { return 8; } u8 a[3]; };
+template<i32 N> struct Show { i32 kind() { return N; } };
+template<typename T> i32 sizeHere() { return i32(sizeof(T)); }
+
+template<typename Dest> i32 enumerators()
+{
+  using Mine = Dest;
+  struct Inner { using Own = Dest; using Also = Mine; typedef Also Third; enum { a = Own::stride, b = Also::stride * 10, c = Third::stride * 100 }; };
+  return Show<Inner::a + Inner::b + Inner::c>().kind();
+}
+template<typename Dest> i32 sizes()
+{
+  using Mine = Dest;
+  struct Inner
+  {
+    using Own = Dest;
+    using Also = Mine;
+    enum { a = sizeof(Own), b = sizeof(Also) * 10, c = sizeof(typename Own::Part) * 100, d = sizeof(typename Also::Part) * 1000 };
+  };
+  return Show<Inner::a + Inner::b + Inner::c + Inner::d>().kind();
+}
+template<typename Dest> i32 members()
+{
+  using Mine = Dest;
+  struct Inner
+  {
+    using Own = Dest;
+    using Also = Mine;
+    typename Own::Part first[Own::size];
+    typename Also::Part second[Also::stride];
+    Also whole;
+    u8 bits : Own::stride + 1;
+  };
+  u8 full = 255;
+  Inner inner{};
+  inner.bits = full;
+  return i32(inner.bits) * 100000 + i32(sizeof(Inner)) * 1000 + i32(sizeof(Inner().first)) * 100 + i32(sizeof(Inner().second));
+}
+template<typename Dest> i32 functions()
+{
+  using Mine = Dest;
+  struct Inner
+  {
+    using Own = Dest;
+    using Also = Mine;
+    static constexpr i32 constant() { return Own::stride * 10 + Also::size; }
+    static i32 made() { return Own::made() * 10 + Also::made(); }
+    typename Also::Part part(typename Own::Part v = typename Own::Part(Also::size)) const { return v; }
+    static i32 bound() { i32 row[Also::size] = {}; return i32(sizeof(row)) / 4; }
+  };
+  constexpr i32 known = Inner::constant();
+  return known * 10000 + Inner::made() * 100 + i32(Inner().part()) * 10 + i32(sizeof(Inner().part())) + Inner::bound() * 1000000;
+}
+template<typename Dest> i32 nested()
+{
+  using Mine = Dest;
+  struct Inner
+  {
+    using Own = Mine;
+    struct Deep { using Deeper = Own; using Direct = Dest; enum { a = Deeper::stride, b = Direct::stride * 10 }; typename Deeper::Part p; };
+    enum { c = Deep::a + Deep::b };
+    Deep deep;
+  };
+  return Show<Inner::c>().kind() * 10 + i32(sizeof(Inner));
+}
+template<typename Dest> i32 bases()
+{
+  using Mine = Dest;
+  struct Parent { using Own = Mine; Own whole; };
+  struct Child : Parent { using Again = typename Parent::Own; enum { a = Again::stride, b = Parent::Own::stride * 10 }; };
+  return Show<Child::a + Child::b>().kind() * 10 + i32(sizeof(Child));
+}
+i32 plain()
+{
+  using Mine = Narrow;
+  struct Inner
+  {
+    using Own = Mine;
+    using Also = Own;
+    enum { a = Own::stride, b = Also::stride * 10, c = sizeof(Own) * 100, d = sizeof(Also::Part) * 1000 };
+    Own::Part first[Also::size];
+    static constexpr i32 constant() { return Own::stride * 10 + Also::size; }
+    static i32 made() { return Own::made() * 10 + Also::made(); }
+  };
+  constexpr i32 known = Inner::constant();
+  return Show<Inner::a + Inner::b + Inner::c + Inner::d>().kind() * 10 + i32(sizeof(Inner)) + known * 100000 + Inner::made() * 1000000;
+}
+template<typename Dest> void show()
+{
+  std::println(enumerators<Dest>(), " ", sizes<Dest>(), " ", members<Dest>(), " ", functions<Dest>(), " ", nested<Dest>(), " ", bases<Dest>(), " ", sizeHere<Dest>());
+}
+i32 main()
+{
+  show<Narrow>();
+  show<Broad>();
+  std::println(plain());
+}
